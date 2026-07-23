@@ -1,0 +1,1076 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
+import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+
+class QrScreen extends StatefulWidget {
+  const QrScreen({super.key});
+  @override
+  State<QrScreen> createState() => _QrScreenState();
+}
+
+class _QrScreenState extends State<QrScreen> {
+  GallonModel? _scanned;
+  bool _lookingUp = false;
+  String? _notFound;
+  final _searchCtrl = TextEditingController();
+  List<CustomerModel> _customers = [];
+
+  // Extra customer details loaded after a successful scan/lookup
+  String _scannedContact       = '';
+  String _scannedAddress       = '';
+  String _scannedPaymentStatus = '';
+  bool   _detailsLoading       = false;
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _loadCustomers();
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Future<void> _loadCustomers() async {
+    final snap = await FirestoreService.customers
+        .get(const GetOptions(source: Source.server));
+    if (mounted) {
+      setState(() {
+        _customers = snap.docs
+            .map((d) => CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList();
+      });
+    }
+  }
+
+  // ── Fetch customer contact/address + latest order payment status ──────────
+  Future<void> _fetchCustomerDetails(String customerId) async {
+    if (customerId.isEmpty) return;
+    setState(() => _detailsLoading = true);
+
+    String contact   = '—';
+    String address   = '—';
+    String payStatus = '—';
+
+    // 1. Customer contact + address (independent — always try)
+    try {
+      final custDoc = await FirestoreService.customers.doc(customerId).get();
+      // Also check users collection as fallback (auth-registered customers)
+      Map<String, dynamic> cData =
+          custDoc.exists ? custDoc.data() as Map<String, dynamic> : {};
+      if (!custDoc.exists || (cData['contact'] == null && cData['address'] == null)) {
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(customerId)
+            .get();
+        if (userDoc.exists) {
+          final uData = userDoc.data() as Map<String, dynamic>;
+          cData = {...uData, ...cData}; // customers doc takes precedence
+        }
+      }
+      contact = (cData['contact'] as String? ?? '').isNotEmpty
+          ? cData['contact'] as String
+          : '—';
+      address = (cData['address'] as String? ?? '').isNotEmpty
+          ? cData['address'] as String
+          : '—';
+    } catch (_) {}
+
+    // 2. Payment status from most recent order (separate — failure doesn't block above)
+    try {
+      // Avoid composite-index requirement: fetch recent orders client-side sorted
+      final ordSnap = await FirestoreService.orders
+          .where('customerId', isEqualTo: customerId)
+          .limit(10)
+          .get();
+      if (ordSnap.docs.isNotEmpty) {
+        final active = ordSnap.docs
+            .map((d) => d.data() as Map<String, dynamic>)
+            .where((d) => (d['status'] as String? ?? '') != 'Cancelled')
+            .toList();
+        if (active.isNotEmpty) {
+          // Sort by createdAt descending in Dart (no index needed)
+          active.sort((a, b) {
+            final ta = (a['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+            final tb = (b['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+            return tb.compareTo(ta);
+          });
+          payStatus = active.first['paymentStatus'] as String? ?? '—';
+        }
+      }
+    } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _scannedContact       = contact;
+        _scannedAddress       = address;
+        _scannedPaymentStatus = payStatus;
+        _detailsLoading       = false;
+      });
+    }
+  }
+
+  // ── Open camera scanner ───────────────────────────────────────────────────
+  void _openScanner() {
+    showDialog(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => _QrScannerDialog(
+        onScanned: (String qrData) {
+          Navigator.pop(context);
+          _lookupByQr(qrData);
+        },
+      ),
+    );
+  }
+
+  // ── Lookup by scanned QR data ─────────────────────────────────────────────
+  // QR format stored in Firestore: 'AQUALINK:GAL-001:customerId'
+  Future<void> _lookupByQr(String qrData) async {
+    setState(() {
+      _lookingUp = true; _scanned = null; _notFound = null;
+      _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
+    });
+    try {
+      // Extract gallonCode from our format: AQUALINK:GAL-001:uid
+      String gallonCode = qrData;
+      if (qrData.startsWith('AQUALINK:')) {
+        final parts = qrData.split(':');
+        if (parts.length >= 2) gallonCode = parts[1];
+      }
+
+      // Search by gallonCode first
+      var snap = await FirestoreService.gallons
+          .where('gallonCode', isEqualTo: gallonCode.toUpperCase())
+          .get();
+
+      // Fallback: search by full qrCode field
+      if (snap.docs.isEmpty) {
+        snap = await FirestoreService.gallons
+            .where('qrCode', isEqualTo: qrData)
+            .get();
+      }
+
+      if (!mounted) return;
+      if (snap.docs.isEmpty) {
+        setState(() => _notFound = 'Scanned: "$gallonCode"\nNo matching gallon found in registry.');
+        return;
+      }
+
+      final gallon = GallonModel.fromMap(
+          snap.docs.first.id, snap.docs.first.data() as Map<String, dynamic>);
+      setState(() => _scanned = gallon);
+      _fetchCustomerDetails(gallon.customerId);
+    } catch (e) {
+      if (mounted) setState(() => _notFound = 'Error reading registry: $e');
+    } finally {
+      if (mounted) setState(() => _lookingUp = false);
+    }
+  }
+
+  // ── Manual lookup by typed code ───────────────────────────────────────────
+  Future<void> _lookupGallon() async {
+    final code = _searchCtrl.text.trim().toUpperCase();
+    if (code.isEmpty) return;
+    setState(() {
+      _lookingUp = true; _scanned = null; _notFound = null;
+      _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
+    });
+    try {
+      final snap = await FirestoreService.gallons
+          .where('gallonCode', isEqualTo: code)
+          .get();
+      if (!mounted) return;
+      if (snap.docs.isEmpty) {
+        setState(() => _notFound = 'No gallon found with code "$code".');
+        return;
+      }
+      final gallon = GallonModel.fromMap(
+          snap.docs.first.id, snap.docs.first.data() as Map<String, dynamic>);
+      setState(() => _scanned = gallon);
+      _fetchCustomerDetails(gallon.customerId);
+    } catch (e) {
+      if (mounted) setState(() => _notFound = 'Error reading registry: $e');
+    } finally {
+      if (mounted) setState(() => _lookingUp = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      body: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.all(20),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+
+                // ── Header ────────────────────────────────────────────
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('QR Gallon Tracking', style: AppTextStyles.pageTitle),
+                      Text('Register and track gallon containers',
+                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    ])),
+                    const SizedBox(width: 8),
+                    Wrap(spacing: 8, runSpacing: 8, children: [
+                      // ── SCAN QR BUTTON ─────────────────────────────
+                      ElevatedButton.icon(
+                        onPressed: _openScanner,
+                        icon: const Icon(Icons.qr_code_scanner, size: 16),
+                        label: const Text('Scan QR'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent2,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                        ),
+                      ),
+                      ElevatedButton.icon(
+                        onPressed: () => _showRegisterDialog(context),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('Register Gallon'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                        ),
+                      ),
+                    ]),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                // ── Scan prompt banner ────────────────────────────────
+                GestureDetector(
+                  onTap: _openScanner,
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent2.withValues(alpha: 0.08),
+                      border: Border.all(
+                          color: AppColors.accent2.withValues(alpha: 0.35)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(children: [
+                      Container(
+                        width: 42, height: 42,
+                        decoration: BoxDecoration(
+                          color: AppColors.accent2.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(Icons.qr_code_scanner,
+                            color: AppColors.accent2, size: 22),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('Tap to Scan a Gallon QR Code',
+                            style: TextStyle(fontSize: 14,
+                                color: AppColors.accent2,
+                                fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 2),
+                        Text('Opens camera — works on phone and tablet',
+                            style: TextStyle(fontSize: 11,
+                                color: AppColors.muted)),
+                      ])),
+                      Icon(Icons.chevron_right,
+                          color: AppColors.accent2, size: 20),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // ── Manual lookup ─────────────────────────────────────
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text('Lookup by Gallon Code',
+                        style: AppTextStyles.cardTitle),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          style:
+                              TextStyle(color: AppColors.text, fontSize: 13),
+                          onSubmitted: (_) => _lookupGallon(),
+                          decoration: InputDecoration(
+                            hintText: 'Enter code (e.g. GAL-001)',
+                            hintStyle: TextStyle(
+                                color: AppColors.muted, fontSize: 12),
+                            prefixIcon: Icon(Icons.search,
+                                size: 16, color: AppColors.muted),
+                            filled: true,
+                            fillColor: AppColors.surface2,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide:
+                                    BorderSide(color: AppColors.border)),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide:
+                                    BorderSide(color: AppColors.border)),
+                            focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide:
+                                    BorderSide(color: AppColors.accent)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      ElevatedButton(
+                        onPressed: _lookingUp ? null : _lookupGallon,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 14),
+                        ),
+                        child: _lookingUp
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Text('Search'),
+                      ),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+
+                // ── Lookup result card ────────────────────────────────
+                if (_lookingUp)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                        child: CircularProgressIndicator(
+                            color: AppColors.accent)),
+                  )
+                else if (_scanned != null) ...[
+                  _buildGallonCard(_scanned!),
+                  const SizedBox(height: 12),
+                ] else if (_notFound != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger.withValues(alpha: 0.08),
+                      border: Border.all(color: AppColors.danger.withValues(alpha: 0.4)),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.error_outline, color: AppColors.danger, size: 20),
+                      const SizedBox(width: 12),
+                      Expanded(child: Text(_notFound!,
+                          style: TextStyle(fontSize: 12, color: AppColors.danger))),
+                    ]),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ]),
+            ),
+          ),
+
+          // ── All gallons registry ──────────────────────────────────────
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            sliver: StreamBuilder<QuerySnapshot>(
+              stream: FirestoreService.streamGallons(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return SliverToBoxAdapter(
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(40),
+                        child:
+                            CircularProgressIndicator(color: AppColors.accent),
+                      ),
+                    ),
+                  );
+                }
+                final sortedDocs = [...(snapshot.data?.docs ?? [])]
+                  ..sort((a, b) {
+                    final ta = ((a.data() as Map<String, dynamic>)['createdAt']
+                            as Timestamp?)
+                        ?.millisecondsSinceEpoch ?? 0;
+                    final tb = ((b.data() as Map<String, dynamic>)['createdAt']
+                            as Timestamp?)
+                        ?.millisecondsSinceEpoch ?? 0;
+                    return tb.compareTo(ta); // newest first
+                  });
+                final gallons = sortedDocs
+                    .map((d) => GallonModel.fromMap(
+                        d.id, d.data() as Map<String, dynamic>))
+                    .toList();
+                return SliverToBoxAdapter(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border.all(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('All Gallons Registry',
+                                style: AppTextStyles.cardTitle),
+                            Text(
+                                '${gallons.length} gallon${gallons.length == 1 ? "" : "s"}',
+                                style: TextStyle(
+                                    fontSize: 11, color: AppColors.muted)),
+                          ],
+                        ),
+                      ),
+                      Divider(color: AppColors.border, height: 1),
+                      if (gallons.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(40),
+                          child: Center(
+                            child: Column(children: [
+                              Icon(Icons.water_drop_outlined,
+                                  size: 40, color: AppColors.muted),
+                              const SizedBox(height: 8),
+                              Text('No gallons registered yet',
+                                  style: TextStyle(
+                                      fontSize: 13, color: AppColors.muted)),
+                              Text('Click Register Gallon to get started',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppColors.border)),
+                            ]),
+                          ),
+                        )
+                      else
+                        ...gallons.asMap().entries.map((entry) {
+                          final g = entry.value;
+                          return Column(children: [
+                            if (entry.key > 0)
+                              Divider(color: AppColors.border, height: 1),
+                            ListTile(
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 4),
+                              leading: CircleAvatar(
+                                backgroundColor:
+                                    AppColors.accent.withValues(alpha: 0.15),
+                                child: Icon(Icons.water_drop,
+                                    color: AppColors.accent, size: 18),
+                              ),
+                              title: Text(g.gallonCode,
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.accent,
+                                      fontFamily: 'monospace',
+                                      fontWeight: FontWeight.w600)),
+                              subtitle: Text(
+                                  '${g.customerName}  •  Fills: ${g.fillCount}x',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppColors.muted)),
+                              trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _statusChip(g.status),
+                                    const SizedBox(width: 8),
+                                    // Quick scan button per row
+                                    IconButton(
+                                      onPressed: () =>
+                                          _showQrDialog(context, g),
+                                      icon: Icon(Icons.qr_code,
+                                          size: 22, color: AppColors.accent),
+                                      tooltip: 'View QR Code',
+                                    ),
+                                    IconButton(
+                                      onPressed: () =>
+                                          _confirmDeleteGallon(context, g),
+                                      icon: Icon(Icons.delete_outline,
+                                          size: 20, color: AppColors.danger),
+                                      tooltip: 'Delete gallon',
+                                    ),
+                                  ]),
+                            ),
+                          ]);
+                        }),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmDeleteGallon(BuildContext context, GallonModel g) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text('Delete Gallon?',
+            style: TextStyle(color: AppColors.text, fontSize: 16,
+                fontWeight: FontWeight.bold)),
+        content: Text(
+          'Permanently delete ${g.gallonCode} assigned to ${g.customerName}?\n'
+          'This cannot be undone.',
+          style: TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+            onPressed: () async {
+              await FirestoreService.gallons.doc(g.id).delete();
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Gallon detail card (shown after scan/lookup) ──────────────────────────
+  Widget _buildGallonCard(GallonModel g) {
+    final payColor = _scannedPaymentStatus == 'Paid'
+        ? AppColors.accent2
+        : _scannedPaymentStatus == 'Unpaid'
+            ? AppColors.danger
+            : AppColors.muted;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.accent2.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+        // ── Header ──────────────────────────────────────────────────────
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Row(children: [
+            Icon(Icons.check_circle, size: 16, color: AppColors.accent2),
+            const SizedBox(width: 6),
+            Text('Gallon Found', style: AppTextStyles.cardTitle),
+          ]),
+          Row(children: [
+            Text(g.gallonCode,
+                style: TextStyle(fontSize: 11, color: AppColors.muted,
+                    fontFamily: 'monospace')),
+            const SizedBox(width: 8),
+            _statusChip(g.status),
+          ]),
+        ]),
+        const SizedBox(height: 14),
+
+        // ── QR + Customer info ───────────────────────────────────────────
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.all(8),
+            child: QrImageView(data: g.qrCode, version: QrVersions.auto, size: 90),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: _detailsLoading
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 20),
+                    child: Center(child: SizedBox(width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: AppColors.accent2))))
+                : Column(children: [
+                    _infoRow('Customer Name', g.customerName,
+                        icon: Icons.person_outline),
+                    _infoRow('Contact Number',
+                        _scannedContact.isNotEmpty ? _scannedContact : '—',
+                        icon: Icons.phone_outlined),
+                    _infoRow('Delivery Address',
+                        _scannedAddress.isNotEmpty ? _scannedAddress : '—',
+                        icon: Icons.location_on_outlined),
+                    _infoRow('Payment Status',
+                        _scannedPaymentStatus.isNotEmpty
+                            ? _scannedPaymentStatus
+                            : '—',
+                        icon: Icons.payments_outlined,
+                        valueColor: _scannedPaymentStatus.isNotEmpty
+                            ? payColor
+                            : AppColors.muted),
+                  ]),
+          ),
+        ]),
+        const SizedBox(height: 14),
+
+        // ── Status actions ───────────────────────────────────────────────
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          _actionBtn('Mark Available',
+              AppColors.accent2, () => _updateStatus(g.id!, 'Available')),
+          _actionBtn('Mark In Use',
+              AppColors.warn, () => _updateStatus(g.id!, 'In Use')),
+          _actionBtn('Mark In Transit',
+              AppColors.accent, () => _updateStatus(g.id!, 'In Transit')),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _infoRow(String label, String value,
+      {IconData? icon, Color? valueColor}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 13, color: AppColors.muted),
+            const SizedBox(width: 5),
+          ],
+          SizedBox(
+            width: 110,
+            child: Text(label,
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+          ),
+          Expanded(
+            child: Text(value,
+                style: TextStyle(
+                    fontSize: 11,
+                    color: valueColor ?? AppColors.text,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      );
+
+  Widget _actionBtn(String label, Color color, VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.15),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(label,
+              style: TextStyle(fontSize: 11, color: color,
+                  fontWeight: FontWeight.w500)),
+        ),
+      );
+
+  Widget _statusChip(String status) {
+    final color = status == 'Available'
+        ? AppColors.accent2
+        : status == 'In Use'
+            ? AppColors.accent
+            : status == 'In Transit'
+                ? AppColors.warn
+                : AppColors.danger;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.15),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(status,
+          style: TextStyle(fontSize: 11, color: color,
+              fontWeight: FontWeight.w500)),
+    );
+  }
+
+  Future<void> _updateStatus(String id, String status) async {
+    await FirestoreService.updateGallonStatus(id, status);
+    if (_scanned?.id == id) {
+      setState(() => _scanned = GallonModel(
+        id: _scanned!.id,
+        gallonCode: _scanned!.gallonCode,
+        qrCode: _scanned!.qrCode,
+        customerId: _scanned!.customerId,
+        customerName: _scanned!.customerName,
+        status: status,
+        fillCount: _scanned!.fillCount,
+        condition: _scanned!.condition,
+      ));
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Status updated to $status'),
+          backgroundColor: AppColors.accent2));
+    }
+  }
+
+  void _showQrDialog(BuildContext context, GallonModel g) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(g.gallonCode,
+                style: TextStyle(color: AppColors.text,
+                    fontWeight: FontWeight.bold, fontSize: 18)),
+            const SizedBox(height: 4),
+            Text(g.customerName,
+                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            const SizedBox(height: 16),
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.all(12),
+              child: QrImageView(
+                  data: g.qrCode, version: QrVersions.auto, size: 200),
+            ),
+            const SizedBox(height: 12),
+            _statusChip(g.status),
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(context),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.white),
+                child: const Text('Close'),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _showRegisterDialog(BuildContext context) {
+    final codeCtrl = TextEditingController();
+    String? selId, selName;
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: AppColors.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('Register New Gallon',
+                    style: TextStyle(color: AppColors.text,
+                        fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 20),
+                TextField(
+                  controller: codeCtrl,
+                  style: TextStyle(color: AppColors.text, fontSize: 13),
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: 'Gallon Code (e.g. GAL-001)',
+                    labelStyle:
+                        TextStyle(color: AppColors.muted, fontSize: 12),
+                    filled: true,
+                    fillColor: AppColors.surface2,
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.border)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.border)),
+                    focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.accent)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (_customers.isEmpty)
+                  Text('No customers yet. Add a customer first.',
+                      style:
+                          TextStyle(color: AppColors.warn, fontSize: 12))
+                else
+                  DropdownButtonFormField<String>(
+                    initialValue: selId,
+                    dropdownColor: AppColors.surface2,
+                    style: TextStyle(color: AppColors.text, fontSize: 13),
+                    decoration: InputDecoration(
+                      labelText: 'Assign to Customer',
+                      labelStyle:
+                          TextStyle(color: AppColors.muted, fontSize: 12),
+                      filled: true,
+                      fillColor: AppColors.surface2,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                    ),
+                    items: _customers
+                        .map((c) => DropdownMenuItem(
+                              value: c.id,
+                              child: Text(c.fullName,
+                                  style:
+                                      TextStyle(color: AppColors.text)),
+                            ))
+                        .toList(),
+                    onChanged: (val) => setS(() {
+                      selId = val;
+                      selName = _customers
+                          .firstWhere((c) => c.id == val)
+                          .fullName;
+                    }),
+                  ),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.muted,
+                          side: BorderSide(color: AppColors.border)),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent,
+                          foregroundColor: Colors.white),
+                      onPressed: () async {
+                        if (codeCtrl.text.isEmpty || selId == null) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                              content:
+                                  const Text('Please fill all fields'),
+                              backgroundColor: AppColors.danger));
+                          return;
+                        }
+                        final code =
+                            codeCtrl.text.trim().toUpperCase();
+                        await FirestoreService.addGallon(GallonModel(
+                          gallonCode: code,
+                          qrCode: 'AQUALINK:$code:$selId',
+                          customerId: selId!,
+                          customerName: selName!,
+                        ).toMap());
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(
+                                  content:
+                                      const Text('Gallon registered!'),
+                                  backgroundColor:
+                                      AppColors.accent2));
+                          await _loadCustomers();
+                        }
+                      },
+                      child: const Text('Register'),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Camera Scanner Dialog ─────────────────────────────────────────────────────
+class _QrScannerDialog extends StatefulWidget {
+  final ValueChanged<String> onScanned;
+  const _QrScannerDialog({required this.onScanned});
+
+  @override
+  State<_QrScannerDialog> createState() => _QrScannerDialogState();
+}
+
+class _QrScannerDialogState extends State<_QrScannerDialog> {
+  final MobileScannerController _ctrl = MobileScannerController(
+    detectionSpeed: DetectionSpeed.normal,
+    facing: CameraFacing.back,
+  );
+  bool _detected = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_detected) return;
+    final barcode = capture.barcodes.firstOrNull;
+    final raw = barcode?.rawValue;
+    if (raw != null && raw.isNotEmpty) {
+      _detected = true;
+      widget.onScanned(raw);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.black,
+      shape: const RoundedRectangleBorder(),
+      child: SizedBox.expand(
+        child: Stack(children: [
+
+          // ── Camera feed ─────────────────────────────────────────────
+          MobileScanner(
+            controller: _ctrl,
+            onDetect: _onDetect,
+          ),
+
+          // ── Dark overlay with transparent scan window ────────────────
+          CustomPaint(
+            size: Size.infinite,
+            painter: _ScanOverlayPainter(),
+          ),
+
+          // ── Scan frame ───────────────────────────────────────────────
+          Center(
+            child: Container(
+              width: 240, height: 240,
+              decoration: BoxDecoration(
+                border: Border.all(color: const Color(0xFF0EF0A0), width: 2.5),
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+          ),
+
+          // ── Corner markers ────────────────────────────────────────────
+          Center(child: SizedBox(
+            width: 240, height: 240,
+            child: Stack(children: [
+              _corner(0, 0, true, true),
+              _corner(1, 0, false, true),
+              _corner(0, 1, true, false),
+              _corner(1, 1, false, false),
+            ]),
+          )),
+
+          // ── Instructions ─────────────────────────────────────────────
+          Positioned(
+            top: 70, left: 0, right: 0,
+            child: Column(children: [
+              const Text('Scan Gallon QR Code',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 18,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text('Point the camera at the QR code on the gallon',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.7),
+                      fontSize: 13)),
+            ]),
+          ),
+
+          // ── Cancel button ─────────────────────────────────────────────
+          Positioned(
+            bottom: 50, left: 0, right: 0,
+            child: Center(
+              child: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 32, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.4)),
+                  ),
+                  child: const Text('Cancel',
+                      style: TextStyle(color: Colors.white,
+                          fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ),
+          ),
+
+          // ── Torch toggle ──────────────────────────────────────────────
+          Positioned(
+            top: 20, right: 20,
+            child: IconButton(
+              onPressed: () => _ctrl.toggleTorch(),
+              icon: const Icon(Icons.flashlight_on_outlined,
+                  color: Colors.white, size: 26),
+              tooltip: 'Toggle Flash',
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _corner(int x, int y, bool left, bool top) => Positioned(
+    left: left ? 0 : null,
+    right: left ? null : 0,
+    top: top ? 0 : null,
+    bottom: top ? null : 0,
+    child: Container(
+      width: 22, height: 22,
+      decoration: BoxDecoration(
+        border: Border(
+          left:   left ? const BorderSide(color: Color(0xFF0EF0A0), width: 3) : BorderSide.none,
+          right:  left ? BorderSide.none : const BorderSide(color: Color(0xFF0EF0A0), width: 3),
+          top:    top  ? const BorderSide(color: Color(0xFF0EF0A0), width: 3) : BorderSide.none,
+          bottom: top  ? BorderSide.none : const BorderSide(color: Color(0xFF0EF0A0), width: 3),
+        ),
+      ),
+    ),
+  );
+}
+
+// ── Dark overlay painter (dims area outside scan box) ─────────────────────────
+class _ScanOverlayPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.black.withValues(alpha: 0.55);
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    const hw = 120.0; // half-width of scan box
+    const hh = 120.0;
+
+    // Draw 4 dark rectangles around the transparent center
+    canvas.drawRect(Rect.fromLTRB(0, 0, size.width, cy - hh), paint);
+    canvas.drawRect(Rect.fromLTRB(0, cy + hh, size.width, size.height), paint);
+    canvas.drawRect(Rect.fromLTRB(0, cy - hh, cx - hw, cy + hh), paint);
+    canvas.drawRect(Rect.fromLTRB(cx + hw, cy - hh, size.width, cy + hh), paint);
+  }
+
+  @override
+  bool shouldRepaint(_) => false;
+}

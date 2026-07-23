@@ -1,0 +1,422 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/features/dashboard/screens/dashboard_screen.dart';
+import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
+import 'package:flutter_application_1/features/qr_tracking/screens/qr_screen.dart';
+import 'package:flutter_application_1/features/delivery/screens/delivery_screen.dart';
+import 'package:flutter_application_1/features/inventory/screens/inventory_screen.dart';
+import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
+import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
+
+class MainLayout extends StatefulWidget {
+  final String role;
+  const MainLayout({super.key, this.role = 'admin'});
+  @override
+  State<MainLayout> createState() => _MainLayoutState();
+}
+
+class _MainLayoutState extends State<MainLayout> {
+  int _selectedIndex = 0;
+  late final List<_NavItem> _navItems;
+  late final List<Widget> _screens;
+  String _userName = '';
+
+  void _loadUserName() async {
+    final name = await AuthService.getDisplayName();
+    if (mounted) setState(() => _userName = name ?? '');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _loadUserName();
+    final isAdmin = widget.role == 'admin';
+    _navItems = [
+      _NavItem(icon: Icons.dashboard_rounded,      label: 'Dashboard'),
+      _NavItem(icon: Icons.receipt_long_rounded,   label: 'Orders'),
+      _NavItem(icon: Icons.qr_code_rounded,        label: 'QR Tracking'),
+      _NavItem(icon: Icons.local_shipping_rounded, label: 'Delivery'),
+      _NavItem(icon: Icons.inventory_2_rounded,    label: 'Inventory'),
+      _NavItem(icon: Icons.people_rounded,         label: 'Customers'),
+      if (isAdmin)
+        _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
+    ];
+    _screens = [
+      const DashboardScreen(),
+      const OrdersScreen(),
+      const QrScreen(),
+      const DeliveryScreen(),
+      const InventoryScreen(),
+      const CustomersScreen(),
+      if (isAdmin) const AnalyticsScreen(),
+    ];
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Future<void> _logout() async {
+    await AuthService.signOut();
+    // _AuthGate's StreamBuilder detects sign-out and shows LoginScreen.
+  }
+
+  void _toggleTheme() {
+    themeNotifier.value =
+        themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = MediaQuery.of(context).size.width < 768;
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      bottomNavigationBar: isMobile ? _buildBottomNav() : null,
+      drawer: isMobile ? _buildDrawer() : null,
+      body: SafeArea(
+        child: isMobile ? _buildMobileBody() : _buildDesktopBody(),
+      ),
+    );
+  }
+
+  Widget _buildDesktopBody() {
+    return Row(children: [
+      _buildSidebar(),
+      Expanded(
+        child: Container(
+          color: AppColors.bg,
+          child: Column(children: [
+            _buildTopBar(false),
+            Expanded(child: _screens[_selectedIndex]),
+          ]),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildMobileBody() {
+    return Container(
+      color: AppColors.bg,
+      child: Column(children: [
+        _buildTopBar(true),
+        Expanded(child: _screens[_selectedIndex]),
+      ]),
+    );
+  }
+
+  Widget _buildTopBar(bool isMobile) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border)),
+      ),
+      child: Row(children: [
+        if (isMobile)
+          Builder(builder: (ctx) => IconButton(
+            icon: Icon(Icons.menu, color: AppColors.text, size: 20),
+            onPressed: () => Scaffold.of(ctx).openDrawer(),
+          )),
+        if (!isMobile) ...[
+          Icon(Icons.water_drop, color: AppColors.accent, size: 18),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: Text(
+            _navItems[_selectedIndex].label,
+            style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+        ),
+        // Theme toggle button
+        IconButton(
+          icon: Icon(
+            AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            color: AppColors.muted,
+            size: 18,
+          ),
+          onPressed: _toggleTheme,
+          tooltip: AppColors.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.surface2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(children: [
+            Icon(Icons.search, size: 14, color: AppColors.muted),
+            const SizedBox(width: 4),
+            Text('Search...', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          width: 32, height: 32,
+          decoration: BoxDecoration(
+            color: AppColors.accent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Center(
+            child: Text(
+              _userName.isNotEmpty
+                  ? _userName[0].toUpperCase()
+                  : widget.role[0].toUpperCase(),
+              style: const TextStyle(color: Colors.white,
+                  fontSize: 14, fontWeight: FontWeight.bold)),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _buildSidebar() {
+    return Container(
+      width: 200,
+      color: AppColors.surface,
+      child: Column(children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.border)),
+          ),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+            ),
+            const SizedBox(width: 8),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                  fontSize: 13, fontWeight: FontWeight.bold)),
+              Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text('MAIN', style: TextStyle(fontSize: 9, color: AppColors.muted,
+                letterSpacing: 1.5, fontWeight: FontWeight.w600)),
+          ),
+        ),
+        ...List.generate(_navItems.length, (i) => _sidebarItem(i)),
+        const Spacer(),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: AppColors.surface2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(children: [
+            CircleAvatar(
+              radius: 13,
+              backgroundColor: AppColors.accent.withValues(alpha: 0.2),
+              child: Text(
+                _userName.isNotEmpty ? _userName[0].toUpperCase() : '?',
+                style: TextStyle(color: AppColors.accent,
+                    fontWeight: FontWeight.bold, fontSize: 12),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                _userName.isNotEmpty ? _userName : '—',
+                style: TextStyle(fontSize: 11, color: AppColors.text,
+                    fontWeight: FontWeight.w500),
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                widget.role[0].toUpperCase() + widget.role.substring(1),
+                style: TextStyle(fontSize: 10, color: AppColors.muted),
+              ),
+            ])),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text('SYSTEM', style: TextStyle(fontSize: 9, color: AppColors.muted,
+                letterSpacing: 1.5, fontWeight: FontWeight.w600)),
+          ),
+        ),
+        _logoutItem(),
+        const SizedBox(height: 12),
+      ]),
+    );
+  }
+
+  Widget _sidebarItem(int index) {
+    final item = _navItems[index];
+    final isActive = _selectedIndex == index;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedIndex = index),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(
+          color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: isActive ? Border.all(color: AppColors.accent.withValues(alpha: 0.3))
+              : Border.all(color: Colors.transparent),
+        ),
+        child: Row(children: [
+          Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+          const SizedBox(width: 10),
+          Text(item.label, style: TextStyle(
+              fontSize: 12,
+              color: isActive ? AppColors.accent : AppColors.muted,
+              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _logoutItem() {
+    return GestureDetector(
+      onTap: _logout,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        decoration: BoxDecoration(borderRadius: BorderRadius.circular(8)),
+        child: Row(children: [
+          Icon(Icons.logout, size: 16, color: AppColors.danger),
+          const SizedBox(width: 10),
+          Text('Logout', style: TextStyle(fontSize: 12, color: AppColors.danger)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _buildDrawer() {
+    return Drawer(
+      backgroundColor: AppColors.surface,
+      child: SafeArea(child: Column(children: [
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: AppColors.border)),
+          ),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: AppColors.accent, borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+            ),
+            const SizedBox(width: 8),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                  fontSize: 13, fontWeight: FontWeight.bold)),
+              Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        ...List.generate(_navItems.length, (i) {
+          final item = _navItems[i];
+          final isActive = _selectedIndex == i;
+          return GestureDetector(
+            onTap: () {
+              setState(() => _selectedIndex = i);
+              Navigator.pop(context);
+            },
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(children: [
+                Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+                const SizedBox(width: 10),
+                Text(item.label, style: TextStyle(fontSize: 13,
+                    color: isActive ? AppColors.accent : AppColors.muted,
+                    fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+              ]),
+            ),
+          );
+        }),
+        const Spacer(),
+        GestureDetector(
+          onTap: _toggleTheme,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(children: [
+              Icon(
+                AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                size: 16, color: AppColors.muted,
+              ),
+              const SizedBox(width: 10),
+              Text(AppColors.isDark ? 'Light Mode' : 'Dark Mode',
+                  style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            ]),
+          ),
+        ),
+        GestureDetector(
+          onTap: _logout,
+          child: Container(
+            margin: const EdgeInsets.all(8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            child: Row(children: [
+              Icon(Icons.logout, size: 16, color: AppColors.danger),
+              const SizedBox(width: 10),
+              Text('Logout', style: TextStyle(fontSize: 13, color: AppColors.danger)),
+            ]),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ])),
+    );
+  }
+
+  Widget _buildBottomNav() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: BottomNavigationBar(
+        currentIndex: _selectedIndex,
+        onTap: (i) => setState(() => _selectedIndex = i),
+        backgroundColor: Colors.transparent,
+        selectedItemColor: AppColors.accent,
+        unselectedItemColor: AppColors.muted,
+        type: BottomNavigationBarType.fixed,
+        selectedFontSize: 10,
+        unselectedFontSize: 10,
+        elevation: 0,
+        items: _navItems.map((item) => BottomNavigationBarItem(
+          icon: Icon(item.icon, size: 20),
+          label: item.label,
+        )).toList(),
+      ),
+    );
+  }
+}
+
+class _NavItem {
+  final IconData icon;
+  final String label;
+  const _NavItem({required this.icon, required this.label});
+}

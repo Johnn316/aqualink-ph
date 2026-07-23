@@ -1,0 +1,1573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AquaLink PH — Wireframe</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,Arial,sans-serif;background:#f5f5f5;font-size:14px}
+
+/* META NAV */
+#meta-nav{background:#222;color:#fff;padding:0;position:sticky;top:0;z-index:9999;border-bottom:2px solid #000}
+#meta-nav .meta-row{display:flex;align-items:center;flex-wrap:wrap;gap:0;padding:4px 8px;border-bottom:1px solid #333}
+#meta-nav .meta-row:last-child{border-bottom:none}
+#meta-nav .meta-label{font-size:10px;color:#aaa;text-transform:uppercase;letter-spacing:1px;padding:4px 8px;white-space:nowrap;font-weight:700}
+#meta-nav .meta-sep{width:1px;background:#444;height:24px;margin:0 4px}
+.meta-btn{background:none;border:1px solid #444;color:#ccc;padding:4px 10px;border-radius:3px;cursor:pointer;font-size:11px;margin:2px}
+.meta-btn:hover{background:#333;color:#fff}
+.meta-btn.active{background:#1a73e8;border-color:#1a73e8;color:#fff}
+#screen-title{background:#1a73e8;color:#fff;font-size:11px;padding:4px 12px;font-weight:600;letter-spacing:.5px}
+
+/* SCREEN WRAPPER */
+.screen{display:none;min-height:calc(100vh - 72px)}
+.screen.active{display:block}
+
+/* ── LOGIN SCREENS ── */
+.login-page{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f0f4f8}
+.login-card{background:#fff;border:1px solid #ccc;border-radius:8px;padding:40px;width:380px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.login-card h1{font-size:20px;color:#222;margin-bottom:4px}
+.login-card .subtitle{font-size:12px;color:#888;margin-bottom:24px}
+.login-tabs{display:flex;border:1px solid #ccc;border-radius:4px;overflow:hidden;margin-bottom:20px}
+.login-tab{flex:1;padding:8px;text-align:center;cursor:pointer;background:#f5f5f5;font-size:13px;border:none}
+.login-tab.active{background:#1a73e8;color:#fff}
+.form-group{margin-bottom:14px}
+.form-group label{display:block;font-size:12px;color:#555;margin-bottom:4px;font-weight:600}
+.form-group input,.form-group select,.form-group textarea{width:100%;padding:8px 10px;border:1px solid #ccc;border-radius:4px;font-size:13px;background:#fafafa}
+.btn-primary{width:100%;padding:10px;background:#1a73e8;color:#fff;border:none;border-radius:4px;font-size:14px;font-weight:600;cursor:pointer;margin-top:8px}
+.btn-primary:hover{background:#1557b0}
+.login-note{font-size:11px;color:#999;text-align:center;margin-top:14px;border-top:1px solid #eee;padding-top:12px}
+.brand-logo{font-size:24px;font-weight:800;color:#1a73e8;margin-bottom:4px}
+
+/* ── ADMIN/STAFF LAYOUT ── */
+.portal-layout{display:flex;min-height:calc(100vh - 72px)}
+.sidebar{width:220px;background:#fff;border-right:1px solid #ccc;flex-shrink:0;display:flex;flex-direction:column}
+.sidebar-logo{padding:18px 16px 14px;border-bottom:1px solid #eee}
+.sidebar-logo .logo-text{font-size:16px;font-weight:800;color:#1a73e8}
+.sidebar-logo .logo-sub{font-size:10px;color:#999;margin-top:2px}
+.sidebar-nav{flex:1;padding:8px 0}
+.nav-item{display:flex;align-items:center;gap:10px;padding:10px 16px;color:#555;cursor:pointer;font-size:13px;border-left:3px solid transparent}
+.nav-item:hover{background:#f0f4ff;color:#1a73e8}
+.nav-item.active{background:#e8f0fe;color:#1a73e8;font-weight:600;border-left-color:#1a73e8}
+.nav-icon{width:18px;height:18px;background:#ddd;border-radius:3px;flex-shrink:0}
+.nav-item.active .nav-icon{background:#1a73e8}
+.sidebar-logout{padding:12px 16px;border-top:1px solid #eee}
+.btn-logout{width:100%;padding:8px;background:#fff;border:1px solid #ccc;border-radius:4px;font-size:12px;color:#666;cursor:pointer}
+.btn-logout:hover{background:#fee;border-color:#e00;color:#c00}
+.main-content{flex:1;padding:24px;overflow:auto;background:#f5f5f5}
+
+/* PAGE HEADER */
+.page-header{margin-bottom:20px}
+.page-header h2{font-size:20px;color:#222;font-weight:700}
+.page-header p{font-size:12px;color:#888;margin-top:3px}
+
+/* KPI CARDS */
+.kpi-row{display:flex;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+.kpi-card{flex:1;min-width:160px;background:#fff;border:1px solid #ccc;border-radius:6px;padding:16px}
+.kpi-card .kpi-label{font-size:11px;color:#888;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
+.kpi-card .kpi-value{font-size:24px;font-weight:700;color:#222}
+.kpi-card .kpi-sub{font-size:11px;color:#aaa;margin-top:4px}
+.kpi-card.accent .kpi-value{color:#1a73e8}
+.kpi-card.warn .kpi-value{color:#e67e00}
+.kpi-card.danger .kpi-value{color:#d93025}
+.kpi-card.success .kpi-value{color:#1e8e3e}
+
+/* TWO COLUMN */
+.two-col{display:flex;gap:16px}
+.two-col .col-left{flex:1}
+.two-col .col-right{flex:1}
+.two-col .col-wide{flex:2}
+.two-col .col-narrow{width:220px;flex-shrink:0}
+
+/* PANELS */
+.panel{background:#fff;border:1px solid #ccc;border-radius:6px;padding:16px;margin-bottom:16px}
+.panel-title{font-size:13px;font-weight:700;color:#333;margin-bottom:14px;padding-bottom:8px;border-bottom:1px solid #eee}
+
+/* PLACEHOLDER BOXES */
+.placeholder{border:2px dashed #ccc;border-radius:4px;background:#fafafa;display:flex;align-items:center;justify-content:center;color:#aaa;font-size:12px;text-align:center;padding:12px}
+
+/* TABLES */
+.data-table{width:100%;border-collapse:collapse;font-size:13px}
+.data-table th{background:#f8f8f8;border:1px solid #e0e0e0;padding:8px 10px;text-align:left;font-size:11px;color:#666;text-transform:uppercase;letter-spacing:.4px}
+.data-table td{border:1px solid #e8e8e8;padding:8px 10px;color:#333}
+.data-table tr:hover td{background:#f9fbff}
+.data-table tr.row-warn td{background:#fff8f0}
+.data-table tr.row-danger td{background:#fff5f5}
+
+/* BADGES */
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600}
+.badge-yellow{background:#fff3cd;color:#856404}
+.badge-green{background:#d4edda;color:#155724}
+.badge-blue{background:#cce5ff;color:#004085}
+.badge-red{background:#f8d7da;color:#721c24}
+.badge-gray{background:#e9ecef;color:#495057}
+.badge-purple{background:#e8d5ff;color:#5b2d8e}
+.badge-orange{background:#ffe0b2;color:#bf360c}
+
+/* BUTTONS */
+.btn{display:inline-block;padding:5px 12px;border-radius:4px;font-size:12px;cursor:pointer;border:1px solid #ccc;background:#fff;color:#333;font-weight:600}
+.btn-sm{padding:3px 8px;font-size:11px}
+.btn-blue{border-color:#1a73e8;color:#1a73e8;background:#fff}
+.btn-blue:hover{background:#e8f0fe}
+.btn-green{border-color:#1e8e3e;color:#1e8e3e;background:#fff}
+.btn-green:hover{background:#e6f4ea}
+.btn-red{border-color:#d93025;color:#d93025;background:#fff}
+.btn-red:hover{background:#fce8e6}
+.btn-solid-blue{background:#1a73e8;color:#fff;border-color:#1a73e8}
+.btn-solid-blue:hover{background:#1557b0}
+.btn-solid-green{background:#1e8e3e;color:#fff;border-color:#1e8e3e}
+.icon-btn{background:none;border:none;cursor:pointer;font-size:16px;padding:2px 5px}
+
+/* SEARCH BAR */
+.search-bar{display:flex;gap:8px;margin-bottom:16px;align-items:center;flex-wrap:wrap}
+.search-input{flex:1;min-width:180px;padding:7px 10px;border:1px solid #ccc;border-radius:4px;font-size:13px}
+.filter-tabs{display:flex;gap:0;border:1px solid #ccc;border-radius:4px;overflow:hidden;margin-bottom:16px}
+.filter-tab{padding:7px 14px;font-size:12px;cursor:pointer;background:#f5f5f5;border:none;border-right:1px solid #ccc;color:#555}
+.filter-tab:last-child{border-right:none}
+.filter-tab.active{background:#1a73e8;color:#fff}
+
+/* ── CUSTOMER LAYOUT ── */
+.customer-layout{display:flex;flex-direction:column;min-height:calc(100vh - 72px)}
+.customer-header{background:#fff;border-bottom:1px solid #ccc;padding:12px 24px;display:flex;align-items:center;justify-content:space-between}
+.customer-header .brand{font-size:18px;font-weight:800;color:#1a73e8}
+.customer-header .user-info{font-size:13px;color:#555;display:flex;align-items:center;gap:12px}
+.customer-body{flex:1;padding:20px;background:#f5f5f5;padding-bottom:70px}
+.customer-bottom-nav{position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid #ccc;display:flex;z-index:100}
+.bottom-nav-item{flex:1;display:flex;flex-direction:column;align-items:center;padding:8px 4px;cursor:pointer;color:#888;font-size:10px;gap:3px;border:none;background:none}
+.bottom-nav-item.active{color:#1a73e8}
+.bottom-nav-icon{width:22px;height:22px;background:#ddd;border-radius:4px}
+.bottom-nav-item.active .bottom-nav-icon{background:#1a73e8}
+
+/* FORMS */
+.form-row{display:flex;gap:12px;margin-bottom:14px}
+.form-row .form-group{flex:1;margin-bottom:0}
+.form-section{background:#fff;border:1px solid #ccc;border-radius:6px;padding:16px;margin-bottom:16px}
+.form-section h3{font-size:13px;font-weight:700;color:#333;margin-bottom:12px}
+
+/* ORDER TYPE TOGGLE */
+.toggle-group{display:flex;border:1px solid #ccc;border-radius:4px;overflow:hidden;margin-bottom:4px}
+.toggle-opt{flex:1;padding:8px;text-align:center;cursor:pointer;background:#f5f5f5;font-size:13px;border:none}
+.toggle-opt.active{background:#1a73e8;color:#fff}
+
+/* RADIO OPTIONS */
+.radio-group{display:flex;flex-direction:column;gap:8px}
+.radio-opt{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid #ccc;border-radius:4px;cursor:pointer}
+.radio-opt.selected{border-color:#1a73e8;background:#f0f4ff}
+.radio-dot{width:14px;height:14px;border-radius:50%;border:2px solid #ccc;flex-shrink:0}
+.radio-opt.selected .radio-dot{border-color:#1a73e8;background:#1a73e8}
+
+/* STEPPER */
+.qty-stepper{display:flex;align-items:center;gap:0;border:1px solid #ccc;border-radius:4px;overflow:hidden;width:110px}
+.qty-stepper button{padding:8px 12px;background:#f5f5f5;border:none;cursor:pointer;font-size:16px;border-right:1px solid #ccc}
+.qty-stepper button:last-child{border-right:none;border-left:1px solid #ccc}
+.qty-stepper span{flex:1;text-align:center;font-weight:700}
+
+/* ORDER SUMMARY */
+.order-summary{background:#f8f8f8;border:1px solid #ccc;border-radius:4px;padding:14px}
+.summary-row{display:flex;justify-content:space-between;font-size:13px;padding:3px 0;color:#555}
+.summary-row.total{font-weight:700;color:#222;border-top:1px solid #ccc;padding-top:8px;margin-top:4px;font-size:14px}
+
+/* GALLON GRID */
+.gallon-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.gallon-card{background:#fff;border:1px solid #ccc;border-radius:6px;padding:14px}
+.gallon-qr{width:80px;height:80px;margin:0 auto 10px;border:2px dashed #ccc;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#bbb;font-size:10px}
+.gallon-info{text-align:center}
+.gallon-id{font-size:12px;font-weight:700;color:#333}
+.gallon-size{font-size:11px;color:#888;margin-bottom:6px}
+
+/* TIMELINE */
+.timeline{padding:0 8px}
+.timeline-item{display:flex;gap:12px;padding-bottom:20px;position:relative}
+.timeline-item:not(:last-child)::after{content:'';position:absolute;left:15px;top:28px;width:2px;bottom:0;background:#e0e0e0}
+.timeline-item.done::after{background:#1e8e3e}
+.tl-dot{width:30px;height:30px;border-radius:50%;border:2px solid #ccc;background:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0;z-index:1}
+.timeline-item.done .tl-dot{border-color:#1e8e3e;background:#1e8e3e;color:#fff}
+.timeline-item.current .tl-dot{border-color:#1a73e8;background:#1a73e8;color:#fff}
+.tl-content h4{font-size:13px;font-weight:600;color:#333;margin-bottom:2px}
+.tl-content p{font-size:11px;color:#888}
+
+/* ORDER CARDS (customer history) */
+.order-card{background:#fff;border:1px solid #ccc;border-radius:6px;padding:14px;margin-bottom:10px}
+.order-card-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.order-card-title{font-size:13px;font-weight:700;color:#333}
+.order-card-body{font-size:12px;color:#666;margin-bottom:8px}
+.order-card-footer{display:flex;gap:8px;align-items:center}
+
+/* STATS INDICATOR */
+.stat-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid #f0f0f0}
+.stat-row:last-child{border-bottom:none}
+.stat-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.stat-row span{font-size:12px;color:#555;flex:1}
+.stat-row strong{font-size:12px;color:#333}
+
+/* MODAL OVERLAY */
+.modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;z-index:9000}
+.modal-box{background:#fff;border:1px solid #ccc;border-radius:8px;padding:24px;width:440px;max-width:90vw;max-height:80vh;overflow:auto}
+.modal-box h3{font-size:16px;font-weight:700;color:#222;margin-bottom:16px;padding-bottom:10px;border-bottom:1px solid #eee}
+.modal-footer{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;padding-top:12px;border-top:1px solid #eee}
+
+/* UPLOAD BOX */
+.upload-box{border:2px dashed #ccc;border-radius:6px;padding:20px;text-align:center;color:#aaa;font-size:12px;cursor:pointer;background:#fafafa}
+.upload-box:hover{border-color:#1a73e8;color:#1a73e8;background:#f0f4ff}
+
+/* ANNOUNCEMENT */
+.announcement{background:#e8f0fe;border:1px solid #c5d8ff;border-radius:6px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#1a4090}
+
+/* QUICK ACTIONS */
+.quick-actions{display:flex;gap:12px;margin-bottom:20px;flex-wrap:wrap}
+.quick-btn{flex:1;min-width:120px;padding:14px;background:#fff;border:1px solid #ccc;border-radius:6px;text-align:center;cursor:pointer;font-size:13px;color:#333}
+.quick-btn.primary{background:#1a73e8;color:#fff;border-color:#1a73e8}
+.quick-icon{width:28px;height:28px;background:#ddd;border-radius:50%;margin:0 auto 8px}
+.quick-btn.primary .quick-icon{background:rgba(255,255,255,.3)}
+
+/* DELIVERY CARD */
+.delivery-card{background:#fff;border:1px solid #ccc;border-radius:6px;padding:12px;margin-bottom:10px}
+.delivery-card h4{font-size:13px;font-weight:700;color:#333;margin-bottom:4px}
+.delivery-card p{font-size:11px;color:#666;margin-bottom:6px}
+.delivery-card-footer{display:flex;align-items:center;justify-content:space-between}
+
+/* MISC */
+.divider{border:none;border-top:1px solid #eee;margin:12px 0}
+.text-muted{color:#888;font-size:12px}
+.text-sm{font-size:12px}
+.mb-8{margin-bottom:8px}
+.mb-12{margin-bottom:12px}
+.mb-16{margin-bottom:16px}
+.flex{display:flex}
+.flex-between{display:flex;justify-content:space-between;align-items:center}
+.gap-8{gap:8px}
+.rider-info{background:#f8f8f8;border:1px solid #e0e0e0;border-radius:4px;padding:10px;margin-bottom:12px;font-size:12px;color:#555}
+.forecast-card{text-align:center;padding:16px}
+.forecast-value{font-size:28px;font-weight:700;color:#1a73e8}
+.forecast-arrow{font-size:20px;color:#1e8e3e;margin:4px}
+.pie-legend{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+</style>
+</head>
+<body>
+
+<!-- META NAVIGATION -->
+<div id="meta-nav">
+  <div class="meta-row">
+    <span class="meta-label">Portals</span>
+    <div class="meta-sep"></div>
+    <button class="meta-btn" onclick="showScreen('admin-login')">Admin Login</button>
+    <button class="meta-btn" onclick="showScreen('staff-login')">Staff Login</button>
+    <button class="meta-btn" onclick="showScreen('customer-login')">Customer Login</button>
+    <div class="meta-sep"></div>
+    <span class="meta-label">Admin</span>
+    <button class="meta-btn" onclick="showScreen('admin-dashboard')">Dashboard</button>
+    <button class="meta-btn" onclick="showScreen('admin-orders')">Orders</button>
+    <button class="meta-btn" onclick="showScreen('admin-qr')">QR Tracking</button>
+    <button class="meta-btn" onclick="showScreen('admin-delivery')">Delivery</button>
+    <button class="meta-btn" onclick="showScreen('admin-inventory')">Inventory</button>
+    <button class="meta-btn" onclick="showScreen('admin-customers')">Customers</button>
+    <button class="meta-btn" onclick="showScreen('admin-analytics')">Analytics</button>
+    <div class="meta-sep"></div>
+    <span class="meta-label">Staff</span>
+    <button class="meta-btn" onclick="showScreen('staff-dashboard')">Dashboard</button>
+    <button class="meta-btn" onclick="showScreen('staff-orders')">Orders</button>
+    <button class="meta-btn" onclick="showScreen('staff-qr')">QR Tracking</button>
+    <button class="meta-btn" onclick="showScreen('staff-delivery')">Delivery</button>
+    <button class="meta-btn" onclick="showScreen('staff-inventory')">Inventory</button>
+    <div class="meta-sep"></div>
+    <span class="meta-label">Customer</span>
+    <button class="meta-btn" onclick="showScreen('customer-home')">Home</button>
+    <button class="meta-btn" onclick="showScreen('customer-order')">Order</button>
+    <button class="meta-btn" onclick="showScreen('customer-gallons')">My Gallons</button>
+    <button class="meta-btn" onclick="showScreen('customer-history')">History</button>
+    <button class="meta-btn" onclick="showScreen('customer-track')">Track</button>
+  </div>
+  <div id="screen-title">AquaLink PH Wireframe — Select a screen above to preview</div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 1: ADMIN LOGIN -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-login" class="screen">
+  <div class="login-page">
+    <div class="login-card">
+      <div class="brand-logo">AquaLink PH</div>
+      <h1>Admin Portal</h1>
+      <p class="subtitle">Edelycalie Water Refilling Station</p>
+      <hr class="divider">
+      <div class="form-group">
+        <label>Email Address</label>
+        <input type="email" placeholder="admin@aqualink.ph" value="admin@aqualink.ph">
+      </div>
+      <div class="form-group">
+        <label>Password</label>
+        <input type="password" placeholder="••••••••" value="••••••••">
+      </div>
+      <button class="btn-primary">Sign In</button>
+      <p class="login-note">🔒 Access restricted to business owner only.<br>Contact system administrator for assistance.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 2: STAFF LOGIN -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-login" class="screen">
+  <div class="login-page">
+    <div class="login-card">
+      <div class="brand-logo">AquaLink PH</div>
+      <h1>Staff Portal</h1>
+      <p class="subtitle">Edelycalie Water Refilling Station</p>
+      <hr class="divider">
+      <div class="form-group">
+        <label>Email Address</label>
+        <input type="email" placeholder="staff@aqualink.ph" value="staff@aqualink.ph">
+      </div>
+      <div class="form-group">
+        <label>Password</label>
+        <input type="password" placeholder="••••••••" value="••••••••">
+      </div>
+      <button class="btn-primary">Sign In</button>
+      <p class="login-note">👥 Contact admin for account access.<br>Staff accounts are created by the business owner.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 3: CUSTOMER LOGIN/REGISTER -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-login" class="screen">
+  <div class="login-page" style="background:#e8f4fd">
+    <div class="login-card" style="width:420px">
+      <div class="brand-logo" style="font-size:28px;text-align:center">💧 AquaLink PH</div>
+      <p class="subtitle" style="text-align:center;margin-bottom:16px">Edelycalie Water Refilling Station — Customer Portal</p>
+      <div class="login-tabs">
+        <div class="login-tab active">Sign In</div>
+        <div class="login-tab">Create Account</div>
+      </div>
+      <!-- Sign In Form -->
+      <div id="cust-signin">
+        <div class="form-group">
+          <label>Email Address</label>
+          <input type="email" placeholder="your@email.com">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" placeholder="••••••••">
+        </div>
+        <button class="btn-primary">Sign In</button>
+      </div>
+      <!-- Register Form (shown below for wireframe visibility) -->
+      <div id="cust-register" style="display:none">
+        <div class="form-group">
+          <label>Full Name</label>
+          <input type="text" placeholder="Maria Santos">
+        </div>
+        <div class="form-group">
+          <label>Email Address</label>
+          <input type="email" placeholder="your@email.com">
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <input type="password" placeholder="Min. 8 characters">
+        </div>
+        <div class="form-group">
+          <label>Contact Number</label>
+          <input type="tel" placeholder="09XX-XXX-XXXX">
+        </div>
+        <button class="btn-primary">Create Account</button>
+      </div>
+      <p class="login-note">📱 Scan the QR sticker at our station to directly access this page and get your account linked to your gallons.</p>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 4: ADMIN DASHBOARD -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-dashboard" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item active"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header">
+        <h2>Dashboard</h2>
+        <p>Sunday, March 15, 2026 — Good morning, Angela!</p>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi-card success"><div class="kpi-label">Sales Today</div><div class="kpi-value">₱1,240</div><div class="kpi-sub">↑ 12% vs yesterday</div></div>
+        <div class="kpi-card warn"><div class="kpi-label">Pending Deliveries</div><div class="kpi-value">3</div><div class="kpi-sub">2 assigned, 1 unassigned</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">Gallons In Use</div><div class="kpi-value">18</div><div class="kpi-sub">Out of 45 total</div></div>
+        <div class="kpi-card"><div class="kpi-label">Monthly Revenue</div><div class="kpi-value">₱28,400</div><div class="kpi-sub">March 2026</div></div>
+      </div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Weekly Sales — This Week</div>
+            <div class="placeholder" style="height:180px">
+              [ BAR CHART PLACEHOLDER ]<br>
+              Mon ₱980 | Tue ₱1,100 | Wed ₱860 | Thu ₱1,320 | Fri ₱1,480 | Sat ₱1,260 | Sun ₱1,240<br>
+              <span style="font-size:10px">Weekly Sales Bar Chart — Current day highlighted in blue</span>
+            </div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">Recent Orders</div>
+            <table class="data-table">
+              <thead><tr><th>Customer</th><th>Type</th><th>Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                <tr><td>Maria Santos</td><td>Delivery</td><td>₱150</td><td><span class="badge badge-blue">In Transit</span></td></tr>
+                <tr><td>Juan Dela Cruz</td><td>Walk-in</td><td>₱60</td><td><span class="badge badge-green">Delivered</span></td></tr>
+                <tr><td>Ana Reyes</td><td>Delivery</td><td>₱90</td><td><span class="badge badge-yellow">Pending</span></td></tr>
+                <tr><td>Pedro Lim</td><td>Walk-in</td><td>₱30</td><td><span class="badge badge-green">Delivered</span></td></tr>
+                <tr><td>Rosa Cruz</td><td>Delivery</td><td>₱120</td><td><span class="badge badge-yellow">Pending</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 5: ADMIN ORDERS -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-orders" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Orders</h2><p>Manage all walk-in and delivery orders</p></div>
+      <div class="search-bar">
+        <input class="search-input" placeholder="Search by customer name, order ID...">
+        <button class="btn btn-solid-blue">+ New Order</button>
+      </div>
+      <div class="filter-tabs">
+        <div class="filter-tab active">All (24)</div>
+        <div class="filter-tab">Pending (5)</div>
+        <div class="filter-tab">In Transit (3)</div>
+        <div class="filter-tab">Delivered (14)</div>
+        <div class="filter-tab">Cancelled (2)</div>
+      </div>
+      <div class="panel" style="padding:0">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Order ID</th><th>Customer</th><th>Type</th><th>Qty</th><th>Amount</th><th>Payment</th><th>Status</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>#ORD-0041</td><td>Maria Santos</td><td>Delivery</td><td>5 gal</td><td>₱150</td>
+              <td><span class="badge badge-gray">Unpaid</span></td>
+              <td><span class="badge badge-blue">In Transit</span></td>
+              <td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td>
+            </tr>
+            <tr>
+              <td>#ORD-0040</td><td>Juan Dela Cruz</td><td>Walk-in</td><td>2 gal</td><td>₱60</td>
+              <td><span class="badge badge-green">Paid</span></td>
+              <td><span class="badge badge-green">Delivered</span></td>
+              <td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td>
+            </tr>
+            <tr>
+              <td>#ORD-0039</td><td>Ana Reyes</td><td>Delivery</td><td>3 gal</td><td>₱90</td>
+              <td><span class="badge badge-gray">Unpaid</span></td>
+              <td><span class="badge badge-yellow">Pending</span></td>
+              <td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td>
+            </tr>
+            <tr>
+              <td>#ORD-0038</td><td>Pedro Lim</td><td>Walk-in</td><td>1 gal</td><td>₱30</td>
+              <td><span class="badge badge-green">Paid</span></td>
+              <td><span class="badge badge-green">Delivered</span></td>
+              <td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td>
+            </tr>
+            <tr>
+              <td>#ORD-0037</td><td>Rosa Cruz</td><td>Delivery</td><td>4 gal</td><td>₱120</td>
+              <td><span class="badge badge-gray">Unpaid</span></td>
+              <td><span class="badge badge-yellow">Pending</span></td>
+              <td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 6: ADMIN QR TRACKING -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-qr" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item active"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>QR Gallon Tracking</h2><p>Register and monitor gallon containers via QR code</p></div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Register New Gallon</div>
+            <div class="form-group"><label>Gallon ID / Serial Number</label><input type="text" placeholder="e.g. GAL-2026-0045"></div>
+            <div class="form-group">
+              <label>Size</label>
+              <select><option>5-Gallon Container</option><option>Slim Gallon</option></select>
+            </div>
+            <div class="form-group">
+              <label>Initial Condition</label>
+              <select><option>New</option><option>Good</option><option>Fair</option><option>For Replacement</option></select>
+            </div>
+            <div class="form-group"><label>Notes (optional)</label><textarea placeholder="Any notes about this gallon..." style="height:60px;width:100%;padding:8px;border:1px solid #ccc;border-radius:4px;font-size:13px;resize:none"></textarea></div>
+            <button class="btn btn-solid-blue" style="width:100%;padding:10px">Generate QR &amp; Register Gallon</button>
+            <div class="placeholder" style="height:100px;margin-top:12px">[ QR CODE GENERATED HERE ]<br><span style="font-size:10px">QR image appears after registration — downloadable/printable</span></div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">Lookup Gallon by QR / ID</div>
+            <div style="display:flex;gap:8px;margin-bottom:16px">
+              <input class="search-input" style="flex:1" placeholder="Enter Gallon ID or scan QR...">
+              <button class="btn btn-blue">📷 Scan</button>
+              <button class="btn btn-solid-blue">Search</button>
+            </div>
+            <!-- Result Card -->
+            <div style="border:1px solid #ccc;border-radius:6px;padding:14px;background:#fafafa">
+              <div style="display:flex;gap:14px;align-items:flex-start">
+                <div class="placeholder" style="width:90px;height:90px;flex-shrink:0">QR<br>CODE</div>
+                <div style="flex:1">
+                  <div style="font-size:15px;font-weight:700;color:#222;margin-bottom:4px">GAL-2026-0032</div>
+                  <div style="font-size:12px;color:#666;margin-bottom:8px">5-Gallon Container</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <span class="badge badge-green">Available</span>
+                    <span class="badge badge-gray">Good Condition</span>
+                  </div>
+                </div>
+              </div>
+              <hr class="divider">
+              <div style="font-size:12px;color:#555;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div><strong>Owner:</strong> Maria Santos</div>
+                <div><strong>Fill Count:</strong> 14</div>
+                <div><strong>Last Sanitized:</strong> Mar 10, 2026</div>
+                <div><strong>Registered:</strong> Jan 5, 2026</div>
+              </div>
+              <hr class="divider">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <span style="font-size:12px;color:#555;align-self:center">Update Status:</span>
+                <button class="btn btn-sm btn-green">Available</button>
+                <button class="btn btn-sm btn-blue">In Use</button>
+                <button class="btn btn-sm" style="border-color:#e67e00;color:#e67e00">In Transit</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 7: ADMIN DELIVERY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-delivery" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Delivery &amp; GPS Route</h2><p>Manage deliveries and optimize routes</p></div>
+      <div class="kpi-row">
+        <div class="kpi-card warn"><div class="kpi-label">Pending</div><div class="kpi-value">5</div><div class="kpi-sub">Awaiting assignment</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">In Transit</div><div class="kpi-value">2</div><div class="kpi-sub">Currently out for delivery</div></div>
+        <div class="kpi-card success"><div class="kpi-label">Delivered Today</div><div class="kpi-value">8</div><div class="kpi-sub">Completed deliveries</div></div>
+      </div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Delivery Queue</div>
+            <div class="delivery-card">
+              <h4>Maria Santos</h4>
+              <p>123 Rizal Ave., Caloocan City — 5 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-yellow">Pending</span>
+                <button class="btn btn-sm btn-blue">Assign Staff</button>
+              </div>
+            </div>
+            <div class="delivery-card">
+              <h4>Ana Reyes</h4>
+              <p>45 Magsaysay St., Caloocan City — 3 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-blue">In Transit</span>
+                <button class="btn btn-sm btn-green">Mark Delivered</button>
+              </div>
+            </div>
+            <div class="delivery-card">
+              <h4>Rosa Cruz</h4>
+              <p>78 EDSA Ext., Caloocan City — 4 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-yellow">Pending</span>
+                <button class="btn btn-sm btn-blue">Assign Staff</button>
+              </div>
+            </div>
+            <div class="delivery-card">
+              <h4>Carlo Mendoza</h4>
+              <p>9 Daang Bakal, Caloocan City — 2 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-yellow">Pending</span>
+                <button class="btn btn-sm btn-blue">Assign Staff</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">AI-Optimized GPS Route</div>
+            <div class="placeholder" style="height:280px">
+              [ GPS ROUTE MAP PLACEHOLDER ]<br><br>
+              AI-Optimized Delivery Route Displayed Here<br>
+              <span style="font-size:10px">Pins show delivery stops in optimized order.<br>Route line connects station → Stop 1 → Stop 2 → Stop 3 → Return</span>
+            </div>
+            <button class="btn btn-solid-blue" style="width:100%;padding:10px;margin-top:12px">▶ Start Navigation</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 8: ADMIN INVENTORY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-inventory" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Inventory</h2><p>Monitor stock levels and manage supplies</p></div>
+      <div class="two-col">
+        <div style="width:220px;flex-shrink:0">
+          <div class="panel">
+            <div class="panel-title">Stock Overview</div>
+            <div class="kpi-card" style="margin-bottom:10px"><div class="kpi-label">Total Items</div><div class="kpi-value">6</div></div>
+            <div class="kpi-card danger" style="margin-bottom:10px"><div class="kpi-label">Low Stock Alerts</div><div class="kpi-value">2</div><div class="kpi-sub">Immediate reorder needed</div></div>
+            <div class="panel-title" style="margin-top:8px">By Category</div>
+            <div class="stat-row"><div class="stat-dot" style="background:#1a73e8"></div><span>Gallons</span><strong>2</strong></div>
+            <div class="stat-row"><div class="stat-dot" style="background:#1e8e3e"></div><span>Supplies</span><strong>2</strong></div>
+            <div class="stat-row"><div class="stat-dot" style="background:#e67e00"></div><span>Materials</span><strong>2</strong></div>
+          </div>
+        </div>
+        <div style="flex:1">
+          <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+            <button class="btn btn-solid-blue">+ Add Item</button>
+          </div>
+          <div class="panel" style="padding:0">
+            <table class="data-table">
+              <thead>
+                <tr><th>Item Name</th><th>Category</th><th>Unit</th><th>Stock Level</th><th>Reorder Point</th><th>Status</th><th>Actions</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>5-Gallon Container</td><td>Gallons</td><td>pcs</td><td>45</td><td>10</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+                <tr><td>Slim Gallon</td><td>Gallons</td><td>pcs</td><td>30</td><td>10</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+                <tr class="row-danger"><td>Bottle Caps</td><td>Supplies</td><td>pcs</td><td>8</td><td>50</td><td><span class="badge badge-red">Critical</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+                <tr><td>Shrink Wrap</td><td>Supplies</td><td>rolls</td><td>12</td><td>5</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+                <tr class="row-warn"><td>Purified Water (bulk)</td><td>Materials</td><td>liters</td><td>80</td><td>100</td><td><span class="badge badge-orange">Low</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+                <tr><td>Cleaning Solution</td><td>Materials</td><td>bottles</td><td>6</td><td>3</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Edit</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 9: ADMIN CUSTOMERS -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-customers" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Customers</h2><p>Manage customer profiles and gallon ownership</p></div>
+      <div class="search-bar">
+        <input class="search-input" placeholder="Search by name, contact, address...">
+        <button class="btn btn-solid-blue" onclick="document.getElementById('customer-modal').style.display='flex'">+ Add Customer</button>
+      </div>
+      <div class="panel" style="padding:0">
+        <table class="data-table">
+          <thead>
+            <tr><th>Name</th><th>Contact</th><th>Address</th><th>Type</th><th>Gallons Owned</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Maria Santos</td><td>0912-345-6789</td><td>123 Rizal Ave., Caloocan</td><td><span class="badge badge-purple">Subscribed</span></td><td>3</td><td><button class="icon-btn">✏️</button><button class="icon-btn">🗑️</button></td></tr>
+            <tr><td>Juan Dela Cruz</td><td>0923-456-7890</td><td>45 Magsaysay St., Caloocan</td><td><span class="badge badge-blue">Regular</span></td><td>2</td><td><button class="icon-btn">✏️</button><button class="icon-btn">🗑️</button></td></tr>
+            <tr><td>Ana Reyes</td><td>0934-567-8901</td><td>78 EDSA Ext., Caloocan</td><td><span class="badge badge-gray">New</span></td><td>1</td><td><button class="icon-btn">✏️</button><button class="icon-btn">🗑️</button></td></tr>
+            <tr><td>Pedro Lim</td><td>0945-678-9012</td><td>9 Daang Bakal, Caloocan</td><td><span class="badge badge-blue">Regular</span></td><td>4</td><td><button class="icon-btn">✏️</button><button class="icon-btn">🗑️</button></td></tr>
+            <tr><td>Rosa Cruz</td><td>0956-789-0123</td><td>56 Gen. Luis St., Caloocan</td><td><span class="badge badge-purple">Subscribed</span></td><td>2</td><td><button class="icon-btn">✏️</button><button class="icon-btn">🗑️</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <!-- Add Customer Modal -->
+  <div id="customer-modal" class="modal-overlay" style="display:none" onclick="if(event.target===this)this.style.display='none'">
+    <div class="modal-box">
+      <h3>Add New Customer</h3>
+      <div class="form-row">
+        <div class="form-group"><label>First Name</label><input type="text" placeholder="Maria"></div>
+        <div class="form-group"><label>Last Name</label><input type="text" placeholder="Santos"></div>
+      </div>
+      <div class="form-group"><label>Contact Number</label><input type="tel" placeholder="0912-345-6789"></div>
+      <div class="form-group"><label>Email Address</label><input type="email" placeholder="maria@email.com"></div>
+      <div class="form-group"><label>Delivery Address</label><input type="text" placeholder="123 Rizal Ave., Caloocan City"></div>
+      <div class="form-group">
+        <label>Customer Type</label>
+        <select><option>New</option><option>Regular</option><option>Subscribed</option></select>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" onclick="document.getElementById('customer-modal').style.display='none'">Cancel</button>
+        <button class="btn btn-solid-blue">Save Customer</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 10: ADMIN ANALYTICS -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-admin-analytics" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Admin Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+        <div class="nav-item"><div class="nav-icon"></div>Customers</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Analytics</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Analytics</h2><p>Financial performance and AI-powered sales forecasting</p></div>
+      <div class="kpi-row">
+        <div class="kpi-card success"><div class="kpi-label">Gross Revenue (March)</div><div class="kpi-value">₱28,400</div><div class="kpi-sub">↑ 8.2% vs last month</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">Net Profit (March)</div><div class="kpi-value">₱18,960</div><div class="kpi-sub">Margin: 66.8%</div></div>
+        <div class="kpi-card"><div class="kpi-label">Total Transactions</div><div class="kpi-value">347</div><div class="kpi-sub">This month</div></div>
+        <div class="kpi-card"><div class="kpi-label">Avg Order Value</div><div class="kpi-value">₱81.84</div><div class="kpi-sub">Per transaction</div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">Monthly Revenue — 2026 (Current month highlighted)</div>
+        <div class="placeholder" style="height:200px">
+          [ MONTHLY REVENUE BAR CHART ]<br><br>
+          Jan ₱22,100 | Feb ₱25,800 | <strong>Mar ₱28,400 ★</strong> | Apr — | May — | Jun — | Jul — | Aug — | Sep — | Oct — | Nov — | Dec —<br>
+          <span style="font-size:10px">Bar chart with current month (March) highlighted in blue. Previous months in gray. Future months empty.</span>
+        </div>
+      </div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Revenue Breakdown</div>
+            <div class="placeholder" style="height:140px">
+              [ PIE CHART PLACEHOLDER ]<br>
+              <span style="font-size:10px">Donut chart showing revenue sources</span>
+            </div>
+            <div class="pie-legend">
+              <div class="stat-row"><div class="stat-dot" style="background:#1a73e8"></div><span>Walk-in Sales</span><strong>45% — ₱12,780</strong></div>
+              <div class="stat-row"><div class="stat-dot" style="background:#1e8e3e"></div><span>Delivery Orders</span><strong>40% — ₱11,360</strong></div>
+              <div class="stat-row"><div class="stat-dot" style="background:#9c27b0"></div><span>Subscriptions</span><strong>15% — ₱4,260</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">AI Sales Forecast</div>
+            <div class="forecast-card">
+              <div style="font-size:12px;color:#888;margin-bottom:8px">Projected Revenue — April 2026</div>
+              <div class="forecast-value">₱31,200</div>
+              <div class="forecast-arrow">↑ +9.9%</div>
+              <div style="font-size:11px;color:#888;margin-top:4px">Based on 3-month trend analysis</div>
+            </div>
+            <hr class="divider">
+            <div style="font-size:12px;color:#555;padding:8px">
+              <div class="mb-8"><strong>Insights:</strong></div>
+              <div class="mb-8">• Delivery orders increasing 12% month-over-month</div>
+              <div class="mb-8">• Walk-in sales stable, slight weekend peak</div>
+              <div>• Recommend increasing delivery capacity for April</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 11: STAFF DASHBOARD -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-dashboard" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Staff Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item active"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Dashboard</h2><p>Sunday, March 15, 2026 — Welcome back, Staff!</p></div>
+      <div class="kpi-row">
+        <div class="kpi-card warn"><div class="kpi-label">Pending Orders</div><div class="kpi-value">5</div><div class="kpi-sub">Needs processing</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">Gallons to Prepare</div><div class="kpi-value">12</div><div class="kpi-sub">For today's deliveries</div></div>
+        <div class="kpi-card"><div class="kpi-label">Deliveries Today</div><div class="kpi-value">7</div><div class="kpi-sub">3 completed, 4 remaining</div></div>
+        <div class="kpi-card success"><div class="kpi-label">Walk-ins Today</div><div class="kpi-value">14</div><div class="kpi-sub">Served so far</div></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">Recent Orders</div>
+        <table class="data-table">
+          <thead><tr><th>Order ID</th><th>Customer</th><th>Type</th><th>Qty</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            <tr><td>#ORD-0041</td><td>Maria Santos</td><td>Delivery</td><td>5 gal</td><td><span class="badge badge-blue">In Transit</span></td><td><button class="btn btn-sm btn-green">Mark Delivered</button></td></tr>
+            <tr><td>#ORD-0040</td><td>Juan Dela Cruz</td><td>Walk-in</td><td>2 gal</td><td><span class="badge badge-green">Delivered</span></td><td>—</td></tr>
+            <tr><td>#ORD-0039</td><td>Ana Reyes</td><td>Delivery</td><td>3 gal</td><td><span class="badge badge-yellow">Pending</span></td><td><button class="btn btn-sm btn-blue">Prepare</button></td></tr>
+            <tr><td>#ORD-0038</td><td>Pedro Lim</td><td>Walk-in</td><td>1 gal</td><td><span class="badge badge-green">Delivered</span></td><td>—</td></tr>
+            <tr><td>#ORD-0037</td><td>Rosa Cruz</td><td>Delivery</td><td>4 gal</td><td><span class="badge badge-yellow">Pending</span></td><td><button class="btn btn-sm btn-blue">Prepare</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 12: STAFF ORDERS -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-orders" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Staff Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Orders</h2><p>Create and manage walk-in orders and delivery requests</p></div>
+      <div class="search-bar">
+        <input class="search-input" placeholder="Search orders...">
+        <button class="btn btn-solid-blue">+ New Walk-in Order</button>
+        <button class="btn btn-solid-green">+ New Delivery Request</button>
+      </div>
+      <div class="filter-tabs">
+        <div class="filter-tab active">All (24)</div>
+        <div class="filter-tab">Pending (5)</div>
+        <div class="filter-tab">In Transit (3)</div>
+        <div class="filter-tab">Delivered (14)</div>
+        <div class="filter-tab">Cancelled (2)</div>
+      </div>
+      <div class="panel" style="padding:0">
+        <table class="data-table">
+          <thead>
+            <tr><th>Order ID</th><th>Customer</th><th>Type</th><th>Qty</th><th>Amount</th><th>Payment</th><th>Status</th><th>Actions</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>#ORD-0041</td><td>Maria Santos</td><td>Delivery</td><td>5 gal</td><td>₱150</td><td><span class="badge badge-gray">Unpaid</span></td><td><span class="badge badge-blue">In Transit</span></td><td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td></tr>
+            <tr><td>#ORD-0040</td><td>Juan Dela Cruz</td><td>Walk-in</td><td>2 gal</td><td>₱60</td><td><span class="badge badge-green">Paid</span></td><td><span class="badge badge-green">Delivered</span></td><td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td></tr>
+            <tr><td>#ORD-0039</td><td>Ana Reyes</td><td>Delivery</td><td>3 gal</td><td>₱90</td><td><span class="badge badge-gray">Unpaid</span></td><td><span class="badge badge-yellow">Pending</span></td><td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td></tr>
+            <tr><td>#ORD-0038</td><td>Pedro Lim</td><td>Walk-in</td><td>1 gal</td><td>₱30</td><td><span class="badge badge-green">Paid</span></td><td><span class="badge badge-green">Delivered</span></td><td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td></tr>
+            <tr><td>#ORD-0037</td><td>Rosa Cruz</td><td>Delivery</td><td>4 gal</td><td>₱120</td><td><span class="badge badge-gray">Unpaid</span></td><td><span class="badge badge-yellow">Pending</span></td><td><button class="btn btn-sm btn-green">Mark Paid</button> <button class="btn btn-sm btn-blue">Mark Delivered</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 13: STAFF QR TRACKING -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-qr" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Staff Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item active"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>QR Gallon Tracking</h2><p>Register gallons and look up status by QR code</p></div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Register New Gallon</div>
+            <div class="form-group"><label>Gallon ID / Serial Number</label><input type="text" placeholder="e.g. GAL-2026-0045"></div>
+            <div class="form-group"><label>Size</label><select><option>5-Gallon Container</option><option>Slim Gallon</option></select></div>
+            <div class="form-group"><label>Initial Condition</label><select><option>New</option><option>Good</option><option>Fair</option><option>For Replacement</option></select></div>
+            <button class="btn btn-solid-blue" style="width:100%;padding:10px">Generate QR &amp; Register Gallon</button>
+            <div class="placeholder" style="height:90px;margin-top:12px">[ QR CODE GENERATED HERE ]<br><span style="font-size:10px">QR image appears after registration</span></div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">Lookup Gallon by QR / ID</div>
+            <div style="display:flex;gap:8px;margin-bottom:16px">
+              <input class="search-input" style="flex:1" placeholder="Enter Gallon ID or scan QR...">
+              <button class="btn btn-blue">📷 Scan</button>
+              <button class="btn btn-solid-blue">Search</button>
+            </div>
+            <div style="border:1px solid #ccc;border-radius:6px;padding:14px;background:#fafafa">
+              <div style="display:flex;gap:14px;align-items:flex-start">
+                <div class="placeholder" style="width:90px;height:90px;flex-shrink:0">QR<br>CODE</div>
+                <div style="flex:1">
+                  <div style="font-size:15px;font-weight:700;color:#222;margin-bottom:4px">GAL-2026-0032</div>
+                  <div style="font-size:12px;color:#666;margin-bottom:8px">5-Gallon Container</div>
+                  <span class="badge badge-green">Available</span>
+                </div>
+              </div>
+              <hr class="divider">
+              <div style="font-size:12px;color:#555;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                <div><strong>Owner:</strong> Maria Santos</div>
+                <div><strong>Fill Count:</strong> 14</div>
+                <div><strong>Last Sanitized:</strong> Mar 10, 2026</div>
+                <div><strong>Registered:</strong> Jan 5, 2026</div>
+              </div>
+              <hr class="divider">
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <span style="font-size:12px;color:#555;align-self:center">Update:</span>
+                <button class="btn btn-sm btn-green">Available</button>
+                <button class="btn btn-sm btn-blue">In Use</button>
+                <button class="btn btn-sm" style="border-color:#e67e00;color:#e67e00">In Transit</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 14: STAFF DELIVERY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-delivery" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Staff Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item"><div class="nav-icon"></div>Inventory</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Delivery</h2><p>Manage your assigned deliveries and update statuses</p></div>
+      <div class="kpi-row">
+        <div class="kpi-card warn"><div class="kpi-label">My Pending</div><div class="kpi-value">3</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">In Transit</div><div class="kpi-value">1</div></div>
+        <div class="kpi-card success"><div class="kpi-label">Completed Today</div><div class="kpi-value">4</div></div>
+      </div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Delivery Queue</div>
+            <div class="delivery-card">
+              <h4>Maria Santos</h4>
+              <p>123 Rizal Ave., Caloocan City — 5 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-blue">In Transit</span>
+                <div style="display:flex;gap:6px"><button class="btn btn-sm btn-green">Mark Delivered</button><button class="btn btn-sm btn-blue">Mark In Transit</button></div>
+              </div>
+            </div>
+            <div class="delivery-card">
+              <h4>Ana Reyes</h4>
+              <p>45 Magsaysay St., Caloocan City — 3 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-yellow">Pending</span>
+                <div style="display:flex;gap:6px"><button class="btn btn-sm btn-green">Mark Delivered</button><button class="btn btn-sm btn-blue">Mark In Transit</button></div>
+              </div>
+            </div>
+            <div class="delivery-card">
+              <h4>Rosa Cruz</h4>
+              <p>78 EDSA Ext., Caloocan City — 4 gallons</p>
+              <div class="delivery-card-footer">
+                <span class="badge badge-yellow">Pending</span>
+                <div style="display:flex;gap:6px"><button class="btn btn-sm btn-green">Mark Delivered</button><button class="btn btn-sm btn-blue">Mark In Transit</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">Route Map</div>
+            <div class="placeholder" style="height:260px">
+              [ GPS ROUTE MAP PLACEHOLDER ]<br><br>
+              AI-Optimized Delivery Route<br>
+              <span style="font-size:10px">Shows optimized delivery order for today's assignments</span>
+            </div>
+            <button class="btn btn-solid-blue" style="width:100%;padding:10px;margin-top:12px">▶ Start Navigation</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 15: STAFF INVENTORY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-staff-inventory" class="screen">
+  <div class="portal-layout">
+    <div class="sidebar">
+      <div class="sidebar-logo"><div class="logo-text">AquaLink PH</div><div class="logo-sub">Staff Portal</div></div>
+      <nav class="sidebar-nav">
+        <div class="nav-item"><div class="nav-icon"></div>Dashboard</div>
+        <div class="nav-item"><div class="nav-icon"></div>Orders</div>
+        <div class="nav-item"><div class="nav-icon"></div>QR Tracking</div>
+        <div class="nav-item"><div class="nav-icon"></div>Delivery</div>
+        <div class="nav-item active"><div class="nav-icon"></div>Inventory</div>
+      </nav>
+      <div class="sidebar-logout"><button class="btn-logout">Logout</button></div>
+    </div>
+    <div class="main-content">
+      <div class="page-header"><h2>Inventory</h2><p>View stock levels and log usage</p></div>
+      <div class="panel" style="background:#fff3cd;border-color:#ffc107;margin-bottom:16px;padding:12px 16px">
+        <strong style="color:#856404">⚠ Low Stock Alerts:</strong>
+        <span style="color:#856404;font-size:13px;margin-left:8px">Bottle Caps (Critical: 8 remaining) — Purified Water (Low: 80 liters)</span>
+      </div>
+      <div class="search-bar">
+        <input class="search-input" placeholder="Search inventory items...">
+        <button class="btn btn-solid-blue">+ Log Stock Usage</button>
+      </div>
+      <div class="panel" style="padding:0">
+        <table class="data-table">
+          <thead>
+            <tr><th>Item Name</th><th>Category</th><th>Unit</th><th>Stock Level</th><th>Reorder Point</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>5-Gallon Container</td><td>Gallons</td><td>pcs</td><td>45</td><td>10</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+            <tr><td>Slim Gallon</td><td>Gallons</td><td>pcs</td><td>30</td><td>10</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+            <tr class="row-danger"><td>Bottle Caps</td><td>Supplies</td><td>pcs</td><td>8</td><td>50</td><td><span class="badge badge-red">Critical</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+            <tr><td>Shrink Wrap</td><td>Supplies</td><td>rolls</td><td>12</td><td>5</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+            <tr class="row-warn"><td>Purified Water (bulk)</td><td>Materials</td><td>liters</td><td>80</td><td>100</td><td><span class="badge badge-orange">Low</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+            <tr><td>Cleaning Solution</td><td>Materials</td><td>bottles</td><td>6</td><td>3</td><td><span class="badge badge-green">OK</span></td><td><button class="btn btn-sm btn-blue">Log Usage</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 16: CUSTOMER HOME -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-home" class="screen">
+  <div class="customer-layout">
+    <div class="customer-header">
+      <div class="brand">💧 AquaLink PH</div>
+      <div class="user-info">
+        <span>Hello, Maria Santos</span>
+        <button class="btn btn-sm">Logout</button>
+      </div>
+    </div>
+    <div class="customer-body">
+      <div class="announcement">📢 Current Price: <strong>₱30 / 5-gallon</strong> &nbsp;|&nbsp; <strong>₱20 / slim gallon</strong> &nbsp;|&nbsp; Free delivery for orders of 5 or more gallons!</div>
+      <div style="background:linear-gradient(135deg,#1a73e8,#0d47a1);color:#fff;border-radius:8px;padding:20px;margin-bottom:16px">
+        <div style="font-size:22px;font-weight:700;margin-bottom:4px">Hello, Maria! 👋</div>
+        <div style="font-size:13px;opacity:.85">Edelycalie Water Refilling Station — Esguerra St., Caloocan City</div>
+        <div style="font-size:12px;opacity:.7;margin-top:4px">Open: 6:00 AM – 8:00 PM daily</div>
+      </div>
+      <div class="kpi-row">
+        <div class="kpi-card warn"><div class="kpi-label">Active Orders</div><div class="kpi-value">1</div><div class="kpi-sub">1 in transit</div></div>
+        <div class="kpi-card accent"><div class="kpi-label">My Gallons</div><div class="kpi-value">3</div><div class="kpi-sub">Registered to you</div></div>
+        <div class="kpi-card success"><div class="kpi-label">Total Orders</div><div class="kpi-value">28</div><div class="kpi-sub">Lifetime orders</div></div>
+      </div>
+      <div class="quick-actions">
+        <div class="quick-btn primary" onclick="showScreen('customer-order')">
+          <div class="quick-icon"></div>
+          <div>Order Water</div>
+        </div>
+        <div class="quick-btn" onclick="showScreen('customer-track')">
+          <div class="quick-icon"></div>
+          <div>Track Delivery</div>
+        </div>
+        <div class="quick-btn" onclick="showScreen('customer-gallons')">
+          <div class="quick-icon"></div>
+          <div>My Gallons</div>
+        </div>
+        <div class="quick-btn" onclick="showScreen('customer-history')">
+          <div class="quick-icon"></div>
+          <div>Order History</div>
+        </div>
+      </div>
+    </div>
+    <div class="customer-bottom-nav">
+      <button class="bottom-nav-item active"><div class="bottom-nav-icon"></div>Home</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-order')"><div class="bottom-nav-icon"></div>Order</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-gallons')"><div class="bottom-nav-icon"></div>My Gallons</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-history')"><div class="bottom-nav-icon"></div>History</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-track')"><div class="bottom-nav-icon"></div>Track</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 17: CUSTOMER PLACE ORDER -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-order" class="screen">
+  <div class="customer-layout">
+    <div class="customer-header">
+      <div class="brand">💧 AquaLink PH</div>
+      <div class="user-info"><span>Maria Santos</span><button class="btn btn-sm">Logout</button></div>
+    </div>
+    <div class="customer-body">
+      <div class="page-header"><h2>Place Order</h2><p>Order purified water for walk-in or delivery</p></div>
+      <div class="two-col">
+        <div class="col-wide">
+          <div class="form-section">
+            <h3>Order Type</h3>
+            <div class="toggle-group">
+              <div class="toggle-opt active">🏪 Walk-in (Pick-up)</div>
+              <div class="toggle-opt">🛵 Delivery</div>
+            </div>
+            <p class="text-muted" style="margin-top:6px;font-size:11px">Walk-in: Pick up at Edelycalie Station, Esguerra St., Caloocan City</p>
+          </div>
+          <div class="form-section">
+            <h3>Select Gallon Size</h3>
+            <div class="radio-group">
+              <div class="radio-opt selected">
+                <div class="radio-dot"></div>
+                <div><div style="font-weight:600;font-size:13px">5-Gallon Container</div><div class="text-muted">₱30 per gallon</div></div>
+              </div>
+              <div class="radio-opt">
+                <div class="radio-dot"></div>
+                <div><div style="font-weight:600;font-size:13px">Slim Gallon</div><div class="text-muted">₱20 per gallon</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="form-section">
+            <h3>Quantity</h3>
+            <div style="display:flex;align-items:center;gap:14px">
+              <div class="qty-stepper">
+                <button>−</button><span>3</span><button>+</button>
+              </div>
+              <span class="text-muted">× ₱30 = <strong style="color:#222">₱90</strong></span>
+            </div>
+          </div>
+          <!-- Delivery address — shown only for delivery orders, greyed here as walk-in is active -->
+          <div class="form-section" style="opacity:.5;pointer-events:none">
+            <h3>Delivery Address <span class="text-muted">(for Delivery orders only)</span></h3>
+            <div class="form-group"><label>Street Address</label><input type="text" placeholder="123 Rizal Ave., Caloocan City"></div>
+            <p class="text-muted" style="font-size:11px">Delivery fee: Free for 5+ gallons. ₱30 for less than 5 gallons.</p>
+          </div>
+          <div class="form-section">
+            <h3>Special Notes</h3>
+            <textarea style="width:100%;height:60px;padding:8px;border:1px solid #ccc;border-radius:4px;font-size:13px;resize:none" placeholder="Any special instructions..."></textarea>
+          </div>
+          <div class="form-section">
+            <h3>Payment Method</h3>
+            <div class="radio-group">
+              <div class="radio-opt selected">
+                <div class="radio-dot"></div>
+                <div><div style="font-weight:600;font-size:13px">GCash</div><div class="text-muted">Upload payment screenshot</div></div>
+              </div>
+              <div class="radio-opt">
+                <div class="radio-dot"></div>
+                <div><div style="font-weight:600;font-size:13px">Cash on Delivery / Walk-in</div><div class="text-muted">Pay upon pick-up or delivery</div></div>
+              </div>
+            </div>
+            <div style="margin-top:12px">
+              <p style="font-size:12px;color:#555;margin-bottom:8px">GCash Number: <strong>0917-XXX-XXXX</strong> (Edelycalie Station)</p>
+              <div class="upload-box">
+                [ UPLOAD PAYMENT SCREENSHOT ]<br>
+                <span style="font-size:10px">Click to upload or drag and drop your GCash payment screenshot here</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="col-left" style="max-width:260px">
+          <div class="panel" style="position:sticky;top:80px">
+            <div class="panel-title">Order Summary</div>
+            <div class="order-summary">
+              <div class="summary-row"><span>5-Gallon × 3</span><span>₱90</span></div>
+              <div class="summary-row"><span>Delivery Fee</span><span>₱30</span></div>
+              <div class="summary-row total"><span>Total</span><span>₱120</span></div>
+            </div>
+            <div style="margin-top:8px;font-size:11px;color:#888">Payment: GCash (screenshot pending)</div>
+            <button class="btn btn-solid-blue" style="width:100%;padding:12px;margin-top:14px;font-size:14px">Place Order</button>
+            <p class="text-muted" style="text-align:center;margin-top:8px;font-size:10px">Your order will be confirmed after payment verification</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="customer-bottom-nav">
+      <button class="bottom-nav-item" onclick="showScreen('customer-home')"><div class="bottom-nav-icon"></div>Home</button>
+      <button class="bottom-nav-item active"><div class="bottom-nav-icon"></div>Order</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-gallons')"><div class="bottom-nav-icon"></div>My Gallons</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-history')"><div class="bottom-nav-icon"></div>History</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-track')"><div class="bottom-nav-icon"></div>Track</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 18: CUSTOMER MY GALLONS -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-gallons" class="screen">
+  <div class="customer-layout">
+    <div class="customer-header">
+      <div class="brand">💧 AquaLink PH</div>
+      <div class="user-info"><span>Maria Santos</span><button class="btn btn-sm">Logout</button></div>
+    </div>
+    <div class="customer-body">
+      <div class="page-header"><h2>My Gallons</h2><p>Your registered gallon containers and QR codes</p></div>
+      <div class="gallon-grid">
+        <div class="gallon-card">
+          <div class="gallon-qr">QR<br>CODE</div>
+          <div class="gallon-info">
+            <div class="gallon-id">GAL-2026-0032</div>
+            <div class="gallon-size">5-Gallon Container</div>
+            <span class="badge badge-blue">In Use</span>
+            <div style="font-size:11px;color:#888;margin-top:8px">Fill Count: <strong>14</strong></div>
+            <div style="font-size:11px;color:#888">Last Sanitized: Mar 10, 2026</div>
+            <button class="btn btn-sm btn-blue" style="margin-top:10px;width:100%">View QR Code</button>
+          </div>
+        </div>
+        <div class="gallon-card">
+          <div class="gallon-qr">QR<br>CODE</div>
+          <div class="gallon-info">
+            <div class="gallon-id">GAL-2026-0018</div>
+            <div class="gallon-size">5-Gallon Container</div>
+            <span class="badge badge-green">Available</span>
+            <div style="font-size:11px;color:#888;margin-top:8px">Fill Count: <strong>22</strong></div>
+            <div style="font-size:11px;color:#888">Last Sanitized: Mar 8, 2026</div>
+            <button class="btn btn-sm btn-blue" style="margin-top:10px;width:100%">View QR Code</button>
+          </div>
+        </div>
+        <div class="gallon-card">
+          <div class="gallon-qr">QR<br>CODE</div>
+          <div class="gallon-info">
+            <div class="gallon-id">GAL-2025-0089</div>
+            <div class="gallon-size">Slim Gallon</div>
+            <span class="badge badge-green">Available</span>
+            <div style="font-size:11px;color:#888;margin-top:8px">Fill Count: <strong>31</strong></div>
+            <div style="font-size:11px;color:#888">Last Sanitized: Mar 5, 2026</div>
+            <button class="btn btn-sm btn-blue" style="margin-top:10px;width:100%">View QR Code</button>
+          </div>
+        </div>
+        <div class="gallon-card" style="border:2px dashed #ccc;background:#fafafa;display:flex;align-items:center;justify-content:center;min-height:200px;cursor:pointer">
+          <div style="text-align:center;color:#aaa">
+            <div style="font-size:28px;margin-bottom:8px">+</div>
+            <div style="font-size:12px">Register New Gallon</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="customer-bottom-nav">
+      <button class="bottom-nav-item" onclick="showScreen('customer-home')"><div class="bottom-nav-icon"></div>Home</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-order')"><div class="bottom-nav-icon"></div>Order</button>
+      <button class="bottom-nav-item active"><div class="bottom-nav-icon"></div>My Gallons</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-history')"><div class="bottom-nav-icon"></div>History</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-track')"><div class="bottom-nav-icon"></div>Track</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 19: CUSTOMER ORDER HISTORY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-history" class="screen">
+  <div class="customer-layout">
+    <div class="customer-header">
+      <div class="brand">💧 AquaLink PH</div>
+      <div class="user-info"><span>Maria Santos</span><button class="btn btn-sm">Logout</button></div>
+    </div>
+    <div class="customer-body">
+      <div class="page-header"><h2>Order History</h2><p>Your past and active orders</p></div>
+      <div class="filter-tabs" style="margin-bottom:16px">
+        <div class="filter-tab active">All (28)</div>
+        <div class="filter-tab">Pending (1)</div>
+        <div class="filter-tab">Delivered (25)</div>
+        <div class="filter-tab">Cancelled (2)</div>
+      </div>
+      <div class="order-card">
+        <div class="order-card-header">
+          <div class="order-card-title">#ORD-0041 — March 15, 2026</div>
+          <span class="badge badge-blue">In Transit</span>
+        </div>
+        <div class="order-card-body">
+          5-Gallon × 5 &nbsp;|&nbsp; Delivery to 123 Rizal Ave., Caloocan<br>
+          Subtotal: ₱150 &nbsp;|&nbsp; Delivery Fee: Free
+        </div>
+        <div class="order-card-footer">
+          <span class="badge badge-gray">Unpaid (GCash pending)</span>
+          <button class="btn btn-sm btn-blue">Track Order</button>
+        </div>
+      </div>
+      <div class="order-card">
+        <div class="order-card-header">
+          <div class="order-card-title">#ORD-0036 — March 12, 2026</div>
+          <span class="badge badge-green">Delivered</span>
+        </div>
+        <div class="order-card-body">
+          5-Gallon × 3 &nbsp;|&nbsp; Walk-in
+        </div>
+        <div class="order-card-footer">
+          <span class="badge badge-green">Paid — ₱90</span>
+          <button class="btn btn-sm">Details</button>
+        </div>
+      </div>
+      <div class="order-card">
+        <div class="order-card-header">
+          <div class="order-card-title">#ORD-0031 — March 8, 2026</div>
+          <span class="badge badge-green">Delivered</span>
+        </div>
+        <div class="order-card-body">
+          5-Gallon × 5 + Slim × 2 &nbsp;|&nbsp; Delivery to 123 Rizal Ave.<br>
+          Subtotal: ₱190 &nbsp;|&nbsp; Delivery: Free
+        </div>
+        <div class="order-card-footer">
+          <span class="badge badge-green">Paid — ₱190 (GCash)</span>
+          <button class="btn btn-sm">Details</button>
+        </div>
+      </div>
+      <div class="order-card">
+        <div class="order-card-header">
+          <div class="order-card-title">#ORD-0028 — March 5, 2026</div>
+          <span class="badge badge-red">Cancelled</span>
+        </div>
+        <div class="order-card-body">
+          5-Gallon × 2 &nbsp;|&nbsp; Delivery — Cancelled by customer
+        </div>
+        <div class="order-card-footer">
+          <span class="badge badge-gray">Not charged</span>
+          <button class="btn btn-sm">Details</button>
+        </div>
+      </div>
+    </div>
+    <div class="customer-bottom-nav">
+      <button class="bottom-nav-item" onclick="showScreen('customer-home')"><div class="bottom-nav-icon"></div>Home</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-order')"><div class="bottom-nav-icon"></div>Order</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-gallons')"><div class="bottom-nav-icon"></div>My Gallons</button>
+      <button class="bottom-nav-item active"><div class="bottom-nav-icon"></div>History</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-track')"><div class="bottom-nav-icon"></div>Track</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- SCREEN 20: CUSTOMER TRACK DELIVERY -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<div id="screen-customer-track" class="screen">
+  <div class="customer-layout">
+    <div class="customer-header">
+      <div class="brand">💧 AquaLink PH</div>
+      <div class="user-info"><span>Maria Santos</span><button class="btn btn-sm">Logout</button></div>
+    </div>
+    <div class="customer-body">
+      <div class="page-header"><h2>Track Delivery</h2><p>Real-time status of your active order</p></div>
+      <div class="panel" style="margin-bottom:16px">
+        <div class="flex-between mb-12">
+          <div>
+            <div style="font-size:15px;font-weight:700;color:#222">#ORD-0041</div>
+            <div class="text-muted">March 15, 2026 — 5 × 5-Gallon</div>
+          </div>
+          <span class="badge badge-blue">In Transit</span>
+        </div>
+        <div class="rider-info">
+          <strong>Delivery Staff:</strong> Staff Member &nbsp;|&nbsp; <strong>Contact:</strong> [Station Number] &nbsp;|&nbsp; <strong>ETA:</strong> ~15 minutes
+        </div>
+        <div style="font-size:12px;color:#555"><strong>Delivering to:</strong> 123 Rizal Ave., Caloocan City</div>
+      </div>
+      <div class="two-col">
+        <div class="col-left">
+          <div class="panel">
+            <div class="panel-title">Delivery Status</div>
+            <div class="timeline">
+              <div class="timeline-item done">
+                <div class="tl-dot">✓</div>
+                <div class="tl-content"><h4>Order Placed</h4><p>Mar 15, 2026 — 10:30 AM</p></div>
+              </div>
+              <div class="timeline-item done">
+                <div class="tl-dot">✓</div>
+                <div class="tl-content"><h4>Preparing</h4><p>Mar 15, 2026 — 11:00 AM</p></div>
+              </div>
+              <div class="timeline-item current">
+                <div class="tl-dot">→</div>
+                <div class="tl-content"><h4>In Transit</h4><p>On the way to your address — ETA 15 mins</p></div>
+              </div>
+              <div class="timeline-item">
+                <div class="tl-dot"></div>
+                <div class="tl-content"><h4>Delivered</h4><p>Pending</p></div>
+              </div>
+            </div>
+          </div>
+          <button class="btn btn-solid-blue" style="width:100%;padding:10px">📞 Contact Station</button>
+        </div>
+        <div class="col-right">
+          <div class="panel">
+            <div class="panel-title">Live Delivery Map</div>
+            <div class="placeholder" style="height:280px">
+              [ LIVE DELIVERY MAP PLACEHOLDER ]<br><br>
+              Real-time delivery location shown here<br>
+              <span style="font-size:10px">Rider's current position → Your address pin<br>Updates every 30 seconds</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="customer-bottom-nav">
+      <button class="bottom-nav-item" onclick="showScreen('customer-home')"><div class="bottom-nav-icon"></div>Home</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-order')"><div class="bottom-nav-icon"></div>Order</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-gallons')"><div class="bottom-nav-icon"></div>My Gallons</button>
+      <button class="bottom-nav-item" onclick="showScreen('customer-history')"><div class="bottom-nav-icon"></div>History</button>
+      <button class="bottom-nav-item active"><div class="bottom-nav-icon"></div>Track</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- JAVASCRIPT -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<script>
+const screenTitles = {
+  'admin-login':      'Screen 1 of 20 — Admin Login  (/admin)',
+  'staff-login':      'Screen 2 of 20 — Staff Login  (/staff)',
+  'customer-login':   'Screen 3 of 20 — Customer Login / Register  (/customer)',
+  'admin-dashboard':  'Screen 4 of 20 — Admin Portal › Dashboard',
+  'admin-orders':     'Screen 5 of 20 — Admin Portal › Orders',
+  'admin-qr':         'Screen 6 of 20 — Admin Portal › QR Gallon Tracking',
+  'admin-delivery':   'Screen 7 of 20 — Admin Portal › Delivery & GPS Route',
+  'admin-inventory':  'Screen 8 of 20 — Admin Portal › Inventory',
+  'admin-customers':  'Screen 9 of 20 — Admin Portal › Customers',
+  'admin-analytics':  'Screen 10 of 20 — Admin Portal › Analytics',
+  'staff-dashboard':  'Screen 11 of 20 — Staff Portal › Dashboard',
+  'staff-orders':     'Screen 12 of 20 — Staff Portal › Orders',
+  'staff-qr':         'Screen 13 of 20 — Staff Portal › QR Gallon Tracking',
+  'staff-delivery':   'Screen 14 of 20 — Staff Portal › Delivery',
+  'staff-inventory':  'Screen 15 of 20 — Staff Portal › Inventory',
+  'customer-home':    'Screen 16 of 20 — Customer Portal › Home',
+  'customer-order':   'Screen 17 of 20 — Customer Portal › Place Order',
+  'customer-gallons': 'Screen 18 of 20 — Customer Portal › My Gallons',
+  'customer-history': 'Screen 19 of 20 — Customer Portal › Order History',
+  'customer-track':   'Screen 20 of 20 — Customer Portal › Track Delivery',
+};
+
+function showScreen(id) {
+  // Hide all screens
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+  // Show target
+  const el = document.getElementById('screen-' + id);
+  if (el) el.classList.add('active');
+  // Update meta buttons
+  document.querySelectorAll('.meta-btn').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('.meta-btn').forEach(b => {
+    if (b.getAttribute('onclick') && b.getAttribute('onclick').includes("'" + id + "'")) {
+      b.classList.add('active');
+    }
+  });
+  // Update title bar
+  const titleEl = document.getElementById('screen-title');
+  if (titleEl) titleEl.textContent = screenTitles[id] || ('Screen: ' + id);
+  // Scroll to top
+  window.scrollTo(0, 0);
+}
+
+// Customer login tab toggle
+document.querySelectorAll('.login-tab').forEach((tab, i) => {
+  tab.addEventListener('click', function() {
+    const card = this.closest('.login-card');
+    if (!card) return;
+    card.querySelectorAll('.login-tab').forEach(t => t.classList.remove('active'));
+    this.classList.add('active');
+    const signin = card.querySelector('#cust-signin');
+    const reg = card.querySelector('#cust-register');
+    if (!signin || !reg) return;
+    if (i === 0) { signin.style.display = 'block'; reg.style.display = 'none'; }
+    else { signin.style.display = 'none'; reg.style.display = 'block'; }
+  });
+});
+
+// Show admin dashboard by default
+showScreen('admin-dashboard');
+</script>
+</body>
+</html>

@@ -1,0 +1,646 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+
+class CustomerHomeScreen extends StatefulWidget {
+  final VoidCallback? onPlaceOrder;
+  final VoidCallback? onTrackOrder;
+
+  const CustomerHomeScreen({
+    super.key,
+    this.onPlaceOrder,
+    this.onTrackOrder,
+  });
+
+  @override
+  State<CustomerHomeScreen> createState() => _CustomerHomeScreenState();
+}
+
+class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
+  String _name = '';
+  StreamSubscription<DocumentSnapshot>? _nameSub;
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _listenName();
+  }
+
+  @override
+  void dispose() {
+    _nameSub?.cancel();
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  void _listenName() {
+    final user = AuthService.currentUser;
+    if (user == null) return;
+    _nameSub = FirebaseFirestore.instance
+        .collection('users')
+        .doc(user.uid)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      final n = snap.data()?['name'] as String? ?? '';
+      if (n != _name) setState(() => _name = n);
+    });
+  }
+
+  String get _greeting {
+    final h = DateTime.now().hour;
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    return 'Good evening';
+  }
+
+  String get _firstName =>
+      _name.isNotEmpty ? _name.trim().split(' ').first : 'there';
+
+  @override
+  Widget build(BuildContext context) {
+    final user = AuthService.currentUser;
+    if (user == null) {
+      return Center(
+          child: Text('Not logged in.',
+              style: TextStyle(color: AppColors.muted)));
+    }
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: user.uid)
+          .snapshots(),
+      builder: (context, snapshot) {
+        final rawDocs = snapshot.data?.docs ?? [];
+        // Sort client-side — avoids needing a Firestore composite index
+        final docs = [...rawDocs]..sort((a, b) {
+            final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+            final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+            if (aTs == null) return 1;
+            if (bTs == null) return -1;
+            return bTs.compareTo(aTs);
+          });
+        final orders =
+            docs.map((d) => d.data() as Map<String, dynamic>).toList();
+
+        final totalOrders = orders.length;
+        const doneStatuses = ['Delivered', 'Picked Up', 'Cancelled'];
+        final activeOrders = orders
+            .where((o) => !doneStatuses.contains(o['status']))
+            .length;
+        final totalSpent = orders
+            .where((o) => o['paymentStatus'] == 'Paid')
+            .fold(0.0, (s, o) => s + ((o['amount'] as num? ?? 0).toDouble()));
+
+        final Map<String, dynamic> activeOrder = orders.firstWhere(
+          (o) => !doneStatuses.contains(o['status']),
+          orElse: () => {},
+        );
+        final hasActive = activeOrder.isNotEmpty;
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          child: Center(
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child:
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+                // ── Hero banner ──────────────────────────────────────────
+                Container(
+                  width: double.infinity,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        const Color(0xFF0B6CE0),
+                        AppColors.accent,
+                        const Color(0xFF00B4D8),
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Stack(children: [
+                    // Decorative circles
+                    Positioned(
+                      top: -30, right: -20,
+                      child: Container(
+                        width: 120, height: 120,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.06),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: -40, right: 40,
+                      child: Container(
+                        width: 90, height: 90,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+                      child: Row(children: [
+                        // Left: text + button
+                        Expanded(
+                          child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                            Text(
+                              '$_greeting, $_firstName!',
+                              style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.white),
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Fresh purified water, delivered to your door.',
+                              style: TextStyle(
+                                  fontSize: 12, color: Colors.white70),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              '₱30 per gallon · Caloocan City',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.white60,
+                                  fontWeight: FontWeight.w500),
+                            ),
+                            const SizedBox(height: 16),
+                            // Primary CTA
+                            GestureDetector(
+                              onTap: widget.onPlaceOrder,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 11),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(30),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          Colors.black.withValues(alpha: 0.18),
+                                      blurRadius: 12,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                  Icon(Icons.shopping_cart_rounded,
+                                      size: 15, color: AppColors.accent),
+                                  const SizedBox(width: 7),
+                                  Text('Order Now',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.accent)),
+                                ]),
+                              ),
+                            ),
+                          ]),
+                        ),
+
+                        const SizedBox(width: 16),
+
+                        // Right: big water drop icon
+                        Container(
+                          width: 72, height: 72,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(Icons.water_drop_rounded,
+                              color: Colors.white, size: 36),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 20),
+
+                // ── Stats row ──────────────────────────────────────────
+                Row(children: [
+                  _statCard('Orders',
+                      '$totalOrders',
+                      Icons.receipt_long_outlined,
+                      AppColors.accent),
+                  const SizedBox(width: 10),
+                  _statCard('Active',
+                      '$activeOrders',
+                      Icons.local_shipping_outlined,
+                      AppColors.warn),
+                  const SizedBox(width: 10),
+                  _statCard('Spent',
+                      '₱${totalSpent.toStringAsFixed(0)}',
+                      Icons.payments_outlined,
+                      AppColors.accent2),
+                ]),
+                const SizedBox(height: 20),
+
+                // ── Active order card ──────────────────────────────────
+                if (hasActive) ...[
+                  _sectionLabel('Active Order'),
+                  const SizedBox(height: 8),
+                  _activeOrderCard(activeOrder),
+                  const SizedBox(height: 20),
+                ],
+
+                // ── Quick actions ──────────────────────────────────────
+                _sectionLabel('Quick Actions'),
+                const SizedBox(height: 10),
+                _primaryAction(),
+                const SizedBox(height: 10),
+                _secondaryAction(),
+                const SizedBox(height: 24),
+
+                // ── How it works ───────────────────────────────────────
+                _sectionLabel('How It Works'),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(children: [
+                    _step('1', Icons.shopping_cart_outlined, 'Place Your Order',
+                        'Choose delivery or pick-up, set quantity and payment.'),
+                    _divider(),
+                    _step('2', Icons.local_drink_outlined, 'We Fill Your Gallons',
+                        'The station confirms and purifies your order.'),
+                    _divider(),
+                    _step('3', Icons.delivery_dining_outlined, 'Receive & Pay',
+                        'Delivery arrives or pick up at the station.'),
+                  ]),
+                ),
+                const SizedBox(height: 20),
+
+                // ── Business hours ─────────────────────────────────────
+                _sectionLabel('Business Hours'),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(children: [
+                    Row(children: [
+                      Container(
+                        width: 36, height: 36,
+                        decoration: BoxDecoration(
+                          color: AppColors.accent2.withValues(alpha: 0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.store_outlined,
+                            size: 18, color: AppColors.accent2),
+                      ),
+                      const SizedBox(width: 12),
+                      Column(crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('Edelycalie Water Refilling Station',
+                            style: TextStyle(fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.text)),
+                        Text('Esguerra St., Caloocan City',
+                            style: TextStyle(fontSize: 11,
+                                color: AppColors.muted)),
+                      ]),
+                    ]),
+                    const SizedBox(height: 14),
+                    _hourRow('Mon – Fri', '8:00 AM – 5:00 PM', open: true),
+                    const SizedBox(height: 6),
+                    _hourRow('Saturday', 'Closed', open: false),
+                    const SizedBox(height: 6),
+                    _hourRow('Sunday', 'Closed', open: false),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent2.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                            color: AppColors.accent2.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.info_outline,
+                            size: 13, color: AppColors.accent2),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(
+                          'Orders placed outside business hours will be '
+                          'processed the next business day.',
+                          style: TextStyle(fontSize: 11,
+                              color: AppColors.accent2),
+                        )),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // ── Widgets ───────────────────────────────────────────────────────────────
+
+  Widget _statCard(String label, String value, IconData icon, Color color) =>
+      Expanded(
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 34, height: 34,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 16, color: color),
+            ),
+            const SizedBox(height: 8),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(value,
+                  style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.text)),
+            ),
+            const SizedBox(height: 2),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 10, color: AppColors.muted)),
+          ]),
+        ),
+      );
+
+  // Full-width "Place Order" primary CTA
+  Widget _primaryAction() => GestureDetector(
+        onTap: widget.onPlaceOrder,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+            ),
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.accent.withValues(alpha: 0.3),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Row(children: [
+            Container(
+              width: 42, height: 42,
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Icon(Icons.add_shopping_cart_rounded,
+                  size: 22, color: Colors.white),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                  children: const [
+                Text('Place an Order',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white)),
+                SizedBox(height: 2),
+                Text('Delivery or pick-up · ₱30/gallon',
+                    style:
+                        TextStyle(fontSize: 12, color: Colors.white70)),
+              ]),
+            ),
+            const Icon(Icons.arrow_forward_ios_rounded,
+                size: 14, color: Colors.white70),
+          ]),
+        ),
+      );
+
+  // Smaller "Track Order" secondary action
+  Widget _secondaryAction() => GestureDetector(
+        onTap: widget.onTrackOrder,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(children: [
+            Container(
+              width: 40, height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.accent2.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.local_shipping_rounded,
+                  size: 20, color: AppColors.accent2),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text('Track My Order',
+                    style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                const SizedBox(height: 2),
+                Text('See live delivery status',
+                    style:
+                        TextStyle(fontSize: 12, color: AppColors.muted)),
+              ]),
+            ),
+            Icon(Icons.arrow_forward_ios_rounded,
+                size: 14, color: AppColors.muted),
+          ]),
+        ),
+      );
+
+  Widget _activeOrderCard(Map<String, dynamic> order) {
+    final status = order['status'] as String? ?? 'Pending';
+    final qty = order['quantity'] as int? ?? 1;
+    final amount = (order['amount'] as num? ?? 0).toDouble();
+    final type = order['type'] as String? ?? 'Delivery';
+
+    final Color statusColor = switch (status) {
+      'Confirmed'        => AppColors.accent,
+      'In Transit'       => AppColors.accent2,
+      'Ready for Pickup' => AppColors.accent2,
+      _                  => AppColors.warn,
+    };
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border:
+            Border.all(color: statusColor.withValues(alpha: 0.4), width: 1.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 8, height: 8,
+            decoration: BoxDecoration(
+                color: statusColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(status,
+              style: TextStyle(
+                  fontSize: 12,
+                  color: statusColor,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(width: 8),
+          Text('· $type',
+              style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          const Spacer(),
+          Text('₱${amount.toStringAsFixed(0)}',
+              style: TextStyle(
+                  fontSize: 16,
+                  color: AppColors.text,
+                  fontWeight: FontWeight.bold)),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Icon(Icons.water_drop, size: 14, color: AppColors.accent),
+          const SizedBox(width: 4),
+          Text('$qty gallon${qty > 1 ? 's' : ''} ordered',
+              style: TextStyle(fontSize: 13, color: AppColors.text)),
+        ]),
+        const SizedBox(height: 4),
+        Text(order['address'] as String? ?? '—',
+            style: TextStyle(fontSize: 12, color: AppColors.muted),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (status == 'In Transit' || status == 'Ready for Pickup') ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: AppColors.accent2.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
+            ),
+            child: Row(children: [
+              Icon(
+                status == 'Ready for Pickup'
+                    ? Icons.store_outlined
+                    : Icons.local_shipping_outlined,
+                size: 14, color: AppColors.accent2),
+              const SizedBox(width: 6),
+              Text(
+                status == 'Ready for Pickup'
+                    ? 'Your order is ready! Visit the station to pick up.'
+                    : 'Your order is on the way!',
+                style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                    fontWeight: FontWeight.w500)),
+            ]),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _sectionLabel(String label) => Text(label.toUpperCase(),
+      style: TextStyle(
+          fontSize: 11,
+          color: AppColors.muted,
+          letterSpacing: 1.1,
+          fontWeight: FontWeight.w600));
+
+  Widget _step(String num, IconData icon, String title, String desc) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Container(
+            width: 36, height: 36,
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 18, color: AppColors.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(desc,
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ])),
+          Container(
+            width: 22, height: 22,
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Center(
+                child: Text(num,
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: AppColors.muted,
+                        fontWeight: FontWeight.w600))),
+          ),
+        ]),
+      );
+
+  Widget _divider() => Divider(color: AppColors.border, height: 1);
+
+  Widget _hourRow(String day, String hours, {required bool open}) => Row(
+    children: [
+      Icon(open ? Icons.check_circle_outline : Icons.cancel_outlined,
+          size: 14,
+          color: open ? AppColors.accent2 : AppColors.muted),
+      const SizedBox(width: 8),
+      Text(day, style: TextStyle(fontSize: 13, color: AppColors.text,
+          fontWeight: FontWeight.w500)),
+      const Spacer(),
+      Text(hours, style: TextStyle(fontSize: 13,
+          color: open ? AppColors.accent2 : AppColors.muted,
+          fontWeight: open ? FontWeight.w600 : FontWeight.normal)),
+    ],
+  );
+}

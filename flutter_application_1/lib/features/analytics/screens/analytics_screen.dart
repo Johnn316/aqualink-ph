@@ -1,0 +1,445 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+
+class AnalyticsScreen extends StatefulWidget {
+  const AnalyticsScreen({super.key});
+  @override
+  State<AnalyticsScreen> createState() => _AnalyticsScreenState();
+}
+
+class _AnalyticsScreenState extends State<AnalyticsScreen> {
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Widget _streamError() => Container(
+    color: AppColors.bg,
+    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.cloud_off_outlined, size: 48,
+          color: AppColors.muted.withValues(alpha: 0.5)),
+      const SizedBox(height: 12),
+      Text('Could not load analytics data.',
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text('Check your connection and try refreshing.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12)),
+    ])),
+  );
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  bool _isThisMonth(DateTime? dt) {
+    if (dt == null) return false;
+    final now = DateTime.now();
+    return dt.year == now.year && dt.month == now.month;
+  }
+
+  /// Revenue per month for the current year (index 0 = Jan).
+  List<double> _monthlyRevenue(List<OrderModel> orders) {
+    final now = DateTime.now();
+    final totals = List<double>.filled(12, 0);
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.createdAt!.year != now.year) continue;
+      if (o.status == 'Cancelled') continue;
+      if (o.paymentStatus != 'Paid') continue;
+      totals[o.createdAt!.month - 1] += o.amount;
+    }
+    return totals;
+  }
+
+  /// Simple forecast: average of the last 3 completed months × 1.1 growth.
+  double _forecast(List<double> monthly) {
+    final now = DateTime.now();
+    final idx = now.month - 1; // current month index (0-based)
+    // Take up to 3 months before current
+    final slice = monthly.sublist(max(0, idx - 3), idx);
+    if (slice.isEmpty) return 0;
+    final avg = slice.fold(0.0, (s, v) => s + v) / slice.length;
+    return avg * 1.1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirestoreService.streamOrders(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return _streamError();
+        final orders = (snapshot.data?.docs ?? [])
+            .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList();
+
+        final now = DateTime.now();
+
+        // ── Current month KPIs ────────────────────────────────────────────
+        final thisMonth = orders.where((o) => _isThisMonth(o.createdAt)).toList();
+        final grossRevenue = thisMonth
+            .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
+            .fold(0.0, (s, o) => s + o.amount);
+        final transactions = thisMonth
+            .where((o) => o.status != 'Cancelled')
+            .length;
+
+        // ── All-time breakdown ────────────────────────────────────────────
+        final active = orders.where((o) => o.status != 'Cancelled').toList();
+        final walkinCount   = active.where((o) => o.type == 'Walk-in').length;
+        final deliveryCount = active.where((o) => o.type == 'Delivery').length;
+        final total = walkinCount + deliveryCount;
+        final walkinPct   = total > 0 ? (walkinCount   / total * 100).round() : 0;
+        final deliveryPct = total > 0 ? (deliveryCount / total * 100).round() : 0;
+
+        // ── Monthly chart ─────────────────────────────────────────────────
+        final monthly = _monthlyRevenue(orders);
+        final maxMonthly = monthly.reduce(max);
+        final forecast = _forecast(monthly);
+        final projectedGallons = grossRevenue > 0 && transactions > 0
+            ? ((forecast / (grossRevenue / transactions)) * 1.0).round()
+            : 0;
+
+        return Container(
+          color: AppColors.bg,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+              // ── Header ───────────────────────────────────────────────────
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
+                  Text('Revenue tracking, forecasts, and business insights',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                ]),
+                Row(children: [
+                  _btn('Export PDF'),
+                  const SizedBox(width: 8),
+                  _btn('Export CSV'),
+                ]),
+              ]),
+              const SizedBox(height: 16),
+
+              // ── Loading indicator ─────────────────────────────────────────
+              if (snapshot.connectionState == ConnectionState.waiting)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+                )
+              else ...[
+
+                // ── KPI row ──────────────────────────────────────────────
+                LayoutBuilder(builder: (_, c) {
+                  final isNarrow = c.maxWidth < 600;
+                  final kpis = [
+                    _kpi('Gross Revenue',
+                        '₱${_fmt(grossRevenue)}',
+                        AppColors.accent2,
+                        'Paid orders this month'),
+                    _kpi('Net Profit',
+                        grossRevenue > 0 ? '₱${_fmt(grossRevenue)}' : '—',
+                        AppColors.accent,
+                        'Expenses not tracked'),
+                    _kpi('Transactions',
+                        '$transactions',
+                        AppColors.text,
+                        'This month (non-cancelled)'),
+                    _kpi('Total Orders (All)',
+                        '${active.length}',
+                        AppColors.warn,
+                        '${orders.where((o) => o.status == "Cancelled").length} cancelled'),
+                  ];
+                  if (isNarrow) {
+                    return Column(children: [
+                      Row(children: [
+                        Expanded(child: kpis[0]), const SizedBox(width: 10),
+                        Expanded(child: kpis[1]),
+                      ]),
+                      const SizedBox(height: 10),
+                      Row(children: [
+                        Expanded(child: kpis[2]), const SizedBox(width: 10),
+                        Expanded(child: kpis[3]),
+                      ]),
+                    ]);
+                  }
+                  return Row(children: [
+                    for (int i = 0; i < kpis.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 12),
+                      Expanded(child: kpis[i]),
+                    ],
+                  ]);
+                }),
+                const SizedBox(height: 16),
+
+                // ── Charts row ────────────────────────────────────────────
+                LayoutBuilder(builder: (_, c) {
+                  final isNarrow = c.maxWidth < 700;
+                  if (isNarrow) {
+                    return Column(children: [
+                      _monthlyChart(monthly, maxMonthly, now.month - 1),
+                      const SizedBox(height: 12),
+                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions),
+                    ]);
+                  }
+                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(flex: 2, child: _monthlyChart(monthly, maxMonthly, now.month - 1)),
+                    const SizedBox(width: 12),
+                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions)),
+                  ]);
+                }),
+                const SizedBox(height: 16),
+
+                // ── Forecast card ─────────────────────────────────────────
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border.all(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(10)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                      Text('Sales Forecast (Trend)', style: AppTextStyles.cardTitle),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent.withValues(alpha: 0.1),
+                          border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text('Based on Last 3 Months',
+                            style: TextStyle(fontSize: 10, color: AppColors.accent,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ]),
+                    const SizedBox(height: 16),
+                    Row(children: [
+                      Expanded(child: _forecastKpi(
+                          'Next Month Forecast',
+                          forecast > 0 ? '₱${_fmt(forecast)}' : 'No data yet',
+                          AppColors.accent2)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _forecastKpi(
+                          'Projected Gallons',
+                          projectedGallons > 0 ? '$projectedGallons' : '—',
+                          AppColors.accent)),
+                      const SizedBox(width: 12),
+                      Expanded(child: _forecastKpi(
+                          'Trend',
+                          forecast > grossRevenue ? 'Growing' : forecast > 0 ? 'Stable' : 'No data',
+                          forecast > grossRevenue ? AppColors.accent2 : AppColors.warn)),
+                    ]),
+                  ]),
+                ),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  // ── Sub-widgets ────────────────────────────────────────────────────────────
+
+  Widget _monthlyChart(List<double> monthly, double maxVal, int currentIdx) {
+    final safeMax = maxVal == 0 ? 1.0 : maxVal;
+    const months = ['J','F','M','A','M','J','J','A','S','O','N','D'];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Monthly Revenue — ${DateTime.now().year}', style: AppTextStyles.cardTitle),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: 120,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: List.generate(12, (i) {
+              final val = monthly[i];
+              final ratio = val / safeMax;
+              final isCurrentMonth = i == currentIdx;
+              final isFuture = i > currentIdx;
+              return Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    if (val > 0)
+                      Text('₱${_shortFmt(val)}',
+                          style: TextStyle(fontSize: 7, color: AppColors.muted)),
+                    const SizedBox(height: 2),
+                    Container(
+                      height: (96 * ratio).clamp(4.0, 96.0),
+                      decoration: BoxDecoration(
+                        color: isFuture
+                            ? AppColors.border
+                            : isCurrentMonth
+                                ? AppColors.accent
+                                : ratio >= 0.7
+                                    ? AppColors.accent2
+                                    : AppColors.border,
+                        borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(months[i],
+                        style: TextStyle(
+                            fontSize: 9,
+                            color: isCurrentMonth ? AppColors.accent : AppColors.muted,
+                            fontWeight: isCurrentMonth ? FontWeight.bold : FontWeight.normal)),
+                  ]),
+                ),
+              );
+            }),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text('Showing paid orders only',
+            style: TextStyle(fontSize: 10, color: AppColors.muted)),
+      ]),
+    );
+  }
+
+  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue, int transactions) {
+    return Column(children: [
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Revenue Breakdown', style: AppTextStyles.cardTitle),
+          const SizedBox(height: 16),
+          _legend('Walk-in',  '$walkinPct%',   AppColors.accent),
+          const SizedBox(height: 8),
+          _legend('Delivery', '$deliveryPct%', AppColors.accent2),
+          const SizedBox(height: 8),
+          _legend('Subscriptions', '—', AppColors.warn),
+        ]),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(10)),
+        child: Column(children: [
+          _profitRow('Gross Revenue (Month)', revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
+          _profitRow('Expenses',              'Not tracked'),
+          _profitRow('Net Profit',            revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
+          _profitRow('Transactions (Month)',  '$transactions'),
+        ]),
+      ),
+    ]);
+  }
+
+  Widget _legend(String label, String pct, Color color) => Row(children: [
+    Container(width: 10, height: 10,
+        decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+    const SizedBox(width: 8),
+    Expanded(child: Text(label,
+        style: TextStyle(fontSize: 12, color: AppColors.text2))),
+    Text(pct, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+  ]);
+
+  Widget _profitRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+      Text(label, style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      Text(value, style: TextStyle(fontSize: 12, color: AppColors.text,
+          fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+    ]),
+  );
+
+  Widget _forecastKpi(String label, String value, Color color) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+        color: AppColors.surface2,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(8)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label, style: TextStyle(fontSize: 10, color: AppColors.muted)),
+      const SizedBox(height: 4),
+      Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
+          color: color, fontFamily: 'monospace')),
+    ]),
+  );
+
+  Widget _btn(String l) => Tooltip(
+    message: 'Export feature coming soon',
+    child: GestureDetector(
+      onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$l — export feature coming soon.',
+              style: const TextStyle(color: Colors.white)),
+          backgroundColor: AppColors.surface2,
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+            color: AppColors.surface2,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(6)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
+          const SizedBox(width: 4),
+          Text(l, style: TextStyle(fontSize: 12, color: AppColors.text2)),
+        ]),
+      ),
+    ),
+  );
+
+  Widget _kpi(String label, String value, Color color, String sub) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label.toUpperCase(),
+          style: TextStyle(fontSize: 10, color: AppColors.muted, letterSpacing: 0.5)),
+      const SizedBox(height: 4),
+      Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
+          color: color, fontFamily: 'monospace')),
+      const SizedBox(height: 2),
+      Text(sub, style: TextStyle(fontSize: 10, color: AppColors.muted)),
+    ]),
+  );
+
+  /// Format number with commas e.g. 38420 → "38,420"
+  String _fmt(double v) {
+    final s = v.toStringAsFixed(0);
+    final buf = StringBuffer();
+    int count = 0;
+    for (int i = s.length - 1; i >= 0; i--) {
+      if (count > 0 && count % 3 == 0) buf.write(',');
+      buf.write(s[i]);
+      count++;
+    }
+    return buf.toString().split('').reversed.join();
+  }
+
+  /// Short format for bar labels e.g. 38420 → "38k"
+  String _shortFmt(double v) {
+    if (v >= 1000) return '${(v / 1000).toStringAsFixed(0)}k';
+    return v.toStringAsFixed(0);
+  }
+}

@@ -1,0 +1,368 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+
+class CustomerHistoryScreen extends StatefulWidget {
+  const CustomerHistoryScreen({super.key});
+  @override
+  State<CustomerHistoryScreen> createState() => _CustomerHistoryScreenState();
+}
+
+class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
+  String _filter = 'All';
+  final _filters = ['All', 'Delivered', 'Picked Up', 'Cancelled'];
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Color _statusColor(String status) => switch (status) {
+    'Delivered'        => AppColors.accent2,
+    'Picked Up'        => AppColors.accent2,
+    'Cancelled'        => AppColors.danger,
+    'Ready for Pickup' => AppColors.warn,
+    'In Transit'       => AppColors.accent,
+    'Confirmed'        => AppColors.accent,
+    _                  => AppColors.warn,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final user = AuthService.currentUser;
+    if (user == null) {
+      return Center(child: Text('Not logged in.',
+          style: TextStyle(color: AppColors.muted)));
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── Header ────────────────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Order History',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
+                    color: AppColors.text)),
+            const SizedBox(height: 4),
+            Text('Your completed orders and receipts.',
+                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            const SizedBox(height: 16),
+
+            // ── Filter chips ─────────────────────────────────────────
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: _filters.map((f) {
+                  final active = _filter == f;
+                  return GestureDetector(
+                    onTap: () => setState(() => _filter = f),
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: active ? AppColors.accent : AppColors.surface,
+                        border: Border.all(
+                            color: active
+                                ? AppColors.accent
+                                : AppColors.border),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(f,
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: active ? Colors.white : AppColors.muted,
+                              fontWeight: active
+                                  ? FontWeight.w600
+                                  : FontWeight.normal)),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ]),
+        ),
+
+        // ── Order list ─────────────────────────────────────────────────
+        Expanded(
+          child: StreamBuilder<QuerySnapshot>(
+            stream: FirebaseFirestore.instance
+                .collection('orders')
+                .where('customerId', isEqualTo: user.uid)
+                .snapshots(),
+            builder: (context, snapshot) {
+              // Loading
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return Center(
+                    child: CircularProgressIndicator(
+                        color: AppColors.accent));
+              }
+
+              // Error
+              if (snapshot.hasError) {
+                return Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.cloud_off_outlined,
+                          size: 48,
+                          color: AppColors.muted.withValues(alpha: 0.5)),
+                      const SizedBox(height: 12),
+                      Text('Could not load orders.',
+                          style: TextStyle(color: AppColors.text,
+                              fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text('Please check your connection and try again.',
+                          style: TextStyle(
+                              color: AppColors.muted, fontSize: 12),
+                          textAlign: TextAlign.center),
+                    ]),
+                  ),
+                );
+              }
+
+              // Only completed orders — sort newest first client-side.
+              final allDocs = (snapshot.data?.docs ?? []).where((d) {
+                final s = (d.data() as Map<String, dynamic>)['status'] as String? ?? '';
+                return s == 'Delivered' || s == 'Picked Up' || s == 'Cancelled';
+              }).toList()
+                ..sort((a, b) {
+                  final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+                  final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+                  if (aTs == null) return 1;
+                  if (bTs == null) return -1;
+                  return bTs.compareTo(aTs);
+                });
+              final docs = _filter == 'All'
+                  ? allDocs
+                  : allDocs.where((d) {
+                      final data = d.data() as Map<String, dynamic>;
+                      return data['status'] == _filter;
+                    }).toList();
+
+              // Empty
+              if (docs.isEmpty) {
+                return Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.receipt_long_outlined, size: 48,
+                        color: AppColors.muted.withValues(alpha: 0.4)),
+                    const SizedBox(height: 12),
+                    Text(
+                      _filter == 'All'
+                          ? 'No completed orders yet.'
+                          : 'No $_filter orders.',
+                      style: TextStyle(color: AppColors.text,
+                          fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(
+                      _filter == 'All'
+                          ? 'Delivered orders and receipts will appear here.'
+                          : 'Try selecting a different filter.',
+                      style: TextStyle(color: AppColors.muted,
+                          fontSize: 12),
+                      textAlign: TextAlign.center,
+                    ),
+                  ]),
+                );
+              }
+
+              // List
+              return ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                itemCount: docs.length,
+                separatorBuilder: (_, i) => const SizedBox(height: 10),
+                itemBuilder: (context, i) {
+                  final data = docs[i].data() as Map<String, dynamic>;
+                  return _orderCard(data, docs[i].id);
+                },
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _orderCard(Map<String, dynamic> data, String id) {
+    final status    = data['status']        as String? ?? 'Pending';
+    final qty       = data['quantity']      as int?    ?? 1;
+    final address   = data['address']       as String? ?? '—';
+    final type      = data['type']          as String? ?? 'Delivery';
+    final amount    = (data['amount']       as num?    ?? 0).toDouble();
+    final payStatus = data['paymentStatus'] as String? ?? 'Unpaid';
+    final payMethod = data['paymentMethod'] as String? ?? '';
+    final notes     = data['notes']         as String? ?? '';
+    final ts        = data['createdAt']     as Timestamp?;
+
+    final dateStr = ts != null
+        ? _fmtDate(ts.toDate())
+        : '—';
+    final color = _statusColor(status);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+        // ── Top row: ID + status badge ─────────────────────────────
+        Row(children: [
+          Expanded(
+            child: Text('ORD-${id.substring(0, 6).toUpperCase()}',
+                style: TextStyle(fontSize: 13, color: AppColors.accent,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: 'monospace')),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: color.withValues(alpha: 0.3)),
+            ),
+            child: Text(status.toUpperCase(),
+                style: TextStyle(fontSize: 10, color: color,
+                    fontWeight: FontWeight.w700)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+
+        // ── Details row ────────────────────────────────────────────
+        Row(children: [
+          _chip(Icons.water_drop_outlined,
+              '$qty gallon${qty > 1 ? 's' : ''}', AppColors.accent),
+          const SizedBox(width: 8),
+          _chip(type == 'Delivery'
+              ? Icons.delivery_dining
+              : Icons.storefront_outlined,
+              type, AppColors.muted),
+          const SizedBox(width: 8),
+          _chip(Icons.payments_outlined,
+              '₱${amount.toStringAsFixed(0)}', AppColors.accent2),
+        ]),
+        const SizedBox(height: 8),
+
+        // ── Address ────────────────────────────────────────────────
+        if (type == 'Delivery') ...[
+          Row(children: [
+            Icon(Icons.location_on_outlined, size: 12,
+                color: AppColors.muted),
+            const SizedBox(width: 4),
+            Expanded(child: Text(address,
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+                maxLines: 1, overflow: TextOverflow.ellipsis)),
+          ]),
+          const SizedBox(height: 4),
+        ],
+
+        // ── Date + payment ─────────────────────────────────────────
+        Row(children: [
+          Icon(Icons.access_time, size: 12, color: AppColors.muted),
+          const SizedBox(width: 4),
+          Text(dateStr,
+              style: TextStyle(fontSize: 11, color: AppColors.muted,
+                  fontFamily: 'monospace')),
+          const Spacer(),
+          if (payStatus == 'Paid')
+            Row(children: [
+              Icon(Icons.check_circle_outline, size: 12,
+                  color: AppColors.accent2),
+              const SizedBox(width: 3),
+              Text('Paid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
+                  style: TextStyle(fontSize: 11, color: AppColors.accent2,
+                      fontWeight: FontWeight.w600)),
+            ])
+          else if (status != 'Cancelled')
+            Row(children: [
+              Icon(Icons.pending_outlined, size: 12,
+                  color: AppColors.warn),
+              const SizedBox(width: 3),
+              Text('Unpaid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
+                  style: TextStyle(fontSize: 11, color: AppColors.warn,
+                      fontWeight: FontWeight.w600)),
+            ]),
+        ]),
+
+        // ── Notes ─────────────────────────────────────────────────
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text('Note: $notes',
+              style: TextStyle(fontSize: 11, color: AppColors.muted,
+                  fontStyle: FontStyle.italic),
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+        ],
+
+        // ── View Receipt — Delivered or Picked Up ─────────────────
+        if (status == 'Delivered' || status == 'Picked Up') ...[
+          const SizedBox(height: 12),
+          GestureDetector(
+            onTap: () => showDialog(
+              context: context,
+              builder: (_) => ReceiptDialog(
+                order: OrderModel.fromMap(id, data),
+              ),
+            ),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              decoration: BoxDecoration(
+                color: AppColors.accent2.withValues(alpha: 0.07),
+                border: Border.all(
+                    color: AppColors.accent2.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                Icon(Icons.receipt_outlined,
+                    size: 14, color: AppColors.accent2),
+                const SizedBox(width: 6),
+                Text('View Receipt',
+                    style: TextStyle(fontSize: 12,
+                        color: AppColors.accent2,
+                        fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+
+  Widget _chip(IconData icon, String label, Color color) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 12, color: color),
+      const SizedBox(width: 3),
+      Text(label, style: TextStyle(fontSize: 12, color: color,
+          fontWeight: FontWeight.w500)),
+    ],
+  );
+
+  String _fmtDate(DateTime dt) {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h    = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
+    final m    = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}  $h:$m $ampm';
+  }
+
+}

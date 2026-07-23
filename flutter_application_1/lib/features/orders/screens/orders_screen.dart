@@ -1,0 +1,2491 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+
+class OrdersScreen extends StatefulWidget {
+  const OrdersScreen({super.key});
+  @override
+  State<OrdersScreen> createState() => _OrdersScreenState();
+}
+
+class _OrdersScreenState extends State<OrdersScreen> {
+  String _tab = 'All';
+  final _tabs = ['All', 'Pending', 'Confirmed', 'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Widget _streamError() => Container(
+    color: AppColors.bg,
+    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.cloud_off_outlined, size: 48,
+          color: AppColors.muted.withValues(alpha: 0.5)),
+      const SizedBox(height: 12),
+      Text('Could not load orders.',
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text('Check your connection and try refreshing.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12)),
+    ])),
+  );
+
+  List<OrderModel> _filter(List<OrderModel> orders) =>
+      _tab == 'All' ? orders : orders.where((o) => o.status == _tab).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: AppColors.bg,
+      child: StreamBuilder<QuerySnapshot>(
+        stream: FirestoreService.streamOrders(),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) return _streamError();
+          final orders = (snapshot.data?.docs ?? [])
+              .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+              .toList()
+            ..sort((a, b) {
+              final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
+              final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
+              return tb.compareTo(ta);
+            });
+
+          final pending   = orders.where((o) => o.status == 'Pending').length;
+          final transit   = orders.where((o) => o.status == 'In Transit').length;
+          final delivered = orders.where((o) =>
+              o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed').length;
+          final unpaid    = orders.where((o) =>
+              o.paymentStatus == 'Unpaid' && o.status != 'Cancelled').length;
+          final filtered  = _filter(orders);
+
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // ── Header ───────────────────────────────────────────────────
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Order Management', style: AppTextStyles.pageTitle),
+                  Text('Create, track, and manage customer orders',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                ])),
+                const SizedBox(width: 8),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  GestureDetector(
+                    onTap: () => _showQuickSaleDialog(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                          color: AppColors.accent2, borderRadius: BorderRadius.circular(6)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.point_of_sale_outlined, size: 16, color: Colors.white),
+                        const SizedBox(width: 6),
+                        const Text('Quick Sale', style: TextStyle(
+                            fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: () => _showNewOrderDialog(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                          color: AppColors.accent, borderRadius: BorderRadius.circular(6)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.add, size: 16, color: Colors.white),
+                        const SizedBox(width: 6),
+                        const Text('New Order', style: TextStyle(
+                            fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ]),
+              const SizedBox(height: 16),
+
+              // ── KPI Row ──────────────────────────────────────────────────
+              Row(children: [
+                Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
+                const SizedBox(width: 10),
+                Expanded(child: _kpi('Pending', '$pending', AppColors.warn, Icons.hourglass_empty_rounded)),
+                const SizedBox(width: 10),
+                Expanded(child: _kpi('In Transit', '$transit', AppColors.accent, Icons.local_shipping_outlined)),
+                const SizedBox(width: 10),
+                Expanded(child: _kpi('Delivered', '$delivered', AppColors.accent2, Icons.check_circle_outline)),
+                const SizedBox(width: 10),
+                Expanded(child: _kpi('Unpaid', '$unpaid', AppColors.danger, Icons.payments_outlined)),
+              ]),
+              const SizedBox(height: 16),
+
+              // ── Table card ───────────────────────────────────────────────
+              Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Tabs
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: _tabs.map((t) {
+                        final count = t == 'All'
+                            ? orders.length
+                            : orders.where((o) => o.status == t).length;
+                        return GestureDetector(
+                          onTap: () => setState(() => _tab = t),
+                          child: Container(
+                            margin: const EdgeInsets.only(right: 6),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: _tab == t ? AppColors.accent : AppColors.surface2,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                  color: _tab == t ? AppColors.accent : AppColors.border),
+                            ),
+                            child: Row(mainAxisSize: MainAxisSize.min, children: [
+                              Text(t, style: TextStyle(fontSize: 12,
+                                  color: _tab == t ? Colors.white : AppColors.text2,
+                                  fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
+                              if (count > 0) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: _tab == t
+                                        ? Colors.white.withValues(alpha: 0.25)
+                                        : AppColors.border,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text('$count', style: TextStyle(
+                                      fontSize: 10,
+                                      color: _tab == t ? Colors.white : AppColors.muted,
+                                      fontWeight: FontWeight.w600)),
+                                ),
+                              ],
+                            ]),
+                          ),
+                        );
+                      }).toList()),
+                    ),
+                  ),
+                  Divider(color: AppColors.border, height: 1),
+
+                  if (snapshot.connectionState == ConnectionState.waiting)
+                    Padding(
+                      padding: const EdgeInsets.all(40),
+                      child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+                    )
+                  else if (filtered.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(48),
+                      child: Center(child: Column(children: [
+                        Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.muted),
+                        const SizedBox(height: 12),
+                        Text('No orders', style: TextStyle(fontSize: 14, color: AppColors.muted)),
+                        const SizedBox(height: 4),
+                        Text('Tap "New Order" to get started',
+                            style: TextStyle(fontSize: 12, color: AppColors.border)),
+                      ])),
+                    )
+                  else
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        headingRowColor: WidgetStateProperty.all(AppColors.surface2),
+                        dataRowColor: WidgetStateProperty.all(AppColors.surface),
+                        columnSpacing: 20,
+                        dataRowMinHeight: 52,
+                        dataRowMaxHeight: 64,
+                        columns: [
+                          DataColumn(label: Text('Order ID',  style: _colStyle())),
+                          DataColumn(label: Text('Customer',  style: _colStyle())),
+                          DataColumn(label: Text('Type',      style: _colStyle())),
+                          DataColumn(label: Text('Qty',       style: _colStyle())),
+                          DataColumn(label: Text('Amount',    style: _colStyle())),
+                          DataColumn(label: Text('Payment',   style: _colStyle())),
+                          DataColumn(label: Text('Status',    style: _colStyle())),
+                          DataColumn(label: Text('Actions',   style: _colStyle())),
+                        ],
+                        rows: filtered.map((o) {
+                          final hasUnpaidWarning =
+                              o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+                          return DataRow(
+                            color: hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
+                                ? WidgetStateProperty.all(
+                                    AppColors.danger.withValues(alpha: 0.04))
+                                : null,
+                            cells: [
+                              // Order ID
+                              DataCell(GestureDetector(
+                                onTap: () => _showOrderDetail(context, o),
+                                child: Text(o.displayId, style: TextStyle(
+                                    fontSize: 12, color: AppColors.accent,
+                                    fontFamily: 'monospace', fontWeight: FontWeight.w600)),
+                              )),
+                              // Customer
+                              DataCell(GestureDetector(
+                                onTap: () => _showOrderDetail(context, o),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(o.customerName, style: TextStyle(
+                                        fontSize: 12, color: AppColors.text,
+                                        fontWeight: FontWeight.w500)),
+                                    Text(o.customerContact, style: TextStyle(
+                                        fontSize: 10, color: AppColors.muted)),
+                                  ],
+                                ),
+                              )),
+                              // Type
+                              DataCell(_typeBadge(o)),
+                              // Qty
+                              DataCell(Text('${o.quantity}×',
+                                  style: TextStyle(fontSize: 12, color: AppColors.text))),
+                              // Amount
+                              DataCell(Text('₱${o.amount.toStringAsFixed(0)}',
+                                  style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                                      fontWeight: FontWeight.w600))),
+                              // Payment — always visible including for delivered
+                              DataCell(_paymentCell(o)),
+                              // Status
+                              DataCell(_statusBadge(o.status)),
+                              // Actions
+                              DataCell(_actionButtons(context, o)),
+                            ],
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                ]),
+              ),
+
+            ]),
+          );
+        },
+      ),
+    );
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────────────
+
+  TextStyle _colStyle() => TextStyle(
+      fontSize: 10, color: AppColors.muted,
+      fontWeight: FontWeight.w600, letterSpacing: 0.5);
+
+  Widget _kpi(String label, String value, Color color, IconData icon) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(color: AppColors.surface,
+        border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(10)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(icon, size: 13, color: color.withValues(alpha: 0.7)),
+        const SizedBox(width: 5),
+        Expanded(child: Text(label.toUpperCase(),
+            style: TextStyle(fontSize: 9, color: AppColors.muted, letterSpacing: 0.5),
+            overflow: TextOverflow.ellipsis)),
+      ]),
+      const SizedBox(height: 6),
+      FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Text(value, style: TextStyle(fontSize: 22,
+            fontWeight: FontWeight.w700, color: color, fontFamily: 'monospace')),
+      ),
+    ]),
+  );
+
+  Widget _typeBadge(OrderModel o) {
+    final type       = o.type;
+    final isDelivery = type == 'Delivery';
+    final isPickup   = type == 'Pick-up';
+    final dispatchColor = isDelivery ? AppColors.accent : isPickup ? AppColors.accent2 : AppColors.muted;
+    final dispatchIcon  = isDelivery ? Icons.delivery_dining
+        : isPickup ? Icons.shopping_bag_outlined : Icons.storefront_outlined;
+    final isRefill   = o.isRefill;
+    final catColor   = isRefill ? AppColors.accent2 : AppColors.accent;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: dispatchColor.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: dispatchColor.withValues(alpha: 0.4)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(dispatchIcon, size: 10, color: dispatchColor),
+            const SizedBox(width: 4),
+            Text(type, style: TextStyle(fontSize: 10,
+                fontWeight: FontWeight.w600, color: dispatchColor)),
+          ]),
+        ),
+        const SizedBox(height: 3),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: catColor.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: catColor.withValues(alpha: 0.3)),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
+                size: 9, color: catColor),
+            const SizedBox(width: 3),
+            Text(isRefill ? 'Refill' : 'New Gallon',
+                style: TextStyle(fontSize: 9, color: catColor,
+                    fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ],
+    );
+  }
+
+  Widget _paymentCell(OrderModel o) {
+    final isPaid = o.paymentStatus == 'Paid';
+    final color = isPaid
+        ? AppColors.accent2
+        : o.status == 'Cancelled'
+            ? AppColors.muted
+            : AppColors.danger;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(o.paymentMethod, style: TextStyle(fontSize: 11, color: AppColors.text2)),
+        const SizedBox(height: 2),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(3),
+              border: Border.all(color: color.withValues(alpha: 0.3))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(isPaid ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 8, color: color),
+            const SizedBox(width: 3),
+            Text(o.paymentStatus,
+                style: TextStyle(fontSize: 9, color: color,
+                    fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      ],
+    );
+  }
+
+  Widget _statusBadge(String status) {
+    final color = switch (status) {
+      'Delivered'        => AppColors.accent2,
+      'Picked Up'        => AppColors.accent2,
+      'Completed'        => AppColors.accent2,
+      'In Transit'       => AppColors.accent,
+      'Confirmed'        => AppColors.warn,
+      'Ready for Pickup' => AppColors.warn,
+      'Cancelled'        => AppColors.danger,
+      _                  => AppColors.muted,
+    };
+    final icon = switch (status) {
+      'Delivered'        => Icons.check_circle_outline,
+      'Picked Up'        => Icons.shopping_bag_outlined,
+      'Completed'        => Icons.point_of_sale_outlined,
+      'In Transit'       => Icons.local_shipping_outlined,
+      'Confirmed'        => Icons.thumb_up_outlined,
+      'Ready for Pickup' => Icons.store_outlined,
+      'Cancelled'        => Icons.cancel_outlined,
+      _                  => Icons.schedule,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 10, color: color),
+        const SizedBox(width: 4),
+        Text(status, style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+
+  Widget _actionButtons(BuildContext context, OrderModel o) {
+    // Determine next status — pick-up and delivery have different flows.
+    final isPickup = o.type == 'Pick-up';
+    final nextStatus = isPickup
+        ? switch (o.status) {
+            'Pending'          => 'Ready for Pickup',
+            'Ready for Pickup' => 'Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirmed',
+            'Confirmed'  => 'In Transit',
+            'In Transit' => 'Delivered',
+            _            => '',
+          };
+    final nextLabel = isPickup
+        ? switch (o.status) {
+            'Pending'          => 'Ready',
+            'Ready for Pickup' => 'Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirm',
+            'Confirmed'  => 'Dispatch',
+            'In Transit' => 'Deliver',
+            _            => '',
+          };
+    final nextColor = switch (o.status) {
+      'Pending'          => AppColors.accent,
+      'Confirmed'        => AppColors.warn,
+      'Ready for Pickup' => AppColors.accent2,
+      'In Transit'       => AppColors.accent2,
+      _                  => AppColors.muted,
+    };
+
+    final isComplete  = o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Cancelled' || o.status == 'Completed';
+    final canAdvance  = nextStatus.isNotEmpty && !isComplete;
+    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+    final canCancel   = !isComplete;
+
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      // Advance status
+      if (canAdvance)
+        _actionChip(nextLabel, nextColor,
+            () => _confirmAdvance(context, o, nextStatus, nextLabel)),
+      if (canAdvance && canMarkPaid) const SizedBox(width: 5),
+
+      // Mark Paid — always shown if unpaid, even for Delivered orders
+      if (canMarkPaid)
+        _actionChip('Mark Paid', AppColors.accent2,
+            () => FirestoreService.updateOrderPayment(o.id!, 'Paid')),
+      if (canMarkPaid && canCancel) const SizedBox(width: 5),
+
+      // Cancel
+      if (canCancel)
+        Tooltip(
+          message: 'Cancel order',
+          child: GestureDetector(
+            onTap: () => _confirmCancel(context, o),
+            child: Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(
+                color: AppColors.danger.withValues(alpha: 0.08),
+                border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Icon(Icons.close, size: 13, color: AppColors.danger),
+            ),
+          ),
+        ),
+
+      // View detail button always visible
+      const SizedBox(width: 5),
+      Tooltip(
+        message: 'View details',
+        child: GestureDetector(
+          onTap: () => _showOrderDetail(context, o),
+          child: Container(
+            width: 28, height: 28,
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Icon(Icons.open_in_new, size: 13, color: AppColors.muted),
+          ),
+        ),
+      ),
+
+      // Receipt button — visible for completed or paid orders
+      if (o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed' || o.paymentStatus == 'Paid') ...[
+        const SizedBox(width: 5),
+        Tooltip(
+          message: 'Print Receipt',
+          child: GestureDetector(
+            onTap: () => showDialog(
+              context: context,
+              builder: (_) => ReceiptDialog(order: o),
+            ),
+            child: Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(
+                color: AppColors.accent2.withValues(alpha: 0.08),
+                border: Border.all(color: AppColors.accent2.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Icon(Icons.receipt_outlined, size: 13, color: AppColors.accent2),
+            ),
+          ),
+        ),
+      ],
+
+      // Delete — permanently removes the record from Firestore
+      const SizedBox(width: 5),
+      Tooltip(
+        message: 'Delete order permanently',
+        child: GestureDetector(
+          onTap: () => _confirmDelete(context, o),
+          child: Container(
+            width: 28, height: 28,
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.08),
+              border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Icon(Icons.delete_outline, size: 13, color: AppColors.danger),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _actionChip(String label, Color color, VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.12),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(label, style: TextStyle(
+              fontSize: 11, color: color, fontWeight: FontWeight.w600)),
+        ),
+      );
+
+  // ── Dialogs ───────────────────────────────────────────────────────────────
+
+  void _confirmAdvance(BuildContext context, OrderModel o,
+      String nextStatus, String nextLabel) {
+    final showPayOption = (nextStatus == 'Delivered' || nextStatus == 'Picked Up') && o.paymentStatus == 'Unpaid';
+    bool alsoMarkPaid = showPayOption; // default checked when delivering unpaid
+
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(
+                (nextStatus == 'Delivered' || nextStatus == 'Picked Up')
+                    ? Icons.check_circle_outline
+                    : Icons.arrow_circle_right_outlined,
+                color: (nextStatus == 'Delivered' || nextStatus == 'Picked Up')
+                    ? AppColors.accent2
+                    : AppColors.accent,
+                size: 40,
+              ),
+              const SizedBox(height: 12),
+              Text('Advance Order Status?', style: TextStyle(
+                  color: AppColors.text, fontSize: 16,
+                  fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              Text('Mark ${o.displayId} as "$nextStatus"?',
+                  style: TextStyle(color: AppColors.muted, fontSize: 13),
+                  textAlign: TextAlign.center),
+
+              // ── Mark Paid checkbox — only when delivering an unpaid order ──
+              if (showPayOption) ...[
+                const SizedBox(height: 14),
+                GestureDetector(
+                  onTap: () => setS(() => alsoMarkPaid = !alsoMarkPaid),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: alsoMarkPaid
+                          ? AppColors.accent2.withValues(alpha: 0.08)
+                          : AppColors.surface2,
+                      border: Border.all(
+                        color: alsoMarkPaid
+                            ? AppColors.accent2.withValues(alpha: 0.4)
+                            : AppColors.border,
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      Icon(
+                        alsoMarkPaid
+                            ? Icons.check_box
+                            : Icons.check_box_outline_blank,
+                        color: alsoMarkPaid
+                            ? AppColors.accent2
+                            : AppColors.muted,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Also mark payment as received'
+                          ' (₱${o.amount.toStringAsFixed(0)})',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: alsoMarkPaid
+                                ? AppColors.accent2
+                                : AppColors.text2,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ]),
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 20),
+              Row(children: [
+                Expanded(child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border)),
+                  child: const Text('Back'),
+                )),
+                const SizedBox(width: 12),
+                Expanded(child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white),
+                  onPressed: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, nextStatus);
+                    if (showPayOption && alsoMarkPaid) {
+                      await FirestoreService.updateOrderPayment(
+                          o.id!, 'Paid');
+                    }
+                    if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                      if (o.isRefill) {
+                        await FirestoreService.refillGallons(o.gallonIds);
+                      } else {
+                        await FirestoreService.autoRegisterGallons(
+                          orderId:      o.id!,
+                          customerId:   o.customerId,
+                          customerName: o.customerName,
+                          quantity:     o.quantity,
+                        );
+                      }
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: Text(nextLabel),
+                )),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _confirmDelete(BuildContext context, OrderModel o) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.delete_forever, color: AppColors.danger, size: 40),
+            const SizedBox(height: 12),
+            Text('Delete Order?', style: TextStyle(
+                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text(
+              'Permanently delete ${o.displayId}?\n'
+              'This removes it from all records and cannot be undone.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            Row(children: [
+              Expanded(child: OutlinedButton(
+                onPressed: () => Navigator.pop(context),
+                style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
+                    side: BorderSide(color: AppColors.border)),
+                child: const Text('Back'),
+              )),
+              const SizedBox(width: 12),
+              Expanded(child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                onPressed: () async {
+                  final nav = Navigator.of(context);
+                  try {
+                    await FirestoreService.orders.doc(o.id!).delete();
+                    nav.pop();
+                  } catch (e) {
+                    nav.pop();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text('Delete failed: $e'),
+                        backgroundColor: AppColors.danger,
+                      ));
+                    }
+                  }
+                },
+                child: const Text('Delete'),
+              )),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _confirmCancel(BuildContext context, OrderModel o) {
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
+            const SizedBox(height: 12),
+            Text('Cancel Order?', style: TextStyle(
+                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Text('Cancel ${o.displayId} for ${o.customerName}?\nThis cannot be undone.',
+                style: TextStyle(color: AppColors.muted, fontSize: 13),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 20),
+            Row(children: [
+              Expanded(child: OutlinedButton(
+                onPressed: () => Navigator.pop(context),
+                style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
+                    side: BorderSide(color: AppColors.border)),
+                child: const Text('Back'),
+              )),
+              const SizedBox(width: 12),
+              Expanded(child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                onPressed: () async {
+                  await FirestoreService.cancelOrder(o.id!);
+                  if (!o.isRefill) {
+                    await FirestoreService.restoreInventoryGallons(o.quantity);
+                  }
+                  if (context.mounted) Navigator.pop(context);
+                },
+                child: const Text('Cancel Order'),
+              )),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _showOrderDetail(BuildContext context, OrderModel o) {
+    showDialog(
+      context: context,
+      builder: (_) => _OrderDetailDialog(order: o),
+    );
+  }
+
+  void _showNewOrderDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (_) => const _NewOrderDialog(),
+    );
+  }
+
+  void _showQuickSaleDialog(BuildContext context) async {
+    final order = await showDialog<OrderModel>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => const _QuickSaleDialog(),
+    );
+    if (order != null && context.mounted) {
+      showDialog(
+        context: context,
+        builder: (_) => ReceiptDialog(order: order),
+      );
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Order Detail Dialog
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _OrderDetailDialog extends StatefulWidget {
+  final OrderModel order;
+  const _OrderDetailDialog({required this.order});
+  @override
+  State<_OrderDetailDialog> createState() => _OrderDetailDialogState();
+}
+
+class _OrderDetailDialogState extends State<_OrderDetailDialog> {
+  bool _updatingStatus  = false;
+  bool _updatingPayment = false;
+  bool _cancelling      = false;
+  bool _alsoMarkPaid    = true;
+
+  OrderModel get o => widget.order;
+
+  static const _statusSteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+
+  int get _stepIndex => _statusSteps.indexOf(o.status);
+
+  @override
+  Widget build(BuildContext context) {
+    final isPaid      = o.paymentStatus == 'Paid';
+    final isCancelled = o.status == 'Cancelled';
+    final isDelivered = o.status == 'Delivered';
+
+    final nextStatus = switch (o.status) {
+      'Pending'    => 'Confirmed',
+      'Confirmed'  => 'In Transit',
+      'In Transit' => 'Delivered',
+      _            => '',
+    };
+    final nextLabel = switch (o.status) {
+      'Pending'    => 'Confirm Order',
+      'Confirmed'  => 'Dispatch for Delivery',
+      'In Transit' => 'Mark as Delivered',
+      _            => '',
+    };
+    final nextIcon = switch (o.status) {
+      'Pending'    => Icons.thumb_up_outlined,
+      'Confirmed'  => Icons.local_shipping_outlined,
+      'In Transit' => Icons.check_circle_outline,
+      _            => Icons.circle,
+    };
+    final nextColor = switch (o.status) {
+      'Pending'    => AppColors.accent,
+      'Confirmed'  => AppColors.warn,
+      'In Transit' => AppColors.accent2,
+      _            => AppColors.muted,
+    };
+
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // ── Dialog header ─────────────────────────────────────────
+                Row(children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.receipt_long_outlined,
+                        color: AppColors.accent, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(o.displayId, style: TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.bold,
+                        color: AppColors.text, fontFamily: 'monospace')),
+                    if (o.createdAt != null)
+                      Text(_formatDate(o.createdAt!),
+                          style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  ])),
+                  _statusBadge(o.status),
+                  const SizedBox(width: 10),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ]),
+                const SizedBox(height: 20),
+                Divider(color: AppColors.border, height: 1),
+                const SizedBox(height: 20),
+
+                // ── Info grid ─────────────────────────────────────────────
+                _infoGrid(),
+                const SizedBox(height: 20),
+
+                // ── Status timeline ───────────────────────────────────────
+                if (!isCancelled) ...[
+                  _sectionLabel('Order Progress'),
+                  const SizedBox(height: 12),
+                  _statusTimeline(),
+                  const SizedBox(height: 20),
+                ],
+
+                // ── Payment section ───────────────────────────────────────
+                _sectionLabel('Payment'),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: isPaid
+                        ? AppColors.accent2.withValues(alpha: 0.06)
+                        : AppColors.danger.withValues(alpha: 0.06),
+                    border: Border.all(
+                        color: (isPaid ? AppColors.accent2 : AppColors.danger)
+                            .withValues(alpha: 0.3)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Container(
+                      width: 36, height: 36,
+                      decoration: BoxDecoration(
+                        color: (isPaid ? AppColors.accent2 : AppColors.danger)
+                            .withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        isPaid ? Icons.check_circle : Icons.pending_actions,
+                        color: isPaid ? AppColors.accent2 : AppColors.danger,
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(o.paymentMethod,
+                          style: TextStyle(fontSize: 13, color: AppColors.text,
+                              fontWeight: FontWeight.w600)),
+                      Text(isPaid ? 'Payment received' : 'Payment pending',
+                          style: TextStyle(fontSize: 11,
+                              color: isPaid ? AppColors.accent2 : AppColors.danger)),
+                    ])),
+                    Text('₱${o.amount.toStringAsFixed(0)}',
+                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
+                            color: AppColors.text, fontFamily: 'monospace')),
+                  ]),
+                ),
+
+                // Mark Paid / Mark Unpaid — visible regardless of delivery status
+                if (!isCancelled) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _updatingPayment
+                          ? null
+                          : () async {
+                              setState(() => _updatingPayment = true);
+                              final nav = Navigator.of(context);
+                              await FirestoreService.updateOrderPayment(
+                                  o.id!, isPaid ? 'Unpaid' : 'Paid');
+                              if (mounted) {
+                                setState(() => _updatingPayment = false);
+                                nav.pop();
+                              }
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: isPaid ? AppColors.muted : AppColors.accent2,
+                        side: BorderSide(
+                            color: (isPaid ? AppColors.muted : AppColors.accent2)
+                                .withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: _updatingPayment
+                          ? SizedBox(width: 14, height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2,
+                                  color: AppColors.accent2))
+                          : Icon(isPaid ? Icons.undo : Icons.payments_outlined, size: 16),
+                      label: Text(isPaid ? 'Mark as Unpaid' : 'Mark as Paid',
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Divider(color: AppColors.border, height: 1),
+                const SizedBox(height: 16),
+
+                // ── Action footer ─────────────────────────────────────────
+                if (!isCancelled && !isDelivered && nextLabel.isNotEmpty) ...[
+                  // When delivering an unpaid order, offer to mark paid too
+                  if (nextStatus == 'Delivered' && !isPaid) ...[
+                    GestureDetector(
+                      onTap: () =>
+                          setState(() => _alsoMarkPaid = !_alsoMarkPaid),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: _alsoMarkPaid
+                              ? AppColors.accent2.withValues(alpha: 0.08)
+                              : AppColors.surface2,
+                          border: Border.all(
+                            color: _alsoMarkPaid
+                                ? AppColors.accent2.withValues(alpha: 0.4)
+                                : AppColors.border,
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(children: [
+                          Icon(
+                            _alsoMarkPaid
+                                ? Icons.check_box
+                                : Icons.check_box_outline_blank,
+                            color: _alsoMarkPaid
+                                ? AppColors.accent2
+                                : AppColors.muted,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Also mark payment as received'
+                              ' (₱${o.amount.toStringAsFixed(0)})',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: _alsoMarkPaid
+                                    ? AppColors.accent2
+                                    : AppColors.text2,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _updatingStatus
+                          ? null
+                          : () async {
+                              setState(() => _updatingStatus = true);
+                              final nav = Navigator.of(context);
+                              await FirestoreService.updateOrderStatus(
+                                  o.id!, nextStatus);
+                              if (nextStatus == 'Delivered' &&
+                                  !isPaid &&
+                                  _alsoMarkPaid) {
+                                await FirestoreService.updateOrderPayment(
+                                    o.id!, 'Paid');
+                              }
+                              if (nextStatus == 'Delivered') {
+                                if (o.isRefill) {
+                                  await FirestoreService.refillGallons(
+                                      o.gallonIds);
+                                } else {
+                                  await FirestoreService.autoRegisterGallons(
+                                    orderId:      o.id!,
+                                    customerId:   o.customerId,
+                                    customerName: o.customerName,
+                                    quantity:     o.quantity,
+                                  );
+                                }
+                              }
+                              if (mounted) {
+                                setState(() => _updatingStatus = false);
+                                nav.pop();
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: nextColor,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      icon: _updatingStatus
+                          ? const SizedBox(
+                              width: 16, height: 16,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : Icon(nextIcon, size: 16),
+                      label: Text(nextLabel,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+
+                if (!isCancelled && !isDelivered)
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: _cancelling ? null : () async {
+                        setState(() => _cancelling = true);
+                        final nav = Navigator.of(context);
+                        final confirm = await _confirmCancelInDialog(context);
+                        if (confirm == true) {
+                          await FirestoreService.cancelOrder(o.id!);
+                          if (!o.isRefill) {
+                            await FirestoreService.restoreInventoryGallons(
+                                o.quantity);
+                          }
+                          if (mounted) nav.pop();
+                        } else {
+                          if (mounted) setState(() => _cancelling = false);
+                        }
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                        side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      child: _cancelling
+                          ? SizedBox(width: 14, height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.danger))
+                          : const Text('Cancel Order',
+                              style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+
+                if (isCancelled)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.cancel_outlined, size: 14, color: AppColors.danger),
+                      const SizedBox(width: 6),
+                      Text('This order has been cancelled',
+                          style: TextStyle(fontSize: 12, color: AppColors.danger)),
+                    ]),
+                  ),
+
+                if (isDelivered && isPaid) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent2.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.check_circle_outline, size: 14, color: AppColors.accent2),
+                      const SizedBox(width: 6),
+                      Text('Order delivered & payment received',
+                          style: TextStyle(fontSize: 12, color: AppColors.accent2)),
+                    ]),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        showDialog(
+                          context: context,
+                          builder: (_) => ReceiptDialog(order: o),
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent2,
+                        side: BorderSide(color: AppColors.accent2.withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      icon: const Icon(Icons.receipt_outlined, size: 16),
+                      label: const Text('Print Receipt / Invoice',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Sub-widgets ──────────────────────────────────────────────────────────
+
+  Widget _infoGrid() => Column(children: [
+    Row(children: [
+      Expanded(child: _infoTile('Customer', o.customerName,
+          icon: Icons.person_outline)),
+      const SizedBox(width: 12),
+      Expanded(child: _infoTile('Contact', o.customerContact,
+          icon: Icons.phone_outlined)),
+    ]),
+    const SizedBox(height: 10),
+    Row(children: [
+      Expanded(child: _infoTile('Order Type', o.type,
+          icon: o.type == 'Delivery'
+              ? Icons.delivery_dining : Icons.storefront)),
+      const SizedBox(width: 12),
+      Expanded(child: _infoTile('Quantity', '${o.quantity} gallon${o.quantity > 1 ? "s" : ""}',
+          icon: Icons.water_drop_outlined)),
+    ]),
+    if (o.address.isNotEmpty) ...[
+      const SizedBox(height: 10),
+      _infoTile('Delivery Address', o.address, icon: Icons.location_on_outlined),
+    ],
+    if (o.notes != null && o.notes!.isNotEmpty) ...[
+      const SizedBox(height: 10),
+      _infoTile('Notes', o.notes!, icon: Icons.notes_outlined),
+    ],
+  ]);
+
+  Widget _infoTile(String label, String value, {required IconData icon}) =>
+      Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.surface2,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Row(children: [
+          Icon(icon, size: 13, color: AppColors.muted),
+          const SizedBox(width: 8),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: TextStyle(fontSize: 9, color: AppColors.muted,
+                letterSpacing: 0.4, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 2),
+            Text(value, style: TextStyle(fontSize: 12, color: AppColors.text,
+                fontWeight: FontWeight.w500),
+                overflow: TextOverflow.ellipsis, maxLines: 2),
+          ])),
+        ]),
+      );
+
+  Widget _statusTimeline() {
+    return Row(children: List.generate(_statusSteps.length, (i) {
+      final step   = _statusSteps[i];
+      final done   = _stepIndex >= i;
+      final active = _stepIndex == i;
+      final color  = done ? AppColors.accent2 : AppColors.border;
+
+      return Expanded(child: Row(children: [
+        Expanded(child: Column(children: [
+          Container(
+            width: 28, height: 28,
+            decoration: BoxDecoration(
+              color: done ? color.withValues(alpha: 0.15) : AppColors.surface2,
+              shape: BoxShape.circle,
+              border: Border.all(color: color, width: active ? 2 : 1),
+            ),
+            child: Icon(
+              done ? Icons.check : _stepIcon(step),
+              size: 13,
+              color: done ? color : AppColors.muted,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(step, textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 9,
+                  color: active ? AppColors.text : (done ? AppColors.accent2 : AppColors.muted),
+                  fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
+        ])),
+        if (i < _statusSteps.length - 1)
+          Expanded(child: Container(
+            height: 1,
+            margin: const EdgeInsets.only(bottom: 18),
+            color: _stepIndex > i ? AppColors.accent2 : AppColors.border,
+          )),
+      ]));
+    }));
+  }
+
+  IconData _stepIcon(String step) => switch (step) {
+    'Confirmed'  => Icons.thumb_up_outlined,
+    'In Transit' => Icons.local_shipping_outlined,
+    'Delivered'  => Icons.check_circle_outline,
+    _            => Icons.circle_outlined,
+  };
+
+  Widget _sectionLabel(String text) => Text(text.toUpperCase(),
+      style: TextStyle(fontSize: 10, color: AppColors.muted,
+          fontWeight: FontWeight.w700, letterSpacing: 0.8));
+
+  Widget _statusBadge(String status) {
+    final color = switch (status) {
+      'Delivered'  => AppColors.accent2,
+      'In Transit' => AppColors.accent,
+      'Confirmed'  => AppColors.warn,
+      'Cancelled'  => AppColors.danger,
+      _            => AppColors.muted,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(status, style: TextStyle(
+          fontSize: 11, color: color, fontWeight: FontWeight.w700)),
+    );
+  }
+
+  String _formatDate(DateTime dt) {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
+    final m = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}  $h:$m $ampm';
+  }
+
+  Future<bool?> _confirmCancelInDialog(BuildContext context) => showDialog<bool>(
+    context: context,
+    builder: (_) => AlertDialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      title: Text('Cancel Order?',
+          style: TextStyle(color: AppColors.text, fontSize: 16)),
+      content: Text('This will cancel ${o.displayId} for ${o.customerName}.',
+          style: TextStyle(color: AppColors.muted, fontSize: 13)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: Text('Back', style: TextStyle(color: AppColors.muted)),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Cancel Order'),
+        ),
+      ],
+    ),
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// New Order Dialog
+// ═══════════════════════════════════════════════════════════════════════════
+
+class _NewOrderDialog extends StatefulWidget {
+  const _NewOrderDialog();
+  @override
+  State<_NewOrderDialog> createState() => _NewOrderDialogState();
+}
+
+class _NewOrderDialogState extends State<_NewOrderDialog> {
+  List<CustomerModel> _customers = [];
+  CustomerModel? _selectedCustomer;
+  String _orderCategory = 'New Gallon'; // 'New Gallon' | 'Refill'
+  String _type = 'Delivery';
+  String _paymentMethod = 'Cash';
+  int _quantity = 1;
+  bool _loading = false;
+  bool _saving = false;
+  String? _error;
+
+  // Refill — gallons belonging to the selected customer
+  List<Map<String, dynamic>> _customerGallons = [];
+  bool _gallonsLoading = false;
+
+  final _addressCtrl = TextEditingController();
+  final _notesCtrl   = TextEditingController();
+
+  static const _refillPrice    = 30.0;
+  static const _newGallonPrice = 150.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCustomers();
+  }
+
+  @override
+  void dispose() {
+    _addressCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCustomers() async {
+    setState(() => _loading = true);
+    final snap = await FirestoreService.customers.get();
+    setState(() {
+      _customers = snap.docs
+          .map((d) => CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+          .toList();
+      _loading = false;
+    });
+  }
+
+  double get _unitPrice =>
+      _orderCategory == 'Refill' ? _refillPrice : _newGallonPrice;
+
+  Future<void> _loadCustomerGallons(String customerId) async {
+    setState(() => _gallonsLoading = true);
+    try {
+      final snap = await FirestoreService.gallons
+          .where('customerId', isEqualTo: customerId)
+          .get();
+      setState(() {
+        _customerGallons = snap.docs
+            .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
+            .toList();
+        _gallonsLoading = false;
+      });
+    } catch (_) {
+      setState(() => _gallonsLoading = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    if (_selectedCustomer == null) {
+      setState(() => _error = 'Please select a customer.');
+      return;
+    }
+    if (_type == 'Delivery' && _addressCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Please enter the delivery address.');
+      return;
+    }
+    setState(() { _saving = true; _error = null; });
+    try {
+      // Only deduct a container for new gallon orders — refills use the
+      // customer's existing gallon.
+      if (_orderCategory == 'New Gallon') {
+        await FirestoreService.deductInventoryByName('5-Gallon Container', _quantity);
+      }
+      final addr = _addressCtrl.text.trim();
+      await FirestoreService.addOrder(OrderModel(
+        customerId:      _selectedCustomer!.id!,
+        customerName:    _selectedCustomer!.fullName,
+        customerContact: _selectedCustomer!.contact,
+        address:         _type == 'Pick-up' && addr.isEmpty ? 'Pick-up — Station' : addr,
+        quantity:        _quantity,
+        amount:          _quantity * _unitPrice,
+        orderCategory:   _orderCategory,
+        type:            _type,
+        paymentMethod:   _paymentMethod,
+        paymentStatus:   'Unpaid',
+        status:          'Pending',
+        notes:           _notesCtrl.text.trim(),
+      ).toMap());
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      setState(() => _error = 'Error: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final price = _unitPrice;
+    final total = _quantity * price;
+
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text('New Order', style: TextStyle(
+                    color: AppColors.text, fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                  padding: EdgeInsets.zero, constraints: const BoxConstraints(),
+                ),
+              ]),
+              const SizedBox(height: 20),
+
+              // ── Order Category ─────────────────────────────────────────
+              _label('Order Category'),
+              const SizedBox(height: 4),
+              Row(children: ['New Gallon', 'Refill'].map((cat) {
+                final active = _orderCategory == cat;
+                final isRefill = cat == 'Refill';
+                return Expanded(child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _orderCategory = cat;
+                      _customerGallons = [];
+                    });
+                    if (isRefill && _selectedCustomer != null) {
+                      _loadCustomerGallons(_selectedCustomer!.id!);
+                    }
+                  },
+                  child: Container(
+                    margin: EdgeInsets.only(right: !isRefill ? 8 : 0),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? (isRefill ? AppColors.accent2 : AppColors.accent)
+                          : AppColors.surface2,
+                      border: Border.all(color: active
+                          ? (isRefill ? AppColors.accent2 : AppColors.accent)
+                          : AppColors.border),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
+                          size: 14,
+                          color: active ? Colors.white : AppColors.muted),
+                      const SizedBox(width: 6),
+                      Text(cat, style: TextStyle(fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: active ? Colors.white : AppColors.muted)),
+                    ]),
+                  ),
+                ));
+              }).toList()),
+              const SizedBox(height: 8),
+
+              // Refill info banner
+              if (_orderCategory == 'Refill')
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent2.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(color: AppColors.accent2.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.info_outline, size: 12, color: AppColors.accent2),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(
+                      'Refill — customer brings their own gallon. '
+                      'No container will be deducted from inventory.',
+                      style: TextStyle(fontSize: 10, color: AppColors.accent2),
+                    )),
+                  ]),
+                ),
+              const SizedBox(height: 12),
+
+              _label('Customer'),
+              const SizedBox(height: 4),
+              _loading
+                  ? Center(child: CircularProgressIndicator(color: AppColors.accent))
+                  : DropdownButtonFormField<CustomerModel>(
+                      initialValue: _selectedCustomer,
+                      dropdownColor: AppColors.surface2,
+                      style: TextStyle(color: AppColors.text, fontSize: 13),
+                      hint: Text('Select customer',
+                          style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                      decoration: _inputDeco(),
+                      items: _customers.map((c) => DropdownMenuItem(
+                        value: c,
+                        child: Text('${c.fullName}  •  ${c.contact}',
+                            style: TextStyle(color: AppColors.text, fontSize: 13)),
+                      )).toList(),
+                      onChanged: (c) {
+                        setState(() {
+                          _selectedCustomer = c;
+                          _customerGallons = [];
+                          if (c != null && _addressCtrl.text.isEmpty) {
+                            _addressCtrl.text = c.address;
+                          }
+                        });
+                        if (c != null && _orderCategory == 'Refill') {
+                          _loadCustomerGallons(c.id!);
+                        }
+                      },
+                    ),
+
+              // ── Registered gallons (Refill only) ──────────────────────
+              if (_orderCategory == 'Refill' && _selectedCustomer != null) ...[
+                const SizedBox(height: 10),
+                _label('Customer\'s Registered Gallons'),
+                const SizedBox(height: 4),
+                if (_gallonsLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: LinearProgressIndicator(),
+                  )
+                else if (_customerGallons.isEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warn.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.warning_amber, size: 14, color: AppColors.warn),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(
+                        'No gallons registered for this customer. '
+                        'Consider using "New Gallon" instead.',
+                        style: TextStyle(fontSize: 11, color: AppColors.warn),
+                      )),
+                    ]),
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _customerGallons.map((g) {
+                      final code = g['gallonCode'] as String? ?? g['id'] as String;
+                      final status = g['status'] as String? ?? '';
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent2.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                              color: AppColors.accent2.withValues(alpha: 0.35)),
+                        ),
+                        child: Text('$code  ·  $status',
+                            style: TextStyle(
+                                fontSize: 11, color: AppColors.accent2,
+                                fontFamily: 'monospace')),
+                      );
+                    }).toList(),
+                  ),
+              ],
+              const SizedBox(height: 12),
+
+              _label('Dispatch Type'),
+              const SizedBox(height: 4),
+              Row(children: ['Delivery', 'Pick-up'].map((t) {
+                final active = _type == t;
+                return Expanded(child: GestureDetector(
+                  onTap: () => setState(() => _type = t),
+                  child: Container(
+                    margin: EdgeInsets.only(right: t == 'Delivery' ? 8 : 0),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: active ? AppColors.accent : AppColors.surface2,
+                      border: Border.all(
+                          color: active ? AppColors.accent : AppColors.border),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(t == 'Delivery' ? Icons.delivery_dining : Icons.shopping_bag_outlined,
+                          size: 14,
+                          color: active ? Colors.white : AppColors.muted),
+                      const SizedBox(width: 6),
+                      Text(t, style: TextStyle(fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: active ? Colors.white : AppColors.muted)),
+                    ]),
+                  ),
+                ));
+              }).toList()),
+              const SizedBox(height: 12),
+
+              _label('Quantity (Gallons)'),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(children: [
+                  _qtyBtn(Icons.remove,
+                      () { if (_quantity > 1) setState(() => _quantity--); }),
+                  const SizedBox(width: 16),
+                  Text('$_quantity', style: TextStyle(fontSize: 18,
+                      fontWeight: FontWeight.bold, color: AppColors.text)),
+                  const SizedBox(width: 16),
+                  _qtyBtn(Icons.add, () => setState(() => _quantity++)),
+                  const Spacer(),
+                  Text('₱${price.toStringAsFixed(0)} × $_quantity = ',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  Text('₱${total.toStringAsFixed(0)}',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold,
+                          color: AppColors.accent2)),
+                ]),
+              ),
+              const SizedBox(height: 12),
+
+              _label(_type == 'Delivery' ? 'Delivery Address' : 'Address (optional)'),
+              const SizedBox(height: 4),
+              TextField(
+                controller: _addressCtrl,
+                maxLines: 2,
+                style: TextStyle(fontSize: 13, color: AppColors.text),
+                decoration: _inputDeco(hint: 'Enter address'),
+              ),
+              const SizedBox(height: 12),
+
+              _label('Payment Method'),
+              const SizedBox(height: 4),
+              Row(children: ['Cash', 'GCash', 'COD'].map((m) {
+                final active = _paymentMethod == m;
+                return Expanded(child: GestureDetector(
+                  onTap: () => setState(() => _paymentMethod = m),
+                  child: Container(
+                    margin: EdgeInsets.only(right: m != 'COD' ? 8 : 0),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: active ? AppColors.accent2 : AppColors.surface2,
+                      border: Border.all(
+                          color: active ? AppColors.accent2 : AppColors.border),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(m, textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+                            color: active ? Colors.white : AppColors.muted)),
+                  ),
+                ));
+              }).toList()),
+
+              // Payment note
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Row(children: [
+                  Icon(Icons.info_outline, size: 12, color: AppColors.muted),
+                  const SizedBox(width: 6),
+                  Text(
+                    _paymentMethod == 'Cash'
+                        ? 'Cash orders are marked as Paid immediately.'
+                        : _paymentMethod == 'GCash'
+                            ? 'GCash orders start as Unpaid — mark paid after screenshot confirmation.'
+                            : 'COD orders start as Unpaid — mark paid upon delivery.',
+                    style: TextStyle(fontSize: 10, color: AppColors.muted),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 12),
+
+              _label('Notes (Optional)'),
+              const SizedBox(height: 4),
+              TextField(
+                controller: _notesCtrl,
+                style: TextStyle(fontSize: 13, color: AppColors.text),
+                decoration: _inputDeco(hint: 'e.g. Leave at the gate'),
+              ),
+
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.1),
+                    border: Border.all(
+                        color: AppColors.danger.withValues(alpha: 0.4)),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(_error!,
+                      style: TextStyle(fontSize: 12, color: AppColors.danger)),
+                ),
+              ],
+              const SizedBox(height: 20),
+
+              Row(children: [
+                Expanded(child: OutlinedButton(
+                  onPressed: () => Navigator.pop(context),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border)),
+                  child: const Text('Cancel'),
+                )),
+                const SizedBox(width: 12),
+                Expanded(child: ElevatedButton(
+                  onPressed: _saving ? null : _submit,
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white),
+                  child: _saving
+                      ? SizedBox(width: 16, height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white))
+                      : const Text('Create Order'),
+                )),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String text) => Text(text, style: TextStyle(
+      fontSize: 11, color: AppColors.text2, fontWeight: FontWeight.w500));
+
+  Widget _qtyBtn(IconData icon, VoidCallback onTap) => GestureDetector(
+    onTap: onTap,
+    child: Container(
+      width: 28, height: 28,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(5),
+      ),
+      child: Icon(icon, size: 14, color: AppColors.text),
+    ),
+  );
+
+  InputDecoration _inputDeco({String? hint}) => InputDecoration(
+    hintText: hint,
+    hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+    filled: true, fillColor: AppColors.surface2,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+        borderSide: BorderSide(color: AppColors.border)),
+    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+        borderSide: BorderSide(color: AppColors.border)),
+    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+        borderSide: BorderSide(color: AppColors.accent)),
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Quick Sale Dialog  — walk-in POS (no customer account required)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// Prevents the user from typing a value above [max] in a numeric TextField.
+class _MaxValueFormatter extends TextInputFormatter {
+  final int max;
+  const _MaxValueFormatter(this.max);
+  @override
+  TextEditingValue formatEditUpdate(
+      TextEditingValue old, TextEditingValue next) {
+    if (next.text.isEmpty) return next;
+    final v = int.tryParse(next.text);
+    if (v == null || v > max) return old;
+    return next;
+  }
+}
+
+class _PosProduct {
+  final String   name;
+  final String   unit;
+  final double   price;
+  final IconData icon;
+  final bool     isGallon;
+  // Exact Firestore inventory `name` field; null = no automatic stock deduction.
+  final String?  inventoryName;
+  const _PosProduct(this.name, this.unit, this.price, this.icon,
+      {this.isGallon = false, this.inventoryName});
+}
+
+class _QuickSaleDialog extends StatefulWidget {
+  const _QuickSaleDialog();
+  @override
+  State<_QuickSaleDialog> createState() => _QuickSaleDialogState();
+}
+
+class _QuickSaleDialogState extends State<_QuickSaleDialog> {
+
+  // ── Products ────────────────────────────────────────────────────────────
+  // Refill products (customer brings own gallon) → inventoryName: null so no
+  // container is deducted.  New Gallon products deduct a container from stock.
+  static const _products = [
+    _PosProduct('5-Gal Refill',  'refill',  30.0, Icons.water,
+        isGallon: true, inventoryName: null),
+    _PosProduct('Slim Refill',   'refill',  20.0, Icons.water_drop,
+        isGallon: true, inventoryName: null),
+    _PosProduct('5-Gal (New)',   'new gallon', 150.0, Icons.add_circle_outline,
+        isGallon: true, inventoryName: '5-Gallon Container'),
+    _PosProduct('Purified Water','per jug', 15.0, Icons.local_drink_outlined),
+  ];
+
+  final Map<int, int> _cart = {};   // product index → quantity
+  String  _paymentMethod = 'Cash';
+  double  _cashTendered  = 0;
+  bool    _saving        = false;
+  String? _error;
+
+  final _nameCtrl   = TextEditingController();
+  final _tenderCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _tenderCtrl.dispose();
+    super.dispose();
+  }
+
+  double get _total   => _cart.entries.fold(0.0, (s, e) => s + _products[e.key].price * e.value);
+  double get _change  => (_cashTendered - _total).clamp(0.0, double.infinity);
+  bool   get _isEmpty => _cart.isEmpty || _cart.values.every((q) => q == 0);
+  int    get _gallons => _cart.entries
+      .where((e) => _products[e.key].isGallon)
+      .fold(0, (s, e) => s + e.value);
+
+  void _adjust(int idx, int delta) {
+    setState(() {
+      final next = ((_cart[idx] ?? 0) + delta).clamp(0, 99);
+      next == 0 ? _cart.remove(idx) : _cart[idx] = next;
+    });
+  }
+
+  Future<void> _completeSale(BuildContext context) async {
+    if (_isEmpty) { setState(() => _error = 'Add at least one product.'); return; }
+    if (_paymentMethod == 'Cash') {
+      if (_cashTendered <= 0) {
+        setState(() => _error = 'Enter the cash amount tendered by the customer.');
+        return;
+      }
+      if (_cashTendered < _total) {
+        setState(() => _error =
+            'Cash tendered (₱${_cashTendered.toStringAsFixed(0)}) is less than the total (₱${_total.toStringAsFixed(0)}).');
+        return;
+      }
+    }
+    setState(() { _saving = true; _error = null; });
+    final nav = Navigator.of(context);
+    try {
+      // Deduct each product from its specific inventory item.
+      for (final entry in _cart.entries) {
+        final p = _products[entry.key];
+        if (p.inventoryName != null) {
+          await FirestoreService.deductInventoryByName(
+              p.inventoryName!, entry.value);
+        }
+      }
+
+      final notes = _cart.entries
+          .map((e) => '${_products[e.key].name} ×${e.value} ₱${(_products[e.key].price * e.value).toStringAsFixed(0)}')
+          .join(' | ');
+
+      // If any product in the cart is a new gallon purchase, mark order as
+      // New Gallon; otherwise it's a Refill walk-in.
+      final hasNewGallon = _cart.keys.any(
+          (i) => _products[i].inventoryName == '5-Gallon Container');
+      final orderCategory = hasNewGallon ? 'New Gallon' : 'Refill';
+
+      final name   = _nameCtrl.text.trim();
+      final change = _paymentMethod == 'Cash'
+          ? (_cashTendered - _total).clamp(0.0, double.infinity)
+          : null;
+      final data = <String, dynamic>{
+        'customerId':      '',
+        'customerName':    name.isEmpty ? 'Walk-in Customer' : name,
+        'customerContact': '',
+        'address':         'Walk-in — Counter',
+        'type':            'Walk-in',
+        'orderCategory':   orderCategory,
+        'quantity':        _gallons > 0 ? _gallons : 1,
+        'amount':          _total,
+        'paymentMethod':   _paymentMethod,
+        'paymentStatus':   'Paid',
+        'status':          'Completed',
+        'notes':           notes,
+        if (_paymentMethod == 'Cash' && _cashTendered > 0)
+          'cashTendered': _cashTendered,
+        if (change != null && change >= 0)
+          'change': change,
+      };
+      final ref = await FirestoreService.addOrder(data);
+      if (!mounted) return;
+      nav.pop(OrderModel.fromMap(ref.id, {...data, 'createdAt': Timestamp.now()}));
+    } catch (e) {
+      if (mounted) setState(() { _saving = false; _error = e.toString(); });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total  = _total;
+    final change = (_paymentMethod == 'Cash' && _cashTendered > 0) ? _change : null;
+
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 580),
+        child: Column(children: [
+
+          // ── Header ────────────────────────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.fromLTRB(18, 14, 12, 14),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: AppColors.border))),
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.accent2.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.point_of_sale_outlined,
+                    color: AppColors.accent2, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Quick Sale', style: TextStyle(
+                      color: AppColors.text, fontSize: 15,
+                      fontWeight: FontWeight.bold)),
+                  Text('Walk-in · no account required',
+                      style: TextStyle(color: AppColors.muted, fontSize: 10)),
+                ],
+              )),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+              ),
+            ]),
+          ),
+
+          // ── Two-panel body ────────────────────────────────────────────────
+          Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+
+            // LEFT — product grid ──────────────────────────────────────────
+            Expanded(
+              flex: 55,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Text('SELECT PRODUCTS', style: TextStyle(
+                      fontSize: 9, color: AppColors.muted,
+                      fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+                ),
+                Expanded(
+                  child: GridView.count(
+                    crossAxisCount: 2,
+                    childAspectRatio: 1.2,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    children: List.generate(_products.length, (i) {
+                      final p   = _products[i];
+                      final qty = _cart[i] ?? 0;
+                      final sel = qty > 0;
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 130),
+                        decoration: BoxDecoration(
+                          color: sel
+                              ? AppColors.accent2.withValues(alpha: 0.08)
+                              : AppColors.surface2,
+                          border: Border.all(
+                            color: sel
+                                ? AppColors.accent2.withValues(alpha: 0.5)
+                                : AppColors.border,
+                            width: sel ? 1.5 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(p.icon, size: 26,
+                                color: sel ? AppColors.accent2 : AppColors.muted),
+                            const SizedBox(height: 4),
+                            Text(p.name, textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: sel ? AppColors.text : AppColors.text2)),
+                            Text(p.unit, style: TextStyle(
+                                fontSize: 9, color: AppColors.muted)),
+                            Text('₱${p.price.toStringAsFixed(0)}',
+                                style: TextStyle(fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: sel ? AppColors.accent2 : AppColors.muted)),
+                            const SizedBox(height: 8),
+                            Row(mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                              _qBtn(Icons.remove,
+                                  () => _adjust(i, -1), enabled: qty > 0),
+                              SizedBox(width: 30,
+                                  child: Text('$qty', textAlign: TextAlign.center,
+                                      style: TextStyle(fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                          color: sel
+                                              ? AppColors.accent2
+                                              : AppColors.muted))),
+                              _qBtn(Icons.add, () => _adjust(i, 1)),
+                            ]),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: TextField(
+                    controller: _nameCtrl,
+                    style: TextStyle(fontSize: 12, color: AppColors.text),
+                    decoration: InputDecoration(
+                      hintText: 'Customer name (optional)',
+                      hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                      prefixIcon: Icon(Icons.person_outline,
+                          size: 15, color: AppColors.muted),
+                      filled: true, fillColor: AppColors.surface2, isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 10),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.accent2)),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+
+            VerticalDivider(color: AppColors.border, width: 1),
+
+            // RIGHT — order summary + payment ─────────────────────────────
+            Expanded(
+              flex: 45,
+              child: Column(children: [
+
+                // Cart list
+                Expanded(
+                  child: _isEmpty
+                      ? Center(child: Column(
+                          mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.add_shopping_cart_outlined,
+                              size: 36, color: AppColors.border),
+                          const SizedBox(height: 8),
+                          Text('Tap + on a product\nto add it here',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12,
+                                  color: AppColors.muted)),
+                        ]))
+                      : ListView(
+                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                          children: [
+                            Text('ORDER', style: TextStyle(fontSize: 9,
+                                color: AppColors.muted,
+                                fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+                            const SizedBox(height: 10),
+                            ..._cart.entries.map((e) {
+                              final p = _products[e.key];
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Row(children: [
+                                  Expanded(child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(p.name, style: TextStyle(
+                                          fontSize: 12, fontWeight: FontWeight.w600,
+                                          color: AppColors.text)),
+                                      Text('₱${p.price.toStringAsFixed(0)} × ${e.value}',
+                                          style: TextStyle(fontSize: 10,
+                                              color: AppColors.muted)),
+                                    ],
+                                  )),
+                                  Text('₱${(p.price * e.value).toStringAsFixed(0)}',
+                                      style: TextStyle(fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.accent2,
+                                          fontFamily: 'monospace')),
+                                ]),
+                              );
+                            }),
+                          ],
+                        ),
+                ),
+
+                // Total bar
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface2,
+                    border: Border(top: BorderSide(color: AppColors.border)),
+                  ),
+                  child: Row(children: [
+                    Text('TOTAL', style: TextStyle(fontSize: 11,
+                        fontWeight: FontWeight.w700, color: AppColors.muted,
+                        letterSpacing: 0.5)),
+                    const Spacer(),
+                    Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
+                        fontSize: 26, fontWeight: FontWeight.w900,
+                        color: AppColors.text, fontFamily: 'monospace')),
+                  ]),
+                ),
+
+                // Payment method
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                  child: Row(children: ['Cash', 'GCash'].map((m) {
+                    final active = _paymentMethod == m;
+                    return Expanded(child: GestureDetector(
+                      onTap: () => setState(() {
+                        _paymentMethod = m;
+                        _cashTendered  = 0;
+                        _tenderCtrl.clear();
+                      }),
+                      child: Container(
+                        margin: EdgeInsets.only(right: m == 'Cash' ? 6 : 0),
+                        padding: const EdgeInsets.symmetric(vertical: 9),
+                        decoration: BoxDecoration(
+                          color: active ? AppColors.accent2 : AppColors.surface2,
+                          border: Border.all(
+                              color: active
+                                  ? AppColors.accent2
+                                  : AppColors.border),
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              m == 'Cash'
+                                  ? Icons.payments_outlined
+                                  : Icons.phone_android_outlined,
+                              size: 14,
+                              color: active ? Colors.white : AppColors.muted,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(m, style: TextStyle(fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: active ? Colors.white : AppColors.muted)),
+                          ],
+                        ),
+                      ),
+                    ));
+                  }).toList()),
+                ),
+
+                // Amount Tendered (Cash only) — always visible
+                if (_paymentMethod == 'Cash') ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('AMOUNT TENDERED',
+                            style: TextStyle(
+                                fontSize: 9,
+                                color: AppColors.muted,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.7)),
+                        const SizedBox(height: 6),
+
+                        // Philippine peso bill denomination chips
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [20, 50, 100, 200, 500, 1000].map((bill) {
+                            final d      = bill.toDouble();
+                            final active = _cashTendered == d;
+                            return GestureDetector(
+                              onTap: () {
+                                final text = bill.toString();
+                                _tenderCtrl.value = TextEditingValue(
+                                  text: text,
+                                  selection: TextSelection.collapsed(
+                                      offset: text.length),
+                                );
+                                setState(() {
+                                  _cashTendered = d;
+                                  _error = null;
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? AppColors.accent2
+                                      : AppColors.surface2,
+                                  border: Border.all(
+                                      color: active
+                                          ? AppColors.accent2
+                                          : AppColors.border),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text('₱$bill',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: active
+                                            ? Colors.white
+                                            : AppColors.text2,
+                                        fontFamily: 'monospace')),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Manual typed input
+                        TextField(
+                          controller: _tenderCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                            _MaxValueFormatter(99999),
+                          ],
+                          style: TextStyle(
+                              fontSize: 20,
+                              color: AppColors.text,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'monospace'),
+                          decoration: InputDecoration(
+                            prefixText: '₱ ',
+                            prefixStyle: TextStyle(
+                                fontSize: 16,
+                                color: AppColors.muted,
+                                fontWeight: FontWeight.w600),
+                            hintText: '0',
+                            hintStyle: TextStyle(
+                                fontSize: 20, color: AppColors.border),
+                            helperText:
+                                'Or type custom amount  ·  digits only  ·  max ₱99,999',
+                            helperStyle: TextStyle(
+                                fontSize: 10, color: AppColors.muted),
+                            filled: true,
+                            fillColor: AppColors.surface2,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 12),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(6),
+                                borderSide:
+                                    BorderSide(color: AppColors.border)),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(6),
+                                borderSide:
+                                    BorderSide(color: AppColors.border)),
+                            focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(6),
+                                borderSide:
+                                    BorderSide(color: AppColors.accent2)),
+                          ),
+                          onChanged: (v) {
+                            final parsed = double.tryParse(v) ?? 0.0;
+                            setState(() {
+                              _cashTendered = parsed;
+                              _error = null;
+                            });
+                          },
+                        ),
+
+                        if (change != null) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent2.withValues(alpha: 0.08),
+                              border: Border.all(
+                                  color:
+                                      AppColors.accent2.withValues(alpha: 0.3)),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
+                            child: Row(children: [
+                              Icon(Icons.change_circle_outlined,
+                                  size: 14, color: AppColors.accent2),
+                              const SizedBox(width: 6),
+                              Text('Change',
+                                  style: TextStyle(
+                                      fontSize: 12, color: AppColors.muted)),
+                              const Spacer(),
+                              Text('₱${change.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.accent2,
+                                      fontFamily: 'monospace')),
+                            ]),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+
+                // Error
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+                    child: Text(_error!,
+                        style: TextStyle(
+                            fontSize: 11, color: AppColors.danger)),
+                  ),
+
+                // Complete Sale button
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: (_saving || _isEmpty)
+                          ? null
+                          : () => _completeSale(context),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.border,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
+                      icon: _saving
+                          ? const SizedBox(width: 14, height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.check_circle_outline, size: 16),
+                      label: Text(
+                        _saving
+                            ? 'Processing...'
+                            : _isEmpty
+                                ? 'Add items to continue'
+                                : 'Complete Sale  ₱${total.toStringAsFixed(0)}',
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+          ])),
+        ]),
+      ),
+    );
+  }
+
+  Widget _qBtn(IconData icon, VoidCallback onTap, {bool enabled = true}) =>
+      GestureDetector(
+        onTap: enabled ? onTap : null,
+        child: Container(
+          width: 26, height: 26,
+          decoration: BoxDecoration(
+            color: enabled ? AppColors.surface : AppColors.surface2,
+            border: Border.all(
+                color: enabled ? AppColors.border : AppColors.surface2),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Icon(icon, size: 14,
+              color: enabled ? AppColors.text : AppColors.border),
+        ),
+      );
+}

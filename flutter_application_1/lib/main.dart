@@ -1,0 +1,166 @@
+import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'core/constants/app_colors.dart';
+import 'core/services/auth_service.dart';
+import 'features/auth/screens/login_screen.dart';
+import 'features/auth/screens/register_screen.dart';
+import 'layout/main_layout.dart';
+import 'layout/customer_layout.dart';
+
+/// Reads the URL path and returns the portal: 'admin', 'staff', 'customer', or 'register'.
+String _getPortal() {
+  final path = Uri.base.path.toLowerCase();
+  if (path.startsWith('/admin')) return 'admin';
+  if (path.startsWith('/staff')) return 'staff';
+  if (path.startsWith('/register')) return 'register';
+  return 'customer';
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(
+    options: const FirebaseOptions(
+      apiKey: 'AIzaSyAWp-t0KQsTN8uymRm_iiaADnFuOPuTaI0',
+      authDomain: 'aqualink-ph.firebaseapp.com',
+      projectId: 'aqualink-ph',
+      storageBucket: 'aqualink-ph.firebasestorage.app',
+      messagingSenderId: '128246091405',
+      appId: '1:128246091405:web:30ce802a12500c807edcc4',
+    ),
+  );
+  runApp(AquaLinkApp(portal: _getPortal()));
+}
+
+class AquaLinkApp extends StatefulWidget {
+  final String portal;
+  const AquaLinkApp({super.key, required this.portal});
+  @override
+  State<AquaLinkApp> createState() => _AquaLinkAppState();
+}
+
+class _AquaLinkAppState extends State<AquaLinkApp> {
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onThemeChange);
+  }
+
+  void _onThemeChange() {
+    if (themeNotifier.value == ThemeMode.dark) {
+      AppColors.setDark();
+    } else {
+      AppColors.setLight();
+    }
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onThemeChange);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'AquaLink PH',
+      debugShowCheckedModeBanner: false,
+      themeMode: themeNotifier.value,
+      theme: ThemeData(
+        brightness: Brightness.light,
+        scaffoldBackgroundColor: AppColors.bg,
+        useMaterial3: false,
+      ),
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: AppColors.bg,
+        useMaterial3: false,
+      ),
+      // No named routes — _AuthGate's StreamBuilder handles all routing.
+      // Logout in any layout just calls AuthService.signOut() and the
+      // StreamBuilder rebuilds automatically to show LoginScreen.
+      home: _AuthGate(portal: widget.portal),
+    );
+  }
+}
+
+// StatefulWidget so the role Future is cached and not recreated on every
+// parent rebuild (e.g. theme toggle). A StatelessWidget would call
+// AuthService.getRole() inline, creating a new Future on every build and
+// resetting FutureBuilder to ConnectionState.waiting — causing a full-screen
+// loading flash on every setState in the parent.
+class _AuthGate extends StatefulWidget {
+  final String portal;
+  const _AuthGate({required this.portal});
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  Future<String?>? _roleFuture;
+  String? _cachedUid;
+
+  Widget _loadingScaffold() => Scaffold(
+    backgroundColor: AppColors.bg,
+    body: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<User?>(
+      stream: AuthService.authStateChanges,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return _loadingScaffold();
+        }
+        if (snapshot.data == null) {
+          // User logged out — clear cached role so next login re-fetches.
+          _roleFuture = null;
+          _cachedUid  = null;
+          if (widget.portal == 'register') return const RegisterScreen();
+          return LoginScreen(portal: widget.portal);
+        }
+        // Register portal is always shown regardless of auth state.
+        if (widget.portal == 'register') return const RegisterScreen();
+
+        // Only fetch role when the logged-in user changes, not on every rebuild.
+        final uid = snapshot.data!.uid;
+        if (_roleFuture == null || _cachedUid != uid) {
+          _cachedUid  = uid;
+          _roleFuture = AuthService.getRole();
+        }
+
+        return FutureBuilder<String?>(
+          future: _roleFuture,
+          builder: (context, roleSnap) {
+            if (roleSnap.connectionState == ConnectionState.waiting) {
+              return _loadingScaffold();
+            }
+            final role = roleSnap.data ?? '';
+
+            // Security: role must match the portal the user is visiting.
+            if (widget.portal == 'admin' && role != 'admin') {
+              AuthService.signOut();
+              return LoginScreen(portal: widget.portal,
+                  initialError: 'Access denied. This portal is for Admin only.');
+            }
+            if (widget.portal == 'staff' && role != 'staff') {
+              AuthService.signOut();
+              return LoginScreen(portal: widget.portal,
+                  initialError: 'Access denied. This portal is for Staff only.');
+            }
+            if (widget.portal == 'customer' && role != 'customer') {
+              AuthService.signOut();
+              return LoginScreen(portal: widget.portal,
+                  initialError: 'Access denied. Please use the correct portal.');
+            }
+
+            if (role == 'customer') return const CustomerLayout();
+            return MainLayout(role: role);
+          },
+        );
+      },
+    );
+  }
+}

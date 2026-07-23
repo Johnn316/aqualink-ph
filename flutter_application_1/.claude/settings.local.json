@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(flutter analyze lib/features/orders/screens/orders_screen.dart)",
+      "Bash(flutter analyze lib/features/auth/screens/login_screen.dart)",
+      "Bash(flutter analyze lib/features/inventory/)",
+      "Bash(flutter analyze lib/)",
+      "Bash(flutter analyze lib/features/qr_tracking/)"
+    ]
+  }
+}

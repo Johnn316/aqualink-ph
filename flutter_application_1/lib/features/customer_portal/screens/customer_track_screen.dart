@@ -1,0 +1,229 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+
+class CustomerTrackScreen extends StatefulWidget {
+  const CustomerTrackScreen({super.key});
+  @override
+  State<CustomerTrackScreen> createState() => _CustomerTrackScreenState();
+}
+
+class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  static const _deliverySteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+  static const _pickupSteps   = ['Pending', 'Ready for Pickup', 'Picked Up'];
+
+  List<String> _stepsFor(String type) =>
+      type == 'Pick-up' ? _pickupSteps : _deliverySteps;
+
+  int _stepIndex(String status, String type) {
+    final steps = _stepsFor(type);
+    final idx   = steps.indexOf(status);
+    return idx < 0 ? 0 : idx;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = AuthService.currentUser;
+    if (user == null) {
+      return Center(
+          child: Text('Not logged in.', style: TextStyle(color: AppColors.muted)));
+    }
+
+    return StreamBuilder<QuerySnapshot>(
+      // No orderBy here — combining whereIn + orderBy requires a composite
+      // Firestore index that may not exist and causes silent hangs.
+      // We sort client-side instead (active orders are few).
+      stream: FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: user.uid)
+          .where('status', whereIn: ['Pending', 'Confirmed', 'In Transit', 'Ready for Pickup'])
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Center(
+              child: CircularProgressIndicator(color: AppColors.accent));
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.cloud_off_outlined, size: 48,
+                    color: AppColors.muted.withValues(alpha: 0.5)),
+                const SizedBox(height: 12),
+                Text('Could not load tracking data.',
+                    style: TextStyle(color: AppColors.text,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text('Please check your connection and try again.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12),
+                    textAlign: TextAlign.center),
+              ]),
+            ),
+          );
+        }
+        // Sort newest-first client-side.
+        final docs = [...(snapshot.data?.docs ?? [])]
+          ..sort((a, b) {
+            final aTs = (a.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?;
+            final bTs = (b.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?;
+            if (aTs == null) return 1;
+            if (bTs == null) return -1;
+            return bTs.compareTo(aTs);
+          });
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Track Delivery',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
+                    color: AppColors.text)),
+            const SizedBox(height: 4),
+            Text('Live status of your active orders.',
+                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            const SizedBox(height: 20),
+            if (docs.isEmpty)
+              _emptyState()
+            else
+              Expanded(
+                child: ListView.builder(
+                  itemCount: docs.length,
+                  itemBuilder: (context, i) {
+                    final data = docs[i].data() as Map<String, dynamic>;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: _trackCard(data, docs[i].id),
+                    );
+                  },
+                ),
+              ),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _trackCard(Map<String, dynamic> data, String id) {
+    final status  = data['status']   as String? ?? 'Pending';
+    final qty     = data['quantity'] as int?    ?? 1;
+    final address = data['address']  as String? ?? '—';
+    final type    = data['type']     as String? ?? 'Delivery';
+    final amount  = (data['amount']  as num?    ?? 0).toDouble();
+    final steps       = _stepsFor(type);
+    final currentStep = _stepIndex(status, type);
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text('ORD-${id.substring(0, 6).toUpperCase()}',
+                style: TextStyle(fontSize: 13, color: AppColors.accent,
+                    fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+            ),
+            child: Text(type,
+                style: TextStyle(fontSize: 10, color: AppColors.accent,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        const SizedBox(height: 2),
+        Text(address,
+            style: TextStyle(fontSize: 12, color: AppColors.muted),
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 16),
+
+        // Progress steps
+        Row(children: List.generate(steps.length * 2 - 1, (i) {
+          if (i.isOdd) {
+            final lineIndex = i ~/ 2;
+            final done = lineIndex < currentStep;
+            return Expanded(child: Container(
+              height: 2,
+              color: done ? AppColors.accent : AppColors.border,
+            ));
+          }
+          final stepIndex = i ~/ 2;
+          final done   = stepIndex < currentStep;
+          final active = stepIndex == currentStep;
+          return Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: done
+                    ? AppColors.accent2
+                    : active ? AppColors.accent : AppColors.surface2,
+                border: Border.all(
+                    color: done || active ? AppColors.accent : AppColors.border,
+                    width: active ? 2 : 1),
+              ),
+              child: done
+                  ? const Icon(Icons.check, size: 14, color: Colors.white)
+                  : null,
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: 60,
+              child: Text(
+                steps[stepIndex],
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                style: TextStyle(
+                    fontSize: 9,
+                    color: active ? AppColors.accent : AppColors.muted,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.normal),
+              ),
+            ),
+          ]);
+        })),
+      ]),
+    );
+  }
+
+  Widget _emptyState() => Expanded(
+    child: Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.inventory_2_outlined, size: 48,
+            color: AppColors.muted.withValues(alpha: 0.5)),
+        const SizedBox(height: 12),
+        Text('No active orders.',
+            style: TextStyle(color: AppColors.muted, fontSize: 14)),
+        const SizedBox(height: 4),
+        Text('Place a delivery or pick-up order to start tracking.',
+            style: TextStyle(color: AppColors.muted, fontSize: 12)),
+      ]),
+    ),
+  );
+}

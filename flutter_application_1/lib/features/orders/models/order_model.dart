@@ -1,0 +1,85 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class OrderModel {
+  final String? id;
+  final String customerId;
+  final String customerName;
+  final String customerContact;
+  final String address;
+  final int quantity;
+  final double amount;
+  final String orderCategory;    // 'New Gallon' | 'Refill'
+  final String type;             // 'Walk-in' | 'Delivery' | 'Pick-up'
+  final String paymentMethod;    // 'Cash' | 'GCash' | 'COD'
+  final String paymentStatus;    // 'Paid' | 'Unpaid'
+  final String status;           // 'Pending' | 'Confirmed' | 'In Transit' | 'Delivered' | 'Cancelled'
+  final List<String> gallonIds;  // Firestore doc IDs of gallons being refilled (Refill orders only)
+  final String? notes;
+  final DateTime? createdAt;
+  final double? cashTendered;
+  final double? change;
+
+  const OrderModel({
+    this.id,
+    required this.customerId,
+    required this.customerName,
+    required this.customerContact,
+    required this.address,
+    required this.quantity,
+    required this.amount,
+    this.orderCategory = 'New Gallon',
+    required this.type,
+    required this.paymentMethod,
+    required this.paymentStatus,
+    required this.status,
+    this.gallonIds = const [],
+    this.notes,
+    this.createdAt,
+    this.cashTendered,
+    this.change,
+  });
+
+  factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
+    id: id,
+    customerId:      d['customerId']      as String? ?? '',
+    customerName:    d['customerName']    as String? ?? '',
+    customerContact: d['customerContact'] as String? ?? '',
+    address:         d['address']         as String? ?? '',
+    quantity:        d['quantity']        as int?    ?? 1,
+    amount:          (d['amount'] as num? ?? 0).toDouble(),
+    orderCategory:   d['orderCategory']   as String? ?? 'New Gallon',
+    type:            d['type']            as String? ?? 'Walk-in',
+    paymentMethod:   d['paymentMethod']   as String? ?? 'Cash',
+    paymentStatus:   d['paymentStatus']   as String? ?? 'Unpaid',
+    status:          d['status']          as String? ?? 'Pending',
+    gallonIds:       (d['gallonIds'] as List<dynamic>? ?? []).cast<String>(),
+    notes:           d['notes']           as String?,
+    createdAt:       (d['createdAt'] as Timestamp?)?.toDate(),
+    cashTendered:    (d['cashTendered'] as num?)?.toDouble(),
+    change:          (d['change']       as num?)?.toDouble(),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'customerId':      customerId,
+    'customerName':    customerName,
+    'customerContact': customerContact,
+    'address':         address,
+    'quantity':        quantity,
+    'amount':          amount,
+    'orderCategory':   orderCategory,
+    'type':            type,
+    'paymentMethod':   paymentMethod,
+    'paymentStatus':   paymentStatus,
+    'status':          status,
+    if (gallonIds.isNotEmpty) 'gallonIds': gallonIds,
+    'notes':           notes ?? '',
+    if (cashTendered != null) 'cashTendered': cashTendered,
+    if (change       != null) 'change':       change,
+  };
+
+  bool get isRefill => orderCategory == 'Refill';
+
+  String get displayId => id != null
+      ? 'ORD-${id!.substring(0, 6).toUpperCase()}'
+      : 'ORD-NEW';
+}

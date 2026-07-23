@@ -1,0 +1,362 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_home_screen.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_order_screen.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_my_gallons_screen.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_history_screen.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_track_screen.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
+
+class CustomerLayout extends StatefulWidget {
+  const CustomerLayout({super.key});
+  @override
+  State<CustomerLayout> createState() => _CustomerLayoutState();
+}
+
+class _CustomerLayoutState extends State<CustomerLayout> {
+  int _selectedIndex = 0;
+  String? _displayName;
+  late final List<Widget> _screens;
+
+  static const int _profileIndex = 5;
+
+  final List<_NavItem> _navItems = [
+    _NavItem(icon: Icons.home_rounded,                label: 'Home',       shortLabel: 'Home'),
+    _NavItem(icon: Icons.shopping_cart_rounded,       label: 'Order',      shortLabel: 'Order'),
+    _NavItem(icon: Icons.water_drop_rounded,          label: 'My Gallons', shortLabel: 'Gallons'),
+    _NavItem(icon: Icons.receipt_long_rounded,        label: 'History',    shortLabel: 'History'),
+    _NavItem(icon: Icons.local_shipping_rounded,      label: 'Track',      shortLabel: 'Track'),
+    _NavItem(icon: Icons.manage_accounts_outlined,    label: 'My Profile', shortLabel: 'Profile'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _loadName();
+    // Initialize screens once — closures are stable, no re-creation on rebuild.
+    _screens = [
+      CustomerHomeScreen(
+        onPlaceOrder: () => setState(() => _selectedIndex = 1),
+        onTrackOrder: () => setState(() => _selectedIndex = 4),
+      ),
+      CustomerOrderScreen(
+        onOrderPlaced: () => setState(() => _selectedIndex = 3),
+      ),
+      const CustomerMyGallonsScreen(),
+      const CustomerHistoryScreen(),
+      const CustomerTrackScreen(),
+      const CustomerProfileScreen(),
+    ];
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Future<void> _loadName() async {
+    final name = await AuthService.getDisplayName();
+    if (mounted) setState(() => _displayName = name);
+  }
+
+  void _toggleTheme() {
+    themeNotifier.value =
+        themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+  }
+
+  String get _initials {
+    if (_displayName == null || _displayName!.isEmpty) return 'C';
+    final parts = _displayName!.trim().split(' ').where((p) => p.isNotEmpty).toList();
+    if (parts.length >= 2) return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
+    return parts.first[0].toUpperCase();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final isMobile = width < 768;
+
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      bottomNavigationBar: isMobile ? _buildBottomNav() : null,
+      body: SafeArea(
+        child: Column(children: [
+          isMobile ? _buildMobileTopBar() : _buildDesktopTopNav(),
+          Expanded(child: _screens[_selectedIndex]),
+        ]),
+      ),
+    );
+  }
+
+  // ── Desktop: horizontal top navigation (consumer website style) ────────────
+
+  Widget _buildDesktopTopNav() {
+    return Container(
+      height: 60,
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+      ),
+      child: Row(children: [
+        // Logo
+        Row(children: [
+          Container(
+            width: 30, height: 30,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+          ),
+          const SizedBox(width: 10),
+          Column(crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text('AquaLink PH',
+                style: TextStyle(color: AppColors.text, fontSize: 14,
+                    fontWeight: FontWeight.bold)),
+            Text('Water Station',
+                style: TextStyle(color: AppColors.muted, fontSize: 10)),
+          ]),
+        ]),
+
+        const SizedBox(width: 32),
+
+        // Nav links — first 5 items
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: List.generate(5, (i) => _desktopNavLink(i)),
+            ),
+          ),
+        ),
+
+        // Right side: theme toggle + avatar
+        const SizedBox(width: 12),
+        IconButton(
+          icon: Icon(
+            AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            color: AppColors.muted, size: 18,
+          ),
+          onPressed: _toggleTheme,
+          tooltip: AppColors.isDark ? 'Light Mode' : 'Dark Mode',
+        ),
+        const SizedBox(width: 4),
+        _avatarButton(),
+      ]),
+    );
+  }
+
+  Widget _desktopNavLink(int index) {
+    final item = _navItems[index];
+    final isActive = _selectedIndex == index;
+    // "Order" gets a special filled CTA style
+    final isOrderBtn = index == 1;
+
+    return GestureDetector(
+      onTap: () => setState(() => _selectedIndex = index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: isOrderBtn && isActive
+              ? AppColors.accent
+              : isOrderBtn
+                  ? AppColors.accent.withValues(alpha: 0.1)
+                  : isActive
+                      ? AppColors.accent.withValues(alpha: 0.1)
+                      : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: isOrderBtn
+              ? Border.all(color: AppColors.accent.withValues(alpha: isActive ? 1 : 0.4))
+              : Border.all(color: Colors.transparent),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(item.icon, size: 15,
+              color: isOrderBtn
+                  ? (isActive ? Colors.white : AppColors.accent)
+                  : isActive
+                      ? AppColors.accent
+                      : AppColors.muted),
+          const SizedBox(width: 6),
+          Text(item.label,
+              style: TextStyle(
+                  fontSize: 13,
+                  color: isOrderBtn
+                      ? (isActive ? Colors.white : AppColors.accent)
+                      : isActive
+                          ? AppColors.accent
+                          : AppColors.muted,
+                  fontWeight: (isActive || isOrderBtn)
+                      ? FontWeight.w600
+                      : FontWeight.normal)),
+        ]),
+      ),
+    );
+  }
+
+  // ── Mobile: minimal top bar (logo + avatar only) ───────────────────────────
+
+  Widget _buildMobileTopBar() {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+      ),
+      child: Row(children: [
+        // Logo
+        Container(
+          width: 28, height: 28,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+            ),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: const Icon(Icons.water_drop, color: Colors.white, size: 14),
+        ),
+        const SizedBox(width: 8),
+        Text('AquaLink PH',
+            style: TextStyle(color: AppColors.text, fontSize: 15,
+                fontWeight: FontWeight.bold)),
+
+        const Spacer(),
+
+        // Theme toggle (subtle)
+        GestureDetector(
+          onTap: _toggleTheme,
+          child: Icon(
+            AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+            color: AppColors.muted, size: 18,
+          ),
+        ),
+        const SizedBox(width: 12),
+        _avatarButton(),
+      ]),
+    );
+  }
+
+  // ── Shared avatar button ───────────────────────────────────────────────────
+
+  Widget _avatarButton() {
+    final isProfile = _selectedIndex == _profileIndex;
+    return Tooltip(
+      message: 'My Profile',
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedIndex = _profileIndex),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 36, height: 36,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isProfile
+                  ? [AppColors.accent, const Color(0xFF0B8CE0)]
+                  : [AppColors.accent2, const Color(0xFF09B87A)],
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+            ),
+            shape: BoxShape.circle,
+            border: isProfile
+                ? Border.all(color: AppColors.accent.withValues(alpha: 0.5), width: 2)
+                : null,
+            boxShadow: [
+              BoxShadow(
+                  color: AppColors.accent.withValues(alpha: 0.25),
+                  blurRadius: 8, offset: const Offset(0, 2)),
+            ],
+          ),
+          child: Center(
+            child: Text(_initials,
+                style: const TextStyle(color: Colors.white, fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Mobile: pill-style bottom navigation ───────────────────────────────────
+
+  Widget _buildBottomNav() {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border, width: 0.5)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.15),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 62,
+          child: Row(
+            children: List.generate(5, (i) {
+              final item = _navItems[i];
+              final isActive = _selectedIndex == i;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => _selectedIndex = i),
+                  behavior: HitTestBehavior.opaque,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      // Pill indicator behind icon
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        curve: Curves.easeOutCubic,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: isActive
+                              ? AppColors.accent.withValues(alpha: 0.12)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Icon(item.icon, size: 22,
+                            color: isActive ? AppColors.accent : AppColors.muted),
+                      ),
+                      const SizedBox(height: 2),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 150),
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: isActive ? AppColors.accent : AppColors.muted,
+                            fontWeight: isActive
+                                ? FontWeight.w700
+                                : FontWeight.normal),
+                        child: Text(item.shortLabel),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem {
+  final IconData icon;
+  final String label;
+  final String shortLabel;
+  const _NavItem({required this.icon, required this.label, required this.shortLabel});
+}

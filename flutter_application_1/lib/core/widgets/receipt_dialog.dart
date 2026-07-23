@@ -1,0 +1,323 @@
+import 'dart:js_interop';
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+
+@JS('window.print')
+external void _windowPrint();
+
+class ReceiptDialog extends StatelessWidget {
+  final OrderModel order;
+  const ReceiptDialog({super.key, required this.order});
+
+  @override
+  Widget build(BuildContext context) {
+    final isPaid     = order.paymentStatus == 'Paid';
+    final isDelivery = order.type == 'Delivery';
+
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+
+                // ── Header ────────────────────────────────────────────────
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+                      begin: Alignment.topLeft, end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(children: [
+                    const Icon(Icons.water_drop, color: Colors.white, size: 28),
+                    const SizedBox(height: 4),
+                    const Text('AquaLink PH',
+                        style: TextStyle(color: Colors.white, fontSize: 16,
+                            fontWeight: FontWeight.bold)),
+                    const Text('Edelycalie Water Refilling Station',
+                        style: TextStyle(color: Colors.white70, fontSize: 11)),
+                    const SizedBox(height: 2),
+                    const Text('Esguerra St., Caloocan City',
+                        style: TextStyle(color: Colors.white60, fontSize: 10)),
+                  ]),
+                ),
+                const SizedBox(height: 16),
+
+                // ── Title + status ────────────────────────────────────────
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('OFFICIAL RECEIPT',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800,
+                            color: AppColors.text, letterSpacing: 1)),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (isPaid ? AppColors.accent2 : AppColors.warn)
+                            .withValues(alpha: 0.12),
+                        border: Border.all(
+                            color: (isPaid ? AppColors.accent2 : AppColors.warn)
+                                .withValues(alpha: 0.4)),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(isPaid ? Icons.check_circle : Icons.pending,
+                            size: 11,
+                            color: isPaid ? AppColors.accent2 : AppColors.warn),
+                        const SizedBox(width: 4),
+                        Text(isPaid ? 'PAID' : 'UNPAID',
+                            style: TextStyle(
+                                fontSize: 10, fontWeight: FontWeight.w700,
+                                color: isPaid ? AppColors.accent2 : AppColors.warn)),
+                      ]),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _divider(),
+                const SizedBox(height: 12),
+
+                // ── Order info ────────────────────────────────────────────
+                _section('ORDER INFORMATION'),
+                const SizedBox(height: 8),
+                _row('Order ID', order.displayId, mono: true, color: AppColors.accent),
+                if (order.createdAt != null)
+                  _row('Date', _formatDate(order.createdAt!)),
+                _row('Order Type', order.type),
+                const SizedBox(height: 12),
+
+                // ── Customer info ─────────────────────────────────────────
+                _section('CUSTOMER INFORMATION'),
+                const SizedBox(height: 8),
+                _row('Name', order.customerName),
+                _row('Contact', order.customerContact),
+                if (isDelivery && order.address.isNotEmpty)
+                  _row('Delivery Address', order.address),
+                const SizedBox(height: 12),
+                _divider(),
+
+                // ── Items ─────────────────────────────────────────────────
+                const SizedBox(height: 12),
+                _section('ITEMS'),
+                const SizedBox(height: 8),
+                if (order.type == 'Walk-in' && (order.notes?.isNotEmpty ?? false))
+                  ..._parseWalkinItems(order.notes!)
+                else ...[
+                  Row(children: [
+                    Expanded(child: Text('Purified Water Gallon',
+                        style: TextStyle(fontSize: 13, color: AppColors.text))),
+                    Text('x${order.quantity}',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    const SizedBox(width: 12),
+                    Text('₱${order.amount.toStringAsFixed(2)}',
+                        style: TextStyle(fontSize: 13, color: AppColors.text,
+                            fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                  ]),
+                  const SizedBox(height: 4),
+                  Row(children: [
+                    Expanded(child: Text(
+                        '  ₱${(order.quantity > 0 ? order.amount / order.quantity : 0).toStringAsFixed(2)} per unit',
+                        style: TextStyle(fontSize: 11, color: AppColors.muted))),
+                  ]),
+                ],
+                const SizedBox(height: 12),
+                _divider(),
+                const SizedBox(height: 12),
+
+                // ── Totals ────────────────────────────────────────────────
+                _totalRow('Subtotal', order.amount),
+                const SizedBox(height: 4),
+                _totalRow('Delivery Fee', 0.0, muted: true),
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: _totalRow('TOTAL', order.amount, bold: true,
+                      color: AppColors.accent),
+                ),
+                const SizedBox(height: 12),
+                _divider(),
+                const SizedBox(height: 12),
+
+                // ── Payment ───────────────────────────────────────────────
+                _section('PAYMENT'),
+                const SizedBox(height: 8),
+                _row('Method', order.paymentMethod),
+                _row('Status', order.paymentStatus,
+                    color: isPaid ? AppColors.accent2 : AppColors.warn),
+                if (order.cashTendered != null && order.cashTendered! > 0) ...[
+                  _row('Amount Tendered',
+                      '₱${order.cashTendered!.toStringAsFixed(2)}',
+                      color: AppColors.text),
+                  _row('Change',
+                      '₱${(order.change ?? 0).toStringAsFixed(2)}',
+                      color: AppColors.accent2),
+                ],
+                const SizedBox(height: 16),
+                _divider(),
+                const SizedBox(height: 12),
+
+                // ── Footer ────────────────────────────────────────────────
+                Text('Thank you for choosing Edelycalie!',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted,
+                        fontStyle: FontStyle.italic, fontWeight: FontWeight.w500),
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 4),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(Icons.access_time, size: 11, color: AppColors.muted),
+                  const SizedBox(width: 4),
+                  Text('Business Hours: Mon–Fri  8:00 AM – 5:00 PM',
+                      style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                ]),
+                const SizedBox(height: 2),
+                Text('This receipt serves as proof of purchase.',
+                    style: TextStyle(fontSize: 10, color: AppColors.border),
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+
+                // ── Actions ───────────────────────────────────────────────
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border),
+                        padding: const EdgeInsets.symmetric(vertical: 12)),
+                    child: const Text('Close'),
+                  )),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      _windowPrint();
+                    },
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.print_outlined, size: 16),
+                    label: const Text('Print Receipt',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  )),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  /// Parses Walk-in notes like "5-Gallon ×2 ₱60 | Slim Gallon ×1 ₱20"
+  /// into individual item rows.
+  List<Widget> _parseWalkinItems(String notes) {
+    final items = notes.split(' | ').where((s) => s.trim().isNotEmpty).toList();
+    final widgets = <Widget>[];
+    for (final item in items) {
+      // Expected format: "ProductName ×qty ₱total"
+      final qtyIdx   = item.lastIndexOf('×');
+      final priceIdx = item.lastIndexOf('₱');
+      if (qtyIdx == -1 || priceIdx == -1 || qtyIdx >= priceIdx) {
+        widgets.add(Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text(item, style: TextStyle(fontSize: 12, color: AppColors.text)),
+        ));
+        continue;
+      }
+      final name     = item.substring(0, qtyIdx).trim();
+      final qtyStr   = item.substring(qtyIdx + 1, priceIdx).trim();
+      final priceStr = item.substring(priceIdx + 1).trim();
+      final qty      = int.tryParse(qtyStr) ?? 0;
+      final total    = double.tryParse(priceStr) ?? 0.0;
+      final unitPrice = qty > 0 ? total / qty : 0.0;
+
+      widgets.add(Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(name,
+                style: TextStyle(fontSize: 13, color: AppColors.text))),
+            Text('×$qty',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            const SizedBox(width: 12),
+            Text('₱${total.toStringAsFixed(2)}',
+                style: TextStyle(fontSize: 13, color: AppColors.text,
+                    fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+          ]),
+          Text('  ₱${unitPrice.toStringAsFixed(2)} each',
+              style: TextStyle(fontSize: 11, color: AppColors.muted)),
+        ]),
+      ));
+    }
+    return widgets;
+  }
+
+  Widget _divider() => Divider(
+      color: AppColors.border, height: 1, thickness: 1);
+
+  Widget _section(String label) => Align(
+    alignment: Alignment.centerLeft,
+    child: Text(label,
+        style: TextStyle(fontSize: 9, color: AppColors.muted,
+            fontWeight: FontWeight.w700, letterSpacing: 1.2)),
+  );
+
+  Widget _row(String label, String value,
+      {bool mono = false, Color? color}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 130,
+            child: Text(label,
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+          ),
+          Expanded(child: Text(value,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: color ?? AppColors.text,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: mono ? 'monospace' : null))),
+        ]),
+      );
+
+  Widget _totalRow(String label, double amount,
+      {bool bold = false, bool muted = false, Color? color}) =>
+      Row(children: [
+        Expanded(child: Text(label,
+            style: TextStyle(
+                fontSize: bold ? 13 : 12,
+                color: muted ? AppColors.muted : (color ?? AppColors.text),
+                fontWeight: bold ? FontWeight.w700 : FontWeight.normal))),
+        Text('₱${amount.toStringAsFixed(2)}',
+            style: TextStyle(
+                fontSize: bold ? 14 : 12,
+                color: color ?? (muted ? AppColors.muted : AppColors.text),
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+                fontFamily: 'monospace')),
+      ]);
+
+  String _formatDate(DateTime dt) {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h    = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
+    final m    = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}  $h:$m $ampm';
+  }
+}

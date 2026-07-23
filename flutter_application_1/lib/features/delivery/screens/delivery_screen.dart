@@ -1,0 +1,489 @@
+import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+
+class DeliveryScreen extends StatefulWidget {
+  const DeliveryScreen({super.key});
+  @override
+  State<DeliveryScreen> createState() => _DeliveryScreenState();
+}
+
+class _DeliveryScreenState extends State<DeliveryScreen> {
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Widget _streamError() => Container(
+    color: AppColors.bg,
+    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.cloud_off_outlined, size: 48,
+          color: AppColors.muted.withValues(alpha: 0.5)),
+      const SizedBox(height: 12),
+      Text('Could not load delivery queue.',
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text('Check your connection and try refreshing.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12)),
+    ])),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirestoreService.streamOrders(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return _streamError();
+        final allOrders = (snapshot.data?.docs ?? [])
+            .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList()
+          ..sort((a, b) {
+            final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
+            final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
+            return tb.compareTo(ta);
+          });
+
+        final active = allOrders
+            .where((o) =>
+                o.type == 'Delivery' &&
+                o.status != 'Delivered' &&
+                o.status != 'Cancelled')
+            .toList();
+
+        final now = DateTime.now();
+        final completedToday = allOrders.where((o) {
+          if (o.status != 'Delivered' || o.type != 'Delivery') return false;
+          final d = o.createdAt;
+          return d != null &&
+              d.year == now.year &&
+              d.month == now.month &&
+              d.day == now.day;
+        }).length;
+
+        final totalGallonsToday = allOrders
+            .where((o) {
+              if (o.status == 'Cancelled' || o.type != 'Delivery') return false;
+              final d = o.createdAt;
+              return d != null &&
+                  d.year == now.year &&
+                  d.month == now.month &&
+                  d.day == now.day;
+            })
+            .fold(0, (s, o) => s + o.quantity);
+
+        return Container(
+          color: AppColors.bg,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+              // ── Header ───────────────────────────────────────────────────
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Delivery Queue', style: AppTextStyles.pageTitle),
+                    Text('Active deliveries for today',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ]),
+                  // Business hours badge
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent2.withValues(alpha: 0.1),
+                      border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.access_time, size: 13, color: AppColors.accent2),
+                      const SizedBox(width: 6),
+                      Text('Open: Mon–Fri  8 AM – 5 PM',
+                          style: TextStyle(fontSize: 11, color: AppColors.accent2,
+                              fontWeight: FontWeight.w600)),
+                    ]),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              // ── KPI cards ─────────────────────────────────────────────────
+              LayoutBuilder(builder: (_, c) {
+                final isNarrow = c.maxWidth < 500;
+                final kpis = [
+                  _kpi("Today's Total", '${active.length + completedToday}', AppColors.text),
+                  _kpi('To Deliver',     '${active.length}',    AppColors.warn),
+                  _kpi('Done Today',     '$completedToday',      AppColors.accent2),
+                  _kpi('Gallons Out',    '$totalGallonsToday',   AppColors.accent),
+                ];
+                if (isNarrow) {
+                  return Column(children: [
+                    Row(children: [
+                      Expanded(child: kpis[0]), const SizedBox(width: 10),
+                      Expanded(child: kpis[1]),
+                    ]),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(child: kpis[2]), const SizedBox(width: 10),
+                      Expanded(child: kpis[3]),
+                    ]),
+                  ]);
+                }
+                return Row(children: [
+                  for (int i = 0; i < kpis.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: kpis[i]),
+                  ],
+                ]);
+              }),
+              const SizedBox(height: 20),
+
+              // ── Active delivery cards (simplified for staff) ───────────────
+              if (active.isEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(children: [
+                    Icon(Icons.local_shipping_outlined, size: 48,
+                        color: AppColors.muted.withValues(alpha: 0.4)),
+                    const SizedBox(height: 12),
+                    Text('No active deliveries',
+                        style: TextStyle(fontSize: 15, color: AppColors.muted,
+                            fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 4),
+                    Text('All caught up for today!',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ]),
+                )
+              else
+                ...active.asMap().entries.map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _deliveryCard(context, e.key + 1, e.value),
+                )),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  // ── Delivery card — simplified, big-button design for staff ───────────────
+
+  Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o) {
+    final isInTransit = o.status == 'In Transit';
+    final isPaid      = o.paymentStatus == 'Paid';
+    final statusColor = isInTransit ? AppColors.accent : AppColors.warn;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+        // ── Card header ──────────────────────────────────────────────
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: statusColor.withValues(alpha: 0.07),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+          ),
+          child: Row(children: [
+            // Stop number badge
+            Container(
+              width: 30, height: 30,
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+                border: Border.all(color: statusColor.withValues(alpha: 0.5)),
+              ),
+              child: Center(
+                child: Text('$stopNum',
+                    style: TextStyle(fontSize: 13, color: statusColor,
+                        fontWeight: FontWeight.w800)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(o.customerName,
+                  style: TextStyle(fontSize: 15, color: AppColors.text,
+                      fontWeight: FontWeight.bold)),
+              Text(o.customerContact,
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            ])),
+            // Status pill
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+              ),
+              child: Text(o.status,
+                  style: TextStyle(fontSize: 11, color: statusColor,
+                      fontWeight: FontWeight.w700)),
+            ),
+          ]),
+        ),
+
+        // ── Delivery info ────────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // Address
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.location_on_outlined, size: 16, color: AppColors.muted),
+              const SizedBox(width: 6),
+              Expanded(child: Text(o.address,
+                  style: TextStyle(fontSize: 13, color: AppColors.text,
+                      fontWeight: FontWeight.w500),
+                  maxLines: 2, overflow: TextOverflow.ellipsis)),
+            ]),
+            const SizedBox(height: 8),
+            // Order details row
+            Row(children: [
+              _infoPill(Icons.water_drop_outlined,
+                  '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
+                  AppColors.accent),
+              const SizedBox(width: 8),
+              _infoPill(Icons.payments_outlined,
+                  '₱${o.amount.toStringAsFixed(0)}',
+                  AppColors.accent2),
+              const SizedBox(width: 8),
+              _infoPill(
+                  isPaid ? Icons.check_circle_outline : Icons.pending_outlined,
+                  isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
+                  isPaid ? AppColors.accent2 : AppColors.warn),
+            ]),
+          ]),
+        ),
+
+        // ── Action buttons ───────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            // Primary action — big button
+            if (!isInTransit)
+              _bigBtn(
+                label: 'Dispatch — Start Delivery',
+                icon: Icons.local_shipping_rounded,
+                color: AppColors.accent,
+                onTap: () => _confirmAction(
+                  context, o,
+                  title: 'Start Delivery?',
+                  message:
+                      'Mark this order as In Transit for ${o.customerName}?',
+                  confirmLabel: 'Dispatch',
+                  confirmColor: AppColors.accent,
+                  onConfirm: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, 'In Transit');
+                  },
+                ),
+              )
+            else
+              _bigBtn(
+                label: 'Mark as Delivered',
+                icon: Icons.check_circle_rounded,
+                color: AppColors.accent2,
+                onTap: () => _confirmAction(
+                  context, o,
+                  title: 'Order Delivered?',
+                  message:
+                      'Confirm delivery to ${o.customerName}?\nGallon(s) will be registered automatically.',
+                  confirmLabel: 'Delivered',
+                  confirmColor: AppColors.accent2,
+                  onConfirm: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, 'Delivered');
+                    if (o.isRefill) {
+                      await FirestoreService.refillGallons(o.gallonIds);
+                    } else {
+                      await FirestoreService.autoRegisterGallons(
+                        orderId:      o.id!,
+                        customerId:   o.customerId,
+                        customerName: o.customerName,
+                        quantity:     o.quantity,
+                      );
+                    }
+                  },
+                ),
+              ),
+
+            // Secondary row — Mark Paid + Receipt
+            const SizedBox(height: 8),
+            Row(children: [
+              if (!isPaid)
+                Expanded(child: _smallBtn(
+                  label: 'Mark Paid',
+                  icon: Icons.payments_outlined,
+                  color: AppColors.warn,
+                  onTap: () => FirestoreService.updateOrderPayment(
+                      o.id!, 'Paid'),
+                )),
+              if (!isPaid) const SizedBox(width: 8),
+              if (isInTransit || o.status == 'Delivered')
+                Expanded(child: _smallBtn(
+                  label: 'Print Receipt',
+                  icon: Icons.receipt_outlined,
+                  color: AppColors.muted,
+                  onTap: () => showDialog(
+                    context: context,
+                    builder: (_) => ReceiptDialog(order: o),
+                  ),
+                )),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  // ── Helpers ───────────────────────────────────────────────────────────────
+
+  Widget _infoPill(IconData icon, String label, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(6),
+      border: Border.all(color: color.withValues(alpha: 0.3)),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 12, color: color),
+      const SizedBox(width: 4),
+      Text(label, style: TextStyle(fontSize: 11, color: color,
+          fontWeight: FontWeight.w600)),
+    ]),
+  );
+
+  Widget _bigBtn({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: 0.3),
+                blurRadius: 8,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 20, color: Colors.white),
+            const SizedBox(width: 10),
+            Text(label,
+                style: const TextStyle(fontSize: 14, color: Colors.white,
+                    fontWeight: FontWeight.bold)),
+          ]),
+        ),
+      );
+
+  Widget _smallBtn({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(fontSize: 12, color: color,
+                fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      );
+
+  Widget _kpi(String label, String value, Color color) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10)),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(label.toUpperCase(),
+          style: TextStyle(fontSize: 9, color: AppColors.muted, letterSpacing: 0.5)),
+      const SizedBox(height: 4),
+      Text(value, style: TextStyle(
+          fontSize: 20, fontWeight: FontWeight.w700,
+          color: color, fontFamily: 'monospace')),
+    ]),
+  );
+
+  void _confirmAction(
+    BuildContext context,
+    OrderModel o, {
+    required String title,
+    required String message,
+    required String confirmLabel,
+    required Color confirmColor,
+    required Future<void> Function() onConfirm,
+  }) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(title,
+            style: TextStyle(color: AppColors.text, fontSize: 16,
+                fontWeight: FontWeight.bold)),
+        content: Text(message,
+            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: confirmColor, foregroundColor: Colors.white),
+            onPressed: () async {
+              Navigator.pop(context);
+              await onConfirm();
+            },
+            child: Text(confirmLabel,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+  }
+}
