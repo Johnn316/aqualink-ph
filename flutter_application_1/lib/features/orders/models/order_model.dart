@@ -18,6 +18,7 @@ class OrderModel {
   final DateTime? createdAt;
   final double? cashTendered;
   final double? change;
+  final String? gcashRefNumber;
 
   const OrderModel({
     this.id,
@@ -37,6 +38,7 @@ class OrderModel {
     this.createdAt,
     this.cashTendered,
     this.change,
+    this.gcashRefNumber,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -57,6 +59,7 @@ class OrderModel {
     createdAt:       (d['createdAt'] as Timestamp?)?.toDate(),
     cashTendered:    (d['cashTendered'] as num?)?.toDouble(),
     change:          (d['change']       as num?)?.toDouble(),
+    gcashRefNumber:  d['gcashRefNumber'] as String?,
   );
 
   Map<String, dynamic> toMap() => {
@@ -75,6 +78,8 @@ class OrderModel {
     'notes':           notes ?? '',
     if (cashTendered != null) 'cashTendered': cashTendered,
     if (change       != null) 'change':       change,
+    if (gcashRefNumber != null && gcashRefNumber!.isNotEmpty)
+      'gcashRefNumber': gcashRefNumber,
   };
 
   bool get isRefill => orderCategory == 'Refill';

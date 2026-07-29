@@ -15,11 +15,18 @@ service cloud.firestore {
     function isAdminOrStaff(){ return isAdmin() || isStaff(); }
 
     // ── Users ─────────────────────────────────────────────────────────────────
-    // Each user can read/write their own doc. Admin can read all.
+    // Each user can read their own doc. Admin can read all.
+    // Self-update is allowed for profile fields only — role and verified are
+    // blocked so a customer cannot escalate their own privileges via the console.
+    // Admin can update any field on any doc (unrestricted branch).
     match /users/{uid} {
       allow read:   if isSignedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if isSignedIn() && request.auth.uid == uid;
-      allow update: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow update: if isAdmin() ||
+        (isSignedIn() &&
+         request.auth.uid == uid &&
+         !request.resource.data.diff(resource.data)
+           .affectedKeys().hasAny(['role', 'verified']));
       allow delete: if isAdmin();
     }
 
@@ -37,18 +44,21 @@ service cloud.firestore {
 
     // ── Orders ────────────────────────────────────────────────────────────────
     // Customers can create orders for themselves and read their own orders.
-    // Admin/staff can read and update all orders.
+    // Only admin/staff can update or delete orders.
     match /orders/{orderId} {
       allow read: if isSignedIn() && (
         isAdminOrStaff() ||
         (isCustomer() && resource.data.customerId == request.auth.uid)
       );
+      // Customer creates must be for themselves, start as Pending, and start Unpaid.
       allow create: if isSignedIn() && (
         isAdminOrStaff() ||
-        (isCustomer() && request.resource.data.customerId == request.auth.uid)
+        (isCustomer() &&
+         request.resource.data.customerId == request.auth.uid &&
+         request.resource.data.status == 'Pending' &&
+         request.resource.data.paymentStatus == 'Unpaid')
       );
-      allow update: if isAdminOrStaff() ||
-        (isCustomer() && resource.data.customerId == request.auth.uid);
+      allow update: if isAdminOrStaff();
       allow delete: if isAdmin();
     }
 
@@ -63,15 +73,30 @@ service cloud.firestore {
     // ── Inventory ─────────────────────────────────────────────────────────────
     // All authenticated users can read inventory (customers need stock levels).
     // Admin/staff can fully manage inventory.
-    // Customers can update available/outInUse fields only (for order deduction).
+    // Customer updates are limited to the deductInventoryByName transaction path:
+    //   only available/outInUse/updatedAt may change; available must strictly
+    //   decrease and stay >= 0; and every unit removed from available must be
+    //   added to outInUse (conservation — no stock created or destroyed).
     match /inventory/{itemId} {
       allow read:   if isSignedIn();
       allow create: if isAdminOrStaff();
       allow update: if isAdminOrStaff() ||
         (isCustomer() &&
          request.resource.data.diff(resource.data)
-           .affectedKeys().hasOnly(['available', 'outInUse', 'updatedAt']));
+           .affectedKeys().hasOnly(['available', 'outInUse', 'updatedAt']) &&
+         request.resource.data.available < resource.data.available &&
+         request.resource.data.available >= 0 &&
+         (resource.data.available - request.resource.data.available) ==
+           (request.resource.data.outInUse - resource.data.outInUse));
       allow delete: if isAdminOrStaff();
+    }
+
+    // ── Expenses ──────────────────────────────────────────────────────────────
+    // Admin-only: owner records business expenses for net-profit calculation.
+    match /expenses/{expenseId} {
+      allow read:   if isAdmin();
+      allow create: if isAdmin();
+      allow delete: if isAdmin();
     }
   }
 }

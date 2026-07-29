@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -13,14 +14,31 @@ class AnalyticsScreen extends StatefulWidget {
 }
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
+  double _thisMonthExpenses = 0;
+  StreamSubscription<QuerySnapshot>? _expenseSub;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _expenseSub = FirestoreService.streamExpenses().listen((snap) {
+      if (!mounted) return;
+      final now = DateTime.now();
+      final total = snap.docs.fold(0.0, (s, d) {
+        final data = d.data() as Map<String, dynamic>;
+        final ts = data['date'] as Timestamp?;
+        if (ts == null) return s;
+        final date = ts.toDate();
+        if (date.year != now.year || date.month != now.month) return s;
+        return s + ((data['amount'] as num?) ?? 0).toDouble();
+      });
+      if (mounted) setState(() => _thisMonthExpenses = total);
+    });
   }
 
   @override
   void dispose() {
+    _expenseSub?.cancel();
     themeNotifier.removeListener(_onTheme);
     super.dispose();
   }
@@ -94,6 +112,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final transactions = thisMonth
             .where((o) => o.status != 'Cancelled')
             .length;
+        final netProfit = grossRevenue - _thisMonthExpenses;
 
         // ── All-time breakdown ────────────────────────────────────────────
         final active = orders.where((o) => o.status != 'Cancelled').toList();
@@ -149,9 +168,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         AppColors.accent2,
                         'Paid orders this month'),
                     _kpi('Net Profit',
-                        grossRevenue > 0 ? '₱${_fmt(grossRevenue)}' : '—',
-                        AppColors.accent,
-                        'Expenses not tracked'),
+                        (netProfit >= 0)
+                            ? '₱${_fmt(netProfit)}'
+                            : '−₱${_fmt(netProfit.abs())}',
+                        netProfit >= 0 ? AppColors.accent : AppColors.danger,
+                        'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(_thisMonthExpenses)}'),
                     _kpi('Transactions',
                         '$transactions',
                         AppColors.text,
@@ -190,13 +211,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     return Column(children: [
                       _monthlyChart(monthly, maxMonthly, now.month - 1),
                       const SizedBox(height: 12),
-                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions),
+                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, _thisMonthExpenses),
                     ]);
                   }
                   return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Expanded(flex: 2, child: _monthlyChart(monthly, maxMonthly, now.month - 1)),
                     const SizedBox(width: 12),
-                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions)),
+                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, _thisMonthExpenses)),
                   ]);
                 }),
                 const SizedBox(height: 16),
@@ -313,7 +334,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
   }
 
-  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue, int transactions) {
+  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue, int transactions, double expenses) {
     return Column(children: [
       Container(
         padding: const EdgeInsets.all(16),
@@ -340,9 +361,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             borderRadius: BorderRadius.circular(10)),
         child: Column(children: [
           _profitRow('Gross Revenue (Month)', revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
-          _profitRow('Expenses',              'Not tracked'),
-          _profitRow('Net Profit',            revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
-          _profitRow('Transactions (Month)',  '$transactions'),
+          _profitRow('Expenses',
+              expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00'),
+          _profitRow('Net Profit',
+              (revenue > 0 || expenses > 0)
+                  ? ((revenue - expenses) >= 0
+                      ? '₱${_fmt(revenue - expenses)}'
+                      : '−₱${_fmt((revenue - expenses).abs())}')
+                  : '—'),
+          _profitRow('Transactions (Month)', '$transactions'),
         ]),
       ),
     ]);

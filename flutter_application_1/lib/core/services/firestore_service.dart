@@ -232,4 +232,15 @@ class FirestoreService {
   /// Stream of orders for a specific customer — sort client-side.
   static Stream<QuerySnapshot> streamCustomerOrders(String uid) =>
       orders.where('customerId', isEqualTo: uid).snapshots();
+
+  // ── Expenses ───────────────────────────────────────────────────────────────
+  static CollectionReference get expenses => _db.collection('expenses');
+
+  static Stream<QuerySnapshot> streamExpenses() =>
+      expenses.orderBy('date', descending: true).snapshots();
+
+  static Future<DocumentReference> addExpense(Map<String, dynamic> data) =>
+      expenses.add({...data, 'createdAt': FieldValue.serverTimestamp()});
+
+  static Future<void> deleteExpense(String id) => expenses.doc(id).delete();
 }

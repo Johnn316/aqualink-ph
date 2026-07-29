@@ -30,9 +30,10 @@ class CustomerOrderScreen extends StatefulWidget {
 }
 
 class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
-  final _addressCtrl = TextEditingController();
-  final _notesCtrl   = TextEditingController();
-  final _billCtrl    = TextEditingController();
+  final _addressCtrl    = TextEditingController();
+  final _notesCtrl      = TextEditingController();
+  final _billCtrl       = TextEditingController();
+  final _gcashRefCtrl   = TextEditingController();
 
   // 'Refill' | 'New Gallon'
   String _orderCategory  = 'Refill';
@@ -82,6 +83,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _addressCtrl.dispose();
     _notesCtrl.dispose();
     _billCtrl.dispose();
+    _gcashRefCtrl.dispose();
     super.dispose();
   }
 
@@ -233,6 +235,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         orderData['cashTendered'] = _cashTendered;
         orderData['change']       = change;
       }
+      if (_paymentMethod == 'GCash' && _gcashRefCtrl.text.trim().isNotEmpty) {
+        orderData['gcashRefNumber'] = _gcashRefCtrl.text.trim();
+      }
 
       // Only deduct container stock for New Gallon orders.
       if (_orderCategory == 'New Gallon') {
@@ -263,6 +268,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _selectedGallonIds = {};
         _notesCtrl.clear();
         _billCtrl.clear();
+        _gcashRefCtrl.clear();
         _cashTendered  = 0;
         _showBillInput = false;
       });
@@ -744,23 +750,38 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   'Send screenshot to confirm'),
             ]),
             const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: AppColors.surface2,
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(children: [
-                Icon(Icons.info_outline, size: 12, color: AppColors.muted),
-                const SizedBox(width: 6),
-                Expanded(child: Text(
-                  _paymentMethod == 'Cash'
-                      ? 'Cash — pay at the station or upon delivery.'
-                      : 'GCash — send a screenshot to the station to confirm payment.',
-                  style: TextStyle(fontSize: 11, color: AppColors.muted),
-                )),
+            if (_paymentMethod == 'Cash')
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(children: [
+                  Icon(Icons.info_outline, size: 12, color: AppColors.muted),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text(
+                    'Cash — pay at the station or upon delivery.',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  )),
+                ]),
+              )
+            else if (_paymentMethod == 'GCash')
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _label('GCash Reference Number (optional)'),
+                const SizedBox(height: 4),
+                TextField(
+                  controller: _gcashRefCtrl,
+                  style: TextStyle(fontSize: 13, color: AppColors.text),
+                  keyboardType: TextInputType.number,
+                  decoration: _inputDeco('e.g. 1234567890'),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Leave blank if you don\'t have the ref number yet.',
+                  style: TextStyle(fontSize: 10, color: AppColors.muted),
+                ),
               ]),
-            ),
             const SizedBox(height: 12),
 
             // ── Bill Amount (Cash only) ───────────────────────────────────

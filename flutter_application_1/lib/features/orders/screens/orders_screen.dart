@@ -477,8 +477,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
             () => _confirmAdvance(context, o, nextStatus, nextLabel)),
       if (canAdvance && canMarkPaid) const SizedBox(width: 5),
 
-      // Mark Paid — always shown if unpaid, even for Delivered orders
-      if (canMarkPaid)
+      // Mark Paid — hidden for GCash so staff must open the detail dialog
+      // (where the ref number is shown) before confirming payment.
+      if (canMarkPaid && o.paymentMethod != 'GCash')
         _actionChip('Mark Paid', AppColors.accent2,
             () => FirestoreService.updateOrderPayment(o.id!, 'Paid')),
       if (canMarkPaid && canCancel) const SizedBox(width: 5),
@@ -978,6 +979,10 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                       Text(o.paymentMethod,
                           style: TextStyle(fontSize: 13, color: AppColors.text,
                               fontWeight: FontWeight.w600)),
+                      if (o.gcashRefNumber != null && o.gcashRefNumber!.isNotEmpty)
+                        Text('Ref: ${o.gcashRefNumber}',
+                            style: TextStyle(fontSize: 11, color: AppColors.muted,
+                                fontFamily: 'monospace')),
                       Text(isPaid ? 'Payment received' : 'Payment pending',
                           style: TextStyle(fontSize: 11,
                               color: isPaid ? AppColors.accent2 : AppColors.danger)),
@@ -1018,7 +1023,12 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                               child: CircularProgressIndicator(strokeWidth: 2,
                                   color: AppColors.accent2))
                           : Icon(isPaid ? Icons.undo : Icons.payments_outlined, size: 16),
-                      label: Text(isPaid ? 'Mark as Unpaid' : 'Mark as Paid',
+                      label: Text(
+                          isPaid
+                              ? 'Mark as Unpaid'
+                              : (o.paymentMethod == 'GCash'
+                                  ? 'Verify & Mark as Paid'
+                                  : 'Mark as Paid'),
                           style: const TextStyle(fontWeight: FontWeight.w600)),
                     ),
                   ),
@@ -1249,6 +1259,12 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     if (o.notes != null && o.notes!.isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Notes', o.notes!, icon: Icons.notes_outlined),
+    ],
+    if (o.paymentMethod == 'GCash' &&
+        o.gcashRefNumber != null &&
+        o.gcashRefNumber!.isNotEmpty) ...[
+      const SizedBox(height: 10),
+      _infoTile('GCash Ref #', o.gcashRefNumber!, icon: Icons.tag),
     ],
   ]);
 
