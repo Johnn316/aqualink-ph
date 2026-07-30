@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerMyGallonsScreen extends StatefulWidget {
@@ -70,11 +71,10 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('My Gallons',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                    color: AppColors.text)),
+                style: AppTextStyles.heading1),
             const SizedBox(height: 4),
             Text('Gallons registered under your account.',
-                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                style: AppTextStyles.bodySmall),
             const SizedBox(height: 16),
 
             if (docs.isNotEmpty) ...[
@@ -117,7 +117,8 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
       const SizedBox(width: 6),
       Text('$count $label',
-          style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600)),
+          style: AppTextStyles.bodySmall.copyWith(
+              color: color, fontWeight: FontWeight.w600)),
     ]),
   );
 
@@ -156,13 +157,12 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
           const SizedBox(height: 2),
           if (qrCode.isNotEmpty)
             Text('QR: $qrCode',
-                style: TextStyle(fontSize: 11, color: AppColors.muted),
+                style: AppTextStyles.bodySmall,
                 maxLines: 1, overflow: TextOverflow.ellipsis),
           const SizedBox(height: 3),
           Text(
             'Fills: $fillCount  ·  Condition: $condition',
-            style: TextStyle(
-                fontSize: 10,
+            style: AppTextStyles.labelMd.copyWith(
                 color: condition == 'Good' ? AppColors.muted : AppColors.warn),
           ),
         ])),
@@ -174,8 +174,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
             border: Border.all(color: color.withValues(alpha: 0.3)),
           ),
           child: Text(status,
-              style: TextStyle(fontSize: 10, color: color,
-                  fontWeight: FontWeight.w600)),
+              style: AppTextStyles.labelMd.copyWith(color: color)),
         ),
       ]),
     );
@@ -193,12 +192,12 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
         ),
         const SizedBox(height: 16),
         Text('No gallons registered yet.',
-            style: TextStyle(color: AppColors.text, fontSize: 15,
+            style: AppTextStyles.bodyCustomer.copyWith(
                 fontWeight: FontWeight.w600)),
         const SizedBox(height: 6),
         Text('Visit the station to register your gallon container.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.muted, fontSize: 13)),
+            style: AppTextStyles.bodyCustomer),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -210,7 +209,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
             Icon(Icons.location_on_outlined, size: 14, color: AppColors.muted),
             const SizedBox(width: 6),
             Text('Esguerra St., Caloocan City',
-                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                style: AppTextStyles.bodySmall),
           ]),
         ),
       ]),

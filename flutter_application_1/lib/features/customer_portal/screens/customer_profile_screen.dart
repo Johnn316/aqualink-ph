@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
@@ -156,11 +157,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
             // ── Header ──────────────────────────────────────────────────
             Text('My Profile',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                    color: AppColors.text)),
+                style: AppTextStyles.heading1),
             const SizedBox(height: 4),
             Text('Update your name, contact number, and delivery address.',
-                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                style: AppTextStyles.bodySmall),
             const SizedBox(height: 28),
 
             if (_loading)
@@ -188,7 +188,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   ),
                   const SizedBox(height: 10),
                   Text(_email,
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                      style: AppTextStyles.bodySmall),
                   const SizedBox(height: 4),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -200,8 +200,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                           color: AppColors.accent.withValues(alpha: 0.3)),
                     ),
                     child: Text('Customer',
-                        style: TextStyle(fontSize: 11, color: AppColors.accent,
-                            fontWeight: FontWeight.w600)),
+                        style: AppTextStyles.labelMd.copyWith(
+                            color: AppColors.accent)),
                   ),
                   if (_verified) ...[
                     const SizedBox(height: 6),
@@ -219,7 +219,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                             size: 12, color: Color(0xFF10B981)),
                         const SizedBox(width: 5),
                         const Text('Verified',
-                            style: TextStyle(fontSize: 11,
+                            style: TextStyle(fontSize: 12,
                                 color: Color(0xFF10B981),
                                 fontWeight: FontWeight.w700)),
                       ]),
@@ -240,8 +240,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Personal Information',
-                      style: TextStyle(fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                      style: AppTextStyles.heading2.copyWith(
                           color: AppColors.text2)),
                   const SizedBox(height: 16),
 
@@ -317,9 +316,9 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       ? Center(child: SizedBox(width: 18, height: 18,
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: AppColors.accent)))
-                      : const Text('Save Changes',
+                      : Text('Save Changes',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 14,
+                          style: AppTextStyles.bodyCustomer.copyWith(
                               fontWeight: FontWeight.bold,
                               color: Colors.white)),
                 ),
@@ -338,8 +337,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Account',
-                      style: TextStyle(fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                      style: AppTextStyles.labelMd.copyWith(
                           color: AppColors.text2)),
                   const SizedBox(height: 10),
                   Row(children: [
@@ -347,11 +345,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                         size: 14, color: AppColors.muted),
                     const SizedBox(width: 8),
                     Expanded(child: Text(_email,
-                        style: TextStyle(fontSize: 13,
+                        style: AppTextStyles.bodySmall.copyWith(
                             color: AppColors.text))),
                     Text('Email (cannot change)',
-                        style: TextStyle(fontSize: 10,
-                            color: AppColors.muted)),
+                        style: AppTextStyles.labelMd),
                   ]),
                   const SizedBox(height: 10),
                   GestureDetector(
@@ -372,7 +369,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                                 color: AppColors.danger),
                             const SizedBox(width: 6),
                             Text('Sign Out',
-                                style: TextStyle(fontSize: 13,
+                                style: AppTextStyles.bodySmall.copyWith(
                                     color: AppColors.danger,
                                     fontWeight: FontWeight.w600)),
                           ]),
@@ -429,14 +426,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     ValueChanged<String>? onChanged,
   }) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: TextStyle(fontSize: 11, color: AppColors.text2,
-          fontWeight: FontWeight.w500)),
+      Text(label, style: AppTextStyles.bodySmall.copyWith(
+          color: AppColors.text2, fontWeight: FontWeight.w500)),
       const SizedBox(height: 4),
       TextField(
         controller: controller,
         keyboardType: inputType,
         maxLines: maxLines,
-        style: TextStyle(fontSize: 13, color: AppColors.text),
+        style: AppTextStyles.bodyCustomer.copyWith(color: AppColors.text),
         onChanged: onChanged,
         decoration: InputDecoration(
           hintText: hint,
@@ -468,6 +465,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       border: Border.all(color: color.withValues(alpha: 0.4)),
       borderRadius: BorderRadius.circular(6),
     ),
-    child: Text(msg, style: TextStyle(fontSize: 12, color: color)),
+    child: Text(msg, style: AppTextStyles.bodySmall.copyWith(color: color)),
   );
 }

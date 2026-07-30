@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
@@ -162,7 +163,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             Text(
                               '$_greeting, $_firstName!',
                               style: const TextStyle(
-                                  fontSize: 18,
+                                  fontSize: 22,
                                   fontWeight: FontWeight.bold,
                                   color: Colors.white),
                             ),
@@ -170,13 +171,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             const Text(
                               'Fresh purified water, delivered to your door.',
                               style: TextStyle(
-                                  fontSize: 12, color: Colors.white70),
+                                  fontSize: 13, color: Colors.white70),
                             ),
                             const SizedBox(height: 6),
                             const Text(
                               '₱30 per gallon · Caloocan City',
                               style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 13,
                                   color: Colors.white60,
                                   fontWeight: FontWeight.w500),
                             ),
@@ -316,12 +317,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       Column(crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                         Text('Edelycalie Water Refilling Station',
-                            style: TextStyle(fontSize: 13,
+                            style: AppTextStyles.bodySmall.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color: AppColors.text)),
                         Text('Esguerra St., Caloocan City',
-                            style: TextStyle(fontSize: 11,
-                                color: AppColors.muted)),
+                            style: AppTextStyles.bodySmall),
                       ]),
                     ]),
                     const SizedBox(height: 14),
@@ -347,7 +347,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         Expanded(child: Text(
                           'Orders placed outside business hours will be '
                           'processed the next business day.',
-                          style: TextStyle(fontSize: 11,
+                          style: AppTextStyles.bodySmall.copyWith(
                               color: AppColors.accent2),
                         )),
                       ]),
@@ -394,7 +394,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             const SizedBox(height: 2),
             Text(label,
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                style: AppTextStyles.labelMd),
           ]),
         ),
       );
@@ -436,13 +436,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   children: const [
                 Text('Place an Order',
                     style: TextStyle(
-                        fontSize: 15,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: Colors.white)),
                 SizedBox(height: 2),
                 Text('Delivery or pick-up · ₱30/gallon',
                     style:
-                        TextStyle(fontSize: 12, color: Colors.white70)),
+                        TextStyle(fontSize: 13, color: Colors.white70)),
               ]),
             ),
             const Icon(Icons.arrow_forward_ios_rounded,
@@ -477,14 +477,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text('Track My Order',
-                    style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.text)),
+                    style: AppTextStyles.bodyCustomer.copyWith(
+                        fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text('See live delivery status',
-                    style:
-                        TextStyle(fontSize: 12, color: AppColors.muted)),
+                    style: AppTextStyles.bodySmall),
               ]),
             ),
             Icon(Icons.arrow_forward_ios_rounded,
@@ -523,30 +520,26 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
           const SizedBox(width: 6),
           Text(status,
-              style: TextStyle(
-                  fontSize: 12,
-                  color: statusColor,
-                  fontWeight: FontWeight.w600)),
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: statusColor, fontWeight: FontWeight.w600)),
           const SizedBox(width: 8),
           Text('· $type',
-              style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              style: AppTextStyles.bodySmall),
           const Spacer(),
           Text('₱${amount.toStringAsFixed(0)}',
-              style: TextStyle(
-                  fontSize: 16,
-                  color: AppColors.text,
-                  fontWeight: FontWeight.bold)),
+              style: AppTextStyles.bodyCustomer.copyWith(
+                  color: AppColors.text, fontWeight: FontWeight.bold)),
         ]),
         const SizedBox(height: 10),
         Row(children: [
           Icon(Icons.water_drop, size: 14, color: AppColors.accent),
           const SizedBox(width: 4),
           Text('$qty gallon${qty > 1 ? 's' : ''} ordered',
-              style: TextStyle(fontSize: 13, color: AppColors.text)),
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.text)),
         ]),
         const SizedBox(height: 4),
         Text(order['address'] as String? ?? '—',
-            style: TextStyle(fontSize: 12, color: AppColors.muted),
+            style: AppTextStyles.bodySmall,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         if (status == 'In Transit' || status == 'Ready for Pickup') ...[
           const SizedBox(height: 10),
@@ -568,8 +561,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 status == 'Ready for Pickup'
                     ? 'Your order is ready! Visit the station to pick up.'
                     : 'Your order is on the way!',
-                style: TextStyle(fontSize: 12, color: AppColors.accent2,
-                    fontWeight: FontWeight.w500)),
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.accent2, fontWeight: FontWeight.w500)),
             ]),
           ),
         ],
@@ -578,11 +571,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Widget _sectionLabel(String label) => Text(label.toUpperCase(),
-      style: TextStyle(
-          fontSize: 11,
-          color: AppColors.muted,
-          letterSpacing: 1.1,
-          fontWeight: FontWeight.w600));
+      style: AppTextStyles.labelMd.copyWith(letterSpacing: 1.1));
 
   Widget _step(String num, IconData icon, String title, String desc) =>
       Padding(
@@ -602,13 +591,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                 Text(title,
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.text,
-                        fontWeight: FontWeight.w600)),
+                    style: AppTextStyles.bodySmall.copyWith(
+                        color: AppColors.text, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(desc,
-                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    style: AppTextStyles.bodySmall),
               ])),
           Container(
             width: 22, height: 22,
@@ -619,10 +606,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             ),
             child: Center(
                 child: Text(num,
-                    style: TextStyle(
-                        fontSize: 10,
-                        color: AppColors.muted,
-                        fontWeight: FontWeight.w600))),
+                    style: AppTextStyles.labelMd)),
           ),
         ]),
       );
@@ -635,10 +619,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           size: 14,
           color: open ? AppColors.accent2 : AppColors.muted),
       const SizedBox(width: 8),
-      Text(day, style: TextStyle(fontSize: 13, color: AppColors.text,
-          fontWeight: FontWeight.w500)),
+      Text(day, style: AppTextStyles.bodySmall.copyWith(
+          color: AppColors.text, fontWeight: FontWeight.w500)),
       const Spacer(),
-      Text(hours, style: TextStyle(fontSize: 13,
+      Text(hours, style: AppTextStyles.bodySmall.copyWith(
           color: open ? AppColors.accent2 : AppColors.muted,
           fontWeight: open ? FontWeight.w600 : FontWeight.normal)),
     ],

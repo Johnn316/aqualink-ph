@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 
@@ -324,33 +325,31 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     _error             = null;
                   }),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
                     decoration: BoxDecoration(
                       color: active
                           ? (isRefill ? AppColors.accent2 : AppColors.accent)
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(7),
                     ),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
-                          size: 15,
-                          color: active ? Colors.white : AppColors.muted),
-                      const SizedBox(width: 6),
-                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
+                            size: 18,
+                            color: active ? Colors.white : AppColors.muted),
+                        const SizedBox(width: 6),
                         Text(cat, style: TextStyle(
                             fontSize: 13, fontWeight: FontWeight.w700,
                             color: active ? Colors.white : AppColors.muted)),
-                        Text(
-                          isRefill
-                              ? '₱${_refillPrice.toStringAsFixed(0)}/gal'
-                              : '₱${_newGallonPrice.toStringAsFixed(0)}/gal',
-                          style: TextStyle(
-                              fontSize: 9,
-                              color: active
-                                  ? Colors.white.withValues(alpha: 0.8)
-                                  : AppColors.muted),
-                        ),
                       ]),
+                      const SizedBox(height: 4),
+                      Text(
+                        isRefill
+                            ? '₱${_refillPrice.toStringAsFixed(0)}/gal'
+                            : '₱${_newGallonPrice.toStringAsFixed(0)}/gal',
+                        style: AppTextStyles.price.copyWith(
+                            color: active ? Colors.white : AppColors.text),
+                      ),
                     ]),
                   ),
                 ));
@@ -387,14 +386,14 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                         color: AppColors.muted.withValues(alpha: 0.4)),
                     const SizedBox(height: 8),
                     Text('No registered gallons found.',
-                        style: TextStyle(fontSize: 13, color: AppColors.text,
+                        style: AppTextStyles.bodySmall.copyWith(color: AppColors.text,
                             fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
                     Text(
                       'You need to own a gallon first.\n'
                       'Switch to "New Gallon" to purchase one.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      style: AppTextStyles.bodySmall,
                     ),
                     const SizedBox(height: 12),
                     GestureDetector(
@@ -412,7 +411,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                           borderRadius: BorderRadius.circular(7),
                         ),
                         child: Text('Switch to New Gallon',
-                            style: TextStyle(fontSize: 12,
+                            style: AppTextStyles.bodySmall.copyWith(
                                 color: AppColors.accent,
                                 fontWeight: FontWeight.w600)),
                       ),
@@ -495,13 +494,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                             Expanded(child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(code, style: TextStyle(
-                                    fontSize: 13, color: AppColors.text,
+                                Text(code, style: AppTextStyles.bodySmall.copyWith(
+                                    color: AppColors.text,
                                     fontWeight: FontWeight.w600,
                                     fontFamily: 'monospace')),
                                 Text('Fills: $fills  ·  Status: $status',
-                                    style: TextStyle(
-                                        fontSize: 10, color: AppColors.muted)),
+                                    style: AppTextStyles.labelMd),
                               ],
                             )),
                             // Status chip
@@ -513,9 +511,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text('₱${_refillPrice.toStringAsFixed(0)}',
-                                  style: TextStyle(
-                                      fontSize: 11, color: AppColors.accent2,
-                                      fontWeight: FontWeight.w700)),
+                                  style: AppTextStyles.labelMd.copyWith(
+                                      color: AppColors.accent2)),
                             ),
                           ]),
                         ),
@@ -543,8 +540,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                       '${_selectedGallonIds.length} gallon'
                       '${_selectedGallonIds.length > 1 ? 's' : ''} selected  '
                       '·  Total: ₱${(_selectedGallonIds.length * _refillPrice).toStringAsFixed(0)}',
-                      style: TextStyle(fontSize: 12, color: AppColors.accent2,
-                          fontWeight: FontWeight.w600),
+                      style: AppTextStyles.bodySmall.copyWith(
+                          color: AppColors.accent2, fontWeight: FontWeight.w600),
                     ),
                   ]),
                 ),
@@ -589,20 +586,18 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('New 5-Gallon Container',
-                          style: TextStyle(fontSize: 15,
-                              fontWeight: FontWeight.bold, color: AppColors.text)),
+                          style: AppTextStyles.heading2),
                       const SizedBox(height: 3),
                       Text('Includes container + first fill',
-                          style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                          style: AppTextStyles.bodySmall),
                       const SizedBox(height: 6),
                       Row(children: [
                         Text('₱${_newGallonPrice.toStringAsFixed(0)}',
-                            style: TextStyle(fontSize: 18,
-                                fontWeight: FontWeight.bold,
+                            style: AppTextStyles.price.copyWith(
                                 color: AppColors.accent)),
                         const SizedBox(width: 6),
                         Text('per gallon',
-                            style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                            style: AppTextStyles.bodySmall),
                       ]),
                     ],
                   )),
@@ -631,8 +626,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                                 ? '$_availableStock\nleft'
                                 : '$_availableStock\navail.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(
-                            fontSize: 10, fontWeight: FontWeight.w600,
+                        style: AppTextStyles.labelMd.copyWith(
                             color: _availableStock == 0
                                 ? AppColors.danger
                                 : _lowStock ? AppColors.warn : AppColors.accent2),
@@ -682,12 +676,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     }),
                     const Spacer(),
                     Text('₱$total',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-                            color: AppColors.accent)),
+                        style: AppTextStyles.price.copyWith(color: AppColors.accent)),
                   ]),
                   const SizedBox(height: 4),
                   Text('₱${_newGallonPrice.toStringAsFixed(0)} per gallon (container + fill)',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                      style: AppTextStyles.bodySmall),
                 ]),
               ),
               const SizedBox(height: 16),
@@ -762,7 +755,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   const SizedBox(width: 6),
                   Expanded(child: Text(
                     'Cash — pay at the station or upon delivery.',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    style: AppTextStyles.bodySmall,
                   )),
                 ]),
               )
@@ -779,7 +772,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 const SizedBox(height: 4),
                 Text(
                   'Leave blank if you don\'t have the ref number yet.',
-                  style: TextStyle(fontSize: 10, color: AppColors.muted),
+                  style: AppTextStyles.labelMd,
                 ),
               ]),
             const SizedBox(height: 12),
@@ -835,8 +828,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   ),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('HOW MUCH WILL YOU PAY WITH?',
-                        style: TextStyle(fontSize: 9, color: AppColors.muted,
-                            fontWeight: FontWeight.w700, letterSpacing: 0.7)),
+                        style: AppTextStyles.labelMd.copyWith(letterSpacing: 0.7)),
                     const SizedBox(height: 8),
                     TextField(
                       controller: _billCtrl,
@@ -855,8 +847,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                         hintStyle: TextStyle(fontSize: 22, color: AppColors.border),
                         helperText:
                             'Enter the cash bill you will hand over  ·  digits only  ·  max ₱1,000',
-                        helperStyle:
-                            TextStyle(fontSize: 10, color: AppColors.muted),
+                        helperStyle: AppTextStyles.labelMd,
                         filled: true, fillColor: AppColors.surface2,
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 12),
@@ -913,7 +904,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   '$qty gallon${qty != 1 ? 's' : ''} · $_orderCategory · '
                   '$_orderType · $_paymentMethod · ₱$total'
                   '${change != null ? ' · Change ₱${change.toStringAsFixed(0)}' : ''}',
-                  style: TextStyle(fontSize: 12, color: AppColors.accent),
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.accent),
                 )),
               ]),
             ),
@@ -947,11 +938,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                             strokeWidth: 2, color: AppColors.accent)))
                     : (_orderCategory == 'New Gallon' && _availableStock == 0)
                         ? Text('Out of Stock', textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 14,
+                            style: AppTextStyles.bodyCustomer.copyWith(
                                 fontWeight: FontWeight.bold,
                                 color: AppColors.muted))
-                        : const Text('Place Order', textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 14,
+                        : Text('Place Order', textAlign: TextAlign.center,
+                            style: AppTextStyles.bodyCustomer.copyWith(
                                 fontWeight: FontWeight.bold,
                                 color: Colors.white)),
               ),
@@ -976,7 +967,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       Icon(icon, size: 14, color: color),
       const SizedBox(width: 8),
       Expanded(child: Text(msg,
-          style: TextStyle(fontSize: 12, color: color,
+          style: AppTextStyles.bodySmall.copyWith(color: color,
               fontWeight: FontWeight.w600))),
     ]),
   );
@@ -1006,10 +997,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           child: Column(children: [
             Icon(icon, size: 18, color: active ? AppColors.accent : AppColors.muted),
             const SizedBox(height: 4),
-            Text(method, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+            Text(method, style: AppTextStyles.bodySmall.copyWith(
+                fontWeight: FontWeight.w600,
                 color: active ? AppColors.accent : AppColors.text)),
             const SizedBox(height: 2),
-            Text(sub, style: TextStyle(fontSize: 9, color: AppColors.muted),
+            Text(sub, style: AppTextStyles.labelMd,
                 textAlign: TextAlign.center),
           ]),
         ),
@@ -1030,10 +1022,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           const SizedBox(width: 10),
           Expanded(child: RichText(text: TextSpan(children: [
             TextSpan(text: '$title  ',
-                style: TextStyle(fontSize: 12, color: color,
+                style: AppTextStyles.bodySmall.copyWith(color: color,
                     fontWeight: FontWeight.w600)),
             TextSpan(text: body,
-                style: TextStyle(fontSize: 12, color: color.withValues(alpha: 0.8))),
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: color.withValues(alpha: 0.8))),
           ]))),
         ]),
       );
@@ -1052,7 +1045,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   );
 
   Widget _label(String text) => Text(text,
-      style: TextStyle(fontSize: 12, color: AppColors.text2,
+      style: TextStyle(fontSize: 14, color: AppColors.text2,
           fontWeight: FontWeight.w500));
 
   InputDecoration _inputDeco(String hint) => InputDecoration(
@@ -1080,6 +1073,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       border: Border.all(color: color.withValues(alpha: 0.4)),
       borderRadius: BorderRadius.circular(6),
     ),
-    child: Text(msg, style: TextStyle(fontSize: 12, color: color)),
+    child: Text(msg, style: AppTextStyles.bodySmall.copyWith(color: color)),
   );
 }

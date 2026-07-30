@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -55,11 +56,10 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
           padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Order History',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                    color: AppColors.text)),
+                style: AppTextStyles.heading1),
             const SizedBox(height: 4),
             Text('Your completed orders and receipts.',
-                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                style: AppTextStyles.bodySmall),
             const SizedBox(height: 16),
 
             // ── Filter chips ─────────────────────────────────────────
@@ -83,8 +83,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: Text(f,
-                          style: TextStyle(
-                              fontSize: 12,
+                          style: AppTextStyles.labelMd.copyWith(
                               color: active ? Colors.white : AppColors.muted,
                               fontWeight: active
                                   ? FontWeight.w600
@@ -239,8 +238,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
               border: Border.all(color: color.withValues(alpha: 0.3)),
             ),
             child: Text(status.toUpperCase(),
-                style: TextStyle(fontSize: 10, color: color,
-                    fontWeight: FontWeight.w700)),
+                style: AppTextStyles.labelMd.copyWith(color: color)),
           ),
         ]),
         const SizedBox(height: 10),
@@ -278,8 +276,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
           Icon(Icons.access_time, size: 12, color: AppColors.muted),
           const SizedBox(width: 4),
           Text(dateStr,
-              style: TextStyle(fontSize: 11, color: AppColors.muted,
-                  fontFamily: 'monospace')),
+              style: AppTextStyles.bodySmall.copyWith(fontFamily: 'monospace')),
           const Spacer(),
           if (payStatus == 'Paid')
             Row(children: [
@@ -287,8 +284,8 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   color: AppColors.accent2),
               const SizedBox(width: 3),
               Text('Paid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
-                  style: TextStyle(fontSize: 11, color: AppColors.accent2,
-                      fontWeight: FontWeight.w600)),
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.accent2, fontWeight: FontWeight.w600)),
             ])
           else if (status != 'Cancelled')
             Row(children: [
@@ -296,8 +293,8 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   color: AppColors.warn),
               const SizedBox(width: 3),
               Text('Unpaid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
-                  style: TextStyle(fontSize: 11, color: AppColors.warn,
-                      fontWeight: FontWeight.w600)),
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.warn, fontWeight: FontWeight.w600)),
             ]),
         ]),
 
@@ -305,7 +302,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
         if (notes.isNotEmpty) ...[
           const SizedBox(height: 6),
           Text('Note: $notes',
-              style: TextStyle(fontSize: 11, color: AppColors.muted,
+              style: AppTextStyles.bodySmall.copyWith(
                   fontStyle: FontStyle.italic),
               maxLines: 2, overflow: TextOverflow.ellipsis),
         ],
@@ -335,7 +332,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                     size: 14, color: AppColors.accent2),
                 const SizedBox(width: 6),
                 Text('View Receipt',
-                    style: TextStyle(fontSize: 12,
+                    style: AppTextStyles.bodySmall.copyWith(
                         color: AppColors.accent2,
                         fontWeight: FontWeight.w600)),
               ]),
@@ -351,8 +348,8 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
     children: [
       Icon(icon, size: 12, color: color),
       const SizedBox(width: 3),
-      Text(label, style: TextStyle(fontSize: 12, color: color,
-          fontWeight: FontWeight.w500)),
+      Text(label, style: AppTextStyles.bodySmall.copyWith(
+          color: color, fontWeight: FontWeight.w500)),
     ],
   );
 

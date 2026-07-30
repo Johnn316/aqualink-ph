@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerTrackScreen extends StatefulWidget {
@@ -93,11 +94,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('Track Delivery',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                    color: AppColors.text)),
+                style: AppTextStyles.heading1),
             const SizedBox(height: 4),
             Text('Live status of your active orders.',
-                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                style: AppTextStyles.bodySmall),
             const SizedBox(height: 20),
             if (docs.isEmpty)
               _emptyState()
@@ -151,16 +151,15 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
               border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
             ),
             child: Text(type,
-                style: TextStyle(fontSize: 10, color: AppColors.accent,
-                    fontWeight: FontWeight.w600)),
+                style: AppTextStyles.labelMd.copyWith(color: AppColors.accent)),
           ),
         ]),
         const SizedBox(height: 4),
         Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
-            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            style: AppTextStyles.bodySmall),
         const SizedBox(height: 2),
         Text(address,
-            style: TextStyle(fontSize: 12, color: AppColors.muted),
+            style: AppTextStyles.bodySmall,
             maxLines: 1, overflow: TextOverflow.ellipsis),
         const SizedBox(height: 16),
 
@@ -195,13 +194,13 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             ),
             const SizedBox(height: 4),
             SizedBox(
-              width: 60,
+              width: 72,
               child: Text(
                 steps[stepIndex],
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 style: TextStyle(
-                    fontSize: 9,
+                    fontSize: 12,
                     color: active ? AppColors.accent : AppColors.muted,
                     fontWeight: active ? FontWeight.w600 : FontWeight.normal),
               ),
@@ -219,10 +218,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             color: AppColors.muted.withValues(alpha: 0.5)),
         const SizedBox(height: 12),
         Text('No active orders.',
-            style: TextStyle(color: AppColors.muted, fontSize: 14)),
+            style: AppTextStyles.bodyCustomer),
         const SizedBox(height: 4),
         Text('Place a delivery or pick-up order to start tracking.',
-            style: TextStyle(color: AppColors.muted, fontSize: 12)),
+            style: AppTextStyles.bodySmall),
       ]),
     ),
   );
