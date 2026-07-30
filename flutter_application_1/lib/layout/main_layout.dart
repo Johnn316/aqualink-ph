@@ -44,7 +44,7 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin)
         _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
       if (isAdmin)
-        _NavItem(icon: Icons.account_balance_wallet_rounded, label: 'Expenses'),
+        _NavItem(icon: Icons.payments_rounded, label: 'Expenses'),
     ];
     _screens = [
       const DashboardScreen(),
@@ -95,7 +95,7 @@ class _MainLayoutState extends State<MainLayout> {
       Expanded(
         child: Container(
           color: AppColors.bg,
-          child: Column(children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _buildTopBar(false),
             Expanded(child: _screens[_selectedIndex]),
           ]),

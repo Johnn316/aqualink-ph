@@ -1,4 +1,6 @@
 import 'dart:async';
+// ignore: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:html' as html;
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -143,11 +145,31 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   Text('Revenue tracking, forecasts, and business insights',
                       style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ]),
-                Row(children: [
-                  _btn('Export PDF'),
-                  const SizedBox(width: 8),
-                  _btn('Export CSV'),
-                ]),
+                GestureDetector(
+                  onTap: snapshot.connectionState == ConnectionState.waiting
+                      ? null
+                      : () => _exportCsv(
+                          thisMonthOrders: thisMonth,
+                          monthly: monthly,
+                          grossRevenue: grossRevenue,
+                          expenses: _thisMonthExpenses,
+                          netProfit: netProfit,
+                          transactions: transactions,
+                        ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                        color: AppColors.surface2,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(6)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
+                      const SizedBox(width: 4),
+                      Text('Export CSV',
+                          style: TextStyle(fontSize: 12, color: AppColors.text2)),
+                    ]),
+                  ),
+                ),
               ]),
               const SizedBox(height: 16),
 
@@ -407,32 +429,81 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ]),
   );
 
-  Widget _btn(String l) => Tooltip(
-    message: 'Export feature coming soon',
-    child: GestureDetector(
-      onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('$l — export feature coming soon.',
-              style: const TextStyle(color: Colors.white)),
-          backgroundColor: AppColors.surface2,
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
-      ),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-            color: AppColors.surface2,
-            border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(6)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
-          const SizedBox(width: 4),
-          Text(l, style: TextStyle(fontSize: 12, color: AppColors.text2)),
-        ]),
-      ),
-    ),
-  );
+  void _exportCsv({
+    required List<OrderModel> thisMonthOrders,
+    required List<double> monthly,
+    required double grossRevenue,
+    required double expenses,
+    required double netProfit,
+    required int transactions,
+  }) {
+    final now = DateTime.now();
+    const months = [
+      'January','February','March','April','May','June',
+      'July','August','September','October','November','December',
+    ];
+    final buf = StringBuffer();
+
+    // Section 1: This Month's Orders
+    buf.writeln('=== This Month\'s Orders (${months[now.month - 1]} ${now.year}) ===');
+    buf.writeln('Order ID,Date,Customer,Type,Category,Payment Method,Payment Status,Order Status,Qty,Amount (PHP)');
+    for (final o in thisMonthOrders) {
+      final date = o.createdAt != null
+          ? '${o.createdAt!.year}-${_csvPad(o.createdAt!.month)}-${_csvPad(o.createdAt!.day)}'
+          : '';
+      buf.writeln([
+        _csvField(o.displayId),
+        date,
+        _csvField(o.customerName),
+        _csvField(o.type),
+        _csvField(o.orderCategory),
+        _csvField(o.paymentMethod),
+        _csvField(o.paymentStatus),
+        _csvField(o.status),
+        '${o.quantity}',
+        o.amount.toStringAsFixed(2),
+      ].join(','));
+    }
+    buf.writeln();
+
+    // Section 2: Monthly Revenue
+    buf.writeln('=== Monthly Revenue (${now.year}) ===');
+    buf.writeln('Month,Revenue (PHP)');
+    for (int i = 0; i < 12; i++) {
+      buf.writeln('${months[i]},${monthly[i].toStringAsFixed(2)}');
+    }
+    buf.writeln();
+
+    // Section 3: Profit Summary
+    buf.writeln('=== Profit Summary (${months[now.month - 1]} ${now.year}) ===');
+    buf.writeln('Gross Revenue (PHP),Expenses (PHP),Net Profit (PHP),Transactions');
+    buf.writeln(
+        '${grossRevenue.toStringAsFixed(2)},'
+        '${expenses.toStringAsFixed(2)},'
+        '${netProfit.toStringAsFixed(2)},'
+        '$transactions');
+
+    // UTF-8 BOM + download
+    final csv = '﻿${buf.toString()}';
+    final blob = html.Blob([csv], 'text/csv;charset=utf-8');
+    final url = html.Url.createObjectUrlFromBlob(blob);
+    final filename =
+        'aqualink_report_${now.year}-${_csvPad(now.month)}-${_csvPad(now.day)}.csv';
+    html.AnchorElement(href: url)
+      ..setAttribute('download', filename)
+      ..click();
+    html.Url.revokeObjectUrl(url);
+  }
+
+  // Wraps a CSV field in quotes if it contains a comma, quote, or newline.
+  String _csvField(String s) {
+    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+      return '"${s.replaceAll('"', '""')}"';
+    }
+    return s;
+  }
+
+  String _csvPad(int n) => n.toString().padLeft(2, '0');
 
   Widget _kpi(String label, String value, Color color, String sub) => Container(
     padding: const EdgeInsets.all(14),
