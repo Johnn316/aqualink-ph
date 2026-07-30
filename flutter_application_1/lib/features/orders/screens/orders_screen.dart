@@ -207,9 +207,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ])),
                     )
                   else
-                    SingleChildScrollView(
+                    LayoutBuilder(builder: (_, c) => SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: DataTable(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: c.maxWidth),
+                        child: DataTable(
                         headingRowColor: WidgetStateProperty.all(AppColors.surface2),
                         dataRowColor: WidgetStateProperty.all(AppColors.surface),
                         columnSpacing: 20,
@@ -252,7 +254,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                         fontSize: 12, color: AppColors.text,
                                         fontWeight: FontWeight.w500)),
                                     Text(o.customerContact, style: TextStyle(
-                                        fontSize: 10, color: AppColors.muted)),
+                                        fontSize: 10, color: AppColors.text2)),
                                   ],
                                 ),
                               )),
@@ -274,8 +276,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             ],
                           );
                         }).toList(),
+                        ),
                       ),
-                    ),
+                    )),
                 ]),
               ),
 

@@ -6,6 +6,7 @@ final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
 
 class _AppPalette {
   final Color bg, surface, surface2, border, accent, accent2, warn, danger, text, text2, muted;
+  final Color onAccent, onAccent2, onWarn;
   const _AppPalette({
     required this.bg,
     required this.surface,
@@ -18,6 +19,9 @@ class _AppPalette {
     required this.text,
     required this.text2,
     required this.muted,
+    required this.onAccent,
+    required this.onAccent2,
+    required this.onWarn,
   });
 }
 
@@ -25,31 +29,37 @@ class AppColors {
   AppColors._();
 
   static const _dark = _AppPalette(
-    bg:       Color(0xFF0D1117),
-    surface:  Color(0xFF161B22),
-    surface2: Color(0xFF1C2333),
-    border:   Color(0xFF30363D),
-    accent:   Color(0xFF1EA7FF),
-    accent2:  Color(0xFF0EF0A0),
-    warn:     Color(0xFFF0A80E),
-    danger:   Color(0xFFF05050),
-    text:     Color(0xFFE6EDF3),
-    text2:    Color(0xFF8B949E),
-    muted:    Color(0xFF6E7681),
+    bg:        Color(0xFF0A1929),
+    surface:   Color(0xFF0F2438),
+    surface2:  Color(0xFF163044),
+    border:    Color(0xFF1C3A52),
+    accent:    Color(0xFF00D4FF),
+    accent2:   Color(0xFF00C49A),
+    warn:      Color(0xFFF5A623),
+    danger:    Color(0xFFFF4D4D),
+    text:      Color(0xFFE0F0FF),
+    text2:     Color(0xFF6B9BB8),
+    muted:     Color(0xFF3D6882),
+    onAccent:  Color(0xFF0A1929),
+    onAccent2: Color(0xFF0A1929),
+    onWarn:    Color(0xFF0A1929),
   );
 
   static const _light = _AppPalette(
-    bg:       Color(0xFFF6F8FA),
-    surface:  Color(0xFFFFFFFF),
-    surface2: Color(0xFFF0F2F5),
-    border:   Color(0xFFD0D7DE),
-    accent:   Color(0xFF0969DA),
-    accent2:  Color(0xFF1A7F37),
-    warn:     Color(0xFF9A6700),
-    danger:   Color(0xFFCF222E),
-    text:     Color(0xFF1F2328),
-    text2:    Color(0xFF656D76),
-    muted:    Color(0xFF848D97),
+    bg:        Color(0xFFF5F7FA),
+    surface:   Color(0xFFFAFBFC),
+    surface2:  Color(0xFFECF0F4),
+    border:    Color(0xFFD6DCE5),
+    accent:    Color(0xFF186880),
+    accent2:   Color(0xFF0F6A4E),
+    warn:      Color(0xFF9E6000),
+    danger:    Color(0xFFB52020),
+    text:      Color(0xFF1C2B35),
+    text2:     Color(0xFF4A6A80),
+    muted:     Color(0xFF6A8EA6),
+    onAccent:  Color(0xFFFFFFFF),
+    onAccent2: Color(0xFFFFFFFF),
+    onWarn:    Color(0xFF1C2B35),
   );
 
   static _AppPalette _current = _dark;
@@ -58,15 +68,18 @@ class AppColors {
   static void setDark()  { _current = _dark; }
   static void setLight() { _current = _light; }
 
-  static Color get bg       => _current.bg;
-  static Color get surface  => _current.surface;
-  static Color get surface2 => _current.surface2;
-  static Color get border   => _current.border;
-  static Color get accent   => _current.accent;
-  static Color get accent2  => _current.accent2;
-  static Color get warn     => _current.warn;
-  static Color get danger   => _current.danger;
-  static Color get text     => _current.text;
-  static Color get text2    => _current.text2;
-  static Color get muted    => _current.muted;
+  static Color get bg        => _current.bg;
+  static Color get surface   => _current.surface;
+  static Color get surface2  => _current.surface2;
+  static Color get border    => _current.border;
+  static Color get accent    => _current.accent;
+  static Color get accent2   => _current.accent2;
+  static Color get warn      => _current.warn;
+  static Color get danger    => _current.danger;
+  static Color get text      => _current.text;
+  static Color get text2     => _current.text2;
+  static Color get muted     => _current.muted;
+  static Color get onAccent  => _current.onAccent;
+  static Color get onAccent2 => _current.onAccent2;
+  static Color get onWarn    => _current.onWarn;
 }

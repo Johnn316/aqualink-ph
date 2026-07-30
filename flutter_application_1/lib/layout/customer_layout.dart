@@ -110,12 +110,12 @@ class _CustomerLayoutState extends State<CustomerLayout> {
             width: 30, height: 30,
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+                colors: [AppColors.accent, AppColors.accent2],
                 begin: Alignment.topLeft, end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+            child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
           ),
           const SizedBox(width: 10),
           Column(crossAxisAlignment: CrossAxisAlignment.start,
@@ -184,7 +184,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Icon(item.icon, size: 15,
               color: isOrderBtn
-                  ? (isActive ? Colors.white : AppColors.accent)
+                  ? (isActive ? AppColors.onAccent : AppColors.accent)
                   : isActive
                       ? AppColors.accent
                       : AppColors.muted),
@@ -193,7 +193,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
               style: TextStyle(
                   fontSize: 13,
                   color: isOrderBtn
-                      ? (isActive ? Colors.white : AppColors.accent)
+                      ? (isActive ? AppColors.onAccent : AppColors.accent)
                       : isActive
                           ? AppColors.accent
                           : AppColors.muted,
@@ -221,11 +221,11 @@ class _CustomerLayoutState extends State<CustomerLayout> {
           width: 28, height: 28,
           decoration: BoxDecoration(
             gradient: LinearGradient(
-              colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+              colors: [AppColors.accent, AppColors.accent2],
             ),
             borderRadius: BorderRadius.circular(7),
           ),
-          child: const Icon(Icons.water_drop, color: Colors.white, size: 14),
+          child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 14),
         ),
         const SizedBox(width: 8),
         Text('AquaLink PH',
@@ -262,8 +262,8 @@ class _CustomerLayoutState extends State<CustomerLayout> {
           decoration: BoxDecoration(
             gradient: LinearGradient(
               colors: isProfile
-                  ? [AppColors.accent, const Color(0xFF0B8CE0)]
-                  : [AppColors.accent2, const Color(0xFF09B87A)],
+                  ? [AppColors.accent, AppColors.accent2]
+                  : [AppColors.accent2, AppColors.accent.withValues(alpha: 0.6)],
               begin: Alignment.topLeft, end: Alignment.bottomRight,
             ),
             shape: BoxShape.circle,
@@ -278,7 +278,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
           ),
           child: Center(
             child: Text(_initials,
-                style: const TextStyle(color: Colors.white, fontSize: 13,
+                style: TextStyle(color: AppColors.onAccent, fontSize: 13,
                     fontWeight: FontWeight.bold)),
           ),
         ),

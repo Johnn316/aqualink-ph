@@ -173,7 +173,7 @@ class _MainLayoutState extends State<MainLayout> {
               _userName.isNotEmpty
                   ? _userName[0].toUpperCase()
                   : widget.role[0].toUpperCase(),
-              style: const TextStyle(color: Colors.white,
+              style: TextStyle(color: AppColors.onAccent,
                   fontSize: 14, fontWeight: FontWeight.bold)),
           ),
         ),
@@ -198,7 +198,7 @@ class _MainLayoutState extends State<MainLayout> {
                 color: AppColors.accent,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+              child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
             ),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -324,7 +324,7 @@ class _MainLayoutState extends State<MainLayout> {
               decoration: BoxDecoration(
                 color: AppColors.accent, borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.water_drop, color: Colors.white, size: 16),
+              child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
             ),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

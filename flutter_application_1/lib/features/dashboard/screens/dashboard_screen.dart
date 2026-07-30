@@ -163,8 +163,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0x14F0A80E),
-                        border: Border.all(color: const Color(0x4DF0A80E)),
+                        color: AppColors.warn.withValues(alpha: 0.08),
+                        border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(children: [

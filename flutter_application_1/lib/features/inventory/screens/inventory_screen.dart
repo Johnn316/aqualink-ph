@@ -213,9 +213,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ]),
                             ),
                             Divider(color: AppColors.border, height: 1),
-                            SingleChildScrollView(
+                            LayoutBuilder(builder: (_, c) => SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
-                              child: DataTable(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(minWidth: c.maxWidth),
+                                child: DataTable(
                                 headingRowColor: WidgetStateProperty.all(AppColors.surface2),
                                 dataRowColor: WidgetStateProperty.all(AppColors.surface),
                                 columnSpacing: 24,
@@ -262,8 +264,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   DataCell(_statusBadge(item.status)),
                                   DataCell(_actionRow(context, item)),
                                 ])).toList(),
+                                ),
                               ),
-                            ),
+                            )),
                           ]),
                         );
 

@@ -71,7 +71,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   icon: const Icon(Icons.person_add, size: 16),
                   label: const Text('Add Customer'),
                   style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent, foregroundColor: Colors.white),
+                      backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 ),
               ]),
               const SizedBox(height: 16),
@@ -84,7 +84,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 const SizedBox(width: 12),
                 _kpi('SUBSCRIBED', subscribed.toString(), AppColors.warn,               Icons.star),
                 const SizedBox(width: 12),
-                _kpi('VERIFIED',   verified.toString(),   const Color(0xFF10B981),      Icons.verified_user),
+                _kpi('VERIFIED',   verified.toString(),   AppColors.accent2,      Icons.verified_user),
               ]),
               const SizedBox(height: 24),
 
@@ -119,9 +119,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       ])),
                     )
                   else
-                    SingleChildScrollView(
+                    LayoutBuilder(builder: (_, c) => SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      child: DataTable(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                            minWidth: c.maxWidth > 1200 ? 1200.0 : c.maxWidth),
+                        child: DataTable(
                         headingRowColor: WidgetStateProperty.all(AppColors.surface2),
                         dataRowColor: WidgetStateProperty.all(AppColors.surface),
                         columnSpacing: 20,
@@ -170,11 +173,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                   horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
                                 color: c.verified
-                                    ? const Color(0xFF10B981).withValues(alpha: 0.12)
+                                    ? AppColors.accent2.withValues(alpha: 0.12)
                                     : AppColors.surface2,
                                 border: Border.all(
                                     color: c.verified
-                                        ? const Color(0xFF10B981).withValues(alpha: 0.4)
+                                        ? AppColors.accent2.withValues(alpha: 0.4)
                                         : AppColors.border),
                                 borderRadius: BorderRadius.circular(6),
                               ),
@@ -185,7 +188,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                       : Icons.radio_button_unchecked,
                                   size: 12,
                                   color: c.verified
-                                      ? const Color(0xFF10B981)
+                                      ? AppColors.accent2
                                       : AppColors.muted,
                                 ),
                                 const SizedBox(width: 4),
@@ -195,7 +198,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                       fontSize: 10,
                                       fontWeight: FontWeight.w600,
                                       color: c.verified
-                                          ? const Color(0xFF10B981)
+                                          ? AppColors.accent2
                                           : AppColors.muted),
                                 ),
                               ]),
@@ -210,8 +213,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 () => _confirmDelete(context, c)),
                           ])),
                         ])).toList(),
+                        ),
                       ),
-                    ),
+                    )),
                 ]),
               ),
             ]),
@@ -341,9 +345,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: willVerify
-                  ? const Color(0xFF10B981)
+                  ? AppColors.accent2
                   : AppColors.warn,
-              foregroundColor: Colors.white,
+              foregroundColor: willVerify ? AppColors.onAccent2 : AppColors.onWarn,
             ),
             onPressed: () async {
               await FirestoreService.verifyCustomer(c.id!, verified: willVerify);
@@ -399,7 +403,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               const SizedBox(width: 12),
               Expanded(child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent, foregroundColor: Colors.white),
+                    backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
                   if (nameCtrl.text.isEmpty) return;
                   await FirestoreService.addCustomer({
@@ -462,7 +466,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               const SizedBox(width: 12),
               Expanded(child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent, foregroundColor: Colors.white),
+                    backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
                   final name    = nameCtrl.text.trim();
                   final contact = contactCtrl.text.trim();

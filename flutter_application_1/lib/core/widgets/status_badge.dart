@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import '../constants/app_colors.dart';
 import '../constants/app_text_styles.dart';
 
 enum BadgeType { delivered, transit, pending, cancelled, damaged, ok, low, inUse, available, walkin, newCustomer }
@@ -22,17 +23,22 @@ class StatusBadge extends StatelessWidget {
 
   _BC _c(BadgeType t) {
     switch (t) {
-      case BadgeType.delivered:   return const _BC(Color(0x1A0EF0A0), Color(0x4D0EF0A0), Color(0xFF0EF0A0));
-      case BadgeType.transit:     return const _BC(Color(0x1A1EA7FF), Color(0x4D1EA7FF), Color(0xFF1EA7FF));
-      case BadgeType.pending:     return const _BC(Color(0x1AF0A80E), Color(0x4DF0A80E), Color(0xFFF0A80E));
-      case BadgeType.cancelled:   return const _BC(Color(0x1AF05050), Color(0x4DF05050), Color(0xFFF05050));
-      case BadgeType.damaged:     return const _BC(Color(0x1AF05050), Color(0x4DF05050), Color(0xFFF05050));
-      case BadgeType.ok:          return const _BC(Color(0x1A0EF0A0), Color(0x4D0EF0A0), Color(0xFF0EF0A0));
-      case BadgeType.low:         return const _BC(Color(0x1AF0A80E), Color(0x4DF0A80E), Color(0xFFF0A80E));
-      case BadgeType.inUse:       return const _BC(Color(0x1A1EA7FF), Color(0x4D1EA7FF), Color(0xFF1EA7FF));
-      case BadgeType.available:   return const _BC(Color(0x1A0EF0A0), Color(0x4D0EF0A0), Color(0xFF0EF0A0));
-      case BadgeType.walkin:      return const _BC(Color(0xFF30363D), Color(0xFF30363D), Color(0xFF8B949E));
-      case BadgeType.newCustomer: return const _BC(Color(0x1AF0A80E), Color(0x4DF0A80E), Color(0xFFF0A80E));
+      case BadgeType.delivered:
+      case BadgeType.ok:
+      case BadgeType.available:
+        return _BC(AppColors.accent2.withValues(alpha: 0.1), AppColors.accent2.withValues(alpha: 0.3), AppColors.accent2);
+      case BadgeType.transit:
+      case BadgeType.inUse:
+        return _BC(AppColors.accent.withValues(alpha: 0.1), AppColors.accent.withValues(alpha: 0.3), AppColors.accent);
+      case BadgeType.pending:
+      case BadgeType.low:
+      case BadgeType.newCustomer:
+        return _BC(AppColors.warn.withValues(alpha: 0.1), AppColors.warn.withValues(alpha: 0.3), AppColors.warn);
+      case BadgeType.cancelled:
+      case BadgeType.damaged:
+        return _BC(AppColors.danger.withValues(alpha: 0.1), AppColors.danger.withValues(alpha: 0.3), AppColors.danger);
+      case BadgeType.walkin:
+        return _BC(AppColors.surface2, AppColors.border, AppColors.text2);
     }
   }
 }

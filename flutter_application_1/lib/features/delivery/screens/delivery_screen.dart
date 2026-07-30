@@ -229,7 +229,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   style: TextStyle(fontSize: 15, color: AppColors.text,
                       fontWeight: FontWeight.bold)),
               Text(o.customerContact,
-                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  style: TextStyle(fontSize: 12, color: AppColors.text2)),
             ])),
             // Status pill
             Container(
