@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/inventory/models/inventory_model.dart';
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key});
+  final String role;
+  const InventoryScreen({super.key, this.role = 'staff'});
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
 }
@@ -446,7 +448,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   void _showRestockDialog(BuildContext context, InventoryModel item) {
     int amount = 0;
+    double unitCost = 0;
     final ctrl = TextEditingController();
+    final costCtrl = TextEditingController();
+    final isAdmin = widget.role == 'admin';
     showDialog(
       context: context,
       builder: (_) => Dialog(
@@ -455,7 +460,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 320),
+            constraints: const BoxConstraints(maxWidth: 340),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.add_box_outlined, color: AppColors.accent2, size: 36),
             const SizedBox(height: 8),
@@ -466,6 +471,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 style: TextStyle(color: AppColors.muted, fontSize: 12)),
             const SizedBox(height: 16),
             _numField(ctrl, 'Add quantity (${item.unit})', (v) => amount = int.tryParse(v) ?? 0),
+            if (isAdmin) ...[
+              const SizedBox(height: 12),
+              _numField(costCtrl, 'Unit cost per ${item.unit} (₱) — optional',
+                  (v) => unitCost = double.tryParse(v) ?? 0),
+              const SizedBox(height: 4),
+              Text('If filled, the total cost is auto-logged as a Supplies expense.',
+                  style: TextStyle(fontSize: 10, color: AppColors.muted)),
+            ],
             const SizedBox(height: 20),
             Row(children: [
               Expanded(child: OutlinedButton(
@@ -481,8 +494,46 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 onPressed: () async {
                   if (amount <= 0) return;
                   await FirestoreService.restockItem(item.id!, amount);
-                  if (context.mounted) {
-                    Navigator.pop(context);
+                  if (!context.mounted) return;
+                  Navigator.pop(context);
+                  if (isAdmin && unitCost > 0) {
+                    try {
+                      await FirestoreService.addExpense({
+                        'category':    'Supplies',
+                        'description': 'Restock: ${item.name} ×$amount ${item.unit}',
+                        'amount':      amount * unitCost,
+                        'date':        Timestamp.fromDate(DateTime.now()),
+                        'createdBy':   FirebaseAuth.instance.currentUser?.uid ?? '',
+                      });
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          content: Text('Added $amount ${item.unit} to ${item.name} · Expense logged'),
+                          backgroundColor: AppColors.accent2,
+                        ));
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                          backgroundColor: AppColors.danger,
+                          duration: const Duration(seconds: 10),
+                          content: Row(children: [
+                            const Icon(Icons.warning_amber_rounded,
+                                color: Colors.white, size: 18),
+                            const SizedBox(width: 8),
+                            const Expanded(child: Text(
+                              'Restocked OK, but expense log FAILED — add it manually in Expenses.',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            )),
+                          ]),
+                          action: SnackBarAction(
+                            label: 'Dismiss',
+                            textColor: Colors.white,
+                            onPressed: () {},
+                          ),
+                        ));
+                      }
+                    }
+                  } else if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                       content: Text('Added $amount ${item.unit} to ${item.name}'),
                       backgroundColor: AppColors.accent2,

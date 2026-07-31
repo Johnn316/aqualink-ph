@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
@@ -59,6 +60,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           if (snapshot.hasError) return _streamError();
           final orders = (snapshot.data?.docs ?? [])
               .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+              .where((o) => !o.isHistorical)
               .toList()
             ..sort((a, b) {
               final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
@@ -483,8 +485,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
       // Mark Paid — hidden for GCash so staff must open the detail dialog
       // (where the ref number is shown) before confirming payment.
       if (canMarkPaid && o.paymentMethod != 'GCash')
-        _actionChip('Mark Paid', AppColors.accent2,
-            () => FirestoreService.updateOrderPayment(o.id!, 'Paid')),
+        _actionChip('Mark Paid', AppColors.accent2, () async {
+          final ok = await confirmPaymentToggle(context, o, 'Paid');
+          if (ok == true) await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+        }),
       if (canMarkPaid && canCancel) const SizedBox(width: 5),
 
       // Cancel
@@ -1005,10 +1009,16 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                       onPressed: _updatingPayment
                           ? null
                           : () async {
-                              setState(() => _updatingPayment = true);
+                              final newStatus = isPaid ? 'Unpaid' : 'Paid';
+                              // Capture nav before any await so we don't use
+                              // BuildContext across an async gap.
                               final nav = Navigator.of(context);
+                              final ok = await confirmPaymentToggle(
+                                  context, o, newStatus);
+                              if (ok != true) return;
+                              setState(() => _updatingPayment = true);
                               await FirestoreService.updateOrderPayment(
-                                  o.id!, isPaid ? 'Unpaid' : 'Paid');
+                                  o.id!, newStatus);
                               if (mounted) {
                                 setState(() => _updatingPayment = false);
                                 nav.pop();
@@ -1036,6 +1046,71 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     ),
                   ),
                 ],
+
+                // ── Payment history log ───────────────────────────────────
+                if (o.id != null)
+                  StreamBuilder<QuerySnapshot>(
+                    stream: FirestoreService.streamPaymentLog(o.id!),
+                    builder: (_, logSnap) {
+                      final entries = logSnap.data?.docs ?? [];
+                      if (entries.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 14),
+                          _sectionLabel('Payment History'),
+                          const SizedBox(height: 8),
+                          ...entries.map((doc) {
+                            final d       = doc.data() as Map<String, dynamic>;
+                            final status  = d['status']  as String? ?? '';
+                            final rawName = d['byName']  as String?;
+                            final byName  = (rawName != null && rawName.isNotEmpty)
+                                ? rawName
+                                : (d['by'] as String? ?? '—');
+                            final at      = (d['at'] as Timestamp?)?.toDate();
+                            final wasPaid = status == 'Paid';
+                            return Container(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                border: Border(bottom: BorderSide(
+                                    color: AppColors.border, width: 0.5)),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    wasPaid
+                                        ? Icons.check_circle_outline
+                                        : Icons.undo,
+                                    size: 13,
+                                    color: wasPaid
+                                        ? AppColors.accent2
+                                        : AppColors.warn,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Marked $status by $byName',
+                                          style: TextStyle(fontSize: 12,
+                                              color: AppColors.text2),
+                                          overflow: TextOverflow.ellipsis),
+                                      if (at != null)
+                                        Text(_formatDate(at),
+                                            style: TextStyle(fontSize: 10,
+                                                color: AppColors.muted,
+                                                fontFamily: 'monospace')),
+                                    ],
+                                  )),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      );
+                    },
+                  ),
+
                 const SizedBox(height: 20),
                 Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: 16),

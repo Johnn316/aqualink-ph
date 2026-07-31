@@ -19,6 +19,7 @@ class OrderModel {
   final double? cashTendered;
   final double? change;
   final String? gcashRefNumber;
+  final bool isHistorical;
 
   const OrderModel({
     this.id,
@@ -39,6 +40,7 @@ class OrderModel {
     this.cashTendered,
     this.change,
     this.gcashRefNumber,
+    this.isHistorical = false,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -60,6 +62,7 @@ class OrderModel {
     cashTendered:    (d['cashTendered'] as num?)?.toDouble(),
     change:          (d['change']       as num?)?.toDouble(),
     gcashRefNumber:  d['gcashRefNumber'] as String?,
+    isHistorical:    d['isHistorical']  as bool? ?? false,
   );
 
   Map<String, dynamic> toMap() => {
@@ -80,6 +83,7 @@ class OrderModel {
     if (change       != null) 'change':       change,
     if (gcashRefNumber != null && gcashRefNumber!.isNotEmpty)
       'gcashRefNumber': gcashRefNumber,
+    if (isHistorical) 'isHistorical': true,
   };
 
   bool get isRefill => orderCategory == 'Refill';

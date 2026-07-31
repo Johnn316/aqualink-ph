@@ -119,103 +119,114 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       ])),
                     )
                   else
-                    LayoutBuilder(builder: (_, c) => SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                            minWidth: c.maxWidth > 1200 ? 1200.0 : c.maxWidth),
-                        child: DataTable(
-                        headingRowColor: WidgetStateProperty.all(AppColors.surface2),
-                        dataRowColor: WidgetStateProperty.all(AppColors.surface),
-                        columnSpacing: 20,
-                        columns: [
-                          DataColumn(label: Text('Customer', style: _colStyle())),
-                          DataColumn(label: Text('Contact',  style: _colStyle())),
-                          DataColumn(label: Text('Address',  style: _colStyle())),
-                          DataColumn(label: Text('Type',     style: _colStyle())),
-                          DataColumn(label: Text('Verified', style: _colStyle())),
-                          DataColumn(label: Text('Actions',  style: _colStyle())),
-                        ],
-                        rows: customers.map((c) => DataRow(cells: [
-                          // Customer name + avatar
-                          DataCell(Row(children: [
-                            CircleAvatar(
-                              radius: 16,
-                              backgroundColor: AppColors.accent.withValues(alpha: 0.15),
-                              child: Text(
-                                c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
-                                style: TextStyle(color: AppColors.accent,
-                                    fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Text(c.fullName,
-                                style: TextStyle(color: AppColors.text,
-                                    fontSize: 13, fontWeight: FontWeight.w500)),
-                          ])),
-                          // Contact
-                          DataCell(Text(c.contact,
-                              style: TextStyle(color: AppColors.text2, fontSize: 12))),
-                          // Address
-                          DataCell(SizedBox(
-                            width: 160,
-                            child: Text(c.address,
-                                style: TextStyle(color: AppColors.text2, fontSize: 12),
-                                overflow: TextOverflow.ellipsis),
-                          )),
-                          // Type chip
-                          DataCell(_typeChip(c.type)),
-                          // Verified badge — tap to toggle
-                          DataCell(GestureDetector(
-                            onTap: () => _toggleVerify(context, c),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: c.verified
-                                    ? AppColors.accent2.withValues(alpha: 0.12)
-                                    : AppColors.surface2,
-                                border: Border.all(
+                    LayoutBuilder(builder: (_, lc) {
+                      // Overhead = 2×horizontalMargin + (cols-1)×columnSpacing
+                      //          = 2×16 + 5×8 = 72px
+                      // Each column label/cell is sized to its share of the remainder
+                      // so DataTable fills exactly lc.maxWidth with no dead space.
+                      const double hMargin   = 16;
+                      const double colGap    = 8;
+                      final double colsWidth = lc.maxWidth - (2 * hMargin + 5 * colGap);
+                      final double wCustomer = colsWidth * 0.22;
+                      final double wContact  = colsWidth * 0.14;
+                      final double wAddress  = colsWidth * 0.30;
+                      final double wType     = colsWidth * 0.10;
+                      final double wVerified = colsWidth * 0.14;
+                      final double wActions  = colsWidth * 0.10;
+
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minWidth: lc.maxWidth),
+                          child: DataTable(
+                            headingRowColor: WidgetStateProperty.all(AppColors.surface2),
+                            dataRowColor: WidgetStateProperty.all(AppColors.surface),
+                            columnSpacing: colGap,
+                            horizontalMargin: hMargin,
+                            columns: [
+                              DataColumn(label: SizedBox(width: wCustomer, child: Text('Customer', style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wContact,  child: Text('Contact',  style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wAddress,  child: Text('Address',  style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wType,     child: Text('Type',     style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wVerified, child: Text('Verified', style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wActions,  child: Text('Actions',  style: _colStyle()))),
+                            ],
+                            rows: customers.map((c) => DataRow(cells: [
+                              // Customer name + avatar — Expanded clips long names gracefully
+                              DataCell(SizedBox(width: wCustomer, child: Row(children: [
+                                CircleAvatar(
+                                  radius: 16,
+                                  backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+                                  child: Text(
+                                    c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
+                                    style: TextStyle(color: AppColors.accent,
+                                        fontSize: 12, fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(child: Text(c.fullName,
+                                    style: TextStyle(color: AppColors.text,
+                                        fontSize: 13, fontWeight: FontWeight.w500),
+                                    overflow: TextOverflow.ellipsis, maxLines: 1)),
+                              ]))),
+                              // Contact
+                              DataCell(SizedBox(width: wContact, child: Text(c.contact,
+                                  style: TextStyle(color: AppColors.text2, fontSize: 12),
+                                  overflow: TextOverflow.ellipsis))),
+                              // Address — largest column
+                              DataCell(SizedBox(width: wAddress, child: Text(c.address,
+                                  style: TextStyle(color: AppColors.text2, fontSize: 12),
+                                  overflow: TextOverflow.ellipsis))),
+                              // Type chip
+                              DataCell(SizedBox(width: wType, child: _typeChip(c.type))),
+                              // Verified badge — tap to toggle
+                              DataCell(SizedBox(width: wVerified, child: GestureDetector(
+                                onTap: () => _toggleVerify(context, c),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
                                     color: c.verified
-                                        ? AppColors.accent2.withValues(alpha: 0.4)
-                                        : AppColors.border),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Icon(
-                                  c.verified
-                                      ? Icons.verified_user
-                                      : Icons.radio_button_unchecked,
-                                  size: 12,
-                                  color: c.verified
-                                      ? AppColors.accent2
-                                      : AppColors.muted,
+                                        ? AppColors.accent2.withValues(alpha: 0.12)
+                                        : AppColors.surface2,
+                                    border: Border.all(
+                                        color: c.verified
+                                            ? AppColors.accent2.withValues(alpha: 0.4)
+                                            : AppColors.border),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Icon(
+                                      c.verified
+                                          ? Icons.verified_user
+                                          : Icons.radio_button_unchecked,
+                                      size: 12,
+                                      color: c.verified ? AppColors.accent2 : AppColors.muted,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      c.verified ? 'Verified' : 'Unverified',
+                                      style: TextStyle(
+                                          fontSize: 10, fontWeight: FontWeight.w600,
+                                          color: c.verified ? AppColors.accent2 : AppColors.muted),
+                                    ),
+                                  ]),
                                 ),
+                              ))),
+                              // Actions — compact, stays right-sized
+                              DataCell(SizedBox(width: wActions, child: Row(
+                                  mainAxisSize: MainAxisSize.min, children: [
+                                _iconBtn(Icons.edit, AppColors.muted, 'Edit',
+                                    () => _showEditDialog(context, c)),
                                 const SizedBox(width: 4),
-                                Text(
-                                  c.verified ? 'Verified' : 'Unverified',
-                                  style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.verified
-                                          ? AppColors.accent2
-                                          : AppColors.muted),
-                                ),
-                              ]),
-                            ),
-                          )),
-                          // Actions
-                          DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
-                            _iconBtn(Icons.edit, AppColors.muted, 'Edit',
-                                () => _showEditDialog(context, c)),
-                            const SizedBox(width: 4),
-                            _iconBtn(Icons.delete, AppColors.danger, 'Delete',
-                                () => _confirmDelete(context, c)),
-                          ])),
-                        ])).toList(),
+                                _iconBtn(Icons.delete, AppColors.danger, 'Delete',
+                                    () => _confirmDelete(context, c)),
+                              ]))),
+                            ])).toList(),
+                          ),
                         ),
-                      ),
-                    )),
+                      );
+                    }),
                 ]),
               ),
             ]),

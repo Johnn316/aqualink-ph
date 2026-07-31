@@ -99,6 +99,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             if (invSnap.hasError) return _streamError('inventory');
             final orders = (ordSnap.data?.docs ?? [])
                 .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+                .where((o) => !o.isHistorical)
                 .toList();
 
             final inventory = (invSnap.data?.docs ?? [])

@@ -1,4 +1,5 @@
 ﻿import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class FirestoreService {
   static final _db = FirebaseFirestore.instance;
@@ -32,8 +33,29 @@ class FirestoreService {
   static Future<DocumentReference> addOrder(Map<String, dynamic> data) =>
       orders.add({...data, 'createdAt': FieldValue.serverTimestamp()});
 
+  /// Writes a historical order record for logbook backfill.
+  /// Never touches inventory, gallons, or delivery flows — that is enforced
+  /// by the caller always setting status:'Delivered' and isHistorical:true.
+  static Future<void> addHistoricalOrder(Map<String, dynamic> data) =>
+      orders.add({
+        ...data,
+        'isHistorical': true,
+        'updatedAt':    FieldValue.serverTimestamp(),
+        // createdAt is provided by the caller as a Timestamp (the historical date)
+      });
+
   // No orderBy here — sort client-side so any field update fires the stream.
   static Stream<QuerySnapshot> streamOrders() => orders.snapshots();
+
+  /// Streams only historical (logbook) orders for the Digital Logbook screen.
+  static Stream<QuerySnapshot> streamLogbookOrders() =>
+      orders.where('isHistorical', isEqualTo: true).snapshots();
+
+  /// Streams the payment audit trail for an order, most recent first.
+  static Stream<QuerySnapshot> streamPaymentLog(String orderId) =>
+      orders.doc(orderId).collection('paymentLog')
+          .orderBy('at', descending: true)
+          .snapshots();
 
   static Future<void> verifyCustomer(String id, {required bool verified}) =>
       customers.doc(id).update({'verified': verified});
@@ -90,11 +112,29 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-  static Future<void> updateOrderPayment(String id, String paymentStatus) =>
-      orders.doc(id).update({
-        'paymentStatus': paymentStatus,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+  static Future<void> updateOrderPayment(String id, String paymentStatus) async {
+    final user = FirebaseAuth.instance.currentUser;
+    String byName = '';
+    if (user != null) {
+      final snap = await _db.collection('users').doc(user.uid).get();
+      final rawName = snap.data()?['name'] as String?;
+      byName = (rawName != null && rawName.isNotEmpty)
+          ? rawName
+          : (user.email ?? '');
+    }
+    final batch = _db.batch();
+    batch.update(orders.doc(id), {
+      'paymentStatus': paymentStatus,
+      'updatedAt':     FieldValue.serverTimestamp(),
+    });
+    batch.set(orders.doc(id).collection('paymentLog').doc(), {
+      'status': paymentStatus,
+      'by':     user?.uid ?? '',
+      'byName': byName,
+      'at':     FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+  }
 
   static Future<void> cancelOrder(String id) =>
       orders.doc(id).update({

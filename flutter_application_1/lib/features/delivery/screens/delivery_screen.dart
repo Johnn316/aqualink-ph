@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -49,6 +50,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         if (snapshot.hasError) return _streamError();
         final allOrders = (snapshot.data?.docs ?? [])
             .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .where((o) => !o.isHistorical)
             .toList()
           ..sort((a, b) {
             final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
@@ -338,8 +340,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
                   color: AppColors.warn,
-                  onTap: () => FirestoreService.updateOrderPayment(
-                      o.id!, 'Paid'),
+                  onTap: () async {
+                    final ok = await confirmPaymentToggle(context, o, 'Paid');
+                    if (ok == true) {
+                      await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                    }
+                  },
                 )),
               if (!isPaid) const SizedBox(width: 8),
               if (isInTransit || o.status == 'Delivered')

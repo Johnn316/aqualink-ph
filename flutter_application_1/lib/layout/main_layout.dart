@@ -9,6 +9,7 @@ import 'package:flutter_application_1/features/inventory/screens/inventory_scree
 import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
+import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 
 class MainLayout extends StatefulWidget {
   final String role;
@@ -44,17 +45,20 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin)
         _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
       if (isAdmin)
-        _NavItem(icon: Icons.payments_rounded, label: 'Expenses'),
+        _NavItem(icon: Icons.payments_rounded,     label: 'Expenses'),
+      if (isAdmin)
+        _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
     ];
     _screens = [
       const DashboardScreen(),
       const OrdersScreen(),
       const QrScreen(),
       const DeliveryScreen(),
-      const InventoryScreen(),
+      InventoryScreen(role: widget.role),
       const CustomersScreen(),
       if (isAdmin) const AnalyticsScreen(),
       if (isAdmin) const ExpensesScreen(),
+      if (isAdmin) const LogbookScreen(),
     ];
   }
 

@@ -60,6 +60,14 @@ service cloud.firestore {
       );
       allow update: if isAdminOrStaff();
       allow delete: if isAdmin();
+
+      // ── Payment log — append-only audit trail ───────────────────────────
+      // Admin/staff can read and create entries.
+      // No update or delete — the log is immutable so history cannot be rewritten.
+      match /paymentLog/{entryId} {
+        allow read:   if isAdminOrStaff();
+        allow create: if isAdminOrStaff();
+      }
     }
 
     // ── Gallons ───────────────────────────────────────────────────────────────

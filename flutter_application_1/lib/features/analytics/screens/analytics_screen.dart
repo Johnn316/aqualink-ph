@@ -16,7 +16,8 @@ class AnalyticsScreen extends StatefulWidget {
 }
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
-  double _thisMonthExpenses = 0;
+  String _selectedPeriod = 'month'; // 'week' | 'month' | 'year'
+  List<Map<String, dynamic>> _expenseDocs = [];
   StreamSubscription<QuerySnapshot>? _expenseSub;
 
   @override
@@ -25,16 +26,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     themeNotifier.addListener(_onTheme);
     _expenseSub = FirestoreService.streamExpenses().listen((snap) {
       if (!mounted) return;
-      final now = DateTime.now();
-      final total = snap.docs.fold(0.0, (s, d) {
-        final data = d.data() as Map<String, dynamic>;
-        final ts = data['date'] as Timestamp?;
-        if (ts == null) return s;
-        final date = ts.toDate();
-        if (date.year != now.year || date.month != now.month) return s;
-        return s + ((data['amount'] as num?) ?? 0).toDouble();
+      setState(() {
+        _expenseDocs = snap.docs
+            .map((d) => d.data() as Map<String, dynamic>)
+            .toList();
       });
-      if (mounted) setState(() => _thisMonthExpenses = total);
     });
   }
 
@@ -63,13 +59,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Helpers ───────────────────────────────────────────────────────────────
 
-  bool _isThisMonth(DateTime? dt) {
+  bool _isInPeriod(DateTime? dt) {
     if (dt == null) return false;
     final now = DateTime.now();
-    return dt.year == now.year && dt.month == now.month;
+    switch (_selectedPeriod) {
+      case 'week':
+        final cutoff = DateTime(now.year, now.month, now.day)
+            .subtract(const Duration(days: 6));
+        return !dt.isBefore(cutoff);
+      case 'year':
+        return dt.year == now.year;
+      default: // 'month'
+        return dt.year == now.year && dt.month == now.month;
+    }
   }
 
-  /// Revenue per month for the current year (index 0 = Jan).
+  /// Revenue per month for the current year (index 0 = Jan). Used in 'year' mode.
   List<double> _monthlyRevenue(List<OrderModel> orders) {
     final now = DateTime.now();
     final totals = List<double>.filled(12, 0);
@@ -83,11 +88,85 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return totals;
   }
 
+  /// Revenue per day for the current month. Used in 'month' mode.
+  List<double> _dailyRevenue(List<OrderModel> orders) {
+    final now = DateTime.now();
+    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+    final totals = List<double>.filled(daysInMonth, 0);
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.createdAt!.year != now.year || o.createdAt!.month != now.month) continue;
+      if (o.status == 'Cancelled') continue;
+      if (o.paymentStatus != 'Paid') continue;
+      totals[o.createdAt!.day - 1] += o.amount;
+    }
+    return totals;
+  }
+
+  /// Revenue per day for the last 7 days (index 0 = 6 days ago, index 6 = today).
+  List<double> _weeklyRevenue(List<OrderModel> orders) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final totals = List<double>.filled(7, 0);
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.status == 'Cancelled') continue;
+      if (o.paymentStatus != 'Paid') continue;
+      final d = DateTime(o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
+      final diff = today.difference(d).inDays;
+      if (diff >= 0 && diff < 7) totals[6 - diff] += o.amount;
+    }
+    return totals;
+  }
+
+  /// X-axis labels for the current period chart.
+  List<String> _chartLabels() {
+    final now = DateTime.now();
+    switch (_selectedPeriod) {
+      case 'week':
+        const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+        return List.generate(7, (i) {
+          final d = now.subtract(Duration(days: 6 - i));
+          return days[(d.weekday - 1) % 7];
+        });
+      case 'month':
+        final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
+        return List.generate(daysInMonth, (i) {
+          final day = i + 1;
+          if (day == 1 || day % 7 == 0 || day == daysInMonth) return '$day';
+          return '';
+        });
+      default: // year
+        return ['J','F','M','A','M','J','J','A','S','O','N','D'];
+    }
+  }
+
+  /// The bar index that represents "now" (highlighted blue).
+  int _highlightIdx() {
+    final now = DateTime.now();
+    switch (_selectedPeriod) {
+      case 'week':  return 6; // today is always the last bar
+      case 'month': return now.day - 1;
+      default:      return now.month - 1;
+    }
+  }
+
+  /// Chart title based on selected period.
+  String _chartTitle() {
+    final now = DateTime.now();
+    const months = ['January','February','March','April','May','June',
+                    'July','August','September','October','November','December'];
+    switch (_selectedPeriod) {
+      case 'week':  return 'Daily Revenue — Last 7 Days';
+      case 'month': return 'Daily Revenue — ${months[now.month - 1]} ${now.year}';
+      default:      return 'Monthly Revenue — ${now.year}';
+    }
+  }
+
   /// Simple forecast: average of the last 3 completed months × 1.1 growth.
   double _forecast(List<double> monthly) {
     final now = DateTime.now();
-    final idx = now.month - 1; // current month index (0-based)
-    // Take up to 3 months before current
+    final idx = now.month - 1;
     final slice = monthly.sublist(max(0, idx - 3), idx);
     if (slice.isEmpty) return 0;
     final avg = slice.fold(0.0, (s, v) => s + v) / slice.length;
@@ -104,19 +183,31 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
             .toList();
 
-        final now = DateTime.now();
+        // ── Period-scoped expenses ────────────────────────────────────────
+        final periodExpenses = _expenseDocs.fold(0.0, (s, d) {
+          final ts = d['date'] as Timestamp?;
+          if (ts == null) return s;
+          return _isInPeriod(ts.toDate())
+              ? s + ((d['amount'] as num?) ?? 0).toDouble()
+              : s;
+        });
 
-        // ── Current month KPIs ────────────────────────────────────────────
-        final thisMonth = orders.where((o) => _isThisMonth(o.createdAt)).toList();
-        final grossRevenue = thisMonth
+        // ── Period-scoped KPIs ────────────────────────────────────────────
+        final periodLabel = _selectedPeriod == 'week'
+            ? 'last 7 days'
+            : _selectedPeriod == 'year'
+                ? 'this year'
+                : 'this month';
+        final thisPeriod = orders.where((o) => _isInPeriod(o.createdAt)).toList();
+        final grossRevenue = thisPeriod
             .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
             .fold(0.0, (s, o) => s + o.amount);
-        final transactions = thisMonth
+        final transactions = thisPeriod
             .where((o) => o.status != 'Cancelled')
             .length;
-        final netProfit = grossRevenue - _thisMonthExpenses;
+        final netProfit = grossRevenue - periodExpenses;
 
-        // ── All-time breakdown ────────────────────────────────────────────
+        // ── All-time order type breakdown ─────────────────────────────────
         final active = orders.where((o) => o.status != 'Cancelled').toList();
         final walkinCount   = active.where((o) => o.type == 'Walk-in').length;
         final deliveryCount = active.where((o) => o.type == 'Delivery').length;
@@ -124,9 +215,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final walkinPct   = total > 0 ? (walkinCount   / total * 100).round() : 0;
         final deliveryPct = total > 0 ? (deliveryCount / total * 100).round() : 0;
 
-        // ── Monthly chart ─────────────────────────────────────────────────
+        // ── Chart data (period-aware) ─────────────────────────────────────
         final monthly = _monthlyRevenue(orders);
-        final maxMonthly = monthly.reduce(max);
+        final chartValues = _selectedPeriod == 'week'
+            ? _weeklyRevenue(orders)
+            : _selectedPeriod == 'month'
+                ? _dailyRevenue(orders)
+                : monthly;
+        final chartMax = chartValues.isEmpty ? 0.0 : chartValues.reduce(max);
+
+        // Forecast only meaningful at year level (month-over-month averages)
         final forecast = _forecast(monthly);
         final projectedGallons = grossRevenue > 0 && transactions > 0
             ? ((forecast / (grossRevenue / transactions)) * 1.0).round()
@@ -139,37 +237,44 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
               // ── Header ───────────────────────────────────────────────────
-              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
                   Text('Revenue tracking, forecasts, and business insights',
                       style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ]),
-                GestureDetector(
-                  onTap: snapshot.connectionState == ConnectionState.waiting
-                      ? null
-                      : () => _exportCsv(
-                          thisMonthOrders: thisMonth,
-                          monthly: monthly,
-                          grossRevenue: grossRevenue,
-                          expenses: _thisMonthExpenses,
-                          netProfit: netProfit,
-                          transactions: transactions,
-                        ),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                        color: AppColors.surface2,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(6)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
-                      const SizedBox(width: 4),
-                      Text('Export CSV',
-                          style: TextStyle(fontSize: 12, color: AppColors.text2)),
-                    ]),
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  // ── Period toggle ─────────────────────────────────────
+                  _periodToggle(),
+                  const SizedBox(width: 10),
+                  GestureDetector(
+                    onTap: snapshot.connectionState == ConnectionState.waiting
+                        ? null
+                        : () => _exportCsv(
+                            periodOrders: thisPeriod,
+                            monthly: monthly,
+                            grossRevenue: grossRevenue,
+                            expenses: periodExpenses,
+                            netProfit: netProfit,
+                            transactions: transactions,
+                            periodLabel: periodLabel,
+                          ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      decoration: BoxDecoration(
+                          color: AppColors.surface2,
+                          border: Border.all(color: AppColors.border),
+                          borderRadius: BorderRadius.circular(6)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
+                        const SizedBox(width: 4),
+                        Text('Export CSV',
+                            style: TextStyle(fontSize: 12, color: AppColors.text2)),
+                      ]),
+                    ),
                   ),
-                ),
+                ]),
               ]),
               const SizedBox(height: 16),
 
@@ -188,17 +293,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     _kpi('Gross Revenue',
                         '₱${_fmt(grossRevenue)}',
                         AppColors.accent2,
-                        'Paid orders this month'),
+                        'Paid orders — $periodLabel'),
                     _kpi('Net Profit',
                         (netProfit >= 0)
                             ? '₱${_fmt(netProfit)}'
                             : '−₱${_fmt(netProfit.abs())}',
                         netProfit >= 0 ? AppColors.accent : AppColors.danger,
-                        'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(_thisMonthExpenses)}'),
+                        'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}'),
                     _kpi('Transactions',
                         '$transactions',
                         AppColors.text,
-                        'This month (non-cancelled)'),
+                        '${_selectedPeriod == 'week' ? 'Last 7 days' : _selectedPeriod == 'year' ? 'This year' : 'This month'} (non-cancelled)'),
                     _kpi('Total Orders (All)',
                         '${active.length}',
                         AppColors.warn,
@@ -231,60 +336,61 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   final isNarrow = c.maxWidth < 700;
                   if (isNarrow) {
                     return Column(children: [
-                      _monthlyChart(monthly, maxMonthly, now.month - 1),
+                      _revenueChart(chartValues, chartMax, _highlightIdx(), _chartLabels()),
                       const SizedBox(height: 12),
-                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, _thisMonthExpenses),
+                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, periodExpenses),
                     ]);
                   }
                   return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(flex: 2, child: _monthlyChart(monthly, maxMonthly, now.month - 1)),
+                    Expanded(flex: 2, child: _revenueChart(chartValues, chartMax, _highlightIdx(), _chartLabels())),
                     const SizedBox(width: 12),
-                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, _thisMonthExpenses)),
+                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, periodExpenses)),
                   ]);
                 }),
                 const SizedBox(height: 16),
 
-                // ── Forecast card ─────────────────────────────────────────
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      border: Border.all(color: AppColors.border),
-                      borderRadius: BorderRadius.circular(10)),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                      Text('Sales Forecast (Trend)', style: AppTextStyles.cardTitle),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppColors.accent.withValues(alpha: 0.1),
-                          border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
-                          borderRadius: BorderRadius.circular(4),
+                // ── Forecast card (year view only) ────────────────────────
+                if (_selectedPeriod == 'year')
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(10)),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                        Text('Sales Forecast (Trend)', style: AppTextStyles.cardTitle),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent.withValues(alpha: 0.1),
+                            border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text('Based on Last 3 Months',
+                              style: TextStyle(fontSize: 10, color: AppColors.accent,
+                                  fontWeight: FontWeight.w600)),
                         ),
-                        child: Text('Based on Last 3 Months',
-                            style: TextStyle(fontSize: 10, color: AppColors.accent,
-                                fontWeight: FontWeight.w600)),
-                      ),
+                      ]),
+                      const SizedBox(height: 16),
+                      Row(children: [
+                        Expanded(child: _forecastKpi(
+                            'Next Month Forecast',
+                            forecast > 0 ? '₱${_fmt(forecast)}' : 'No data yet',
+                            AppColors.accent2)),
+                        const SizedBox(width: 12),
+                        Expanded(child: _forecastKpi(
+                            'Projected Gallons',
+                            projectedGallons > 0 ? '$projectedGallons' : '—',
+                            AppColors.accent)),
+                        const SizedBox(width: 12),
+                        Expanded(child: _forecastKpi(
+                            'Trend',
+                            forecast > grossRevenue ? 'Growing' : forecast > 0 ? 'Stable' : 'No data',
+                            forecast > grossRevenue ? AppColors.accent2 : AppColors.warn)),
+                      ]),
                     ]),
-                    const SizedBox(height: 16),
-                    Row(children: [
-                      Expanded(child: _forecastKpi(
-                          'Next Month Forecast',
-                          forecast > 0 ? '₱${_fmt(forecast)}' : 'No data yet',
-                          AppColors.accent2)),
-                      const SizedBox(width: 12),
-                      Expanded(child: _forecastKpi(
-                          'Projected Gallons',
-                          projectedGallons > 0 ? '$projectedGallons' : '—',
-                          AppColors.accent)),
-                      const SizedBox(width: 12),
-                      Expanded(child: _forecastKpi(
-                          'Trend',
-                          forecast > grossRevenue ? 'Growing' : forecast > 0 ? 'Stable' : 'No data',
-                          forecast > grossRevenue ? AppColors.accent2 : AppColors.warn)),
-                    ]),
-                  ]),
-                ),
+                  ),
               ],
             ]),
           ),
@@ -295,9 +401,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Sub-widgets ────────────────────────────────────────────────────────────
 
-  Widget _monthlyChart(List<double> monthly, double maxVal, int currentIdx) {
+  Widget _revenueChart(List<double> values, double maxVal, int highlightIdx, List<String> labels) {
     final safeMax = maxVal == 0 ? 1.0 : maxVal;
-    const months = ['J','F','M','A','M','J','J','A','S','O','N','D'];
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -305,17 +410,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           border: Border.all(color: AppColors.border),
           borderRadius: BorderRadius.circular(10)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Monthly Revenue — ${DateTime.now().year}', style: AppTextStyles.cardTitle),
+        Text(_chartTitle(), style: AppTextStyles.cardTitle),
         const SizedBox(height: 16),
         SizedBox(
           height: 120,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
-            children: List.generate(12, (i) {
-              final val = monthly[i];
+            children: List.generate(values.length, (i) {
+              final val = values[i];
               final ratio = val / safeMax;
-              final isCurrentMonth = i == currentIdx;
-              final isFuture = i > currentIdx;
+              final isHighlight = i == highlightIdx;
+              final isFuture = i > highlightIdx;
               return Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -329,7 +434,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       decoration: BoxDecoration(
                         color: isFuture
                             ? AppColors.border
-                            : isCurrentMonth
+                            : isHighlight
                                 ? AppColors.accent
                                 : ratio >= 0.7
                                     ? AppColors.accent2
@@ -338,11 +443,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(months[i],
+                    Text(labels[i],
                         style: TextStyle(
                             fontSize: 9,
-                            color: isCurrentMonth ? AppColors.accent : AppColors.muted,
-                            fontWeight: isCurrentMonth ? FontWeight.bold : FontWeight.normal)),
+                            color: isHighlight ? AppColors.accent : AppColors.muted,
+                            fontWeight: isHighlight ? FontWeight.bold : FontWeight.normal)),
                   ]),
                 ),
               );
@@ -353,6 +458,40 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         Text('Showing paid orders only',
             style: TextStyle(fontSize: 10, color: AppColors.muted)),
       ]),
+    );
+  }
+
+  Widget _periodToggle() {
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _periodBtn('Week'),
+          Container(width: 1, color: AppColors.border),
+          _periodBtn('Month'),
+          Container(width: 1, color: AppColors.border),
+          _periodBtn('Year'),
+        ]),
+      ),
+    );
+  }
+
+  Widget _periodBtn(String label) {
+    final active = _selectedPeriod == label.toLowerCase();
+    return GestureDetector(
+      onTap: () => setState(() => _selectedPeriod = label.toLowerCase()),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+        color: active ? AppColors.accent : AppColors.surface2,
+        child: Text(label, style: TextStyle(
+            fontSize: 11,
+            color: active ? Colors.white : AppColors.muted,
+            fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
+      ),
     );
   }
 
@@ -382,7 +521,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             border: Border.all(color: AppColors.border),
             borderRadius: BorderRadius.circular(10)),
         child: Column(children: [
-          _profitRow('Gross Revenue (Month)', revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
+          _profitRow('Gross Revenue', revenue > 0 ? '₱${_fmt(revenue)}' : '—'),
           _profitRow('Expenses',
               expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00'),
           _profitRow('Net Profit',
@@ -391,7 +530,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       ? '₱${_fmt(revenue - expenses)}'
                       : '−₱${_fmt((revenue - expenses).abs())}')
                   : '—'),
-          _profitRow('Transactions (Month)', '$transactions'),
+          _profitRow('Transactions', '$transactions'),
         ]),
       ),
     ]);
@@ -430,12 +569,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   );
 
   void _exportCsv({
-    required List<OrderModel> thisMonthOrders,
+    required List<OrderModel> periodOrders,
     required List<double> monthly,
     required double grossRevenue,
     required double expenses,
     required double netProfit,
     required int transactions,
+    required String periodLabel,
   }) {
     final now = DateTime.now();
     const months = [
@@ -444,10 +584,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ];
     final buf = StringBuffer();
 
-    // Section 1: This Month's Orders
-    buf.writeln('=== This Month\'s Orders (${months[now.month - 1]} ${now.year}) ===');
+    // Section 1: Period orders
+    buf.writeln('=== Orders ($periodLabel) ===');
     buf.writeln('Order ID,Date,Customer,Type,Category,Payment Method,Payment Status,Order Status,Qty,Amount (PHP)');
-    for (final o in thisMonthOrders) {
+    for (final o in periodOrders) {
       final date = o.createdAt != null
           ? '${o.createdAt!.year}-${_csvPad(o.createdAt!.month)}-${_csvPad(o.createdAt!.day)}'
           : '';
@@ -466,7 +606,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
     buf.writeln();
 
-    // Section 2: Monthly Revenue
+    // Section 2: Monthly Revenue (always full year for reference)
     buf.writeln('=== Monthly Revenue (${now.year}) ===');
     buf.writeln('Month,Revenue (PHP)');
     for (int i = 0; i < 12; i++) {
@@ -474,8 +614,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
     buf.writeln();
 
-    // Section 3: Profit Summary
-    buf.writeln('=== Profit Summary (${months[now.month - 1]} ${now.year}) ===');
+    // Section 3: Profit Summary for the selected period
+    buf.writeln('=== Profit Summary ($periodLabel) ===');
     buf.writeln('Gross Revenue (PHP),Expenses (PHP),Net Profit (PHP),Transactions');
     buf.writeln(
         '${grossRevenue.toStringAsFixed(2)},'
