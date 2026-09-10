@@ -423,7 +423,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
+          padding: const EdgeInsets.symmetric(vertical: 13),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.08),
             border: Border.all(color: color.withValues(alpha: 0.4)),

@@ -153,8 +153,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Text("Today's snapshot — Edelycalie Water Station",
                           style: TextStyle(fontSize: 12, color: AppColors.muted)),
                     ])),
-                    const SizedBox(width: 8),
-                    _btn(Icons.refresh, 'Refresh', () => setState(() {})),
                   ]),
                   const SizedBox(height: 12),
 
@@ -286,22 +284,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
-  Widget _btn(IconData icon, String label, VoidCallback onTap) =>
-      GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-              color: AppColors.surface2,
-              border: Border.all(color: AppColors.border),
-              borderRadius: BorderRadius.circular(6)),
-          child: Row(children: [
-            Icon(icon, size: 13, color: AppColors.muted),
-            const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 12, color: AppColors.text2)),
-          ]),
-        ),
-      );
 
   Widget _bars(Map<int, int> data, int maxVal) {
     final safeMax = maxVal == 0 ? 1 : maxVal;

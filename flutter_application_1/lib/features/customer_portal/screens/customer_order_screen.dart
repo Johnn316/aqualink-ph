@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 
@@ -61,8 +62,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   Set<String>                _selectedGallonIds = {};
   bool                       _gallonsLoading  = true;
 
-  static const _refillPrice    = 30.0;
-  static const _newGallonPrice = 150.0;
+  static const _refillPrice    = kPriceRefill;
+  static const _newGallonPrice = kPriceNewGallon;
 
   @override
   void initState() {
@@ -230,6 +231,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         'notes':           _notesCtrl.text.trim(),
         if (_orderCategory == 'Refill' && _selectedGallonIds.isNotEmpty)
           'gallonIds': _selectedGallonIds.toList(),
+        if (_orderCategory == 'New Gallon') 'inventoryItemName': '5-Gallon Container',
       };
 
       if (_paymentMethod == 'Cash' && _cashTendered >= total) {

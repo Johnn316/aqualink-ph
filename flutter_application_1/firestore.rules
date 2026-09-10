@@ -21,7 +21,8 @@ service cloud.firestore {
     // Admin can update any field on any doc (unrestricted branch).
     match /users/{uid} {
       allow read:   if isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isSignedIn() && request.auth.uid == uid;
+      allow create: if isSignedIn() && request.auth.uid == uid &&
+                       request.resource.data.role == 'customer';
       allow update: if isAdmin() ||
         (isSignedIn() &&
          request.auth.uid == uid &&
@@ -37,8 +38,12 @@ service cloud.firestore {
                        (request.auth.uid == customerId || isAdminOrStaff());
       allow create: if isSignedIn() &&
                        (request.auth.uid == customerId || isAdminOrStaff());
-      allow update: if isSignedIn() &&
-                       (request.auth.uid == customerId || isAdminOrStaff());
+      allow update: if isSignedIn() && (
+        isAdminOrStaff() ||
+        (request.auth.uid == customerId &&
+         !request.resource.data.diff(resource.data)
+           .affectedKeys().hasAny(['verified']))
+      );
       allow delete: if isAdminOrStaff();
     }
 

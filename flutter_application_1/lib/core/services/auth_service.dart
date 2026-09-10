@@ -44,11 +44,17 @@ class AuthService {
     return doc.data()?['contact'] as String?;
   }
 
-  /// Creates a new account with [role] ('admin', 'staff', or 'customer').
-  /// Writes to `users` collection (all roles) and `customers` collection
-  /// (customers only). Signs out immediately after — user must log in via
-  /// the correct portal.
-  static Future<void> registerUser({
+  /// Creates a new Firebase Auth account and initialises its Firestore records.
+  ///
+  /// The `users` doc is always written with `role: 'customer'` regardless of
+  /// [role] — this satisfies the Firestore create rule, which restricts
+  /// self-created docs to role 'customer'. For accounts that need a different
+  /// role, call [setUserRole] while signed in as an admin immediately after.
+  ///
+  /// A `customers` doc is created only when [role] is 'customer'.
+  /// Signs out the newly created user before returning.
+  /// Returns the uid of the new account.
+  static Future<String> registerUser({
     required String name,
     required String email,
     required String password,
@@ -63,26 +69,32 @@ class AuthService {
     final uid = cred.user!.uid;
 
     await _db.collection('users').doc(uid).set({
-      'name': name.trim(),
-      'email': email.trim(),
-      'role': role.toLowerCase(),
-      'contact': contact.trim(),
+      'name':      name.trim(),
+      'email':     email.trim(),
+      'role':      'customer', // always 'customer' at creation — Firestore rule constraint
+      'contact':   contact.trim(),
       'createdAt': FieldValue.serverTimestamp(),
     });
 
     if (role.toLowerCase() == 'customer') {
       await _db.collection('customers').doc(uid).set({
-        'uid': uid,
-        'fullName': name.trim(),
-        'email': email.trim(),
-        'contact': contact.trim(),
-        'address': address.trim(),
-        'type': 'New',
+        'uid':       uid,
+        'fullName':  name.trim(),
+        'email':     email.trim(),
+        'contact':   contact.trim(),
+        'address':   address.trim(),
+        'type':      'New',
         'createdAt': FieldValue.serverTimestamp(),
       });
     }
 
-    // Sign out so the new user logs in via the correct portal.
     await _auth.signOut();
+    return uid;
   }
+
+  /// Updates a user's role. The caller MUST be signed in as an admin —
+  /// the Firestore update rule allows admins to change any field, including role.
+  /// Staff and self-update branches both block role changes.
+  static Future<void> setUserRole(String uid, String role) =>
+      _db.collection('users').doc(uid).update({'role': role.toLowerCase()});
 }

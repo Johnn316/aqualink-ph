@@ -37,6 +37,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _successMsg;
   String? _errorMsg;
 
+  // Step 2 — admin re-auth to assign non-customer role
+  String? _pendingUid;
+  String? _pendingRole;
+  final _adminEmailCtrl = TextEditingController();
+  final _adminPassCtrl  = TextEditingController();
+  bool _loadingStep2 = false;
+  bool _obscureAdminPass = true;
+  String? _step2Error;
+
   void _checkCode() {
     if (_codeCtrl.text.trim() == _accessCode) {
       setState(() { _accessGranted = true; _codeError = null; });
@@ -49,7 +58,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!_formKey.currentState!.validate()) return;
     setState(() { _loading = true; _errorMsg = null; _successMsg = null; });
     try {
-      await AuthService.registerUser(
+      final uid = await AuthService.registerUser(
         name:     _nameCtrl.text,
         email:    _emailCtrl.text,
         password: _passwordCtrl.text,
@@ -57,24 +66,64 @@ class _RegisterScreenState extends State<RegisterScreen> {
         contact:  _contactCtrl.text,
         address:  _addressCtrl.text,
       );
-      final portalLabel = _selectedRole[0].toUpperCase() + _selectedRole.substring(1);
-      setState(() {
-        _successMsg = 'Account created! $portalLabel can now log in at the $_selectedRole portal.';
-        _nameCtrl.clear();
-        _emailCtrl.clear();
-        _passwordCtrl.clear();
-        _confirmCtrl.clear();
-        _contactCtrl.clear();
-        _addressCtrl.clear();
-        _selectedRole = 'customer';
-      });
+      _nameCtrl.clear();
+      _emailCtrl.clear();
+      _passwordCtrl.clear();
+      _confirmCtrl.clear();
+      _contactCtrl.clear();
+      _addressCtrl.clear();
+      if (_selectedRole == 'customer') {
+        setState(() {
+          _successMsg  = 'Customer account created! They can now log in at the customer portal.';
+          _selectedRole = 'customer';
+        });
+      } else {
+        // Non-customer accounts need a second step to assign the role, because
+        // the Firestore create rule only allows role:'customer' at creation time.
+        setState(() {
+          _pendingUid  = uid;
+          _pendingRole = _selectedRole;
+          _selectedRole = 'customer';
+        });
+      }
     } on Exception catch (e) {
-      final msg = e.toString().replaceAll('Exception: ', '').replaceAll('[firebase_auth/email-already-in-use]', '');
+      final msg = e.toString()
+          .replaceAll('Exception: ', '')
+          .replaceAll('[firebase_auth/email-already-in-use]', '');
       setState(() { _errorMsg = msg.contains('email-already-in-use')
           ? 'That email is already registered.'
           : msg; });
     } finally {
       setState(() { _loading = false; });
+    }
+  }
+
+  Future<void> _assignRole() async {
+    setState(() { _loadingStep2 = true; _step2Error = null; });
+    try {
+      final signinRole = await AuthService.signIn(
+          _adminEmailCtrl.text.trim(), _adminPassCtrl.text);
+      if (signinRole != 'admin') {
+        await AuthService.signOut();
+        throw Exception('Only an admin can assign roles (signed in as $signinRole).');
+      }
+      await AuthService.setUserRole(_pendingUid!, _pendingRole!);
+      await AuthService.signOut();
+      final label = _pendingRole![0].toUpperCase() + _pendingRole!.substring(1);
+      setState(() {
+        _successMsg  = '$label account fully provisioned. They can now log in at the $_pendingRole portal.';
+        _pendingUid  = null;
+        _pendingRole = null;
+        _adminEmailCtrl.clear();
+        _adminPassCtrl.clear();
+      });
+    } on Exception catch (e) {
+      await AuthService.signOut().catchError((_) {});
+      setState(() {
+        _step2Error = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() { _loadingStep2 = false; });
     }
   }
 
@@ -87,6 +136,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _confirmCtrl.dispose();
     _contactCtrl.dispose();
     _addressCtrl.dispose();
+    _adminEmailCtrl.dispose();
+    _adminPassCtrl.dispose();
     super.dispose();
   }
 
@@ -114,10 +165,113 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 const SizedBox(height: 32),
 
                 if (!_accessGranted) _buildCodeGate() else _buildForm(),
+                if (_pendingUid != null) ...[
+                  const SizedBox(height: 20),
+                  _buildStep2Panel(),
+                ],
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildStep2Panel() {
+    final roleLabel = _pendingRole![0].toUpperCase() + _pendingRole!.substring(1);
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.warn.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.admin_panel_settings_outlined, color: AppColors.warn, size: 20),
+            const SizedBox(width: 8),
+            Text('Step 2 — Assign $roleLabel Role',
+                style: TextStyle(color: AppColors.text,
+                    fontSize: 16, fontWeight: FontWeight.w600)),
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            'The account was created with a temporary Customer role. '
+            'Sign in with your admin credentials to assign the $roleLabel role.',
+            style: TextStyle(color: AppColors.text2, fontSize: 13),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: _adminEmailCtrl,
+            keyboardType: TextInputType.emailAddress,
+            style: TextStyle(color: AppColors.text),
+            decoration: InputDecoration(
+              labelText: 'Admin Email',
+              labelStyle: TextStyle(color: AppColors.text2, fontSize: 13),
+              filled: true,
+              fillColor: AppColors.surface2,
+              prefixIcon: Icon(Icons.email_outlined, color: AppColors.muted, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.warn)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _adminPassCtrl,
+            obscureText: _obscureAdminPass,
+            style: TextStyle(color: AppColors.text),
+            decoration: InputDecoration(
+              labelText: 'Admin Password',
+              labelStyle: TextStyle(color: AppColors.text2, fontSize: 13),
+              filled: true,
+              fillColor: AppColors.surface2,
+              prefixIcon: Icon(Icons.lock_outline, color: AppColors.muted, size: 20),
+              suffixIcon: IconButton(
+                icon: Icon(_obscureAdminPass
+                    ? Icons.visibility_outlined
+                    : Icons.visibility_off_outlined,
+                    color: AppColors.muted, size: 20),
+                onPressed: () => setState(() => _obscureAdminPass = !_obscureAdminPass),
+              ),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.warn)),
+            ),
+          ),
+          if (_step2Error != null) ...[
+            const SizedBox(height: 12),
+            _banner(_step2Error!, AppColors.danger, Icons.error_outline),
+          ],
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.warn,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: _loadingStep2 ? null : _assignRole,
+              child: _loadingStep2
+                  ? const SizedBox(width: 20, height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : Text('Assign $roleLabel Role',
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+            ),
+          ),
+        ],
       ),
     );
   }

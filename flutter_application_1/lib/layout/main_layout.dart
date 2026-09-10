@@ -24,9 +24,25 @@ class _MainLayoutState extends State<MainLayout> {
   late final List<Widget> _screens;
   String _userName = '';
 
+  // Search state — wired to OrdersScreen only (index 1).
+  // Cleared whenever the user switches to a different screen.
+  String _searchQuery = '';
+  final _searchCtrl = TextEditingController();
+
+  // Orders screen is always at nav index 1.
+  static const _ordersIdx = 1;
+
   void _loadUserName() async {
     final name = await AuthService.getDisplayName();
     if (mounted) setState(() => _userName = name ?? '');
+  }
+
+  void _selectScreen(int index) {
+    if (index != _ordersIdx && _searchQuery.isNotEmpty) {
+      _searchCtrl.clear();
+      _searchQuery = '';
+    }
+    setState(() => _selectedIndex = index);
   }
 
   @override
@@ -49,9 +65,11 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin)
         _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
     ];
+    // OrdersScreen is NOT in this list — it's built dynamically in
+    // _currentScreen so it receives the live searchQuery each rebuild.
     _screens = [
       const DashboardScreen(),
-      const OrdersScreen(),
+      const SizedBox.shrink(), // placeholder at index 1; never rendered
       const QrScreen(),
       const DeliveryScreen(),
       InventoryScreen(role: widget.role),
@@ -65,10 +83,20 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _searchCtrl.dispose();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
+
+  // Returns the widget to show in the main content area.
+  // Orders screen is built here so it always receives the current searchQuery.
+  Widget get _currentScreen {
+    if (_selectedIndex == _ordersIdx) {
+      return OrdersScreen(searchQuery: _searchQuery);
+    }
+    return _screens[_selectedIndex];
+  }
 
   Future<void> _logout() async {
     await AuthService.signOut();
@@ -79,6 +107,47 @@ class _MainLayoutState extends State<MainLayout> {
     themeNotifier.value =
         themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
   }
+
+  void _showProfileDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: AppColors.border)),
+        title: Text('Profile',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                color: AppColors.text)),
+        content: Column(mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _profileRow(Icons.person_outline, 'Name',
+              _userName.isNotEmpty ? _userName : '—'),
+          const SizedBox(height: 10),
+          _profileRow(Icons.badge_outlined, 'Role',
+              widget.role[0].toUpperCase() + widget.role.substring(1)),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Close',
+                style: TextStyle(color: AppColors.accent, fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _profileRow(IconData icon, String label, String value) =>
+      Row(children: [
+        Icon(icon, size: 14, color: AppColors.muted),
+        const SizedBox(width: 8),
+        Text('$label: ', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        Expanded(child: Text(value,
+            style: TextStyle(fontSize: 12, color: AppColors.text,
+                fontWeight: FontWeight.w500),
+            overflow: TextOverflow.ellipsis)),
+      ]);
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +170,7 @@ class _MainLayoutState extends State<MainLayout> {
           color: AppColors.bg,
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _buildTopBar(false),
-            Expanded(child: _screens[_selectedIndex]),
+            Expanded(child: _currentScreen),
           ]),
         ),
       ),
@@ -113,12 +182,13 @@ class _MainLayoutState extends State<MainLayout> {
       color: AppColors.bg,
       child: Column(children: [
         _buildTopBar(true),
-        Expanded(child: _screens[_selectedIndex]),
+        Expanded(child: _currentScreen),
       ]),
     );
   }
 
   Widget _buildTopBar(bool isMobile) {
+    final onOrders = _selectedIndex == _ordersIdx;
     return Container(
       height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -142,7 +212,7 @@ class _MainLayoutState extends State<MainLayout> {
             style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
-        // Theme toggle button
+        // Theme toggle
         IconButton(
           icon: Icon(
             AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
@@ -152,33 +222,85 @@ class _MainLayoutState extends State<MainLayout> {
           onPressed: _toggleTheme,
           tooltip: AppColors.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
         ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.surface2,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: AppColors.border),
+        // Search — functional on Orders screen, visible on desktop only.
+        // On other screens it's still tappable but the query has no consumer.
+        if (!isMobile)
+          SizedBox(
+            width: 180,
+            height: 32,
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) => setState(() => _searchQuery = v),
+              style: TextStyle(fontSize: 12, color: AppColors.text),
+              decoration: InputDecoration(
+                hintText: onOrders ? 'Search orders...' : 'Search...',
+                hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                prefixIcon: Icon(Icons.search, size: 14, color: AppColors.muted),
+                prefixIconConstraints:
+                    const BoxConstraints(minWidth: 32, minHeight: 32),
+                filled: true,
+                fillColor: AppColors.surface2,
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.border)),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.border)),
+                focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+              ),
+            ),
           ),
-          child: Row(children: [
-            Icon(Icons.search, size: 14, color: AppColors.muted),
-            const SizedBox(width: 4),
-            Text('Search...', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-          ]),
-        ),
         const SizedBox(width: 8),
-        Container(
-          width: 32, height: 32,
-          decoration: BoxDecoration(
-            color: AppColors.accent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Center(
-            child: Text(
-              _userName.isNotEmpty
-                  ? _userName[0].toUpperCase()
-                  : widget.role[0].toUpperCase(),
-              style: TextStyle(color: AppColors.onAccent,
-                  fontSize: 14, fontWeight: FontWeight.bold)),
+        // Avatar — tapping opens profile/logout menu
+        PopupMenuButton<String>(
+          offset: const Offset(0, 36),
+          color: AppColors.surface,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: BorderSide(color: AppColors.border)),
+          onSelected: (val) {
+            if (val == 'logout') _logout();
+            if (val == 'profile') _showProfileDialog(context);
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(
+              value: 'profile',
+              child: Row(children: [
+                Icon(Icons.person_outline, size: 15, color: AppColors.text2),
+                const SizedBox(width: 8),
+                Text('View Profile',
+                    style: TextStyle(fontSize: 12, color: AppColors.text)),
+              ]),
+            ),
+            PopupMenuItem(
+              value: 'logout',
+              child: Row(children: [
+                Icon(Icons.logout, size: 15, color: AppColors.danger),
+                const SizedBox(width: 8),
+                Text('Logout',
+                    style: TextStyle(fontSize: 12, color: AppColors.danger)),
+              ]),
+            ),
+          ],
+          child: Container(
+            width: 32, height: 32,
+            decoration: BoxDecoration(
+              color: AppColors.accent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Center(
+              child: Text(
+                _userName.isNotEmpty
+                    ? _userName[0].toUpperCase()
+                    : widget.role[0].toUpperCase(),
+                style: TextStyle(color: AppColors.onAccent,
+                    fontSize: 14, fontWeight: FontWeight.bold)),
+            ),
           ),
         ),
       ]),
@@ -275,7 +397,7 @@ class _MainLayoutState extends State<MainLayout> {
     final item = _navItems[index];
     final isActive = _selectedIndex == index;
     return GestureDetector(
-      onTap: () => setState(() => _selectedIndex = index),
+      onTap: () => _selectScreen(index),
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -344,7 +466,7 @@ class _MainLayoutState extends State<MainLayout> {
           final isActive = _selectedIndex == i;
           return GestureDetector(
             onTap: () {
-              setState(() => _selectedIndex = i);
+              _selectScreen(i);
               Navigator.pop(context);
             },
             child: Container(
@@ -406,7 +528,7 @@ class _MainLayoutState extends State<MainLayout> {
       ),
       child: BottomNavigationBar(
         currentIndex: _selectedIndex,
-        onTap: (i) => setState(() => _selectedIndex = i),
+        onTap: _selectScreen,
         backgroundColor: Colors.transparent,
         selectedItemColor: AppColors.accent,
         unselectedItemColor: AppColors.muted,

@@ -98,7 +98,8 @@ class _QrScreenState extends State<QrScreen> {
       if (ordSnap.docs.isNotEmpty) {
         final active = ordSnap.docs
             .map((d) => d.data() as Map<String, dynamic>)
-            .where((d) => (d['status'] as String? ?? '') != 'Cancelled')
+            .where((d) => d['isHistorical'] != true &&
+                (d['status'] as String? ?? '') != 'Cancelled')
             .toList();
         if (active.isNotEmpty) {
           // Sort by createdAt descending in Dart (no index needed)
@@ -239,7 +240,7 @@ class _QrScreenState extends State<QrScreen> {
                           backgroundColor: AppColors.accent2,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
+                              horizontal: 16, vertical: 12),
                         ),
                       ),
                       ElevatedButton.icon(
@@ -250,7 +251,7 @@ class _QrScreenState extends State<QrScreen> {
                           backgroundColor: AppColors.accent,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
+                              horizontal: 16, vertical: 12),
                         ),
                       ),
                     ]),
@@ -485,16 +486,17 @@ class _QrScreenState extends State<QrScreen> {
                                 child: Icon(Icons.water_drop,
                                     color: AppColors.accent, size: 18),
                               ),
-                              title: Text(g.gallonCode,
+                              title: Text(g.customerName,
                                   style: TextStyle(
                                       fontSize: 13,
-                                      color: AppColors.accent,
-                                      fontFamily: 'monospace',
+                                      color: AppColors.text,
                                       fontWeight: FontWeight.w600)),
                               subtitle: Text(
-                                  '${g.customerName}  •  Fills: ${g.fillCount}x',
+                                  '${g.gallonCode}  •  Fills: ${g.fillCount}x',
                                   style: TextStyle(
-                                      fontSize: 11, color: AppColors.muted)),
+                                      fontSize: 11,
+                                      color: AppColors.muted,
+                                      fontFamily: 'monospace')),
                               trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -580,24 +582,32 @@ class _QrScreenState extends State<QrScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-        // ── Header ──────────────────────────────────────────────────────
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Row(children: [
-            Icon(Icons.check_circle, size: 16, color: AppColors.accent2),
-            const SizedBox(width: 6),
-            Text('Gallon Found', style: AppTextStyles.cardTitle),
-          ]),
-          Row(children: [
+        // ── Header — owner name is the primary identity ───────────────────
+        Row(crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.check_circle, size: 14, color: AppColors.accent2),
+              const SizedBox(width: 5),
+              Text('Gallon Found',
+                  style: TextStyle(fontSize: 11, color: AppColors.accent2,
+                      fontWeight: FontWeight.w600)),
+            ]),
+            const SizedBox(height: 4),
+            Text(g.customerName,
+                style: TextStyle(fontSize: 20, color: AppColors.text,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 2),
             Text(g.gallonCode,
-                style: TextStyle(fontSize: 11, color: AppColors.muted,
+                style: TextStyle(fontSize: 12, color: AppColors.muted,
                     fontFamily: 'monospace')),
-            const SizedBox(width: 8),
-            _statusChip(g.status),
           ]),
+          _statusChip(g.status),
         ]),
         const SizedBox(height: 14),
 
-        // ── QR + Customer info ───────────────────────────────────────────
+        // ── QR + Contact/address info ────────────────────────────────────
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Container(
             color: Colors.white,
@@ -613,8 +623,6 @@ class _QrScreenState extends State<QrScreen> {
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: AppColors.accent2))))
                 : Column(children: [
-                    _infoRow('Customer Name', g.customerName,
-                        icon: Icons.person_outline),
                     _infoRow('Contact Number',
                         _scannedContact.isNotEmpty ? _scannedContact : '—',
                         icon: Icons.phone_outlined),
@@ -629,6 +637,9 @@ class _QrScreenState extends State<QrScreen> {
                         valueColor: _scannedPaymentStatus.isNotEmpty
                             ? payColor
                             : AppColors.muted),
+                    _infoRow('Fill Count',
+                        '${g.fillCount}×',
+                        icon: Icons.refresh_outlined),
                   ]),
           ),
         ]),
@@ -675,15 +686,15 @@ class _QrScreenState extends State<QrScreen> {
       GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.15),
             border: Border.all(color: color.withValues(alpha: 0.4)),
             borderRadius: BorderRadius.circular(6),
           ),
           child: Text(label,
-              style: TextStyle(fontSize: 11, color: color,
-                  fontWeight: FontWeight.w500)),
+              style: TextStyle(fontSize: 12, color: color,
+                  fontWeight: FontWeight.w600)),
         ),
       );
 

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
@@ -87,8 +88,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             if (bTs == null) return -1;
             return bTs.compareTo(aTs);
           });
-        final orders =
-            docs.map((d) => d.data() as Map<String, dynamic>).toList();
+        final orders = docs
+            .map((d) => d.data() as Map<String, dynamic>)
+            .where((o) => o['isHistorical'] != true)
+            .toList();
 
         final totalOrders = orders.length;
         const doneStatuses = ['Delivered', 'Picked Up', 'Cancelled'];
@@ -174,9 +177,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   fontSize: 13, color: Colors.white70),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              '₱30 per gallon · Caloocan City',
-                              style: TextStyle(
+                            Text(
+                              '₱${kPriceRefill.toStringAsFixed(0)} per gallon · Caloocan City',
+                              style: const TextStyle(
                                   fontSize: 13,
                                   color: Colors.white60,
                                   fontWeight: FontWeight.w500),
@@ -433,16 +436,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                Text('Place an Order',
+                  children: [
+                const Text('Place an Order',
                     style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: Colors.white)),
-                SizedBox(height: 2),
-                Text('Delivery or pick-up · ₱30/gallon',
+                const SizedBox(height: 2),
+                Text('Delivery or pick-up · ₱${kPriceRefill.toStringAsFixed(0)}/gallon',
                     style:
-                        TextStyle(fontSize: 13, color: Colors.white70)),
+                        const TextStyle(fontSize: 13, color: Colors.white70)),
               ]),
             ),
             const Icon(Icons.arrow_forward_ios_rounded,

@@ -80,4 +80,12 @@ const kDefaultInventoryItems = [
     'name': 'Shrink Wrap',        'category': 'Material', 'unit': 'rolls',
     'total': 200, 'available': 12, 'outInUse': 0,   'damaged': 0,  'reorderLevel': 50,
   },
+  {
+    'name': 'Large Bottle 1L',    'category': 'Supply',   'unit': 'pcs',
+    'total': 100, 'available': 80, 'outInUse': 0,   'damaged': 0,  'reorderLevel': 20,
+  },
+  {
+    'name': 'Small Bottle 500ml', 'category': 'Supply',   'unit': 'pcs',
+    'total': 200, 'available': 150,'outInUse': 0,   'damaged': 0,  'reorderLevel': 30,
+  },
 ];

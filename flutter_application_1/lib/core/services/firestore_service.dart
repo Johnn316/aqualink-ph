@@ -186,34 +186,6 @@ class FirestoreService {
 
   static Future<void> deleteInventoryItem(String id) => inventory.doc(id).delete();
 
-  /// Deducts [quantity] gallons from the first Gallon-category inventory item.
-  /// Moves stock from [available] to [outInUse].
-  /// Throws an Exception if there is not enough stock.
-  static Future<void> deductInventoryGallons(int quantity) async {
-    final snap = await inventory
-        .where('category', isEqualTo: 'Gallon')
-        .limit(1)
-        .get();
-    if (snap.docs.isEmpty) return; // no inventory seeded yet — skip
-
-    final ref = inventory.doc(snap.docs.first.id);
-    await _db.runTransaction((tx) async {
-      final doc  = await tx.get(ref);
-      final data = doc.data() as Map<String, dynamic>;
-      final available = (data['available'] as int? ?? 0);
-      final outInUse  = (data['outInUse']  as int? ?? 0);
-      if (available < quantity) {
-        throw Exception(
-            'Not enough gallons in stock. Available: $available, Requested: $quantity.');
-      }
-      tx.update(ref, {
-        'available': available - quantity,
-        'outInUse':  outInUse  + quantity,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
-  }
-
   /// Deducts [quantity] from a specific inventory item matched by its [name] field.
   /// Moves stock from [available] to [outInUse] (for containers given to customers).
   /// Throws if there is not enough available stock.
@@ -264,10 +236,6 @@ class FirestoreService {
       });
     });
   }
-
-  /// Legacy restore — kept for any code still referencing it.
-  static Future<void> restoreInventoryGallons(int quantity) =>
-      restoreInventoryByName('5-Gallon Container', quantity);
 
   /// Stream of orders for a specific customer — sort client-side.
   static Stream<QuerySnapshot> streamCustomerOrders(String uid) =>

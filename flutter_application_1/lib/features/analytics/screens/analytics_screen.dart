@@ -16,7 +16,7 @@ class AnalyticsScreen extends StatefulWidget {
 }
 
 class _AnalyticsScreenState extends State<AnalyticsScreen> {
-  String _selectedPeriod = 'month'; // 'week' | 'month' | 'year'
+  String _selectedPeriod = 'month';
   List<Map<String, dynamic>> _expenseDocs = [];
   StreamSubscription<QuerySnapshot>? _expenseSub;
 
@@ -69,12 +69,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         return !dt.isBefore(cutoff);
       case 'year':
         return dt.year == now.year;
-      default: // 'month'
+      default:
         return dt.year == now.year && dt.month == now.month;
     }
   }
 
-  /// Revenue per month for the current year (index 0 = Jan). Used in 'year' mode.
   List<double> _monthlyRevenue(List<OrderModel> orders) {
     final now = DateTime.now();
     final totals = List<double>.filled(12, 0);
@@ -88,7 +87,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return totals;
   }
 
-  /// Revenue per day for the current month. Used in 'month' mode.
   List<double> _dailyRevenue(List<OrderModel> orders) {
     final now = DateTime.now();
     final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
@@ -103,7 +101,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return totals;
   }
 
-  /// Revenue per day for the last 7 days (index 0 = 6 days ago, index 6 = today).
   List<double> _weeklyRevenue(List<OrderModel> orders) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -119,7 +116,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return totals;
   }
 
-  /// X-axis labels for the current period chart.
   List<String> _chartLabels() {
     final now = DateTime.now();
     switch (_selectedPeriod) {
@@ -136,22 +132,20 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           if (day == 1 || day % 7 == 0 || day == daysInMonth) return '$day';
           return '';
         });
-      default: // year
+      default:
         return ['J','F','M','A','M','J','J','A','S','O','N','D'];
     }
   }
 
-  /// The bar index that represents "now" (highlighted blue).
   int _highlightIdx() {
     final now = DateTime.now();
     switch (_selectedPeriod) {
-      case 'week':  return 6; // today is always the last bar
+      case 'week':  return 6;
       case 'month': return now.day - 1;
       default:      return now.month - 1;
     }
   }
 
-  /// Chart title based on selected period.
   String _chartTitle() {
     final now = DateTime.now();
     const months = ['January','February','March','April','May','June',
@@ -163,7 +157,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
   }
 
-  /// Simple forecast: average of the last 3 completed months × 1.1 growth.
   double _forecast(List<double> monthly) {
     final now = DateTime.now();
     final idx = now.month - 1;
@@ -172,6 +165,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final avg = slice.fold(0.0, (s, v) => s + v) / slice.length;
     return avg * 1.1;
   }
+
+  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +178,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
             .toList();
 
-        // ── Period-scoped expenses ────────────────────────────────────────
         final periodExpenses = _expenseDocs.fold(0.0, (s, d) {
           final ts = d['date'] as Timestamp?;
           if (ts == null) return s;
@@ -192,12 +186,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               : s;
         });
 
-        // ── Period-scoped KPIs ────────────────────────────────────────────
         final periodLabel = _selectedPeriod == 'week'
             ? 'last 7 days'
-            : _selectedPeriod == 'year'
-                ? 'this year'
-                : 'this month';
+            : _selectedPeriod == 'year' ? 'this year' : 'this month';
         final thisPeriod = orders.where((o) => _isInPeriod(o.createdAt)).toList();
         final grossRevenue = thisPeriod
             .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
@@ -207,7 +198,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             .length;
         final netProfit = grossRevenue - periodExpenses;
 
-        // ── All-time order type breakdown ─────────────────────────────────
         final active = orders.where((o) => o.status != 'Cancelled').toList();
         final walkinCount   = active.where((o) => o.type == 'Walk-in').length;
         final deliveryCount = active.where((o) => o.type == 'Delivery').length;
@@ -215,194 +205,267 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final walkinPct   = total > 0 ? (walkinCount   / total * 100).round() : 0;
         final deliveryPct = total > 0 ? (deliveryCount / total * 100).round() : 0;
 
-        // ── Chart data (period-aware) ─────────────────────────────────────
         final monthly = _monthlyRevenue(orders);
         final chartValues = _selectedPeriod == 'week'
             ? _weeklyRevenue(orders)
-            : _selectedPeriod == 'month'
-                ? _dailyRevenue(orders)
-                : monthly;
+            : _selectedPeriod == 'month' ? _dailyRevenue(orders) : monthly;
         final chartMax = chartValues.isEmpty ? 0.0 : chartValues.reduce(max);
 
-        // Forecast only meaningful at year level (month-over-month averages)
         final forecast = _forecast(monthly);
         final projectedGallons = grossRevenue > 0 && transactions > 0
             ? ((forecast / (grossRevenue / transactions)) * 1.0).round()
             : 0;
 
-        return Container(
-          color: AppColors.bg,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        final isLoading = snapshot.connectionState == ConnectionState.waiting;
 
-              // ── Header ───────────────────────────────────────────────────
-              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
-                  Text('Revenue tracking, forecasts, and business insights',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                ]),
-                Row(mainAxisSize: MainAxisSize.min, children: [
-                  // ── Period toggle ─────────────────────────────────────
-                  _periodToggle(),
-                  const SizedBox(width: 10),
-                  GestureDetector(
-                    onTap: snapshot.connectionState == ConnectionState.waiting
-                        ? null
-                        : () => _exportCsv(
-                            periodOrders: thisPeriod,
-                            monthly: monthly,
-                            grossRevenue: grossRevenue,
-                            expenses: periodExpenses,
-                            netProfit: netProfit,
-                            transactions: transactions,
-                            periodLabel: periodLabel,
-                          ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                      decoration: BoxDecoration(
-                          color: AppColors.surface2,
-                          border: Border.all(color: AppColors.border),
-                          borderRadius: BorderRadius.circular(6)),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
-                        const SizedBox(width: 4),
-                        Text('Export CSV',
-                            style: TextStyle(fontSize: 12, color: AppColors.text2)),
-                      ]),
-                    ),
-                  ),
-                ]),
+        return LayoutBuilder(builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 700;
+
+          // ── Shared widgets ────────────────────────────────────────────────
+          final headerRow = Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
+                Text('Revenue tracking, forecasts, and business insights',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
               ]),
-              const SizedBox(height: 16),
-
-              // ── Loading indicator ─────────────────────────────────────────
-              if (snapshot.connectionState == ConnectionState.waiting)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 40),
-                  child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
-                )
-              else ...[
-
-                // ── KPI row ──────────────────────────────────────────────
-                LayoutBuilder(builder: (_, c) {
-                  final isNarrow = c.maxWidth < 600;
-                  final kpis = [
-                    _kpi('Gross Revenue',
-                        '₱${_fmt(grossRevenue)}',
-                        AppColors.accent2,
-                        'Paid orders — $periodLabel'),
-                    _kpi('Net Profit',
-                        (netProfit >= 0)
-                            ? '₱${_fmt(netProfit)}'
-                            : '−₱${_fmt(netProfit.abs())}',
-                        netProfit >= 0 ? AppColors.accent : AppColors.danger,
-                        'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}'),
-                    _kpi('Transactions',
-                        '$transactions',
-                        AppColors.text,
-                        '${_selectedPeriod == 'week' ? 'Last 7 days' : _selectedPeriod == 'year' ? 'This year' : 'This month'} (non-cancelled)'),
-                    _kpi('Total Orders (All)',
-                        '${active.length}',
-                        AppColors.warn,
-                        '${orders.where((o) => o.status == "Cancelled").length} cancelled'),
-                  ];
-                  if (isNarrow) {
-                    return Column(children: [
-                      Row(children: [
-                        Expanded(child: kpis[0]), const SizedBox(width: 10),
-                        Expanded(child: kpis[1]),
-                      ]),
-                      const SizedBox(height: 10),
-                      Row(children: [
-                        Expanded(child: kpis[2]), const SizedBox(width: 10),
-                        Expanded(child: kpis[3]),
-                      ]),
-                    ]);
-                  }
-                  return Row(children: [
-                    for (int i = 0; i < kpis.length; i++) ...[
-                      if (i > 0) const SizedBox(width: 12),
-                      Expanded(child: kpis[i]),
-                    ],
-                  ]);
-                }),
-                const SizedBox(height: 16),
-
-                // ── Charts row ────────────────────────────────────────────
-                LayoutBuilder(builder: (_, c) {
-                  final isNarrow = c.maxWidth < 700;
-                  if (isNarrow) {
-                    return Column(children: [
-                      _revenueChart(chartValues, chartMax, _highlightIdx(), _chartLabels()),
-                      const SizedBox(height: 12),
-                      _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, periodExpenses),
-                    ]);
-                  }
-                  return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(flex: 2, child: _revenueChart(chartValues, chartMax, _highlightIdx(), _chartLabels())),
-                    const SizedBox(width: 12),
-                    Expanded(child: _breakdownCard(walkinPct, deliveryPct, grossRevenue, transactions, periodExpenses)),
-                  ]);
-                }),
-                const SizedBox(height: 16),
-
-                // ── Forecast card (year view only) ────────────────────────
-                if (_selectedPeriod == 'year')
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(10)),
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        Text('Sales Forecast (Trend)', style: AppTextStyles.cardTitle),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppColors.accent.withValues(alpha: 0.1),
-                            border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text('Based on Last 3 Months',
-                              style: TextStyle(fontSize: 10, color: AppColors.accent,
-                                  fontWeight: FontWeight.w600)),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                _periodToggle(),
+                const SizedBox(width: 10),
+                GestureDetector(
+                  onTap: isLoading
+                      ? null
+                      : () => _exportCsv(
+                          periodOrders: thisPeriod,
+                          monthly: monthly,
+                          grossRevenue: grossRevenue,
+                          expenses: periodExpenses,
+                          netProfit: netProfit,
+                          transactions: transactions,
+                          periodLabel: periodLabel,
                         ),
-                      ]),
-                      const SizedBox(height: 16),
-                      Row(children: [
-                        Expanded(child: _forecastKpi(
-                            'Next Month Forecast',
-                            forecast > 0 ? '₱${_fmt(forecast)}' : 'No data yet',
-                            AppColors.accent2)),
-                        const SizedBox(width: 12),
-                        Expanded(child: _forecastKpi(
-                            'Projected Gallons',
-                            projectedGallons > 0 ? '$projectedGallons' : '—',
-                            AppColors.accent)),
-                        const SizedBox(width: 12),
-                        Expanded(child: _forecastKpi(
-                            'Trend',
-                            forecast > grossRevenue ? 'Growing' : forecast > 0 ? 'Stable' : 'No data',
-                            forecast > grossRevenue ? AppColors.accent2 : AppColors.warn)),
-                      ]),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                        color: AppColors.surface2,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(6)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
+                      const SizedBox(width: 4),
+                      Text('Export CSV',
+                          style: TextStyle(fontSize: 12, color: AppColors.text2)),
                     ]),
                   ),
+                ),
+              ]),
+            ],
+          );
+
+          final kpiSection = LayoutBuilder(builder: (_, c) {
+            final kpiNarrow = c.maxWidth < 600;
+            final kpis = [
+              _kpi('Gross Revenue', '₱${_fmt(grossRevenue)}', AppColors.accent2,
+                  'Paid orders — $periodLabel'),
+              _kpi('Net Profit',
+                  netProfit >= 0 ? '₱${_fmt(netProfit)}' : '−₱${_fmt(netProfit.abs())}',
+                  netProfit >= 0 ? AppColors.accent : AppColors.danger,
+                  'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}'),
+              _kpi('Transactions', '$transactions', AppColors.text,
+                  '${_selectedPeriod == 'week' ? 'Last 7 days' : _selectedPeriod == 'year' ? 'This year' : 'This month'} (non-cancelled)'),
+              _kpi('Total Orders (All)', '${active.length}', AppColors.warn,
+                  '${orders.where((o) => o.status == "Cancelled").length} cancelled'),
+            ];
+            if (kpiNarrow) {
+              return Column(children: [
+                Row(children: [
+                  Expanded(child: kpis[0]), const SizedBox(width: 10),
+                  Expanded(child: kpis[1]),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: kpis[2]), const SizedBox(width: 10),
+                  Expanded(child: kpis[3]),
+                ]),
+              ]);
+            }
+            return Row(children: [
+              for (int i = 0; i < kpis.length; i++) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(child: kpis[i]),
               ],
-            ]),
-          ),
-        );
+            ]);
+          });
+
+          final loadingSpinner = Padding(
+            padding: const EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+          );
+
+          // ── NARROW branch: existing stacked layout, unchanged bar height ─
+          if (isNarrow) {
+            return Container(
+              color: AppColors.bg,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  headerRow,
+                  const SizedBox(height: 16),
+                  if (isLoading)
+                    loadingSpinner
+                  else ...[
+                    kpiSection,
+                    const SizedBox(height: 16),
+                    _revenueChart(chartValues, chartMax, _highlightIdx(), _chartLabels()),
+                    const SizedBox(height: 12),
+                    _breakdownCard(walkinPct, deliveryPct, grossRevenue,
+                        transactions, periodExpenses),
+                    if (_selectedPeriod == 'year') ...[
+                      const SizedBox(height: 16),
+                      _forecastSection(forecast, projectedGallons, grossRevenue),
+                    ],
+                  ],
+                ]),
+              ),
+            );
+          }
+
+          // ── WIDE branch ───────────────────────────────────────────────────
+          // mainRowH fills available viewport height.
+          // Minimum is set to the right panel's natural content height so the
+          // right-panel Column never clips — on short windows the outer
+          // SingleChildScrollView scrolls past the forced minimum.
+          //
+          // Overhead = padding(40) + header(~50) + SizedBox(16) + KPI(~76) + SizedBox(16) = ~198
+          const overhead = 198.0;
+          final rightPanelMinH = _selectedPeriod == 'year' ? 440.0 : 290.0;
+          final mainRowH =
+              (constraints.maxHeight - overhead).clamp(rightPanelMinH, double.infinity);
+
+          // barAreaH is what the SizedBox wrapping the bars gets.
+          // Chart card overhead = padding(32) + title+gap(36) + gap+footer(20) = 88px
+          final barAreaH = (mainRowH - 88.0).clamp(60.0, double.infinity);
+
+          return Container(
+            color: AppColors.bg,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                headerRow,
+                const SizedBox(height: 16),
+                if (isLoading)
+                  loadingSpinner
+                else ...[
+                  kpiSection,
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    height: mainRowH,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 6,
+                          child: _revenueChart(
+                            chartValues, chartMax, _highlightIdx(), _chartLabels(),
+                            barAreaH: barAreaH,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 4,
+                          child: _rightPanel(
+                            walkinPct, deliveryPct, grossRevenue,
+                            transactions, periodExpenses,
+                            forecast, projectedGallons,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          );
+        });
       },
+    );
+  }
+
+  // ── Layout helpers ────────────────────────────────────────────────────────
+
+  /// Right panel (wide layout only): breakdown + profit summary + forecast.
+  Widget _rightPanel(int walkinPct, int deliveryPct, double revenue,
+      int transactions, double expenses, double forecast, int projectedGallons) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses),
+        if (_selectedPeriod == 'year') ...[
+          const SizedBox(height: 12),
+          _forecastSection(forecast, projectedGallons, revenue),
+        ],
+      ],
+    );
+  }
+
+  /// Forecast card — shared between narrow (below breakdown) and wide (right panel).
+  Widget _forecastSection(double forecast, int projectedGallons, double grossRevenue) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          Text('Sales Forecast (Trend)', style: AppTextStyles.cardTitle),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.1),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text('Based on Last 3 Months',
+                style: TextStyle(fontSize: 10, color: AppColors.accent,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(child: _forecastKpi(
+              'Next Month Forecast',
+              forecast > 0 ? '₱${_fmt(forecast)}' : 'No data yet',
+              AppColors.accent2)),
+          const SizedBox(width: 12),
+          Expanded(child: _forecastKpi(
+              'Projected Gallons',
+              projectedGallons > 0 ? '$projectedGallons' : '—',
+              AppColors.accent)),
+          const SizedBox(width: 12),
+          Expanded(child: _forecastKpi(
+              'Trend',
+              forecast > grossRevenue ? 'Growing' : forecast > 0 ? 'Stable' : 'No data',
+              forecast > grossRevenue ? AppColors.accent2 : AppColors.warn)),
+        ]),
+      ]),
     );
   }
 
   // ── Sub-widgets ────────────────────────────────────────────────────────────
 
-  Widget _revenueChart(List<double> values, double maxVal, int highlightIdx, List<String> labels) {
+  /// Bar chart. On wide layout, [barAreaH] is computed from the viewport so bars
+  /// fill the card height. On narrow layout it defaults to 120px (original size).
+  Widget _revenueChart(List<double> values, double maxVal, int highlightIdx,
+      List<String> labels, {double? barAreaH}) {
     final safeMax = maxVal == 0 ? 1.0 : maxVal;
+    final effectiveBarH = barAreaH ?? 120.0;
+    // Reserve ~24px above each bar for the floating value label.
+    final maxBarH = (effectiveBarH - 24.0).clamp(60.0, double.infinity);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -413,7 +476,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         Text(_chartTitle(), style: AppTextStyles.cardTitle),
         const SizedBox(height: 16),
         SizedBox(
-          height: 120,
+          height: effectiveBarH,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: List.generate(values.length, (i) {
@@ -421,6 +484,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               final ratio = val / safeMax;
               final isHighlight = i == highlightIdx;
               final isFuture = i > highlightIdx;
+              final barH = (maxBarH * ratio).clamp(4.0, maxBarH);
               return Expanded(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -430,7 +494,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                           style: TextStyle(fontSize: 7, color: AppColors.muted)),
                     const SizedBox(height: 2),
                     Container(
-                      height: (96 * ratio).clamp(4.0, 96.0),
+                      height: barH,
                       decoration: BoxDecoration(
                         color: isFuture
                             ? AppColors.border
@@ -439,7 +503,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                 : ratio >= 0.7
                                     ? AppColors.accent2
                                     : AppColors.border,
-                        borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+                        borderRadius:
+                            const BorderRadius.vertical(top: Radius.circular(3)),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -447,7 +512,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         style: TextStyle(
                             fontSize: 9,
                             color: isHighlight ? AppColors.accent : AppColors.muted,
-                            fontWeight: isHighlight ? FontWeight.bold : FontWeight.normal)),
+                            fontWeight: isHighlight
+                                ? FontWeight.bold
+                                : FontWeight.normal)),
                   ]),
                 ),
               );
@@ -487,15 +554,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
         color: active ? AppColors.accent : AppColors.surface2,
-        child: Text(label, style: TextStyle(
-            fontSize: 11,
-            color: active ? Colors.white : AppColors.muted,
-            fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 11,
+                color: active ? Colors.white : AppColors.muted,
+                fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
       ),
     );
   }
 
-  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue, int transactions, double expenses) {
+  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue,
+      int transactions, double expenses) {
     return Column(children: [
       Container(
         padding: const EdgeInsets.all(16),
@@ -506,11 +575,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Revenue Breakdown', style: AppTextStyles.cardTitle),
           const SizedBox(height: 16),
-          _legend('Walk-in',  '$walkinPct%',   AppColors.accent),
+          _legend('Walk-in',       '$walkinPct%',   AppColors.accent),
           const SizedBox(height: 8),
-          _legend('Delivery', '$deliveryPct%', AppColors.accent2),
+          _legend('Delivery',      '$deliveryPct%', AppColors.accent2),
           const SizedBox(height: 8),
-          _legend('Subscriptions', '—', AppColors.warn),
+          _legend('Subscriptions', '—',             AppColors.warn),
         ]),
       ),
       const SizedBox(height: 12),
@@ -542,15 +611,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     const SizedBox(width: 8),
     Expanded(child: Text(label,
         style: TextStyle(fontSize: 12, color: AppColors.text2))),
-    Text(pct, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
+    Text(pct,
+        style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
   ]);
 
   Widget _profitRow(String label, String value) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 6),
     child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
       Text(label, style: TextStyle(fontSize: 12, color: AppColors.muted)),
-      Text(value, style: TextStyle(fontSize: 12, color: AppColors.text,
-          fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+      Text(value,
+          style: TextStyle(fontSize: 12, color: AppColors.text,
+              fontWeight: FontWeight.w600, fontFamily: 'monospace')),
     ]),
   );
 
@@ -563,8 +634,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label, style: TextStyle(fontSize: 10, color: AppColors.muted)),
       const SizedBox(height: 4),
-      Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
-          color: color, fontFamily: 'monospace')),
+      Text(value,
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
+              color: color, fontFamily: 'monospace')),
     ]),
   );
 
@@ -584,7 +656,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ];
     final buf = StringBuffer();
 
-    // Section 1: Period orders
     buf.writeln('=== Orders ($periodLabel) ===');
     buf.writeln('Order ID,Date,Customer,Type,Category,Payment Method,Payment Status,Order Status,Qty,Amount (PHP)');
     for (final o in periodOrders) {
@@ -606,7 +677,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
     buf.writeln();
 
-    // Section 2: Monthly Revenue (always full year for reference)
     buf.writeln('=== Monthly Revenue (${now.year}) ===');
     buf.writeln('Month,Revenue (PHP)');
     for (int i = 0; i < 12; i++) {
@@ -614,7 +684,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     }
     buf.writeln();
 
-    // Section 3: Profit Summary for the selected period
     buf.writeln('=== Profit Summary ($periodLabel) ===');
     buf.writeln('Gross Revenue (PHP),Expenses (PHP),Net Profit (PHP),Transactions');
     buf.writeln(
@@ -623,7 +692,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         '${netProfit.toStringAsFixed(2)},'
         '$transactions');
 
-    // UTF-8 BOM + download
     final csv = '﻿${buf.toString()}';
     final blob = html.Blob([csv], 'text/csv;charset=utf-8');
     final url = html.Url.createObjectUrlFromBlob(blob);
@@ -635,7 +703,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     html.Url.revokeObjectUrl(url);
   }
 
-  // Wraps a CSV field in quotes if it contains a comma, quote, or newline.
   String _csvField(String s) {
     if (s.contains(',') || s.contains('"') || s.contains('\n')) {
       return '"${s.replaceAll('"', '""')}"';
@@ -655,14 +722,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       Text(label.toUpperCase(),
           style: TextStyle(fontSize: 10, color: AppColors.muted, letterSpacing: 0.5)),
       const SizedBox(height: 4),
-      Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-          color: color, fontFamily: 'monospace')),
+      Text(value,
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
+              color: color, fontFamily: 'monospace')),
       const SizedBox(height: 2),
       Text(sub, style: TextStyle(fontSize: 10, color: AppColors.muted)),
     ]),
   );
 
-  /// Format number with commas e.g. 38420 → "38,420"
   String _fmt(double v) {
     final s = v.toStringAsFixed(0);
     final buf = StringBuffer();
@@ -675,7 +742,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return buf.toString().split('').reversed.join();
   }
 
-  /// Short format for bar labels e.g. 38420 → "38k"
   String _shortFmt(double v) {
     if (v >= 1000) return '${(v / 1000).toStringAsFixed(0)}k';
     return v.toStringAsFixed(0);

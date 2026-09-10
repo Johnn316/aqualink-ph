@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -10,7 +11,8 @@ import 'package:flutter_application_1/features/customers/models/customer_model.d
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 
 class OrdersScreen extends StatefulWidget {
-  const OrdersScreen({super.key});
+  final String searchQuery;
+  const OrdersScreen({super.key, this.searchQuery = ''});
   @override
   State<OrdersScreen> createState() => _OrdersScreenState();
 }
@@ -47,8 +49,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
     ])),
   );
 
-  List<OrderModel> _filter(List<OrderModel> orders) =>
-      _tab == 'All' ? orders : orders.where((o) => o.status == _tab).toList();
+  List<OrderModel> _filter(List<OrderModel> orders) {
+    // Status-tab filter
+    final tabFiltered = _tab == 'All'
+        ? orders
+        : orders.where((o) => o.status == _tab).toList();
+    // Search filter — customer name OR order ID, case-insensitive
+    final q = widget.searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return tabFiltered;
+    return tabFiltered.where((o) {
+      return o.customerName.toLowerCase().contains(q) ||
+             (o.id ?? '').toLowerCase().contains(q);
+    }).toList();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -209,7 +222,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ])),
                     )
                   else
-                    LayoutBuilder(builder: (_, c) => SingleChildScrollView(
+                    LayoutBuilder(builder: (_, c) => c.maxWidth < 768
+                      ? _buildMobileList(context, filtered)
+                      : SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(minWidth: c.maxWidth),
@@ -290,6 +305,354 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ),
     );
   }
+
+  // ── Mobile card layout (<768px) ──────────────────────────────────────────
+
+  Widget _buildMobileList(BuildContext context, List<OrderModel> orders) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 8),
+      child: Column(
+        children: orders
+            .map((o) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _mobileOrderCard(context, o),
+                ))
+            .toList(),
+      ),
+    );
+  }
+
+  Widget _mobileOrderCard(BuildContext context, OrderModel o) {
+    final isPickup = o.type == 'Pick-up';
+    final nextStatus = isPickup
+        ? switch (o.status) {
+            'Pending'          => 'Ready for Pickup',
+            'Ready for Pickup' => 'Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirmed',
+            'Confirmed'  => 'In Transit',
+            'In Transit' => 'Delivered',
+            _            => '',
+          };
+    final nextLabel = isPickup
+        ? switch (o.status) {
+            'Pending'          => 'Ready for Pickup',
+            'Ready for Pickup' => 'Mark Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirm Order',
+            'Confirmed'  => 'Dispatch — In Transit',
+            'In Transit' => 'Mark Delivered',
+            _            => '',
+          };
+    final nextColor = switch (o.status) {
+      'Pending'          => AppColors.accent,
+      'Confirmed'        => AppColors.warn,
+      'Ready for Pickup' => AppColors.accent2,
+      'In Transit'       => AppColors.accent2,
+      _                  => AppColors.muted,
+    };
+
+    final isComplete  = o.status == 'Delivered' || o.status == 'Picked Up' ||
+                        o.status == 'Cancelled' || o.status == 'Completed';
+    final canAdvance  = nextStatus.isNotEmpty && !isComplete;
+    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+    final canCancel   = !isComplete;
+    final isPaid      = o.paymentStatus == 'Paid';
+    final isDelivery  = o.type == 'Delivery';
+
+    // Status colour
+    final statusColor = switch (o.status) {
+      'Pending'          => AppColors.warn,
+      'Confirmed'        => AppColors.accent,
+      'In Transit'       => AppColors.accent,
+      'Ready for Pickup' => AppColors.accent2,
+      'Delivered'        => AppColors.accent2,
+      'Picked Up'        => AppColors.accent2,
+      'Completed'        => AppColors.accent2,
+      'Cancelled'        => AppColors.danger,
+      _                  => AppColors.muted,
+    };
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(
+            color: statusColor.withValues(alpha: 0.35), width: 1.5),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+        // ── Card header ───────────────────────────────────────────
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: statusColor.withValues(alpha: 0.06),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+          ),
+          child: Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(o.customerName,
+                    style: TextStyle(
+                        fontSize: 15,
+                        color: AppColors.text,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 2),
+                Text(o.displayId,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.muted,
+                        fontFamily: 'monospace')),
+              ]),
+            ),
+            _statusBadge(o.status),
+          ]),
+        ),
+
+        // ── Order details ──────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+            // Type + qty + amount row
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              _typeBadge(o),
+              _infoPill(Icons.water_drop_outlined,
+                  '${o.quantity} Gallon${o.quantity > 1 ? "s" : ""}',
+                  AppColors.accent),
+              _infoPill(Icons.payments_outlined,
+                  '₱${o.amount.toStringAsFixed(0)}',
+                  AppColors.accent2),
+              _infoPill(
+                  isPaid
+                      ? Icons.check_circle_outline
+                      : Icons.pending_outlined,
+                  isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
+                  isPaid ? AppColors.accent2 : AppColors.warn),
+            ]),
+            // Address — delivery orders only
+            if (isDelivery && o.address.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.location_on_outlined,
+                    size: 14, color: AppColors.muted),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(o.address,
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.text2),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis),
+                ),
+              ]),
+            ],
+          ]),
+        ),
+
+        // ── Action buttons ─────────────────────────────────────────
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+
+            // Primary advance button
+            if (canAdvance) ...[
+              _mobileBigBtn(
+                label: nextLabel,
+                color: nextColor,
+                onTap: () => _confirmAdvance(
+                    context, o, nextStatus, nextLabel),
+              ),
+              const SizedBox(height: 8),
+            ],
+
+            // Secondary row: Mark Paid + View Details
+            Row(children: [
+              if (canMarkPaid && o.paymentMethod != 'GCash') ...[
+                Expanded(
+                  child: _mobileSecBtn(
+                    label: 'Mark Paid',
+                    icon: Icons.payments_outlined,
+                    color: AppColors.accent2,
+                    onTap: () async {
+                      final ok =
+                          await confirmPaymentToggle(context, o, 'Paid');
+                      if (ok == true) {
+                        await FirestoreService.updateOrderPayment(
+                            o.id!, 'Paid');
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: _mobileSecBtn(
+                  label: 'Details',
+                  icon: Icons.open_in_new,
+                  color: AppColors.muted,
+                  onTap: () => _showOrderDetail(context, o),
+                ),
+              ),
+            ]),
+
+            // Tertiary row: Cancel + Delete + Receipt (dangerous/utility)
+            if (canCancel ||
+                o.status == 'Delivered' ||
+                o.status == 'Picked Up' ||
+                o.status == 'Completed' ||
+                isPaid) ...[
+              const SizedBox(height: 8),
+              Row(children: [
+                if (canCancel) ...[
+                  Expanded(
+                    child: _mobileDangerBtn(
+                      label: 'Cancel',
+                      icon: Icons.close,
+                      color: AppColors.danger,
+                      onTap: () => _confirmCancel(context, o),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                if (o.status == 'Delivered' ||
+                    o.status == 'Picked Up' ||
+                    o.status == 'Completed' ||
+                    isPaid) ...[
+                  Expanded(
+                    child: _mobileDangerBtn(
+                      label: 'Receipt',
+                      icon: Icons.receipt_outlined,
+                      color: AppColors.accent2,
+                      onTap: () => showDialog(
+                          context: context,
+                          builder: (_) => ReceiptDialog(order: o)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: _mobileDangerBtn(
+                    label: 'Delete',
+                    icon: Icons.delete_outline,
+                    color: AppColors.danger,
+                    onTap: () => _confirmDelete(context, o),
+                  ),
+                ),
+              ]),
+            ],
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _mobileBigBtn({
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(8),
+            boxShadow: [
+              BoxShadow(
+                  color: color.withValues(alpha: 0.3),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2)),
+            ],
+          ),
+          child: Text(label,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  fontSize: 14,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold)),
+        ),
+      );
+
+  Widget _mobileSecBtn({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 13,
+                    color: color,
+                    fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      );
+
+  Widget _mobileDangerBtn({
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.07),
+            border: Border.all(color: color.withValues(alpha: 0.3)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
+            Text(label,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: color,
+                    fontWeight: FontWeight.w500)),
+          ]),
+        ),
+      );
+
+  Widget _infoPill(IconData icon, String label, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withValues(alpha: 0.3)),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: color,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      );
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -395,6 +758,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     fontWeight: FontWeight.w600)),
           ]),
         ),
+        if (o.paymentMethod == 'GCash' &&
+            o.gcashRefNumber != null &&
+            o.gcashRefNumber!.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            'Ref: ${o.gcashRefNumber}',
+            style: TextStyle(
+                fontSize: 9, color: AppColors.muted, fontFamily: 'monospace'),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ],
     );
   }
@@ -498,13 +872,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
           child: GestureDetector(
             onTap: () => _confirmCancel(context, o),
             child: Container(
-              width: 28, height: 28,
+              width: 36, height: 36,
               decoration: BoxDecoration(
                 color: AppColors.danger.withValues(alpha: 0.08),
                 border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: Icon(Icons.close, size: 13, color: AppColors.danger),
+              child: Icon(Icons.close, size: 16, color: AppColors.danger),
             ),
           ),
         ),
@@ -516,13 +890,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
         child: GestureDetector(
           onTap: () => _showOrderDetail(context, o),
           child: Container(
-            width: 28, height: 28,
+            width: 36, height: 36,
             decoration: BoxDecoration(
               color: AppColors.surface2,
               border: Border.all(color: AppColors.border),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: Icon(Icons.open_in_new, size: 13, color: AppColors.muted),
+            child: Icon(Icons.open_in_new, size: 16, color: AppColors.muted),
           ),
         ),
       ),
@@ -538,13 +912,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
               builder: (_) => ReceiptDialog(order: o),
             ),
             child: Container(
-              width: 28, height: 28,
+              width: 36, height: 36,
               decoration: BoxDecoration(
                 color: AppColors.accent2.withValues(alpha: 0.08),
                 border: Border.all(color: AppColors.accent2.withValues(alpha: 0.35)),
                 borderRadius: BorderRadius.circular(4),
               ),
-              child: Icon(Icons.receipt_outlined, size: 13, color: AppColors.accent2),
+              child: Icon(Icons.receipt_outlined, size: 16, color: AppColors.accent2),
             ),
           ),
         ),
@@ -557,13 +931,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
         child: GestureDetector(
           onTap: () => _confirmDelete(context, o),
           child: Container(
-            width: 28, height: 28,
+            width: 36, height: 36,
             decoration: BoxDecoration(
               color: AppColors.danger.withValues(alpha: 0.08),
               border: Border.all(color: AppColors.danger.withValues(alpha: 0.35)),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: Icon(Icons.delete_outline, size: 13, color: AppColors.danger),
+            child: Icon(Icons.delete_outline, size: 16, color: AppColors.danger),
           ),
         ),
       ),
@@ -574,7 +948,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       GestureDetector(
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: color.withValues(alpha: 0.12),
             border: Border.all(color: color.withValues(alpha: 0.4)),
@@ -800,7 +1174,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 onPressed: () async {
                   await FirestoreService.cancelOrder(o.id!);
                   if (!o.isRefill) {
-                    await FirestoreService.restoreInventoryGallons(o.quantity);
+                    final itemName = o.inventoryItemName ?? '5-Gallon Container';
+                    await FirestoreService.restoreInventoryByName(itemName, o.quantity);
                   }
                   if (context.mounted) Navigator.pop(context);
                 },
@@ -1228,8 +1603,8 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                         if (confirm == true) {
                           await FirestoreService.cancelOrder(o.id!);
                           if (!o.isRefill) {
-                            await FirestoreService.restoreInventoryGallons(
-                                o.quantity);
+                            final itemName = o.inventoryItemName ?? '5-Gallon Container';
+                            await FirestoreService.restoreInventoryByName(itemName, o.quantity);
                           }
                           if (mounted) nav.pop();
                         } else {
@@ -1500,8 +1875,8 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
   final _addressCtrl = TextEditingController();
   final _notesCtrl   = TextEditingController();
 
-  static const _refillPrice    = 30.0;
-  static const _newGallonPrice = 150.0;
+  static const _refillPrice    = kPriceRefill;
+  static const _newGallonPrice = kPriceNewGallon;
 
   @override
   void initState() {
@@ -1571,12 +1946,13 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
         address:         _type == 'Pick-up' && addr.isEmpty ? 'Pick-up — Station' : addr,
         quantity:        _quantity,
         amount:          _quantity * _unitPrice,
-        orderCategory:   _orderCategory,
-        type:            _type,
-        paymentMethod:   _paymentMethod,
-        paymentStatus:   'Unpaid',
-        status:          'Pending',
-        notes:           _notesCtrl.text.trim(),
+        orderCategory:     _orderCategory,
+        type:              _type,
+        paymentMethod:     _paymentMethod,
+        paymentStatus:     'Unpaid',
+        status:            'Pending',
+        notes:             _notesCtrl.text.trim(),
+        inventoryItemName: _orderCategory == 'New Gallon' ? '5-Gallon Container' : null,
       ).toMap());
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -1996,13 +2372,16 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   // Refill products (customer brings own gallon) → inventoryName: null so no
   // container is deducted.  New Gallon products deduct a container from stock.
   static const _products = [
-    _PosProduct('5-Gal Refill',  'refill',  30.0, Icons.water,
+    _PosProduct('5-Gal Refill',      'refill',     kPriceRefill,      Icons.water,
         isGallon: true, inventoryName: null),
-    _PosProduct('Slim Refill',   'refill',  20.0, Icons.water_drop,
+    _PosProduct('Slim Refill',       'refill',     kPriceHalfRefill,  Icons.water_drop,
         isGallon: true, inventoryName: null),
-    _PosProduct('5-Gal (New)',   'new gallon', 150.0, Icons.add_circle_outline,
+    _PosProduct('5-Gal (New)',       'new gallon', kPriceNewGallon,   Icons.add_circle_outline,
         isGallon: true, inventoryName: '5-Gallon Container'),
-    _PosProduct('Purified Water','per jug', 15.0, Icons.local_drink_outlined),
+    _PosProduct('Small Bottle 500ml','500ml',      kPriceSmallBottle, Icons.local_drink_outlined,
+        inventoryName: 'Small Bottle 500ml'),
+    _PosProduct('Large Bottle 1L',   '1L',         kPriceLargeBottle, Icons.water_outlined,
+        inventoryName: 'Large Bottle 1L'),
   ];
 
   final Map<int, int> _cart = {};   // product index → quantity
@@ -2087,6 +2466,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         'paymentStatus':   'Paid',
         'status':          'Completed',
         'notes':           notes,
+        if (hasNewGallon) 'inventoryItemName': '5-Gallon Container',
         if (_paymentMethod == 'Cash' && _cashTendered > 0)
           'cashTendered': _cashTendered,
         if (change != null && change >= 0)
@@ -2102,14 +2482,19 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final total  = _total;
-    final change = (_paymentMethod == 'Cash' && _cashTendered > 0) ? _change : null;
+    final total    = _total;
+    final change   = (_paymentMethod == 'Cash' && _cashTendered > 0) ? _change : null;
+    final isNarrow = MediaQuery.of(context).size.width < 768;
+    final screenH  = MediaQuery.of(context).size.height;
 
     return Dialog(
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 580),
+        constraints: BoxConstraints(
+          maxWidth:  720,
+          maxHeight: isNarrow ? screenH * 0.92 : 580,
+        ),
         child: Column(children: [
 
           // ── Header ────────────────────────────────────────────────────────
@@ -2147,422 +2532,734 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
             ]),
           ),
 
-          // ── Two-panel body ────────────────────────────────────────────────
-          Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+          // ── Body: narrow = scrollable column / wide = two-panel row ───────
+          if (isNarrow)
+            Expanded(child: _buildNarrowBody(context, total, change))
+          else
+            // ── Two-panel body (wide — layout unchanged) ───────────────────
+            Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
 
-            // LEFT — product grid ──────────────────────────────────────────
-            Expanded(
-              flex: 55,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: Text('SELECT PRODUCTS', style: TextStyle(
-                      fontSize: 9, color: AppColors.muted,
-                      fontWeight: FontWeight.w700, letterSpacing: 0.8)),
-                ),
-                Expanded(
-                  child: GridView.count(
-                    crossAxisCount: 2,
-                    childAspectRatio: 1.2,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                    children: List.generate(_products.length, (i) {
-                      final p   = _products[i];
-                      final qty = _cart[i] ?? 0;
-                      final sel = qty > 0;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 130),
-                        decoration: BoxDecoration(
-                          color: sel
-                              ? AppColors.accent2.withValues(alpha: 0.08)
-                              : AppColors.surface2,
-                          border: Border.all(
-                            color: sel
-                                ? AppColors.accent2.withValues(alpha: 0.5)
-                                : AppColors.border,
-                            width: sel ? 1.5 : 1,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(p.icon, size: 26,
-                                color: sel ? AppColors.accent2 : AppColors.muted),
-                            const SizedBox(height: 4),
-                            Text(p.name, textAlign: TextAlign.center,
-                                style: TextStyle(fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: sel ? AppColors.text : AppColors.text2)),
-                            Text(p.unit, style: TextStyle(
-                                fontSize: 9, color: AppColors.muted)),
-                            Text('₱${p.price.toStringAsFixed(0)}',
-                                style: TextStyle(fontSize: 13,
-                                    fontWeight: FontWeight.w800,
-                                    color: sel ? AppColors.accent2 : AppColors.muted)),
-                            const SizedBox(height: 8),
-                            Row(mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                              _qBtn(Icons.remove,
-                                  () => _adjust(i, -1), enabled: qty > 0),
-                              SizedBox(width: 30,
-                                  child: Text('$qty', textAlign: TextAlign.center,
-                                      style: TextStyle(fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: sel
-                                              ? AppColors.accent2
-                                              : AppColors.muted))),
-                              _qBtn(Icons.add, () => _adjust(i, 1)),
-                            ]),
-                          ],
-                        ),
-                      );
-                    }),
+              // LEFT — product grid ──────────────────────────────────────────
+              Expanded(
+                flex: 55,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: Text('SELECT PRODUCTS', style: TextStyle(
+                        fontSize: 9, color: AppColors.muted,
+                        fontWeight: FontWeight.w700, letterSpacing: 0.8)),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  child: TextField(
-                    controller: _nameCtrl,
-                    style: TextStyle(fontSize: 12, color: AppColors.text),
-                    decoration: InputDecoration(
-                      hintText: 'Customer name (optional)',
-                      hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                      prefixIcon: Icon(Icons.person_outline,
-                          size: 15, color: AppColors.muted),
-                      filled: true, fillColor: AppColors.surface2, isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 10),
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: AppColors.border)),
-                      enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: AppColors.border)),
-                      focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: AppColors.accent2)),
+                  Expanded(
+                    child: GridView.count(
+                      crossAxisCount: 2,
+                      childAspectRatio: 1.2,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                      children: List.generate(_products.length,
+                          (i) => _buildProductCard(i)),
                     ),
                   ),
-                ),
-              ]),
-            ),
-
-            VerticalDivider(color: AppColors.border, width: 1),
-
-            // RIGHT — order summary + payment ─────────────────────────────
-            Expanded(
-              flex: 45,
-              child: Column(children: [
-
-                // Cart list
-                Expanded(
-                  child: _isEmpty
-                      ? Center(child: Column(
-                          mainAxisSize: MainAxisSize.min, children: [
-                          Icon(Icons.add_shopping_cart_outlined,
-                              size: 36, color: AppColors.border),
-                          const SizedBox(height: 8),
-                          Text('Tap + on a product\nto add it here',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12,
-                                  color: AppColors.muted)),
-                        ]))
-                      : ListView(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
-                          children: [
-                            Text('ORDER', style: TextStyle(fontSize: 9,
-                                color: AppColors.muted,
-                                fontWeight: FontWeight.w700, letterSpacing: 0.8)),
-                            const SizedBox(height: 10),
-                            ..._cart.entries.map((e) {
-                              final p = _products[e.key];
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Row(children: [
-                                  Expanded(child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(p.name, style: TextStyle(
-                                          fontSize: 12, fontWeight: FontWeight.w600,
-                                          color: AppColors.text)),
-                                      Text('₱${p.price.toStringAsFixed(0)} × ${e.value}',
-                                          style: TextStyle(fontSize: 10,
-                                              color: AppColors.muted)),
-                                    ],
-                                  )),
-                                  Text('₱${(p.price * e.value).toStringAsFixed(0)}',
-                                      style: TextStyle(fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.accent2,
-                                          fontFamily: 'monospace')),
-                                ]),
-                              );
-                            }),
-                          ],
-                        ),
-                ),
-
-                // Total bar
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface2,
-                    border: Border(top: BorderSide(color: AppColors.border)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: TextField(
+                      controller: _nameCtrl,
+                      style: TextStyle(fontSize: 12, color: AppColors.text),
+                      decoration: InputDecoration(
+                        hintText: 'Customer name (optional)',
+                        hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                        prefixIcon: Icon(Icons.person_outline,
+                            size: 15, color: AppColors.muted),
+                        filled: true, fillColor: AppColors.surface2, isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 10),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.border)),
+                        enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.border)),
+                        focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: AppColors.accent2)),
+                      ),
+                    ),
                   ),
-                  child: Row(children: [
-                    Text('TOTAL', style: TextStyle(fontSize: 11,
-                        fontWeight: FontWeight.w700, color: AppColors.muted,
-                        letterSpacing: 0.5)),
-                    const Spacer(),
-                    Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
-                        fontSize: 26, fontWeight: FontWeight.w900,
-                        color: AppColors.text, fontFamily: 'monospace')),
-                  ]),
-                ),
+                ]),
+              ),
 
-                // Payment method
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-                  child: Row(children: ['Cash', 'GCash'].map((m) {
-                    final active = _paymentMethod == m;
-                    return Expanded(child: GestureDetector(
-                      onTap: () => setState(() {
-                        _paymentMethod = m;
-                        _cashTendered  = 0;
-                        _tenderCtrl.clear();
-                      }),
-                      child: Container(
-                        margin: EdgeInsets.only(right: m == 'Cash' ? 6 : 0),
-                        padding: const EdgeInsets.symmetric(vertical: 9),
-                        decoration: BoxDecoration(
-                          color: active ? AppColors.accent2 : AppColors.surface2,
-                          border: Border.all(
-                              color: active
-                                  ? AppColors.accent2
-                                  : AppColors.border),
-                          borderRadius: BorderRadius.circular(7),
+              VerticalDivider(color: AppColors.border, width: 1),
+
+              // RIGHT — order summary + payment ─────────────────────────────
+              Expanded(
+                flex: 45,
+                child: Column(children: [
+
+                  // Cart list
+                  Expanded(
+                    child: _isEmpty
+                        ? Center(child: Column(
+                            mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.add_shopping_cart_outlined,
+                                size: 36, color: AppColors.border),
+                            const SizedBox(height: 8),
+                            Text('Tap + on a product\nto add it here',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 12,
+                                    color: AppColors.muted)),
+                          ]))
+                        : ListView(
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                            children: [
+                              Text('ORDER', style: TextStyle(fontSize: 9,
+                                  color: AppColors.muted,
+                                  fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+                              const SizedBox(height: 10),
+                              ..._cart.entries.map((e) {
+                                final p = _products[e.key];
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Row(children: [
+                                    Expanded(child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(p.name, style: TextStyle(
+                                            fontSize: 12, fontWeight: FontWeight.w600,
+                                            color: AppColors.text)),
+                                        Text('₱${p.price.toStringAsFixed(0)} × ${e.value}',
+                                            style: TextStyle(fontSize: 10,
+                                                color: AppColors.muted)),
+                                      ],
+                                    )),
+                                    Text('₱${(p.price * e.value).toStringAsFixed(0)}',
+                                        style: TextStyle(fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppColors.accent2,
+                                            fontFamily: 'monospace')),
+                                  ]),
+                                );
+                              }),
+                            ],
+                          ),
+                  ),
+
+                  // Total bar
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2,
+                      border: Border(top: BorderSide(color: AppColors.border)),
+                    ),
+                    child: Row(children: [
+                      Text('TOTAL', style: TextStyle(fontSize: 11,
+                          fontWeight: FontWeight.w700, color: AppColors.muted,
+                          letterSpacing: 0.5)),
+                      const Spacer(),
+                      Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.w900,
+                          color: AppColors.text, fontFamily: 'monospace')),
+                    ]),
+                  ),
+
+                  // Payment method
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                    child: Row(children: ['Cash', 'GCash'].map((m) {
+                      final active = _paymentMethod == m;
+                      return Expanded(child: GestureDetector(
+                        onTap: () => setState(() {
+                          _paymentMethod = m;
+                          _cashTendered  = 0;
+                          _tenderCtrl.clear();
+                        }),
+                        child: Container(
+                          margin: EdgeInsets.only(right: m == 'Cash' ? 6 : 0),
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            color: active ? AppColors.accent2 : AppColors.surface2,
+                            border: Border.all(
+                                color: active
+                                    ? AppColors.accent2
+                                    : AppColors.border),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                m == 'Cash'
+                                    ? Icons.payments_outlined
+                                    : Icons.phone_android_outlined,
+                                size: 14,
+                                color: active ? Colors.white : AppColors.muted,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(m, style: TextStyle(fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: active ? Colors.white : AppColors.muted)),
+                            ],
+                          ),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              m == 'Cash'
-                                  ? Icons.payments_outlined
-                                  : Icons.phone_android_outlined,
-                              size: 14,
-                              color: active ? Colors.white : AppColors.muted,
+                      ));
+                    }).toList()),
+                  ),
+
+                  // Amount Tendered (Cash only) — always visible
+                  if (_paymentMethod == 'Cash') ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('AMOUNT TENDERED',
+                              style: TextStyle(
+                                  fontSize: 9,
+                                  color: AppColors.muted,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.7)),
+                          const SizedBox(height: 6),
+
+                          // Philippine peso bill denomination chips
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [20, 50, 100, 200, 500, 1000].map((bill) {
+                              final d      = bill.toDouble();
+                              final active = _cashTendered == d;
+                              return GestureDetector(
+                                onTap: () {
+                                  final text = bill.toString();
+                                  _tenderCtrl.value = TextEditingValue(
+                                    text: text,
+                                    selection: TextSelection.collapsed(
+                                        offset: text.length),
+                                  );
+                                  setState(() {
+                                    _cashTendered = d;
+                                    _error = null;
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: active
+                                        ? AppColors.accent2
+                                        : AppColors.surface2,
+                                    border: Border.all(
+                                        color: active
+                                            ? AppColors.accent2
+                                            : AppColors.border),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text('₱$bill',
+                                      style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: active
+                                              ? Colors.white
+                                              : AppColors.text2,
+                                          fontFamily: 'monospace')),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 8),
+
+                          // Manual typed input
+                          TextField(
+                            controller: _tenderCtrl,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              _MaxValueFormatter(99999),
+                            ],
+                            style: TextStyle(
+                                fontSize: 20,
+                                color: AppColors.text,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'monospace'),
+                            decoration: InputDecoration(
+                              prefixText: '₱ ',
+                              prefixStyle: TextStyle(
+                                  fontSize: 16,
+                                  color: AppColors.muted,
+                                  fontWeight: FontWeight.w600),
+                              hintText: '0',
+                              hintStyle: TextStyle(
+                                  fontSize: 20, color: AppColors.border),
+                              helperText:
+                                  'Or type custom amount  ·  digits only  ·  max ₱99,999',
+                              helperStyle: TextStyle(
+                                  fontSize: 10, color: AppColors.muted),
+                              filled: true,
+                              fillColor: AppColors.surface2,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 12),
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide:
+                                      BorderSide(color: AppColors.border)),
+                              enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide:
+                                      BorderSide(color: AppColors.border)),
+                              focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide:
+                                      BorderSide(color: AppColors.accent2)),
                             ),
-                            const SizedBox(width: 5),
-                            Text(m, style: TextStyle(fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: active ? Colors.white : AppColors.muted)),
+                            onChanged: (v) {
+                              final parsed = double.tryParse(v) ?? 0.0;
+                              setState(() {
+                                _cashTendered = parsed;
+                                _error = null;
+                              });
+                            },
+                          ),
+
+                          if (change != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: AppColors.accent2.withValues(alpha: 0.08),
+                                border: Border.all(
+                                    color:
+                                        AppColors.accent2.withValues(alpha: 0.3)),
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              child: Row(children: [
+                                Icon(Icons.change_circle_outlined,
+                                    size: 14, color: AppColors.accent2),
+                                const SizedBox(width: 6),
+                                Text('Change',
+                                    style: TextStyle(
+                                        fontSize: 12, color: AppColors.muted)),
+                                const Spacer(),
+                                Text('₱${change.toStringAsFixed(2)}',
+                                    style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.accent2,
+                                        fontFamily: 'monospace')),
+                              ]),
+                            ),
                           ],
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // Error
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+                      child: Text(_error!,
+                          style: TextStyle(
+                              fontSize: 11, color: AppColors.danger)),
+                    ),
+
+                  // Complete Sale button
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: (_saving || _isEmpty)
+                            ? null
+                            : () => _completeSale(context),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent2,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: AppColors.border,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
+                        icon: _saving
+                            ? const SizedBox(width: 14, height: 14,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.check_circle_outline, size: 16),
+                        label: Text(
+                          _saving
+                              ? 'Processing...'
+                              : _isEmpty
+                                  ? 'Add items to continue'
+                                  : 'Complete Sale  ₱${total.toStringAsFixed(0)}',
+                          style: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700),
                         ),
                       ),
-                    ));
-                  }).toList()),
-                ),
+                    ),
+                  ),
+                ]),
+              ),
+            ])),
+        ]),
+      ),
+    );
+  }
 
-                // Amount Tendered (Cash only) — always visible
-                if (_paymentMethod == 'Cash') ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                    child: Column(
+  // ── Narrow (phone) layout: single scrollable column ─────────────────────────
+  Widget _buildNarrowBody(BuildContext context, double total, double? change) {
+    return SingleChildScrollView(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+        // Products section
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Text('SELECT PRODUCTS', style: TextStyle(
+              fontSize: 9, color: AppColors.muted,
+              fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+        ),
+        // shrinkWrap+NeverScrollable so the grid sizes to content inside the
+        // outer SingleChildScrollView instead of fighting it for height.
+        GridView.count(
+          crossAxisCount: 2,
+          childAspectRatio: 1.05,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          children: List.generate(_products.length, (i) => _buildProductCard(i)),
+        ),
+
+        // Customer name field
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: TextField(
+            controller: _nameCtrl,
+            style: TextStyle(fontSize: 12, color: AppColors.text),
+            decoration: InputDecoration(
+              hintText: 'Customer name (optional)',
+              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+              prefixIcon: Icon(Icons.person_outline,
+                  size: 15, color: AppColors.muted),
+              filled: true, fillColor: AppColors.surface2, isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 10, vertical: 10),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.accent2)),
+            ),
+          ),
+        ),
+
+        Divider(color: AppColors.border, height: 1),
+
+        // Payment section
+        // Cart summary (shown only when cart has items)
+        if (!_isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+              Text('ORDER', style: TextStyle(fontSize: 9,
+                  color: AppColors.muted,
+                  fontWeight: FontWeight.w700, letterSpacing: 0.8)),
+              const SizedBox(height: 10),
+              ..._cart.entries.map((e) {
+                final p = _products[e.key];
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(children: [
+                    Expanded(child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('AMOUNT TENDERED',
-                            style: TextStyle(
-                                fontSize: 9,
-                                color: AppColors.muted,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.7)),
-                        const SizedBox(height: 6),
-
-                        // Philippine peso bill denomination chips
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [20, 50, 100, 200, 500, 1000].map((bill) {
-                            final d      = bill.toDouble();
-                            final active = _cashTendered == d;
-                            return GestureDetector(
-                              onTap: () {
-                                final text = bill.toString();
-                                _tenderCtrl.value = TextEditingValue(
-                                  text: text,
-                                  selection: TextSelection.collapsed(
-                                      offset: text.length),
-                                );
-                                setState(() {
-                                  _cashTendered = d;
-                                  _error = null;
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: active
-                                      ? AppColors.accent2
-                                      : AppColors.surface2,
-                                  border: Border.all(
-                                      color: active
-                                          ? AppColors.accent2
-                                          : AppColors.border),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text('₱$bill',
-                                    style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: active
-                                            ? Colors.white
-                                            : AppColors.text2,
-                                        fontFamily: 'monospace')),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 8),
-
-                        // Manual typed input
-                        TextField(
-                          controller: _tenderCtrl,
-                          keyboardType: TextInputType.number,
-                          inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
-                            _MaxValueFormatter(99999),
-                          ],
-                          style: TextStyle(
-                              fontSize: 20,
-                              color: AppColors.text,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'monospace'),
-                          decoration: InputDecoration(
-                            prefixText: '₱ ',
-                            prefixStyle: TextStyle(
-                                fontSize: 16,
-                                color: AppColors.muted,
-                                fontWeight: FontWeight.w600),
-                            hintText: '0',
-                            hintStyle: TextStyle(
-                                fontSize: 20, color: AppColors.border),
-                            helperText:
-                                'Or type custom amount  ·  digits only  ·  max ₱99,999',
-                            helperStyle: TextStyle(
-                                fontSize: 10, color: AppColors.muted),
-                            filled: true,
-                            fillColor: AppColors.surface2,
-                            contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 12),
-                            border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(6),
-                                borderSide:
-                                    BorderSide(color: AppColors.border)),
-                            enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(6),
-                                borderSide:
-                                    BorderSide(color: AppColors.border)),
-                            focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(6),
-                                borderSide:
-                                    BorderSide(color: AppColors.accent2)),
-                          ),
-                          onChanged: (v) {
-                            final parsed = double.tryParse(v) ?? 0.0;
-                            setState(() {
-                              _cashTendered = parsed;
-                              _error = null;
-                            });
-                          },
-                        ),
-
-                        if (change != null) ...[
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: AppColors.accent2.withValues(alpha: 0.08),
-                              border: Border.all(
-                                  color:
-                                      AppColors.accent2.withValues(alpha: 0.3)),
-                              borderRadius: BorderRadius.circular(7),
-                            ),
-                            child: Row(children: [
-                              Icon(Icons.change_circle_outlined,
-                                  size: 14, color: AppColors.accent2),
-                              const SizedBox(width: 6),
-                              Text('Change',
-                                  style: TextStyle(
-                                      fontSize: 12, color: AppColors.muted)),
-                              const Spacer(),
-                              Text('₱${change.toStringAsFixed(2)}',
-                                  style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.accent2,
-                                      fontFamily: 'monospace')),
-                            ]),
-                          ),
-                        ],
+                        Text(p.name, style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600,
+                            color: AppColors.text)),
+                        Text('₱${p.price.toStringAsFixed(0)} × ${e.value}',
+                            style: TextStyle(fontSize: 10,
+                                color: AppColors.muted)),
                       ],
-                    ),
-                  ),
-                ],
+                    )),
+                    Text('₱${(p.price * e.value).toStringAsFixed(0)}',
+                        style: TextStyle(fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.accent2,
+                            fontFamily: 'monospace')),
+                  ]),
+                );
+              }),
+            ]),
+          ),
 
-                // Error
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
-                    child: Text(_error!,
-                        style: TextStyle(
-                            fontSize: 11, color: AppColors.danger)),
-                  ),
+        // Total bar
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: AppColors.surface2,
+            border: Border(top: BorderSide(color: AppColors.border)),
+          ),
+          child: Row(children: [
+            Text('TOTAL', style: TextStyle(fontSize: 11,
+                fontWeight: FontWeight.w700, color: AppColors.muted,
+                letterSpacing: 0.5)),
+            const Spacer(),
+            Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
+                fontSize: 26, fontWeight: FontWeight.w900,
+                color: AppColors.text, fontFamily: 'monospace')),
+          ]),
+        ),
 
-                // Complete Sale button
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: (_saving || _isEmpty)
-                          ? null
-                          : () => _completeSale(context),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent2,
-                        foregroundColor: Colors.white,
-                        disabledBackgroundColor: AppColors.border,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                      icon: _saving
-                          ? const SizedBox(width: 14, height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white))
-                          : const Icon(Icons.check_circle_outline, size: 16),
-                      label: Text(
-                        _saving
-                            ? 'Processing...'
-                            : _isEmpty
-                                ? 'Add items to continue'
-                                : 'Complete Sale  ₱${total.toStringAsFixed(0)}',
-                        style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
+        // Payment method toggles
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+          child: Row(children: ['Cash', 'GCash'].map((m) {
+            final active = _paymentMethod == m;
+            return Expanded(child: GestureDetector(
+              onTap: () => setState(() {
+                _paymentMethod = m;
+                _cashTendered  = 0;
+                _tenderCtrl.clear();
+              }),
+              child: Container(
+                margin: EdgeInsets.only(right: m == 'Cash' ? 6 : 0),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(
+                  color: active ? AppColors.accent2 : AppColors.surface2,
+                  border: Border.all(
+                      color: active ? AppColors.accent2 : AppColors.border),
+                  borderRadius: BorderRadius.circular(7),
                 ),
-              ]),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      m == 'Cash'
+                          ? Icons.payments_outlined
+                          : Icons.phone_android_outlined,
+                      size: 14,
+                      color: active ? Colors.white : AppColors.muted,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(m, style: TextStyle(fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: active ? Colors.white : AppColors.muted)),
+                  ],
+                ),
+              ),
+            ));
+          }).toList()),
+        ),
+
+        // Amount Tendered (Cash only)
+        if (_paymentMethod == 'Cash') ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+              Text('AMOUNT TENDERED',
+                  style: TextStyle(
+                      fontSize: 9, color: AppColors.muted,
+                      fontWeight: FontWeight.w700, letterSpacing: 0.7)),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [20, 50, 100, 200, 500, 1000].map((bill) {
+                  final d      = bill.toDouble();
+                  final active = _cashTendered == d;
+                  return GestureDetector(
+                    onTap: () {
+                      final text = bill.toString();
+                      _tenderCtrl.value = TextEditingValue(
+                        text: text,
+                        selection: TextSelection.collapsed(offset: text.length),
+                      );
+                      setState(() { _cashTendered = d; _error = null; });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: active ? AppColors.accent2 : AppColors.surface2,
+                        border: Border.all(
+                            color: active ? AppColors.accent2 : AppColors.border),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text('₱$bill',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w700,
+                              color: active ? Colors.white : AppColors.text2,
+                              fontFamily: 'monospace')),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _tenderCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  _MaxValueFormatter(99999),
+                ],
+                style: TextStyle(
+                    fontSize: 20, color: AppColors.text,
+                    fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                decoration: InputDecoration(
+                  prefixText: '₱ ',
+                  prefixStyle: TextStyle(
+                      fontSize: 16, color: AppColors.muted,
+                      fontWeight: FontWeight.w600),
+                  hintText: '0',
+                  hintStyle: TextStyle(fontSize: 20, color: AppColors.border),
+                  helperText:
+                      'Or type custom amount  ·  digits only  ·  max ₱99,999',
+                  helperStyle: TextStyle(fontSize: 10, color: AppColors.muted),
+                  filled: true, fillColor: AppColors.surface2,
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.border)),
+                  enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.border)),
+                  focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.accent2)),
+                ),
+                onChanged: (v) {
+                  final parsed = double.tryParse(v) ?? 0.0;
+                  setState(() { _cashTendered = parsed; _error = null; });
+                },
+              ),
+              if (change != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent2.withValues(alpha: 0.08),
+                    border: Border.all(
+                        color: AppColors.accent2.withValues(alpha: 0.3)),
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.change_circle_outlined,
+                        size: 14, color: AppColors.accent2),
+                    const SizedBox(width: 6),
+                    Text('Change',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    const Spacer(),
+                    Text('₱${change.toStringAsFixed(2)}',
+                        style: TextStyle(
+                            fontSize: 20, fontWeight: FontWeight.bold,
+                            color: AppColors.accent2,
+                            fontFamily: 'monospace')),
+                  ]),
+                ),
+              ],
+            ]),
+          ),
+        ],
+
+        // Error
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+            child: Text(_error!,
+                style: TextStyle(fontSize: 11, color: AppColors.danger)),
+          ),
+
+        // CTA — lives at the bottom of the scroll column; always reachable
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: (_saving || _isEmpty)
+                  ? null
+                  : () => _completeSale(context),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent2,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: AppColors.border,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+              ),
+              icon: _saving
+                  ? const SizedBox(width: 14, height: 14,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : const Icon(Icons.check_circle_outline, size: 16),
+              label: Text(
+                _saving
+                    ? 'Processing...'
+                    : _isEmpty
+                        ? 'Add items to continue'
+                        : 'Complete Sale  ₱${total.toStringAsFixed(0)}',
+                style: const TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w700),
+              ),
             ),
-          ])),
-        ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  // Product card widget — shared between narrow and wide grid layouts.
+  Widget _buildProductCard(int i) {
+    final p   = _products[i];
+    final qty = _cart[i] ?? 0;
+    final sel = qty > 0;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 130),
+      decoration: BoxDecoration(
+        color: sel
+            ? AppColors.accent2.withValues(alpha: 0.08)
+            : AppColors.surface2,
+        border: Border.all(
+          color: sel ? AppColors.accent2.withValues(alpha: 0.5) : AppColors.border,
+          width: sel ? 1.5 : 1,
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(p.icon, size: 26,
+              color: sel ? AppColors.accent2 : AppColors.muted),
+          const SizedBox(height: 4),
+          Text(p.name, textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: sel ? AppColors.text : AppColors.text2)),
+          Text(p.unit,
+              style: TextStyle(fontSize: 9, color: AppColors.muted)),
+          Text('₱${p.price.toStringAsFixed(0)}',
+              style: TextStyle(fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: sel ? AppColors.accent2 : AppColors.muted)),
+          const SizedBox(height: 8),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            _qBtn(Icons.remove, () => _adjust(i, -1), enabled: qty > 0),
+            SizedBox(width: 30,
+                child: Text('$qty', textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: sel ? AppColors.accent2 : AppColors.muted))),
+            _qBtn(Icons.add, () => _adjust(i, 1)),
+          ]),
+        ],
       ),
     );
   }

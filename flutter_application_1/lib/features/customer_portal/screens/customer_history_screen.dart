@@ -136,8 +136,12 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
               }
 
               // Only completed orders — sort newest first client-side.
+              // isHistorical excluded unconditionally: logbook records must never
+              // appear in a real customer's order history.
               final allDocs = (snapshot.data?.docs ?? []).where((d) {
-                final s = (d.data() as Map<String, dynamic>)['status'] as String? ?? '';
+                final data = d.data() as Map<String, dynamic>;
+                if (data['isHistorical'] == true) return false;
+                final s = data['status'] as String? ?? '';
                 return s == 'Delivered' || s == 'Picked Up' || s == 'Cancelled';
               }).toList()
                 ..sort((a, b) {
