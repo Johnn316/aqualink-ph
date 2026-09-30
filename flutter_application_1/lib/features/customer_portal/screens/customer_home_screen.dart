@@ -9,11 +9,13 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onPlaceOrder;
   final VoidCallback? onTrackOrder;
+  final VoidCallback? onRewards;
 
   const CustomerHomeScreen({
     super.key,
     this.onPlaceOrder,
     this.onTrackOrder,
+    this.onRewards,
   });
 
   @override
@@ -21,19 +23,23 @@ class CustomerHomeScreen extends StatefulWidget {
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  String _name = '';
+  String _name   = '';
+  int    _points = 0;
   StreamSubscription<DocumentSnapshot>? _nameSub;
+  StreamSubscription<DocumentSnapshot>? _customerSub;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
     _listenName();
+    _listenCustomer();
   }
 
   @override
   void dispose() {
     _nameSub?.cancel();
+    _customerSub?.cancel();
     themeNotifier.removeListener(_onTheme);
     super.dispose();
   }
@@ -51,6 +57,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (!mounted) return;
       final n = snap.data()?['name'] as String? ?? '';
       if (n != _name) setState(() => _name = n);
+    });
+  }
+
+  void _listenCustomer() {
+    final user = AuthService.currentUser;
+    if (user == null) return;
+    _customerSub = FirebaseFirestore.instance
+        .collection('customers')
+        .doc(user.uid)
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      final pts = snap.data()?['points'] as int? ?? 0;
+      if (pts != _points) setState(() => _points = pts);
     });
   }
 
@@ -98,9 +118,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         final activeOrders = orders
             .where((o) => !doneStatuses.contains(o['status']))
             .length;
-        final totalSpent = orders
-            .where((o) => o['paymentStatus'] == 'Paid')
-            .fold(0.0, (s, o) => s + ((o['amount'] as num? ?? 0).toDouble()));
 
         final Map<String, dynamic> activeOrder = orders.firstWhere(
           (o) => !doneStatuses.contains(o['status']),
@@ -249,10 +266,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       Icons.local_shipping_outlined,
                       AppColors.warn),
                   const SizedBox(width: 10),
-                  _statCard('Spent',
-                      '₱${totalSpent.toStringAsFixed(0)}',
-                      Icons.payments_outlined,
-                      AppColors.accent2),
+                  _statCard('Points',
+                      '$_points',
+                      Icons.star_rounded,
+                      AppColors.warn,
+                      onTap: widget.onRewards),
                 ]),
                 const SizedBox(height: 20),
 
@@ -367,13 +385,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
-  Widget _statCard(String label, String value, IconData icon, Color color) =>
+  Widget _statCard(String label, String value, IconData icon, Color color,
+          {VoidCallback? onTap}) =>
       Expanded(
-        child: Container(
+        child: GestureDetector(
+          onTap: onTap,
+          child: Container(
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
           decoration: BoxDecoration(
             color: AppColors.surface,
-            border: Border.all(color: AppColors.border),
+            border: Border.all(
+                color: onTap != null
+                    ? color.withValues(alpha: 0.35)
+                    : AppColors.border),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -399,6 +423,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 textAlign: TextAlign.center,
                 style: AppTextStyles.labelMd),
           ]),
+        ),
         ),
       );
 

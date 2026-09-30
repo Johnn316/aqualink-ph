@@ -21,6 +21,9 @@ class OrderModel {
   final String? gcashRefNumber;
   final bool isHistorical;
   final String? inventoryItemName;
+  final bool isRewardRedemption;
+  final String? rewardItem;
+  final int? pointsCost;
 
   const OrderModel({
     this.id,
@@ -43,6 +46,9 @@ class OrderModel {
     this.gcashRefNumber,
     this.isHistorical = false,
     this.inventoryItemName,
+    this.isRewardRedemption = false,
+    this.rewardItem,
+    this.pointsCost,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -64,8 +70,11 @@ class OrderModel {
     cashTendered:    (d['cashTendered'] as num?)?.toDouble(),
     change:          (d['change']       as num?)?.toDouble(),
     gcashRefNumber:  d['gcashRefNumber'] as String?,
-    isHistorical:      d['isHistorical']      as bool?   ?? false,
-    inventoryItemName: d['inventoryItemName'] as String?,
+    isHistorical:        d['isHistorical']        as bool?   ?? false,
+    inventoryItemName:   d['inventoryItemName']   as String?,
+    isRewardRedemption:  d['isRewardRedemption']  as bool?   ?? false,
+    rewardItem:          d['rewardItem']           as String?,
+    pointsCost:          d['pointsCost']           as int?,
   );
 
   Map<String, dynamic> toMap() => {
@@ -86,8 +95,11 @@ class OrderModel {
     if (change       != null) 'change':       change,
     if (gcashRefNumber != null && gcashRefNumber!.isNotEmpty)
       'gcashRefNumber': gcashRefNumber,
-    if (isHistorical) 'isHistorical': true,
+    if (isHistorical)        'isHistorical':       true,
     if (inventoryItemName != null) 'inventoryItemName': inventoryItemName,
+    if (isRewardRedemption) 'isRewardRedemption': true,
+    if (rewardItem != null) 'rewardItem':         rewardItem,
+    if (pointsCost != null) 'pointsCost':         pointsCost,
   };
 
   bool get isRefill => orderCategory == 'Refill';

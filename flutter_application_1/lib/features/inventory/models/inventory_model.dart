@@ -61,31 +61,15 @@ class InventoryModel {
 // Default items to seed if inventory is empty
 const kDefaultInventoryItems = [
   {
-    'name': '5-Gallon Container', 'category': 'Gallon',   'unit': 'pcs',
+    'name': '5-Gallon Container', 'category': 'Gallon',  'unit': 'pcs',
     'total': 200, 'available': 110, 'outInUse': 80, 'damaged': 10, 'reorderLevel': 30,
   },
   {
-    'name': 'Slim Gallon',        'category': 'Gallon',   'unit': 'pcs',
-    'total': 40,  'available': 20, 'outInUse': 18,  'damaged': 2,  'reorderLevel': 10,
+    'name': 'Large Bottle 1L',    'category': 'Supply',  'unit': 'pcs',
+    'total': 100, 'available': 80, 'outInUse': 0,  'damaged': 0,  'reorderLevel': 20,
   },
   {
-    'name': 'Purified Water',     'category': 'Supply',   'unit': 'L',
-    'total': 500, 'available': 320,'outInUse': 0,   'damaged': 0,  'reorderLevel': 100,
-  },
-  {
-    'name': 'Bottle Caps',        'category': 'Material', 'unit': 'pcs',
-    'total': 1000,'available': 45, 'outInUse': 0,   'damaged': 0,  'reorderLevel': 100,
-  },
-  {
-    'name': 'Shrink Wrap',        'category': 'Material', 'unit': 'rolls',
-    'total': 200, 'available': 12, 'outInUse': 0,   'damaged': 0,  'reorderLevel': 50,
-  },
-  {
-    'name': 'Large Bottle 1L',    'category': 'Supply',   'unit': 'pcs',
-    'total': 100, 'available': 80, 'outInUse': 0,   'damaged': 0,  'reorderLevel': 20,
-  },
-  {
-    'name': 'Small Bottle 500ml', 'category': 'Supply',   'unit': 'pcs',
-    'total': 200, 'available': 150,'outInUse': 0,   'damaged': 0,  'reorderLevel': 30,
+    'name': 'Small Bottle 500ml', 'category': 'Supply',  'unit': 'pcs',
+    'total': 200, 'available': 150,'outInUse': 0,  'damaged': 0,  'reorderLevel': 30,
   },
 ];

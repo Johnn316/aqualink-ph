@@ -14,8 +14,6 @@ class InventoryScreen extends StatefulWidget {
 }
 
 class _InventoryScreenState extends State<InventoryScreen> {
-  String _selectedTab = 'All';
-
   @override
   void initState() {
     super.initState();
@@ -61,9 +59,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
           final totalDamaged = items.fold(0, (s, i) => s + i.damaged);
           final outInUse     = items.where((i) => i.category == 'Gallon').fold(0, (s, i) => s + i.outInUse);
           final lowItems     = items.where((i) => i.isLowOrOut).toList();
-          final filteredItems = _selectedTab == 'All'
-              ? items
-              : items.where((i) => i.category == _selectedTab).toList();
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(20),
@@ -214,27 +209,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               padding: const EdgeInsets.all(14),
                               child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                                 Text('Inventory List', style: AppTextStyles.cardTitle),
-                                Text('${filteredItems.length} item${filteredItems.length == 1 ? '' : 's'}',
+                                Text('${items.length} item${items.length == 1 ? '' : 's'}',
                                     style: TextStyle(fontSize: 11, color: AppColors.muted)),
                               ]),
                             ),
                             Divider(color: AppColors.border, height: 1),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              child: Wrap(spacing: 8, runSpacing: 6, children: [
-                                _tabBtn('All', items),
-                                _tabBtn('Gallon', items),
-                                _tabBtn('Supply', items),
-                                _tabBtn('Material', items),
-                              ]),
-                            ),
-                            if (filteredItems.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 32),
-                                child: Center(child: Text('No $_selectedTab items.',
-                                    style: TextStyle(fontSize: 13, color: AppColors.muted))),
-                              )
-                            else
                             LayoutBuilder(builder: (_, c) => SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: ConstrainedBox(
@@ -254,7 +233,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   DataColumn(label: Text('Status',      style: _colStyle())),
                                   DataColumn(label: Text('Actions',     style: _colStyle())),
                                 ],
-                                rows: filteredItems.map((item) => DataRow(cells: [
+                                rows: items.map((item) => DataRow(cells: [
                                   DataCell(Row(children: [
                                     Container(
                                       width: 8, height: 8,
@@ -344,39 +323,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 
   // ── Widgets ───────────────────────────────────────────────────────────────
-
-  Widget _tabBtn(String label, List<InventoryModel> allItems) {
-    final isSelected = _selectedTab == label;
-    final tabItems = label == 'All'
-        ? allItems
-        : allItems.where((i) => i.category == label).toList();
-    final hasLow = tabItems.any((i) => i.isLowOrOut);
-    return GestureDetector(
-      onTap: () => setState(() => _selectedTab = label),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-        decoration: BoxDecoration(
-          color: isSelected ? AppColors.accent : AppColors.surface2,
-          border: Border.all(color: isSelected ? AppColors.accent : AppColors.border),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(label, style: TextStyle(
-            fontSize: 11,
-            color: isSelected ? Colors.white : AppColors.text2,
-            fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-          )),
-          if (hasLow) ...[
-            const SizedBox(width: 4),
-            Container(
-              width: 5, height: 5,
-              decoration: BoxDecoration(color: AppColors.warn, shape: BoxShape.circle),
-            ),
-          ],
-        ]),
-      ),
-    );
-  }
 
   TextStyle _colStyle() => TextStyle(
       fontSize: 10, color: AppColors.muted, fontWeight: FontWeight.w600, letterSpacing: 0.5);

@@ -52,6 +52,9 @@ class AuthService {
   /// role, call [setUserRole] while signed in as an admin immediately after.
   ///
   /// A `customers` doc is created only when [role] is 'customer'.
+  /// Enforces one-account-per-phone via a transactional phoneIndex write.
+  /// If any Firestore write fails the Firebase Auth account is deleted so the
+  /// email is not permanently locked.
   /// Signs out the newly created user before returning.
   /// Returns the uid of the new account.
   static Future<String> registerUser({
@@ -62,34 +65,76 @@ class AuthService {
     String contact = '',
     String address = '',
   }) async {
+    final normalizedPhone = _normalizePhone(contact.trim());
+
     final cred = await _auth.createUserWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
     final uid = cred.user!.uid;
 
-    await _db.collection('users').doc(uid).set({
-      'name':      name.trim(),
-      'email':     email.trim(),
-      'role':      'customer', // always 'customer' at creation — Firestore rule constraint
-      'contact':   contact.trim(),
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    try {
+      // Phone uniqueness — transactional read+write closes the race window.
+      if (normalizedPhone.isNotEmpty) {
+        await _db.runTransaction((tx) async {
+          final phoneRef = _db.collection('phoneIndex').doc(normalizedPhone);
+          final existing = await tx.get(phoneRef);
+          if (existing.exists) {
+            throw Exception(
+                'This phone number is already registered to another account.');
+          }
+          tx.set(phoneRef, {
+            'uid':       uid,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        });
+      }
 
-    if (role.toLowerCase() == 'customer') {
-      await _db.collection('customers').doc(uid).set({
-        'uid':       uid,
-        'fullName':  name.trim(),
+      await _db.collection('users').doc(uid).set({
+        'name':      name.trim(),
         'email':     email.trim(),
+        'role':      'customer', // always 'customer' at creation — Firestore rule constraint
         'contact':   contact.trim(),
-        'address':   address.trim(),
-        'type':      'New',
         'createdAt': FieldValue.serverTimestamp(),
       });
+
+      if (role.toLowerCase() == 'customer') {
+        await _db.collection('customers').doc(uid).set({
+          'uid':                uid,
+          'fullName':           name.trim(),
+          'email':              email.trim(),
+          'contact':            contact.trim(),
+          'address':            address.trim(),
+          'type':               'New',
+          'points':             0,
+          'welcomeBonusGranted': false,
+          'createdAt':          FieldValue.serverTimestamp(),
+        });
+      }
+    } catch (e) {
+      // Clean up the Firebase Auth account so the email is not permanently locked.
+      try { await cred.user!.delete(); } catch (_) {}
+      rethrow;
     }
 
     await _auth.signOut();
     return uid;
+  }
+
+  /// Normalises a Philippine phone number to E.164 (+639xxxxxxxxx).
+  /// Returns empty string if the input is empty or unrecognisable.
+  static String _normalizePhone(String raw) {
+    if (raw.isEmpty) return '';
+    final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.isEmpty) return '';
+    if (digits.length == 11 && digits.startsWith('0')) {
+      return '+63${digits.substring(1)}';      // 09xxxxxxxxx
+    }
+    if (digits.length == 12 && digits.startsWith('63')) {
+      return '+$digits';                        // 639xxxxxxxxx
+    }
+    if (digits.length == 10) return '+63$digits'; // 9xxxxxxxxx
+    return raw.trim();
   }
 
   /// Updates a user's role. The caller MUST be signed in as an admin —

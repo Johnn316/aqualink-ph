@@ -1,0 +1,434 @@
+import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+
+class AdminSmsSettingsScreen extends StatefulWidget {
+  const AdminSmsSettingsScreen({super.key});
+  @override
+  State<AdminSmsSettingsScreen> createState() => _AdminSmsSettingsScreenState();
+}
+
+class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
+  // Config stream
+  StreamSubscription<DocumentSnapshot>? _configSub;
+
+  // Form state (mirrored from Firestore, editable locally)
+  bool   _enabled  = false;
+  String _senderId = 'system';
+  final Map<String, TextEditingController> _tplCtrl = {
+    'inTransit':      TextEditingController(),
+    'readyForPickup': TextEditingController(),
+    'delivered':      TextEditingController(),
+    'pickedUp':       TextEditingController(),
+  };
+
+  bool _saving  = false;
+  bool _dirty   = false;
+  bool _loaded  = false;
+
+  static const _tplLabels = {
+    'inTransit':      'In Transit',
+    'readyForPickup': 'Ready for Pickup',
+    'delivered':      'Delivered',
+    'pickedUp':       'Picked Up',
+  };
+
+  static const _defaultTemplates = {
+    'inTransit':
+        'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way! 🚚',
+    'readyForPickup':
+        'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup. 🏪',
+    'delivered':
+        'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. Thank you! 💧',
+    'pickedUp':
+        'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. Thank you! 💧',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _configSub = FirestoreService.streamSmsConfig().listen((snap) {
+      if (!mounted) return;
+      final data = snap.data() as Map<String, dynamic>? ?? {};
+      final templates = (data['templates'] as Map<String, dynamic>?) ?? {};
+      setState(() {
+        _enabled  = data['enabled']  as bool?   ?? false;
+        _senderId = data['senderId'] as String? ?? 'system';
+        for (final key in _tplCtrl.keys) {
+          _tplCtrl[key]!.text =
+              (templates[key] as String?) ?? _defaultTemplates[key]!;
+        }
+        _loaded = true;
+        _dirty  = false;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    _configSub?.cancel();
+    for (final c in _tplCtrl.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  void _markDirty() {
+    if (!_dirty) setState(() => _dirty = true);
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      final templates = {
+        for (final e in _tplCtrl.entries) e.key: e.value.text.trim(),
+      };
+      await FirebaseFirestore.instance.doc('config/sms').set({
+        'enabled':   _enabled,
+        'senderId':  _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
+        'templates': templates,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (mounted) {
+        setState(() { _saving = false; _dirty = false; });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('SMS settings saved.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Save failed: $e')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.bg,
+      body: !_loaded
+          ? Center(child: CircularProgressIndicator(color: AppColors.accent))
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ── Header ─────────────────────────────────────────
+                  Row(children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(Icons.sms_outlined,
+                          color: AppColors.accent, size: 20),
+                    ),
+                    const SizedBox(width: 12),
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('SMS Alerts',
+                          style: AppTextStyles.heading2
+                              .copyWith(color: AppColors.text)),
+                      Text('Delivery status notifications via UniSMS',
+                          style: AppTextStyles.bodySmall
+                              .copyWith(color: AppColors.muted)),
+                    ]),
+                    const Spacer(),
+                    if (_dirty)
+                      ElevatedButton.icon(
+                        onPressed: _saving ? null : _save,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent,
+                          foregroundColor: Colors.white,
+                        ),
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 14, height: 14,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.save_outlined, size: 16),
+                        label: Text(_saving ? 'Saving…' : 'Save Changes'),
+                      ),
+                  ]),
+                  const SizedBox(height: 24),
+
+                  // ── Enable / Disable toggle ─────────────────────────
+                  _card(
+                    child: Row(children: [
+                      Expanded(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('SMS Notifications',
+                            style: TextStyle(
+                                color: AppColors.text,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14)),
+                        const SizedBox(height: 4),
+                        Text(
+                          _enabled
+                              ? 'Active — customers will receive SMS updates'
+                              : 'Inactive — no SMS will be sent',
+                          style: TextStyle(
+                              color: _enabled
+                                  ? AppColors.accent2
+                                  : AppColors.muted,
+                              fontSize: 12),
+                        ),
+                      ])),
+                      Switch(
+                        value: _enabled,
+                        activeThumbColor: AppColors.accent,
+                        onChanged: (v) {
+                          setState(() => _enabled = v);
+                          _markDirty();
+                        },
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ── Sender ID ───────────────────────────────────────
+                  _card(
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      _fieldLabel('Sender ID'),
+                      const SizedBox(height: 8),
+                      TextField(
+                        style: TextStyle(
+                            fontSize: 13, color: AppColors.text),
+                        decoration: _inputDec(
+                            hint: 'e.g. AQUALINKPH (verify with UniSMS)'),
+                        onChanged: (v) {
+                          _senderId = v;
+                          _markDirty();
+                        },
+                        controller: TextEditingController(text: _senderId),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Leave "system" to use the default UniSMS sender. '
+                        'Custom IDs require UniSMS approval.',
+                        style: TextStyle(
+                            fontSize: 11, color: AppColors.muted),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ── Message templates ───────────────────────────────
+                  _sectionLabel('Message Templates'),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Use {{firstName}} and {{orderId}} as placeholders.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted),
+                  ),
+                  const SizedBox(height: 12),
+                  ..._tplCtrl.entries.map((entry) {
+                    final key   = entry.key;
+                    final label = _tplLabels[key] ?? key;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _card(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          _fieldLabel(label),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: entry.value,
+                            maxLines: 3,
+                            style: TextStyle(
+                                fontSize: 13, color: AppColors.text),
+                            decoration:
+                                _inputDec(hint: _defaultTemplates[key]!),
+                            onChanged: (_) => _markDirty(),
+                          ),
+                        ]),
+                      ),
+                    );
+                  }),
+
+                  const SizedBox(height: 24),
+
+                  // ── Recent SMS log ──────────────────────────────────
+                  _sectionLabel('Recent SMS Log'),
+                  const SizedBox(height: 12),
+                  StreamBuilder<QuerySnapshot>(
+                    stream: FirebaseFirestore.instance
+                        .collection('smsLog')
+                        .orderBy('sentAt', descending: true)
+                        .limit(30)
+                        .snapshots(),
+                    builder: (ctx, snap) {
+                      if (snap.connectionState == ConnectionState.waiting) {
+                        return Center(
+                            child: CircularProgressIndicator(
+                                color: AppColors.accent));
+                      }
+                      final docs = snap.data?.docs ?? [];
+                      if (docs.isEmpty) {
+                        return Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Center(
+                            child: Text('No SMS sent yet.',
+                                style: TextStyle(
+                                    color: AppColors.muted, fontSize: 13)),
+                          ),
+                        );
+                      }
+                      return _card(
+                        child: Column(
+                          children: docs.map((doc) {
+                            final d         = doc.data() as Map<String, dynamic>;
+                            final success   = d['success']      as bool?   ?? false;
+                            final manual    = d['manual']       as bool?   ?? false;
+                            final name      = d['customerName'] as String? ?? '—';
+                            final phone     = d['phone']        as String? ?? '—';
+                            final status    = d['status']       as String? ?? '—';
+                            final errMsg    = d['errorMessage'] as String?;
+                            final sentAt    = (d['sentAt'] as Timestamp?)?.toDate();
+                            return Container(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 10),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                    bottom: BorderSide(
+                                        color: AppColors.border,
+                                        width: 0.5)),
+                              ),
+                              child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                Icon(
+                                  success
+                                      ? Icons.check_circle_outline
+                                      : Icons.error_outline,
+                                  size: 14,
+                                  color: success
+                                      ? AppColors.accent2
+                                      : AppColors.danger,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '$name · $phone',
+                                        style: TextStyle(
+                                            fontSize: 12,
+                                            color: AppColors.text,
+                                            fontWeight: FontWeight.w500),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      Text(
+                                        'Status: $status · ${manual ? "Manual" : "Auto"}',
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.muted),
+                                      ),
+                                      if (!success && errMsg != null)
+                                        Text(
+                                          'Error: $errMsg',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.danger),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                if (sentAt != null)
+                                  Text(
+                                    _formatDate(sentAt),
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        color: AppColors.muted,
+                                        fontFamily: 'monospace'),
+                                  ),
+                              ]),
+                            );
+                          }).toList(),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _card({required Widget child}) => Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: child,
+      );
+
+  Widget _sectionLabel(String label) => Text(
+        label.toUpperCase(),
+        style: TextStyle(
+            fontSize: 10,
+            color: AppColors.muted,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.2),
+      );
+
+  Widget _fieldLabel(String label) => Text(
+        label,
+        style: TextStyle(
+            fontSize: 12,
+            color: AppColors.text2,
+            fontWeight: FontWeight.w600),
+      );
+
+  InputDecoration _inputDec({required String hint}) => InputDecoration(
+        hintText: hint,
+        hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+        filled: true,
+        fillColor: AppColors.surface2,
+        isDense: true,
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: AppColors.border)),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: AppColors.border)),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+      );
+
+  String _formatDate(DateTime dt) {
+    final y = dt.year;
+    final mo = dt.month.toString().padLeft(2, '0');
+    final d  = dt.day.toString().padLeft(2, '0');
+    final h  = dt.hour.toString().padLeft(2, '0');
+    final m  = dt.minute.toString().padLeft(2, '0');
+    return '$y-$mo-$d $h:$m';
+  }
+}

@@ -1,4 +1,5 @@
 ﻿import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 class FirestoreService {
@@ -106,11 +107,21 @@ class FirestoreService {
     await batch.commit();
   }
 
-  static Future<void> updateOrderStatus(String id, String status) =>
-      orders.doc(id).update({
-        'status': status,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
+  static Future<void> updateOrderStatus(String id, String status) async {
+    await orders.doc(id).update({
+      'status': status,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    // If this status transition could complete the Paid+Delivered combination,
+    // attempt the award. awardPointsForOrder is idempotent (pointsAwarded guard).
+    if (status == 'Delivered' || status == 'Picked Up') {
+      final snap = await orders.doc(id).get();
+      final data = snap.data() as Map<String, dynamic>? ?? {};
+      if ((data['paymentStatus'] as String? ?? '') == 'Paid') {
+        await awardPointsForOrder(id);
+      }
+    }
+  }
 
   static Future<void> updateOrderPayment(String id, String paymentStatus) async {
     final user = FirebaseAuth.instance.currentUser;
@@ -134,6 +145,189 @@ class FirestoreService {
       'at':     FieldValue.serverTimestamp(),
     });
     await batch.commit();
+    // If this payment marks the order Paid, check whether delivery is already
+    // done. awardPointsForOrder is idempotent (pointsAwarded guard).
+    if (paymentStatus == 'Paid') {
+      final snap = await orders.doc(id).get();
+      final data = snap.data() as Map<String, dynamic>? ?? {};
+      final orderStatus = data['status'] as String? ?? '';
+      if (orderStatus == 'Delivered' || orderStatus == 'Picked Up') {
+        await awardPointsForOrder(id);
+      }
+    }
+  }
+
+  // Welcome bonus granted on first paid+completed order (not on signup).
+  static const int _kWelcomeBonus = 50;
+
+  /// Awards loyalty points for [orderId] atomically.
+  ///
+  /// Safe to call speculatively from both updateOrderStatus and updateOrderPayment —
+  /// the [pointsAwarded] flag on the order is checked first inside the transaction,
+  /// so points are granted exactly once regardless of which path fires last.
+  /// Returns immediately without writing if the order doesn't qualify
+  /// (not yet Paid+Delivered/PickedUp/Completed, or customerId is absent for walk-ins).
+  static Future<void> awardPointsForOrder(String orderId) async {
+    await _db.runTransaction((tx) async {
+      final orderRef  = orders.doc(orderId);
+      final orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists) return;
+      final orderData = orderSnap.data() as Map<String, dynamic>;
+
+      // Idempotency guard — already awarded.
+      if (orderData['pointsAwarded'] as bool? ?? false) return;
+
+      // Must be Paid + a terminal delivery status.
+      final payStatus   = orderData['paymentStatus'] as String? ?? '';
+      final orderStatus = orderData['status']        as String? ?? '';
+      const qualifying  = {'Delivered', 'Picked Up', 'Completed'};
+      if (payStatus != 'Paid' || !qualifying.contains(orderStatus)) return;
+
+      // Walk-in Quick Sale has no customer account — skip.
+      final customerId = orderData['customerId'] as String? ?? '';
+      if (customerId.isEmpty) return;
+
+      final amount = (orderData['amount'] as num? ?? 0).toDouble();
+      final earned = amount.floor();
+
+      final customerRef  = customers.doc(customerId);
+      final customerSnap = await tx.get(customerRef);
+      if (!customerSnap.exists) return;
+      final customerData  = customerSnap.data() as Map<String, dynamic>;
+
+      final currentPoints  = customerData['points']              as int?  ?? 0;
+      final welcomeGranted = customerData['welcomeBonusGranted'] as bool? ?? false;
+      final bonus          = welcomeGranted ? 0 : _kWelcomeBonus;
+      final newBalance     = currentPoints + earned + bonus;
+
+      // Update customer balance and optionally set the welcome-bonus flag.
+      final customerUpdates = <String, dynamic>{
+        'points':    newBalance,
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      if (!welcomeGranted) customerUpdates['welcomeBonusGranted'] = true;
+      tx.update(customerRef, customerUpdates);
+
+      // Append earned-points log entry.
+      tx.set(
+        customers.doc(customerId).collection('pointsLog').doc(),
+        {
+          'type':    'earned',
+          'points':  earned,
+          'orderId': orderId,
+          'amount':  amount,
+          'balance': currentPoints + earned,
+          'at':      FieldValue.serverTimestamp(),
+          'by':      'system',
+        },
+      );
+
+      // Append welcome-bonus entry if this is the first paid order.
+      if (!welcomeGranted) {
+        tx.set(
+          customers.doc(customerId).collection('pointsLog').doc(),
+          {
+            'type':    'welcome_bonus',
+            'points':  bonus,
+            'orderId': orderId,
+            'balance': newBalance,
+            'at':      FieldValue.serverTimestamp(),
+            'by':      'system',
+          },
+        );
+      }
+
+      // Mark order — prevents any future double-award.
+      tx.update(orderRef, {
+        'pointsAwarded': true,
+        'updatedAt':     FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Redeems loyalty points for [rewardItem] atomically.
+  ///
+  /// Single transaction: verifies account, guards balance, deducts points,
+  /// logs the redemption, and creates a ₱0 reward order. Either all succeed
+  /// or nothing is written — no partial state is possible.
+  static Future<void> redeemReward({
+    required String customerId,
+    required String rewardItem,
+    required int    pointsCost,
+    required String orderType,
+    required String deliveryAddress,
+    required String customerName,
+    required String customerContact,
+    String notes = '',
+  }) async {
+    // Generate the order ref before the transaction so we can set it atomically.
+    final orderRef = orders.doc();
+
+    await _db.runTransaction((tx) async {
+      final customerRef  = customers.doc(customerId);
+      final customerSnap = await tx.get(customerRef);
+      if (!customerSnap.exists) throw Exception('Customer record not found.');
+      final customerData = customerSnap.data() as Map<String, dynamic>;
+
+      // Verified gate — unverified accounts cannot redeem.
+      final verified = customerData['verified'] as bool? ?? false;
+      if (!verified) {
+        throw Exception(
+            'Account must be verified to redeem rewards. '
+            'Visit the station or contact staff.');
+      }
+
+      // Balance guard — atomic read prevents going negative.
+      final currentPoints = customerData['points'] as int? ?? 0;
+      if (currentPoints < pointsCost) {
+        throw Exception(
+            'Not enough points. You have $currentPoints pts but need $pointsCost pts.');
+      }
+
+      final newBalance = currentPoints - pointsCost;
+
+      // Deduct points (decrease-only — Firestore rule enforces direction).
+      tx.update(customerRef, {
+        'points':    newBalance,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      // Append redemption log entry.
+      tx.set(
+        customers.doc(customerId).collection('pointsLog').doc(),
+        {
+          'type':       'redeemed',
+          'points':     -pointsCost,
+          'balance':    newBalance,
+          'rewardItem': rewardItem,
+          'at':         FieldValue.serverTimestamp(),
+          'by':         customerId,
+        },
+      );
+
+      // Create the ₱0 reward order atomically.
+      // pointsAwarded:true prevents awardPointsForOrder from ever running on it.
+      tx.set(orderRef, {
+        'customerId':         customerId,
+        'customerName':       customerName,
+        'customerContact':    customerContact,
+        'address':            deliveryAddress,
+        'orderCategory':      rewardItem,
+        'type':               orderType,
+        'quantity':           1,
+        'amount':             0.0,
+        'paymentMethod':      'Points',
+        'paymentStatus':      'Paid',
+        'status':             'Pending',
+        'isRewardRedemption': true,
+        'rewardItem':         rewardItem,
+        'pointsCost':         pointsCost,
+        'notes':              notes,
+        'pointsAwarded':      true,
+        'createdAt':          FieldValue.serverTimestamp(),
+        'updatedAt':          FieldValue.serverTimestamp(),
+      });
+    });
   }
 
   static Future<void> cancelOrder(String id) =>
@@ -240,6 +434,21 @@ class FirestoreService {
   /// Stream of orders for a specific customer — sort client-side.
   static Stream<QuerySnapshot> streamCustomerOrders(String uid) =>
       orders.where('customerId', isEqualTo: uid).snapshots();
+
+  // ── SMS ────────────────────────────────────────────────────────────────────
+
+  /// Live stream of the config/sms document — used to gate SMS UI everywhere.
+  /// Emits null-data snapshots when the doc doesn't exist (treated as disabled).
+  static Stream<DocumentSnapshot> streamSmsConfig() =>
+      _db.doc('config/sms').snapshots();
+
+  /// Calls the notifyCustomerSms Cloud Function (manual staff trigger).
+  /// Throws [FirebaseFunctionsException] on error — callers should handle it.
+  static Future<void> notifyCustomerSms(String orderId) async {
+    final callable = FirebaseFunctions.instance
+        .httpsCallable('notifyCustomerSms');
+    await callable.call({'orderId': orderId});
+  }
 
   // ── Expenses ───────────────────────────────────────────────────────────────
   static CollectionReference get expenses => _db.collection('expenses');

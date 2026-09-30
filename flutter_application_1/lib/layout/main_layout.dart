@@ -9,6 +9,7 @@ import 'package:flutter_application_1/features/inventory/screens/inventory_scree
 import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 
 class MainLayout extends StatefulWidget {
@@ -64,6 +65,8 @@ class _MainLayoutState extends State<MainLayout> {
         _NavItem(icon: Icons.payments_rounded,     label: 'Expenses'),
       if (isAdmin)
         _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
+      if (isAdmin)
+        _NavItem(icon: Icons.sms_outlined,         label: 'SMS Alerts'),
     ];
     // OrdersScreen is NOT in this list — it's built dynamically in
     // _currentScreen so it receives the live searchQuery each rebuild.
@@ -77,6 +80,7 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin) const AnalyticsScreen(),
       if (isAdmin) const ExpensesScreen(),
       if (isAdmin) const LogbookScreen(),
+      if (isAdmin) const AdminSmsSettingsScreen(),
     ];
   }
 

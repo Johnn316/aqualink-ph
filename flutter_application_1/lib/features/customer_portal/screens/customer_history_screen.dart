@@ -302,6 +302,22 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
             ]),
         ]),
 
+        // ── Points earned indicator ────────────────────────────────
+        if ((data['pointsAwarded'] as bool? ?? false) &&
+            payStatus == 'Paid' &&
+            (data['isRewardRedemption'] as bool? ?? false) == false) ...[
+          const SizedBox(height: 6),
+          Row(children: [
+            Icon(Icons.star_rounded, size: 12, color: AppColors.warn),
+            const SizedBox(width: 4),
+            Text(
+              '+${(data['amount'] as num? ?? 0).toInt()} pts earned',
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.warn, fontWeight: FontWeight.w600),
+            ),
+          ]),
+        ],
+
         // ── Notes ─────────────────────────────────────────────────
         if (notes.isNotEmpty) ...[
           const SizedBox(height: 6),

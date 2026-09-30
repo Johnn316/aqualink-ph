@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -21,19 +22,54 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String _tab = 'All';
   final _tabs = ['All', 'Pending', 'Confirmed', 'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
 
+  // SMS config gate — streamed live so flipping enabled:true activates UI instantly.
+  bool _smsEnabled = false;
+  StreamSubscription<DocumentSnapshot>? _smsConfigSub;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _listenSmsConfig();
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _smsConfigSub?.cancel();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
+
+  void _listenSmsConfig() {
+    _smsConfigSub = FirestoreService.streamSmsConfig().listen((snap) {
+      final enabled =
+          (snap.data() as Map<String, dynamic>?)?['enabled'] as bool? ?? false;
+      if (mounted) setState(() => _smsEnabled = enabled);
+    });
+  }
+
+  // Returns true for statuses that have an SMS template.
+  bool _hasNotifyableStatus(OrderModel o) =>
+      const {'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up'}
+          .contains(o.status);
+
+  Future<void> _notifyCustomer(BuildContext context, OrderModel o) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(
+      content: Text('Sending SMS notification…'),
+      duration: Duration(seconds: 2),
+    ));
+    try {
+      await FirestoreService.notifyCustomerSms(o.id!);
+      messenger.showSnackBar(const SnackBar(
+        content: Text('SMS sent successfully.'),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+    }
+  }
 
   Widget _streamError() => Container(
     color: AppColors.bg,
@@ -436,6 +472,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       : Icons.pending_outlined,
                   isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
                   isPaid ? AppColors.accent2 : AppColors.warn),
+              if (o.isRewardRedemption)
+                _infoPill(Icons.card_giftcard_rounded,
+                    'REWARD · ${o.pointsCost ?? 0} pts',
+                    AppColors.warn),
             ]),
             // Address — delivery orders only
             if (isDelivery && o.address.isNotEmpty) ...[
@@ -472,7 +512,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               const SizedBox(height: 8),
             ],
 
-            // Secondary row: Mark Paid + View Details
+            // Secondary row: Mark Paid + View Details + Notify (SMS gated)
             Row(children: [
               if (canMarkPaid && o.paymentMethod != 'GCash') ...[
                 Expanded(
@@ -500,6 +540,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   onTap: () => _showOrderDetail(context, o),
                 ),
               ),
+              if (_smsEnabled && _hasNotifyableStatus(o)) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _mobileSecBtn(
+                    label: 'Notify',
+                    icon: Icons.sms_outlined,
+                    color: AppColors.accent,
+                    onTap: () => _notifyCustomer(context, o),
+                  ),
+                ),
+              ],
             ]),
 
             // Tertiary row: Cancel + Delete + Receipt (dangerous/utility)
@@ -710,22 +761,38 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ]),
         ),
         const SizedBox(height: 3),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-          decoration: BoxDecoration(
-            color: catColor.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: catColor.withValues(alpha: 0.3)),
+        if (o.isRewardRedemption)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: AppColors.warn.withValues(alpha: 0.4)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.card_giftcard_rounded, size: 9, color: AppColors.warn),
+              const SizedBox(width: 3),
+              Text('REWARD', style: TextStyle(fontSize: 9, color: AppColors.warn,
+                  fontWeight: FontWeight.w700)),
+            ]),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: catColor.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: catColor.withValues(alpha: 0.3)),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
+                  size: 9, color: catColor),
+              const SizedBox(width: 3),
+              Text(isRefill ? 'Refill' : 'New Gallon',
+                  style: TextStyle(fontSize: 9, color: catColor,
+                      fontWeight: FontWeight.w600)),
+            ]),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(isRefill ? Icons.recycling : Icons.add_circle_outline,
-                size: 9, color: catColor),
-            const SizedBox(width: 3),
-            Text(isRefill ? 'Refill' : 'New Gallon',
-                style: TextStyle(fontSize: 9, color: catColor,
-                    fontWeight: FontWeight.w600)),
-          ]),
-        ),
       ],
     );
   }
@@ -900,6 +967,26 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
         ),
       ),
+
+      // Notify button — visible when SMS is enabled and order has a template status
+      if (_smsEnabled && _hasNotifyableStatus(o)) ...[
+        const SizedBox(width: 5),
+        Tooltip(
+          message: 'Send SMS notification to customer',
+          child: GestureDetector(
+            onTap: () => _notifyCustomer(context, o),
+            child: Container(
+              width: 36, height: 36,
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.08),
+                border: Border.all(color: AppColors.accent.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Icon(Icons.sms_outlined, size: 16, color: AppColors.accent),
+            ),
+          ),
+        ),
+      ],
 
       // Receipt button — visible for completed or paid orders
       if (o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed' || o.paymentStatus == 'Paid') ...[
@@ -1191,7 +1278,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _showOrderDetail(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => _OrderDetailDialog(order: o),
+      builder: (_) => _OrderDetailDialog(order: o, smsEnabled: _smsEnabled),
     );
   }
 
@@ -1223,7 +1310,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
 class _OrderDetailDialog extends StatefulWidget {
   final OrderModel order;
-  const _OrderDetailDialog({required this.order});
+  final bool smsEnabled;
+  const _OrderDetailDialog({required this.order, this.smsEnabled = false});
   @override
   State<_OrderDetailDialog> createState() => _OrderDetailDialogState();
 }
@@ -1233,12 +1321,32 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   bool _updatingPayment = false;
   bool _cancelling      = false;
   bool _alsoMarkPaid    = true;
+  bool _notifying       = false;
 
   OrderModel get o => widget.order;
 
   static const _statusSteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
 
   int get _stepIndex => _statusSteps.indexOf(o.status);
+
+  Future<void> _handleNotify() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final nav       = Navigator.of(context);
+    setState(() => _notifying = true);
+    try {
+      await FirestoreService.notifyCustomerSms(o.id!);
+      if (mounted) {
+        setState(() => _notifying = false);
+        nav.pop();
+        messenger.showSnackBar(const SnackBar(
+          content: Text('SMS notification sent.'),
+        ));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _notifying = false);
+      messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1590,6 +1698,42 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                ],
+
+                // Notify button — staff manual SMS trigger (SMS gated)
+                if (widget.smsEnabled &&
+                    const {
+                      'In Transit',
+                      'Ready for Pickup',
+                      'Delivered',
+                      'Picked Up',
+                    }.contains(o.status) &&
+                    !isCancelled) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _notifying ? null : _handleNotify,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent,
+                        side: BorderSide(
+                            color: AppColors.accent.withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      icon: _notifying
+                          ? SizedBox(
+                              width: 14, height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.accent))
+                          : const Icon(Icons.sms_outlined, size: 16),
+                      label: Text(
+                          _notifying
+                              ? 'Sending SMS…'
+                              : 'Notify Customer via SMS',
+                          style:
+                              const TextStyle(fontWeight: FontWeight.w600)),
+                    ),
+                  ),
                 ],
 
                 if (!isCancelled && !isDelivered)
@@ -2473,6 +2617,8 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
           'change': change,
       };
       final ref = await FirestoreService.addOrder(data);
+      // Quick Sale: born Paid+Completed. Award points (no-op if customerId is '').
+      await FirestoreService.awardPointsForOrder(ref.id);
       if (!mounted) return;
       nav.pop(OrderModel.fromMap(ref.id, {...data, 'createdAt': Timestamp.now()}));
     } catch (e) {

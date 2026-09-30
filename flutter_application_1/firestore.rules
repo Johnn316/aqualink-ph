@@ -33,6 +33,9 @@ service cloud.firestore {
 
     // ── Customers ─────────────────────────────────────────────────────────────
     // Customer can read/update their own profile. Admin/staff can read/write all.
+    // Self-update blocks verified and welcomeBonusGranted (server/admin only).
+    // Points: customer may DECREASE their own points (redeem only — never increase).
+    // The redeemReward transaction enforces this direction atomically.
     match /customers/{customerId} {
       allow read:   if isSignedIn() &&
                        (request.auth.uid == customerId || isAdminOrStaff());
@@ -42,9 +45,24 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified']))
+           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted']) &&
+         (
+           !request.resource.data.diff(resource.data)
+             .affectedKeys().hasAny(['points']) ||
+           request.resource.data.points < resource.data.points
+         ))
       );
       allow delete: if isAdminOrStaff();
+
+      // Points history — append-only audit trail; customer can read their own
+      // and append their own redemption entries (isCustomer guard + uid match).
+      // No update or delete — entries are immutable once written.
+      match /pointsLog/{entryId} {
+        allow read:   if isSignedIn() &&
+                         (request.auth.uid == customerId || isAdminOrStaff());
+        allow create: if isAdminOrStaff() ||
+                         (isCustomer() && request.auth.uid == customerId);
+      }
     }
 
     // ── Orders ────────────────────────────────────────────────────────────────
@@ -55,13 +73,16 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (isCustomer() && resource.data.customerId == request.auth.uid)
       );
-      // Customer creates must be for themselves, start as Pending, and start Unpaid.
+      // Customer creates must be for themselves and start as Pending.
+      // Regular orders must start Unpaid. Reward redemptions (isRewardRedemption:true)
+      // may start Paid because points were already deducted atomically in the same tx.
       allow create: if isSignedIn() && (
         isAdminOrStaff() ||
         (isCustomer() &&
          request.resource.data.customerId == request.auth.uid &&
          request.resource.data.status == 'Pending' &&
-         request.resource.data.paymentStatus == 'Unpaid')
+         (request.resource.data.paymentStatus == 'Unpaid' ||
+          request.resource.data.isRewardRedemption == true))
       );
       allow update: if isAdminOrStaff();
       allow delete: if isAdmin();
@@ -110,6 +131,42 @@ service cloud.firestore {
       allow read:   if isAdmin();
       allow create: if isAdmin();
       allow delete: if isAdmin();
+    }
+
+    // ── Phone index ───────────────────────────────────────────────────────────
+    // Maps normalizedPhone → uid; enforces one-account-per-phone at registration.
+    // The registering user (newly signed in) writes only their own uid.
+    match /phoneIndex/{phone} {
+      allow read:   if isSignedIn();
+      allow create: if isSignedIn() &&
+                       request.resource.data.uid == request.auth.uid;
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ── Config ────────────────────────────────────────────────────────────────
+    // Signed-in users can read config docs (Flutter streams config/sms for gating).
+    // Only admin can write — includes config/sms (SMS feature toggle and templates).
+    match /config/{doc} {
+      allow read:  if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // ── SMS log ───────────────────────────────────────────────────────────────
+    // Append-only audit trail of SMS attempts. Cloud Functions write via Admin SDK
+    // (bypasses these rules). Admin and staff can read for the settings screen.
+    // No client writes — all entries are created by the Cloud Function.
+    match /smsLog/{logId} {
+      allow read:  if isAdminOrStaff();
+      allow write: if false;
+    }
+
+    // ── SMS rate limit ────────────────────────────────────────────────────────
+    // Per-phone daily counter managed exclusively by Cloud Functions.
+    // Admin can read for diagnostics; no client writes ever.
+    match /smsRateLimit/{limitId} {
+      allow read:  if isAdmin();
+      allow write: if false;
     }
   }
 }

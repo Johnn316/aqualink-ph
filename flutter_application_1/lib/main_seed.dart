@@ -376,10 +376,10 @@ Map<String, dynamic> _o({
     'status':          sSt,
     'createdAt':       Timestamp.fromDate(DateTime(yr, mo, dy)),
     if (gids.isNotEmpty)  'gallonIds':     gids,
-    if (gcashRef != null) 'gcashRefNumber': gcashRef,
-    if (tender   != null) 'cashTendered':   tender,
-    if (change   != null) 'change':         change,
-    if (notes    != null) 'notes':          notes,
+    'gcashRefNumber': ?gcashRef,
+    'cashTendered':   ?tender,
+    'change':         ?change,
+    'notes':          ?notes,
     '_demo': true,
   };
 }
@@ -528,39 +528,25 @@ Map<String, Map<String, dynamic>> _gallonDocs() {
   return docs;
 }
 
-// ─── Inventory (5 items matching kDefaultInventoryItems) ──────────────────
-// Bottle Caps (45 available) and Shrink Wrap (12 available) are below
-// their reorder levels — low-stock alerts will fire in the inventory screen.
+// ─── Inventory (3 sellable end-products) ──────────────────────────────────
 List<Map<String, dynamic>> _inventoryDocs() => [
   {
     '_id': 'demo_inv_01',
-    'name': '5-Gallon Container', 'category': 'Gallon',   'unit': 'pcs',
+    'name': '5-Gallon Container', 'category': 'Gallon',  'unit': 'pcs',
     'total': 200, 'available': 110, 'outInUse': 80, 'damaged': 10,
     'reorderLevel': 30, '_demo': true,
   },
   {
     '_id': 'demo_inv_02',
-    'name': 'Slim Gallon',        'category': 'Gallon',   'unit': 'pcs',
-    'total': 40,  'available': 20, 'outInUse': 18, 'damaged': 2,
-    'reorderLevel': 10, '_demo': true,
+    'name': 'Large Bottle 1L',    'category': 'Supply',  'unit': 'pcs',
+    'total': 100, 'available': 80, 'outInUse': 0,  'damaged': 0,
+    'reorderLevel': 20, '_demo': true,
   },
   {
     '_id': 'demo_inv_03',
-    'name': 'Purified Water',     'category': 'Supply',   'unit': 'L',
-    'total': 500, 'available': 320,'outInUse': 0,  'damaged': 0,
-    'reorderLevel': 100, '_demo': true,
-  },
-  {
-    '_id': 'demo_inv_04',
-    'name': 'Bottle Caps',        'category': 'Material', 'unit': 'pcs',
-    'total': 1000,'available': 45, 'outInUse': 0,  'damaged': 0,
-    'reorderLevel': 100, '_demo': true,   // BELOW reorder level → LOW alert
-  },
-  {
-    '_id': 'demo_inv_05',
-    'name': 'Shrink Wrap',        'category': 'Material', 'unit': 'rolls',
-    'total': 200, 'available': 12, 'outInUse': 0,  'damaged': 0,
-    'reorderLevel': 50,  '_demo': true,   // BELOW reorder level → LOW alert
+    'name': 'Small Bottle 500ml', 'category': 'Supply',  'unit': 'pcs',
+    'total': 200, 'available': 150,'outInUse': 0,  'damaged': 0,
+    'reorderLevel': 30, '_demo': true,
   },
 ];
 
