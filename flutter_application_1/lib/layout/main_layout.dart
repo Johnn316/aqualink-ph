@@ -10,6 +10,7 @@ import 'package:flutter_application_1/features/customers/screens/customers_scree
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 
@@ -59,7 +60,9 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin)
         _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
       if (isAdmin)
-        _NavItem(icon: Icons.sms_outlined,         label: 'SMS Alerts'),
+        _NavItem(icon: Icons.sms_outlined,             label: 'SMS Alerts'),
+      if (isAdmin)
+        _NavItem(icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
     ];
     // OrdersScreen is NOT in this list — it's built dynamically in
     // _currentScreen so it receives the live searchQuery each rebuild.
@@ -75,6 +78,7 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin) const ExpensesScreen(),
       if (isAdmin) const LogbookScreen(),
       if (isAdmin) const AdminSmsSettingsScreen(),
+      if (isAdmin) const AdminManageStaffScreen(),
     ];
   }
 
@@ -302,7 +306,11 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
-        ...List.generate(_navItems.length, (i) => _sidebarItem(i)),
+        // MAIN section: all items except the last one for admin (Manage Staff is system).
+        ...List.generate(
+          widget.role == 'admin' ? _navItems.length - 1 : _navItems.length,
+          (i) => _sidebarItem(i),
+        ),
         const Spacer(),
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -346,6 +354,7 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
+        if (widget.role == 'admin') _sidebarItem(_navItems.length - 1),
         _logoutItem(),
         const SizedBox(height: 12),
       ]),

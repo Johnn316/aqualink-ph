@@ -9,10 +9,14 @@ service cloud.firestore {
     function role() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
     }
-    function isAdmin()       { return isSignedIn() && role() == 'admin'; }
-    function isStaff()       { return isSignedIn() && role() == 'staff'; }
-    function isCustomer()    { return isSignedIn() && role() == 'customer'; }
-    function isAdminOrStaff(){ return isAdmin() || isStaff(); }
+    function isActive() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid))
+               .data.get('active', true) != false;
+    }
+    function isAdmin()        { return isSignedIn() && role() == 'admin'    && isActive(); }
+    function isStaff()        { return isSignedIn() && role() == 'staff'    && isActive(); }
+    function isCustomer()     { return isSignedIn() && role() == 'customer'; }
+    function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
     // ── Users ─────────────────────────────────────────────────────────────────
     // Each user can read their own doc. Admin can read all.

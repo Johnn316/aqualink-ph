@@ -18,7 +18,12 @@ class AuthService {
     );
     final doc = await _db.collection('users').doc(cred.user!.uid).get();
     if (!doc.exists) throw Exception('User record not found. Contact admin.');
-    return (doc.data()?['role'] as String? ?? 'customer').toLowerCase();
+    final data = doc.data()!;
+    if ((data['active'] as bool? ?? true) == false) {
+      await _auth.signOut();
+      throw Exception('Account deactivated — contact the owner.');
+    }
+    return (data['role'] as String? ?? 'customer').toLowerCase();
   }
 
   static Future<void> signOut() => _auth.signOut();
@@ -26,8 +31,14 @@ class AuthService {
   static Future<String?> getRole() async {
     final user = _auth.currentUser;
     if (user == null) return null;
-    final doc = await _db.collection('users').doc(user.uid).get();
-    return (doc.data()?['role'] as String?)?.toLowerCase();
+    final doc  = await _db.collection('users').doc(user.uid).get();
+    final data = doc.data();
+    if (data == null) return null;
+    if ((data['active'] as bool? ?? true) == false) {
+      await _auth.signOut(); // auth stream fires null → LoginScreen shown
+      return null;
+    }
+    return (data['role'] as String?)?.toLowerCase();
   }
 
   static Future<String?> getDisplayName() async {
