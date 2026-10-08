@@ -97,17 +97,25 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           .orderBy('createdAt', descending: false)
           .limit(1)
           .get();
-      if (snap.docs.isEmpty || !mounted) return;
-      final ts = (snap.docs.first.data() as Map<String, dynamic>)['createdAt'] as Timestamp;
+      debugPrint('[analytics] _initEarliestMonth: got ${snap.docs.length} docs');
+      if (snap.docs.isEmpty) {
+        debugPrint('[analytics] _initEarliestMonth: no historical orders found');
+        return;
+      }
+      if (!mounted) return;
+      final data = snap.docs.first.data() as Map<String, dynamic>;
+      debugPrint('[analytics] _initEarliestMonth: first doc data keys=${data.keys.toList()}, createdAt=${data['createdAt']} (${data['createdAt'].runtimeType})');
+      final ts = data['createdAt'] as Timestamp;
       final d  = ts.toDate();
       setState(() => _earliestMonth = DateTime(d.year, d.month));
-    } catch (e) {
-      debugPrint('_initEarliestMonth failed: $e');
+      debugPrint('[analytics] _initEarliestMonth: resolved to $_earliestMonth');
+    } catch (e, st) {
+      debugPrint('[analytics] _initEarliestMonth FAILED: $e\n$st');
     }
   }
 
   bool get _atOldestMonth {
-    if (_earliestMonth == null) return true;
+    if (_earliestMonth == null) return false; // allow ← while still loading
     return _viewMonth.year == _earliestMonth!.year &&
         _viewMonth.month == _earliestMonth!.month;
   }
@@ -128,9 +136,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   void _showMonthPicker(BuildContext ctx) {
-    final earliest = _earliestMonth;
-    if (earliest == null) return;
     final now     = DateTime.now();
+    final earliest = _earliestMonth ?? DateTime(now.year - 1, now.month);
     final ceiling = DateTime(now.year, now.month);
     const abbr    = ['Jan','Feb','Mar','Apr','May','Jun',
                      'Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -410,51 +417,45 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       canPick     = true;
     }
     return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-      IconButton(
-        icon: Icon(Icons.chevron_left_rounded, size: 20,
-            color: prevDisabled
-                ? AppColors.muted.withValues(alpha: 0.35)
-                : AppColors.text2),
-        onPressed: prevDisabled ? null : onPrev,
-        style: IconButton.styleFrom(
-          minimumSize: const Size(32, 32),
-          fixedSize: const Size(32, 32),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+      _NavArrow(
+        icon: Icons.chevron_left_rounded,
+        disabled: prevDisabled,
+        onTap: prevDisabled ? null : onPrev,
       ),
-      GestureDetector(
-        onTap: canPick ? () => _showMonthPicker(ctx) : null,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.surface2,
-            border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(6),
+      const SizedBox(width: 6),
+      MouseRegion(
+        cursor: canPick ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          onTap: canPick ? () => _showMonthPicker(ctx) : null,
+          child: Container(
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              if (canPick) ...[
+                Icon(Icons.calendar_month_rounded, size: 16, color: AppColors.muted),
+                const SizedBox(width: 6),
+              ],
+              Text(label,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+                      color: AppColors.text)),
+              if (canPick) ...[
+                const SizedBox(width: 4),
+                Icon(Icons.expand_more_rounded, size: 20, color: AppColors.muted),
+              ],
+            ]),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(label,
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-                    color: AppColors.text)),
-            if (canPick) ...[
-              const SizedBox(width: 3),
-              Icon(Icons.arrow_drop_down_rounded, size: 14, color: AppColors.muted),
-            ],
-          ]),
         ),
       ),
-      IconButton(
-        icon: Icon(Icons.chevron_right_rounded, size: 20,
-            color: onNext == null
-                ? AppColors.muted.withValues(alpha: 0.35)
-                : AppColors.text2),
-        onPressed: onNext,
-        style: IconButton.styleFrom(
-          minimumSize: const Size(32, 32),
-          fixedSize: const Size(32, 32),
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
+      const SizedBox(width: 6),
+      _NavArrow(
+        icon: Icons.chevron_right_rounded,
+        disabled: onNext == null,
+        onTap: onNext,
       ),
     ]);
   }
@@ -1430,5 +1431,42 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         cards[2],
       ]);
     });
+  }
+}
+
+class _NavArrow extends StatelessWidget {
+  const _NavArrow({required this.icon, required this.disabled, this.onTap});
+  final IconData icon;
+  final bool disabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: disabled ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: AppColors.surface2,
+            border: Border.all(
+              color: disabled
+                  ? AppColors.border.withValues(alpha: 0.5)
+                  : AppColors.border,
+            ),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            icon,
+            size: 22,
+            color: disabled
+                ? AppColors.muted.withValues(alpha: 0.35)
+                : AppColors.text2,
+          ),
+        ),
+      ),
+    );
   }
 }

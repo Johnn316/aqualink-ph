@@ -87,24 +87,30 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   Future<void> _initEarliestMonth() async {
     try {
-      // Same composite index (isHistorical ASC, createdAt DESC) — Firestore indexes
-      // are bidirectional, so ascending order works without an extra index.
       final snap = await FirestoreService.orders
           .where('isHistorical', isEqualTo: true)
           .orderBy('createdAt', descending: false)
           .limit(1)
           .get();
-      if (snap.docs.isEmpty || !mounted) return;
-      final ts = (snap.docs.first.data() as Map<String, dynamic>)['createdAt'] as Timestamp;
+      debugPrint('[logbook] _initEarliestMonth: got ${snap.docs.length} docs');
+      if (snap.docs.isEmpty) {
+        debugPrint('[logbook] _initEarliestMonth: no historical orders found');
+        return;
+      }
+      if (!mounted) return;
+      final data = snap.docs.first.data() as Map<String, dynamic>;
+      debugPrint('[logbook] _initEarliestMonth: first doc data keys=${data.keys.toList()}, createdAt=${data['createdAt']} (${data['createdAt'].runtimeType})');
+      final ts = data['createdAt'] as Timestamp;
       final d  = ts.toDate();
       setState(() => _earliestMonth = DateTime(d.year, d.month));
-    } catch (e) {
-      debugPrint('_initEarliestMonth failed: $e');
+      debugPrint('[logbook] _initEarliestMonth: resolved to $_earliestMonth');
+    } catch (e, st) {
+      debugPrint('[logbook] _initEarliestMonth FAILED: $e\n$st');
     }
   }
 
   bool get _atOldestMonth {
-    if (_earliestMonth == null) return true; // keep ← disabled while loading
+    if (_earliestMonth == null) return false; // allow ← while still loading
     return _logbookMonth.year == _earliestMonth!.year &&
         _logbookMonth.month == _earliestMonth!.month;
   }
@@ -128,9 +134,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
   }
 
   void _showMonthPicker(BuildContext ctx) {
-    final earliest = _earliestMonth;
-    if (earliest == null) return;
     final now     = DateTime.now();
+    final earliest = _earliestMonth ?? DateTime(now.year - 1, now.month);
     final ceiling = DateTime(now.year, now.month);
     const abbr    = ['Jan','Feb','Mar','Apr','May','Jun',
                      'Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -590,51 +595,41 @@ class _LogbookScreenState extends State<LogbookScreen> {
                 Text('Historical Records', style: AppTextStyles.cardTitle),
                 const Spacer(),
                 // Month nav strip
-                IconButton(
-                  icon: Icon(Icons.chevron_left_rounded, size: 18,
-                      color: _atOldestMonth
-                          ? AppColors.muted.withValues(alpha: 0.35)
-                          : AppColors.text2),
-                  onPressed: _atOldestMonth ? null : _prevMonth,
-                  tooltip: 'Previous month',
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(28, 28),
-                    fixedSize: const Size(28, 28),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                _NavArrow(
+                  icon: Icons.chevron_left_rounded,
+                  disabled: _atOldestMonth,
+                  onTap: _atOldestMonth ? null : _prevMonth,
                 ),
-                GestureDetector(
-                  onTap: () => _showMonthPicker(context),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface2,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: AppColors.border),
+                const SizedBox(width: 6),
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: () => _showMonthPicker(context),
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface2,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.calendar_month_rounded, size: 16, color: AppColors.muted),
+                        const SizedBox(width: 6),
+                        Text(monthLabel,
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+                                color: AppColors.text)),
+                        const SizedBox(width: 4),
+                        Icon(Icons.expand_more_rounded, size: 20, color: AppColors.muted),
+                      ]),
                     ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(monthLabel,
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
-                              color: AppColors.text)),
-                      const SizedBox(width: 3),
-                      Icon(Icons.arrow_drop_down_rounded, size: 14, color: AppColors.muted),
-                    ]),
                   ),
                 ),
-                IconButton(
-                  icon: Icon(Icons.chevron_right_rounded, size: 18,
-                      color: _atCurrentMonth
-                          ? AppColors.muted.withValues(alpha: 0.35)
-                          : AppColors.text2),
-                  onPressed: _atCurrentMonth ? null : _nextMonth,
-                  tooltip: 'Next month',
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size(28, 28),
-                    fixedSize: const Size(28, 28),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
+                const SizedBox(width: 6),
+                _NavArrow(
+                  icon: Icons.chevron_right_rounded,
+                  disabled: _atCurrentMonth,
+                  onTap: _atCurrentMonth ? null : _nextMonth,
                 ),
               ]),
             ),
@@ -796,5 +791,42 @@ class _LogbookScreenState extends State<LogbookScreen> {
     const months = ['Jan','Feb','Mar','Apr','May','Jun',
                     'Jul','Aug','Sep','Oct','Nov','Dec'];
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  }
+}
+
+class _NavArrow extends StatelessWidget {
+  const _NavArrow({required this.icon, required this.disabled, this.onTap});
+  final IconData icon;
+  final bool disabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: disabled ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: AppColors.surface2,
+            border: Border.all(
+              color: disabled
+                  ? AppColors.border.withValues(alpha: 0.5)
+                  : AppColors.border,
+            ),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            icon,
+            size: 22,
+            color: disabled
+                ? AppColors.muted.withValues(alpha: 0.35)
+                : AppColors.text2,
+          ),
+        ),
+      ),
+    );
   }
 }
