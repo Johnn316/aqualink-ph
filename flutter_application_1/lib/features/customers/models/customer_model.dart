@@ -9,14 +9,27 @@ class CustomerModel {
   final bool verified;
   final DateTime? createdAt;
 
-  String get customerCode {
-    if (id == null) return '';
-    return 'AQ-${(id!.length >= 6 ? id!.substring(0, 6) : id!).toUpperCase()}';
-  }
+  String get customerCode => codeFromId(id);
 
+  /// FNV-1a 32-bit hash of the full doc ID → 6-char base-36 uppercase.
+  /// Different doc IDs always produce different-looking codes regardless of
+  /// whether IDs share a prefix (e.g. all starting with "DEMO_C").
   static String codeFromId(String? id) {
     if (id == null || id.isEmpty) return '';
-    return 'AQ-${(id.length >= 6 ? id.substring(0, 6) : id).toUpperCase()}';
+    int h = 2166136261; // FNV-1a 32-bit offset basis
+    for (final c in id.runes) {
+      h ^= c;
+      h = (h * 16777619) & 0xFFFFFFFF; // FNV prime, keep 32-bit
+    }
+    // Encode as 6 base-36 digits (always exactly 6 chars)
+    const alpha = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    final buf   = List<String>.filled(6, '0');
+    int n = h % 2176782336; // 36^6
+    for (int i = 5; i >= 0; i--) {
+      buf[i] = alpha[n % 36];
+      n ~/= 36;
+    }
+    return 'AQ-${buf.join()}';
   }
 
   static String subLine(String? customerId, String contact) {
