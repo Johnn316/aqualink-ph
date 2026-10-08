@@ -120,31 +120,40 @@ class _CustomersScreenState extends State<CustomersScreen> {
               StreamBuilder<QuerySnapshot>(
                 stream: _ordersStream,
                 builder: (context, ordSnap) {
+                  bool isAnon(String name) {
+                    final n = name.toLowerCase().replaceAll(
+                        RegExp(r'[\s\-_]+'), '');
+                    return n.isEmpty || n == 'walkin';
+                  }
+
                   final orders = (ordSnap.data?.docs ?? [])
                       .map((d) => OrderModel.fromMap(
                           d.id, d.data() as Map<String, dynamic>))
                       .where((o) =>
                           o.paymentStatus == 'Paid' &&
                           o.status != 'Cancelled' &&
-                          o.customerName.isNotEmpty)
+                          !isAnon(o.customerName))
                       .toList();
 
-                  // Group by customerName: sum revenue + track latest order date
-                  final Map<String, double>    totals    = {};
-                  final Map<String, DateTime?> lastDates = {};
+                  final Map<String, double>    totals      = {};
+                  final Map<String, int>       orderCounts = {};
+                  final Map<String, DateTime?> lastDates   = {};
                   for (final o in orders) {
-                    totals[o.customerName] =
-                        (totals[o.customerName] ?? 0) + o.amount;
+                    final n = o.customerName;
+                    totals[n]      = (totals[n] ?? 0) + o.amount;
+                    orderCounts[n] = (orderCounts[n] ?? 0) + 1;
                     if (o.createdAt != null) {
-                      final prev = lastDates[o.customerName];
+                      final prev = lastDates[n];
                       if (prev == null || o.createdAt!.isAfter(prev)) {
-                        lastDates[o.customerName] = o.createdAt;
+                        lastDates[n] = o.createdAt;
                       }
                     }
                   }
 
                   if (totals.isEmpty) return const SizedBox.shrink();
 
+                  final grandTotal =
+                      totals.values.fold(0.0, (s, v) => s + v);
                   final ranked = totals.entries.toList()
                     ..sort((a, b) => b.value.compareTo(a.value));
                   final top5 = ranked.take(5).toList();
@@ -161,6 +170,28 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       v >= 1000 ? '₱${(v / 1000).toStringAsFixed(1)}k'
                                 : '₱${v.toStringAsFixed(0)}';
 
+                  Widget revenueBar(double fraction) => Container(
+                    width: 48, height: 6,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: LayoutBuilder(
+                      builder: (_, c) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: c.maxWidth * fraction.clamp(0.0, 1.0),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent2,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+
+                  final top1Revenue = top5.isNotEmpty ? top5[0].value : 1.0;
+
                   return Container(
                     width: double.infinity,
                     decoration: BoxDecoration(
@@ -169,77 +200,149 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-                        child: Row(children: [
-                          Icon(Icons.emoji_events_outlined,
-                              size: 15, color: AppColors.accent2),
-                          const SizedBox(width: 6),
-                          Text('Top Customers',
-                              style: AppTextStyles.cardTitle),
-                          const SizedBox(width: 6),
-                          Text('· by revenue (all time)',
-                              style: TextStyle(
-                                  fontSize: 11, color: AppColors.muted)),
-                        ]),
-                      ),
-                      Divider(color: AppColors.border, height: 1),
-                      ...top5.asMap().entries.map((entry) {
-                        final rank  = entry.key + 1;
-                        final name  = entry.value.key;
-                        final total = entry.value.value;
-                        final last  = lastDates[name];
-                        final isTop = rank == 1;
-                        return Container(
-                          color: isTop
-                              ? AppColors.accent2.withValues(alpha: 0.05)
-                              : null,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
                           child: Row(children: [
-                            SizedBox(
-                              width: 20,
-                              child: Text('$rank',
-                                  style: TextStyle(
-                                      fontSize: 12,
-                                      color: isTop
-                                          ? AppColors.accent2
-                                          : AppColors.muted,
-                                      fontWeight: FontWeight.w700)),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(name,
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.text,
-                                      fontWeight: isTop
-                                          ? FontWeight.w600
-                                          : FontWeight.normal),
-                                  overflow: TextOverflow.ellipsis),
-                            ),
-                            const SizedBox(width: 12),
-                            Column(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                              Text(fmtAmt(total),
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.accent2,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures()
-                                      ])),
-                              Text(fmtDate(last),
-                                  style: TextStyle(
-                                      fontSize: 10, color: AppColors.muted)),
-                            ]),
+                            Icon(Icons.emoji_events_outlined,
+                                size: 15, color: AppColors.accent2),
+                            const SizedBox(width: 6),
+                            Text('Top Customers',
+                                style: AppTextStyles.cardTitle),
+                            const SizedBox(width: 6),
+                            Text('· by revenue (all time)',
+                                style: TextStyle(
+                                    fontSize: 11, color: AppColors.muted)),
                           ]),
-                        );
-                      }),
-                    ]),
+                        ),
+                        Divider(color: AppColors.border, height: 1),
+                        // Column headers
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 7, 16, 5),
+                          child: Row(children: [
+                            const SizedBox(width: 20),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text('CUSTOMER',
+                                style: AppTextStyles.labelMd)),
+                            const SizedBox(width: 8),
+                            SizedBox(width: 36,
+                                child: Text('ORDERS',
+                                    textAlign: TextAlign.right,
+                                    style: AppTextStyles.labelMd)),
+                            const SizedBox(width: 8),
+                            SizedBox(width: 88,
+                                child: Text('SHARE',
+                                    style: AppTextStyles.labelMd)),
+                            const SizedBox(width: 8),
+                            SizedBox(width: 62,
+                                child: Text('REVENUE',
+                                    textAlign: TextAlign.right,
+                                    style: AppTextStyles.labelMd)),
+                            const SizedBox(width: 8),
+                            SizedBox(width: 84,
+                                child: Text('LAST ORDER',
+                                    textAlign: TextAlign.right,
+                                    style: AppTextStyles.labelMd)),
+                          ]),
+                        ),
+                        Divider(
+                            color: AppColors.border.withValues(alpha: 0.5),
+                            height: 1),
+                        ...top5.asMap().entries.map((entry) {
+                          final rank        = entry.key + 1;
+                          final name        = entry.value.key;
+                          final total       = entry.value.value;
+                          final count       = orderCounts[name] ?? 0;
+                          final last        = lastDates[name];
+                          final isTop       = rank == 1;
+                          final barFraction = top1Revenue > 0 ? total / top1Revenue : 0.0;
+                          final sharePct    = grandTotal > 0 ? (total / grandTotal * 100).round() : 0;
+                          return Container(
+                            color: isTop
+                                ? AppColors.accent2.withValues(alpha: 0.05)
+                                : null,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 9),
+                            child: Row(children: [
+                              SizedBox(
+                                width: 20,
+                                child: Text('$rank',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: isTop
+                                            ? AppColors.accent2
+                                            : AppColors.muted,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(name,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.text,
+                                        fontWeight: isTop
+                                            ? FontWeight.w600
+                                            : FontWeight.normal),
+                                    overflow: TextOverflow.ellipsis),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 36,
+                                child: Text('$count',
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.text2,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures()
+                                        ])),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 88,
+                                child: Row(children: [
+                                  revenueBar(barFraction),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text('$sharePct%',
+                                        textAlign: TextAlign.right,
+                                        style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppColors.muted,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures()
+                                            ])),
+                                  ),
+                                ]),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 62,
+                                child: Text(fmtAmt(total),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.accent2,
+                                        fontWeight: FontWeight.w700,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures()
+                                        ])),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 84,
+                                child: Text(fmtDate(last),
+                                    textAlign: TextAlign.right,
+                                    style: TextStyle(
+                                        fontSize: 10,
+                                        color: AppColors.muted)),
+                              ),
+                            ]),
+                          );
+                        }),
+                      ],
+                    ),
                   );
                 },
               ),
