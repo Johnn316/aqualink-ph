@@ -28,6 +28,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   bool _saving  = false;
   bool _dirty   = false;
   bool _loaded  = false;
+  late final Stream<QuerySnapshot> _smsLogStream;
 
   static const _tplLabels = {
     'inTransit':      'In Transit',
@@ -51,6 +52,11 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _smsLogStream = FirebaseFirestore.instance
+        .collection('smsLog')
+        .orderBy('sentAt', descending: true)
+        .limit(30)
+        .snapshots();
     _configSub = FirestoreService.streamSmsConfig().listen((snap) {
       if (!mounted) return;
       final data = snap.data() as Map<String, dynamic>? ?? {};
@@ -265,11 +271,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                   _sectionLabel('Recent SMS Log'),
                   const SizedBox(height: 12),
                   StreamBuilder<QuerySnapshot>(
-                    stream: FirebaseFirestore.instance
-                        .collection('smsLog')
-                        .orderBy('sentAt', descending: true)
-                        .limit(30)
-                        .snapshots(),
+                    stream: _smsLogStream,
                     builder: (ctx, snap) {
                       if (snap.connectionState == ConnectionState.waiting) {
                         return Center(

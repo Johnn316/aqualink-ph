@@ -20,6 +20,7 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
   bool    _ready        = false;
   bool    _sending      = false;
   int     _prevCount    = 0;
+  Stream<QuerySnapshot>? _messagesStream;
 
   @override
   void initState() {
@@ -48,9 +49,10 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
     final name = (snap.data()?['name'] as String?) ?? '';
     if (mounted) {
       setState(() {
-        _uid          = user.uid;
-        _customerName = name.isNotEmpty ? name : (user.email ?? 'Customer');
-        _ready        = true;
+        _uid            = user.uid;
+        _messagesStream = FirestoreService.streamMessages(user.uid);
+        _customerName   = name.isNotEmpty ? name : (user.email ?? 'Customer');
+        _ready          = true;
       });
     }
     await FirestoreService.markConversationRead(user.uid, 'customer');
@@ -161,7 +163,7 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
         // ── Messages ──────────────────────────────────────────────────────
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirestoreService.streamMessages(_uid!),
+            stream: _messagesStream!,
             builder: (ctx, snap) {
               if (snap.connectionState == ConnectionState.waiting &&
                   !snap.hasData) {

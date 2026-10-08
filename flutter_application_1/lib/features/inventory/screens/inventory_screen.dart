@@ -14,10 +14,13 @@ class InventoryScreen extends StatefulWidget {
 }
 
 class _InventoryScreenState extends State<InventoryScreen> {
+  late final Stream<QuerySnapshot> _inventoryStream;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _inventoryStream = FirestoreService.streamInventory();
   }
 
   @override
@@ -47,7 +50,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return Container(
       color: AppColors.bg,
       child: StreamBuilder<QuerySnapshot>(
-        stream: FirestoreService.streamInventory(),
+        stream: _inventoryStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _streamError();
           final items = (snapshot.data?.docs ?? [])

@@ -33,11 +33,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // Customer map — keyed by doc ID; used for verified/blocked badges with zero per-row reads.
   Map<String, dynamic> _customerMap = {};
   StreamSubscription<QuerySnapshot>?  _customerSub;
+  late final Stream<QuerySnapshot> _ordersStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _ordersStream = FirestoreService.streamLiveOrders();
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
@@ -174,7 +176,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return Container(
       color: AppColors.bg,
       child: StreamBuilder<QuerySnapshot>(
-        stream: FirestoreService.streamLiveOrders(),
+        stream: _ordersStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _streamError();
           final orders = (snapshot.data?.docs ?? [])
@@ -1498,8 +1500,17 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   bool _updatingPayment = false;
   bool _cancelling      = false;
   bool _notifying       = false;
+  Stream<QuerySnapshot>? _paymentLogStream;
 
   OrderModel get o => widget.order;
+
+  @override
+  void initState() {
+    super.initState();
+    if (o.id != null) {
+      _paymentLogStream = FirestoreService.streamPaymentLog(o.id!);
+    }
+  }
 
   static const _statusSteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
 
@@ -1707,9 +1718,9 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                 ],
 
                 // ── Payment history log ───────────────────────────────────
-                if (o.id != null)
+                if (_paymentLogStream != null)
                   StreamBuilder<QuerySnapshot>(
-                    stream: FirestoreService.streamPaymentLog(o.id!),
+                    stream: _paymentLogStream!,
                     builder: (_, logSnap) {
                       final entries = logSnap.data?.docs ?? [];
                       if (entries.isEmpty) return const SizedBox.shrink();

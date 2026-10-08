@@ -30,6 +30,13 @@ class _StaffConversationsScreenState
     extends State<StaffConversationsScreen> {
   String? _openId;
   String  _openName = '';
+  late final Stream<QuerySnapshot> _conversationsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _conversationsStream = FirestoreService.streamConversations();
+  }
 
   void _openConversation(String customerId, String customerName) {
     setState(() {
@@ -52,6 +59,7 @@ class _StaffConversationsScreenState
           child: _ConversationList(
             selectedId: _openId,
             onSelect:   _openConversation,
+            stream:     _conversationsStream,
           ),
         ),
         VerticalDivider(
@@ -84,6 +92,7 @@ class _StaffConversationsScreenState
     return _ConversationList(
       selectedId: null,
       onSelect:   _openConversation,
+      stream:     _conversationsStream,
     );
   }
 }
@@ -123,9 +132,10 @@ class _EmptyState extends StatelessWidget {
 class _ConversationList extends StatelessWidget {
   final String? selectedId;
   final void Function(String id, String name) onSelect;
+  final Stream<QuerySnapshot> stream;
 
   const _ConversationList(
-      {required this.selectedId, required this.onSelect});
+      {required this.selectedId, required this.onSelect, required this.stream});
 
   String _relTime(DateTime dt) {
     final diff = DateTime.now().difference(dt);
@@ -171,7 +181,7 @@ class _ConversationList extends StatelessWidget {
         // List
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirestoreService.streamConversations(),
+            stream: stream,
             builder: (ctx, snap) {
               if (snap.connectionState == ConnectionState.waiting &&
                   !snap.hasData) {
@@ -380,11 +390,13 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
   String _staffName = '';
   bool   _sending   = false;
   int    _prevCount = 0;
+  late final Stream<QuerySnapshot> _messagesStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _messagesStream = FirestoreService.streamMessages(widget.customerId);
     _initStaff();
     FirestoreService.markConversationRead(widget.customerId, 'staff');
   }
@@ -530,7 +542,7 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
         // ── Messages ──────────────────────────────────────────────────
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirestoreService.streamMessages(widget.customerId),
+            stream: _messagesStream,
             builder: (ctx, snap) {
               if (snap.connectionState == ConnectionState.waiting &&
                   !snap.hasData) {

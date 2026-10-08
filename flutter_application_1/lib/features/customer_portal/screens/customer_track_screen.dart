@@ -11,10 +11,20 @@ class CustomerTrackScreen extends StatefulWidget {
 }
 
 class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
+  Stream<QuerySnapshot>? _activeOrdersStream;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      _activeOrdersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: uid)
+          .where('status', whereIn: ['Pending', 'Confirmed', 'In Transit', 'Ready for Pickup'])
+          .snapshots();
+    }
   }
 
   @override
@@ -49,11 +59,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
       // No orderBy here — combining whereIn + orderBy requires a composite
       // Firestore index that may not exist and causes silent hangs.
       // We sort client-side instead (active orders are few).
-      stream: FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: user.uid)
-          .where('status', whereIn: ['Pending', 'Confirmed', 'In Transit', 'Ready for Pickup'])
-          .snapshots(),
+      stream: _activeOrdersStream!,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Center(

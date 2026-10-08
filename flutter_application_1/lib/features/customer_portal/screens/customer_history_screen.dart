@@ -15,11 +15,19 @@ class CustomerHistoryScreen extends StatefulWidget {
 class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   String _filter = 'All';
   final _filters = ['All', 'Delivered', 'Picked Up', 'Cancelled'];
+  Stream<QuerySnapshot>? _ordersStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      _ordersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: uid)
+          .snapshots();
+    }
   }
 
   @override
@@ -100,10 +108,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
         // ── Order list ─────────────────────────────────────────────────
         Expanded(
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('orders')
-                .where('customerId', isEqualTo: user.uid)
-                .snapshots(),
+            stream: _ordersStream!,
             builder: (context, snapshot) {
               // Loading
               if (snapshot.connectionState == ConnectionState.waiting) {

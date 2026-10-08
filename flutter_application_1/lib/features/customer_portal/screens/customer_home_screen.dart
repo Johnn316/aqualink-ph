@@ -27,11 +27,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   int    _points = 0;
   StreamSubscription<DocumentSnapshot>? _nameSub;
   StreamSubscription<DocumentSnapshot>? _customerSub;
+  Stream<QuerySnapshot>? _ordersStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      _ordersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: uid)
+          .snapshots();
+    }
     _listenName();
     _listenCustomer();
   }
@@ -94,10 +102,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: user.uid)
-          .snapshots(),
+      stream: _ordersStream!,
       builder: (context, snapshot) {
         final rawDocs = snapshot.data?.docs ?? [];
         // Sort client-side — avoids needing a Firestore composite index

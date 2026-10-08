@@ -18,11 +18,13 @@ class DeliveryScreen extends StatefulWidget {
 class _DeliveryScreenState extends State<DeliveryScreen> {
   Map<String, dynamic> _customerMap = {};
   StreamSubscription<QuerySnapshot>? _customerSub;
+  late final Stream<QuerySnapshot> _ordersStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _ordersStream = FirestoreService.streamLiveOrders();
     _listenCustomers();
   }
 
@@ -80,7 +82,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamLiveOrders(),
+      stream: _ordersStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return _streamError();
         final allOrders = (snapshot.data?.docs ?? [])

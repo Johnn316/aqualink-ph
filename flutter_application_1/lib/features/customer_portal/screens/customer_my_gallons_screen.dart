@@ -11,10 +11,19 @@ class CustomerMyGallonsScreen extends StatefulWidget {
 }
 
 class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
+  Stream<QuerySnapshot>? _gallonsStream;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      _gallonsStream = FirebaseFirestore.instance
+          .collection('gallons')
+          .where('customerId', isEqualTo: uid)
+          .snapshots();
+    }
   }
 
   @override
@@ -49,10 +58,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
     }
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('gallons')
-          .where('customerId', isEqualTo: user.uid)
-          .snapshots(),
+      stream: _gallonsStream!,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Center(

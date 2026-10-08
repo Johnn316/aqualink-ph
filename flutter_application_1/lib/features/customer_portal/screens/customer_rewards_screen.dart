@@ -19,11 +19,22 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   int  _points   = 0;
   bool _verified = false;
   bool _loaded   = false;
+  Stream<QuerySnapshot>? _pointsLogStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      _pointsLogStream = FirebaseFirestore.instance
+          .collection('customers')
+          .doc(uid)
+          .collection('pointsLog')
+          .orderBy('at', descending: true)
+          .limit(20)
+          .snapshots();
+    }
     _listenCustomer();
   }
 
@@ -290,13 +301,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     .copyWith(letterSpacing: 1.1)),
             const SizedBox(height: 10),
             StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('customers')
-                  .doc(user.uid)
-                  .collection('pointsLog')
-                  .orderBy('at', descending: true)
-                  .limit(20)
-                  .snapshots(),
+              stream: _pointsLogStream!,
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting) {
                   return Center(

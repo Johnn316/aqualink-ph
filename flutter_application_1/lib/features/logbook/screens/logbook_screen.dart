@@ -32,11 +32,13 @@ class _LogbookScreenState extends State<LogbookScreen> {
   DateTime  _logbookMonth     = DateTime.now();
   bool      _monthInitialized = false;
   DateTime? _earliestMonth;   // null until loaded; ← disabled while null
+  late Stream<QuerySnapshot> _logbookStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
     _initDefaultMonth();
     _initEarliestMonth();
   }
@@ -70,14 +72,20 @@ class _LogbookScreenState extends State<LogbookScreen> {
       for (final entry in byMonth.entries) {
         if (entry.value.length >= 5) {
           final d = entry.value.first.toDate();
-          setState(() => _logbookMonth = DateTime(d.year, d.month));
+          setState(() {
+            _logbookMonth  = DateTime(d.year, d.month);
+            _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+          });
           return;
         }
       }
       // Fallback: use the latest record even if its month has < 5 entries
       final ts = (snap.docs.first.data() as Map<String, dynamic>)['createdAt'] as Timestamp;
       final d  = ts.toDate();
-      setState(() => _logbookMonth = DateTime(d.year, d.month));
+      setState(() {
+        _logbookMonth  = DateTime(d.year, d.month);
+        _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+      });
     } catch (e) {
       debugPrint('_initDefaultMonth failed: $e');
     } finally {
@@ -122,15 +130,20 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   void _prevMonth() {
     if (_atOldestMonth) return;
-    setState(() =>
-        _logbookMonth = DateTime(_logbookMonth.year, _logbookMonth.month - 1));
+    setState(() {
+      _logbookMonth  = DateTime(_logbookMonth.year, _logbookMonth.month - 1);
+      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+    });
   }
 
   void _nextMonth() {
     final now  = DateTime.now();
     final next = DateTime(_logbookMonth.year, _logbookMonth.month + 1);
     if (next.year > now.year || (next.year == now.year && next.month > now.month)) return;
-    setState(() => _logbookMonth = next);
+    setState(() {
+      _logbookMonth  = next;
+      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+    });
   }
 
   void _showMonthPicker(BuildContext ctx) {
@@ -184,7 +197,10 @@ class _LogbookScreenState extends State<LogbookScreen> {
                       return GestureDetector(
                         onTap: () {
                           Navigator.pop(ctx);
-                          setState(() => _logbookMonth = DateTime(year, m));
+                          setState(() {
+                            _logbookMonth  = DateTime(year, m);
+                            _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+                          });
                         },
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -563,7 +579,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     }
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamLogbookOrdersByMonth(_logbookMonth),
+      stream: _logbookStream,
       builder: (context, snap) {
         // Filter isHistorical client-side on the small per-month result set
         final docs = snap.data?.docs ?? [];

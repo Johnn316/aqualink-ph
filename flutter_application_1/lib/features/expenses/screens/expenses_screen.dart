@@ -21,11 +21,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   DateTime _selectedDate = DateTime.now();
   bool     _saving       = false;
   String?  _error;
+  late final Stream<QuerySnapshot> _expensesStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _expensesStream = FirestoreService.streamExpenses();
   }
 
   @override
@@ -292,7 +294,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
   Widget _expenseList() {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamExpenses(),
+      stream: _expensesStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _listError();

@@ -85,11 +85,19 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
   }
 }
 
-// StatefulWidget so the role Future is cached and not recreated on every
-// parent rebuild (e.g. theme toggle). A StatelessWidget would call
-// AuthService.getRole() inline, creating a new Future on every build and
-// resetting FutureBuilder to ConnectionState.waiting — causing a full-screen
-// loading flash on every setState in the parent.
+// StatefulWidget so both the auth stream and the role Future are cached and
+// not recreated on every parent rebuild (e.g. theme toggle).
+//
+// Stream: AuthService.authStateChanges is a getter that calls
+//   _auth.authStateChanges() on every access, returning a NEW stream object
+//   each time. If build() passes a new stream to StreamBuilder, didUpdateWidget
+//   cancels the old subscription and resubscribes — briefly hitting
+//   ConnectionState.waiting — which makes the builder return _loadingScaffold(),
+//   disposing MainLayout/CustomerLayout and resetting their selected-index state.
+//   Caching the stream in initState() prevents this entirely.
+//
+// Future: same problem — calling AuthService.getRole() inline would create a
+//   new Future on every build, resetting FutureBuilder to waiting each time.
 class _AuthGate extends StatefulWidget {
   final String portal;
   const _AuthGate({required this.portal});
@@ -98,8 +106,15 @@ class _AuthGate extends StatefulWidget {
 }
 
 class _AuthGateState extends State<_AuthGate> {
+  late final Stream<User?> _authStream;
   Future<String?>? _roleFuture;
   String? _cachedUid;
+
+  @override
+  void initState() {
+    super.initState();
+    _authStream = AuthService.authStateChanges;
+  }
 
   Widget _loadingScaffold() => Scaffold(
     backgroundColor: AppColors.bg,
@@ -109,7 +124,7 @@ class _AuthGateState extends State<_AuthGate> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
-      stream: AuthService.authStateChanges,
+      stream: _authStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return _loadingScaffold();

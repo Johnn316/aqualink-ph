@@ -19,11 +19,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
+  late final Stream<QuerySnapshot> _customersStream;
+  late final Stream<QuerySnapshot> _ordersStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _customersStream = FirestoreService.streamCustomers();
+    _ordersStream    = FirestoreService.streamOrders();
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
@@ -61,7 +65,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     return Container(
       color: AppColors.bg,
       child: StreamBuilder<QuerySnapshot>(
-        stream: FirestoreService.streamCustomers(),
+        stream: _customersStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _streamError();
           final customers = (snapshot.data?.docs ?? [])
@@ -114,7 +118,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
               // ── Top Customers by Revenue ─────────────────────────────────
               StreamBuilder<QuerySnapshot>(
-                stream: FirestoreService.streamOrders(),
+                stream: _ordersStream,
                 builder: (context, ordSnap) {
                   final orders = (ordSnap.data?.docs ?? [])
                       .map((d) => OrderModel.fromMap(

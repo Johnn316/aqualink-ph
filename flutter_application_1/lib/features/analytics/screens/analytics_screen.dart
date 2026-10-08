@@ -34,6 +34,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return DateTime(n.year, n.month, n.day);
   }
 
+  late final Stream<QuerySnapshot> _ordersStream;
+
   @override
   void initState() {
     super.initState();
@@ -41,6 +43,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     _viewMonth     = DateTime(now.year, now.month);
     _viewWeekStart = _todayOnly().subtract(const Duration(days: 6));
     themeNotifier.addListener(_onTheme);
+    _ordersStream = FirestoreService.streamOrders();
     _initEarliestMonth();
     _expenseSub = FirestoreService.streamExpenses().listen((snap) {
       if (!mounted) return;
@@ -465,7 +468,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamOrders(),
+      stream: _ordersStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) return _streamError();
         final orders = (snapshot.data?.docs ?? [])

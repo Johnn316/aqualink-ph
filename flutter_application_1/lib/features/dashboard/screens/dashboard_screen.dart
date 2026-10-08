@@ -16,10 +16,15 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
+  late final Stream<QuerySnapshot> _ordersStream;
+  late final Stream<QuerySnapshot> _inventoryStream;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _ordersStream    = FirestoreService.streamLiveOrders();
+    _inventoryStream = FirestoreService.streamInventory();
   }
 
   @override
@@ -90,11 +95,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamLiveOrders(),
+      stream: _ordersStream,
       builder: (context, ordSnap) {
         if (ordSnap.hasError) return _streamError('orders');
         return StreamBuilder<QuerySnapshot>(
-          stream: FirestoreService.streamInventory(),
+          stream: _inventoryStream,
           builder: (context, invSnap) {
             if (invSnap.hasError) return _streamError('inventory');
             final orders = (ordSnap.data?.docs ?? [])

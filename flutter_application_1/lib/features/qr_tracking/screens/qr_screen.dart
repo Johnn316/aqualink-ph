@@ -20,6 +20,7 @@ class _QrScreenState extends State<QrScreen> {
   String? _notFound;
   final _searchCtrl = TextEditingController();
   List<CustomerModel> _customers = [];
+  late final Stream<QuerySnapshot> _gallonsStream;
 
   // Extra customer details loaded after a successful scan/lookup
   String _scannedContact       = '';
@@ -31,6 +32,7 @@ class _QrScreenState extends State<QrScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _gallonsStream = FirestoreService.streamGallons();
     _loadCustomers();
   }
 
@@ -402,7 +404,7 @@ class _QrScreenState extends State<QrScreen> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
             sliver: StreamBuilder<QuerySnapshot>(
-              stream: FirestoreService.streamGallons(),
+              stream: _gallonsStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return SliverToBoxAdapter(
