@@ -134,7 +134,10 @@ class _AuthGateState extends State<_AuthGate> {
           _roleFuture = null;
           _cachedUid  = null;
           if (widget.portal == 'register') return const RegisterScreen();
-          return LoginScreen(portal: widget.portal);
+          return LoginScreen(
+            portal: widget.portal,
+            initialError: AuthService.pendingRegistrationError,
+          );
         }
         // Register portal is always shown regardless of auth state.
         if (widget.portal == 'register') return const RegisterScreen();

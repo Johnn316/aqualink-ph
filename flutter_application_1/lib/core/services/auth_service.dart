@@ -8,6 +8,16 @@ class AuthService {
   static User? get currentUser => _auth.currentUser;
   static Stream<User?> get authStateChanges => _auth.authStateChanges();
 
+  // Holds an error from a failed registration so the next LoginScreen instance
+  // (created when user.delete() fires authStateChanges) can show it.
+  // Consumed (cleared) on first read.
+  static String? _pendingRegistrationError;
+  static String? get pendingRegistrationError {
+    final e = _pendingRegistrationError;
+    _pendingRegistrationError = null;
+    return e;
+  }
+
   /// Signs in and returns the user's role ('admin', 'staff', 'customer').
   /// Throws [FirebaseAuthException] on bad credentials.
   /// Throws [Exception] if user has no role document in Firestore.
@@ -131,7 +141,10 @@ class AuthService {
         });
       }
     } catch (e) {
-      // Clean up the Firebase Auth account so the email is not permanently locked.
+      // Store error BEFORE delete() — delete fires authStateChanges(null), which
+      // replaces the current widget tree before _register()'s catch can render it.
+      // The new LoginScreen reads this via AuthService.pendingRegistrationError.
+      _pendingRegistrationError = e.toString().replaceFirst('Exception: ', '');
       try { await cred.user!.delete(); } catch (_) {}
       rethrow;
     }
