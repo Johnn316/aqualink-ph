@@ -16,13 +16,22 @@ service cloud.firestore {
 
     // ── Users ─────────────────────────────────────────────────────────────────
     // Each user can read their own doc. Admin can read all.
-    // Self-update is allowed for profile fields only — role and verified are
-    // blocked so a customer cannot escalate their own privileges via the console.
-    // Admin can update any field on any doc (unrestricted branch).
+    //
+    // CREATE invariant:
+    //   • Self-registration (uid == auth.uid): role MUST be 'customer' —
+    //     new users can never write themselves an elevated role at create time.
+    //   • Admin provisioning: admin may create any user doc (any role) for
+    //     direct provisioning via the admin portal or Firebase Console.
+    //
+    // UPDATE invariant:
+    //   • Self-update blocks 'role' and 'verified' — a user cannot escalate
+    //     their own privileges, even from the Firestore console.
+    //   • Only an admin may change the 'role' or 'verified' fields.
     match /users/{uid} {
       allow read:   if isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isSignedIn() && request.auth.uid == uid &&
-                       request.resource.data.role == 'customer';
+      allow create: if isAdmin() ||
+                       (isSignedIn() && request.auth.uid == uid &&
+                        request.resource.data.role == 'customer');
       allow update: if isAdmin() ||
         (isSignedIn() &&
          request.auth.uid == uid &&
