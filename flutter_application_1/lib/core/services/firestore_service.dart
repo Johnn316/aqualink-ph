@@ -1,4 +1,5 @@
-﻿import 'package:cloud_firestore/cloud_firestore.dart';
+﻿import 'dart:async';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
@@ -32,7 +33,11 @@ class FirestoreService {
   static Stream<QuerySnapshot> streamCustomers() => customers.snapshots();
 
   static Future<DocumentReference> addOrder(Map<String, dynamic> data) =>
-      orders.add({...data, 'createdAt': FieldValue.serverTimestamp()});
+      orders.add({
+        ...data,
+        'isHistorical': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
 
   /// Writes a historical order record for logbook backfill.
   /// Never touches inventory, gallons, or delivery flows — that is enforced
@@ -45,12 +50,111 @@ class FirestoreService {
         // createdAt is provided by the caller as a Timestamp (the historical date)
       });
 
+  // ── Shared cached orders stream ───────────────────────────────────────────
+  // One underlying Firestore subscription shared by all listeners.
+  // Created lazily on the first streamOrders() call (i.e. when a screen opens),
+  // never at class load or on login, so customer accounts never subscribe.
+  // Replays the latest snapshot immediately to every new listener.
+  // Torn down on logout; next streamOrders() call recreates it after login.
+  // Recovers from transient errors with capped exponential backoff (max 5 retries).
+  // Permission-denied errors are not retried — they signal a role/rule mismatch.
+  static StreamController<QuerySnapshot>? _ordersCtrl;
+  static StreamSubscription<QuerySnapshot>? _ordersSub;
+  static QuerySnapshot? _lastOrdersSnap;
+  static bool _authListenerSetup = false;
+  static int _ordersRetryCount = 0;
+  static const int _ordersMaxRetries = 5;
+
+  static void _ensureOrdersStream() {
+    // Wire auth teardown exactly once (first call only).
+    if (!_authListenerSetup) {
+      _authListenerSetup = true;
+      FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user == null) {
+          // Tear down on logout — clear everything so next login starts fresh.
+          _ordersSub?.cancel();
+          _ordersSub = null;
+          _ordersCtrl?.close();
+          _ordersCtrl = null;
+          _lastOrdersSnap = null;
+          _ordersRetryCount = 0;
+        }
+        // On login: do NOT call _ensureOrdersStream() here.
+        // Customers must never create an all-orders subscription.
+        // The stream is created lazily when a staff/admin screen opens.
+      });
+    }
+    if (_ordersCtrl != null && !_ordersCtrl!.isClosed) return;
+    _ordersCtrl = StreamController<QuerySnapshot>.broadcast();
+    _ordersSub?.cancel();
+    _ordersSub = orders.snapshots().listen(
+      (snap) {
+        _ordersRetryCount = 0; // successful read — reset backoff counter
+        _lastOrdersSnap = snap;
+        if (!_ordersCtrl!.isClosed) _ordersCtrl!.add(snap);
+      },
+      onError: (e) {
+        final old = _ordersCtrl;
+        _ordersCtrl = null;
+        _ordersSub = null;
+        old?.addError(e);
+        old?.close();
+        // Permission-denied = role/rule mismatch; retrying won't help.
+        final isPermDenied =
+            e is FirebaseException && e.code == 'permission-denied';
+        if (!isPermDenied && _ordersRetryCount < _ordersMaxRetries) {
+          _ordersRetryCount++;
+          // Exponential backoff: 3 s, 6 s, 9 s, 12 s, 15 s
+          Future.delayed(
+            Duration(seconds: 3 * _ordersRetryCount),
+            _ensureOrdersStream,
+          );
+        }
+      },
+      cancelOnError: true,
+    );
+  }
+
   // No orderBy here — sort client-side so any field update fires the stream.
-  static Stream<QuerySnapshot> streamOrders() => orders.snapshots();
+  // Each call returns a per-listener stream: replays the latest cached snapshot
+  // immediately (no spinner on re-open), then forwards future broadcast events.
+  static Stream<QuerySnapshot> streamOrders() {
+    _ensureOrdersStream();
+    return Stream.multi((controller) {
+      final snap = _lastOrdersSnap;
+      if (snap != null) controller.add(snap);
+      final sub = _ordersCtrl!.stream.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: controller.close,
+        cancelOnError: false,
+      );
+      controller.onCancel = sub.cancel;
+    });
+  }
+
+  /// Streams only live (non-historical) orders.
+  /// Requires the isHistorical:false backfill to have been run first — new orders
+  /// set the field explicitly via addOrder(), but older docs may be missing it.
+  static Stream<QuerySnapshot> streamLiveOrders() =>
+      orders.where('isHistorical', isEqualTo: false).snapshots();
 
   /// Streams only historical (logbook) orders for the Digital Logbook screen.
   static Stream<QuerySnapshot> streamLogbookOrders() =>
       orders.where('isHistorical', isEqualTo: true).snapshots();
+
+  /// Streams historical orders for a single calendar month, sorted newest first.
+  /// Filters by date range only (no composite index needed); caller filters
+  /// isHistorical client-side on the small per-month result set.
+  static Stream<QuerySnapshot> streamLogbookOrdersByMonth(DateTime month) {
+    final start = Timestamp.fromDate(DateTime(month.year, month.month, 1));
+    final end   = Timestamp.fromDate(DateTime(month.year, month.month + 1, 1));
+    return orders
+        .where('createdAt', isGreaterThanOrEqualTo: start)
+        .where('createdAt', isLessThan: end)
+        .orderBy('createdAt', descending: true)
+        .snapshots();
+  }
 
   /// Streams the payment audit trail for an order, most recent first.
   static Stream<QuerySnapshot> streamPaymentLog(String orderId) =>
@@ -60,6 +164,9 @@ class FirestoreService {
 
   static Future<void> verifyCustomer(String id, {required bool verified}) =>
       customers.doc(id).update({'verified': verified});
+
+  static Future<void> blockCustomer(String id) =>
+      customers.doc(id).update({'blocked': true});
 
   /// Auto-registers gallons when an order is marked Delivered.
   /// Creates one gallon record per quantity ordered, linked to the customer.
@@ -157,8 +264,24 @@ class FirestoreService {
     }
   }
 
-  // Welcome bonus granted on first paid+completed order (not on signup).
-  static const int _kWelcomeBonus = 50;
+  /// Records that staff deliberately completed an order with payment still outstanding.
+  static Future<void> logPendingDelivery(String id) async {
+    final user = FirebaseAuth.instance.currentUser;
+    String byName = '';
+    if (user != null) {
+      final snap = await _db.collection('users').doc(user.uid).get();
+      final rawName = snap.data()?['name'] as String?;
+      byName = (rawName != null && rawName.isNotEmpty)
+          ? rawName
+          : (user.email ?? '');
+    }
+    await orders.doc(id).collection('paymentLog').add({
+      'status': 'PendingAcknowledged',
+      'by':     user?.uid ?? '',
+      'byName': byName,
+      'at':     FieldValue.serverTimestamp(),
+    });
+  }
 
   /// Awards loyalty points for [orderId] atomically.
   ///
@@ -195,18 +318,13 @@ class FirestoreService {
       if (!customerSnap.exists) return;
       final customerData  = customerSnap.data() as Map<String, dynamic>;
 
-      final currentPoints  = customerData['points']              as int?  ?? 0;
-      final welcomeGranted = customerData['welcomeBonusGranted'] as bool? ?? false;
-      final bonus          = welcomeGranted ? 0 : _kWelcomeBonus;
-      final newBalance     = currentPoints + earned + bonus;
+      final currentPoints = customerData['points'] as int? ?? 0;
+      final newBalance    = currentPoints + earned;
 
-      // Update customer balance and optionally set the welcome-bonus flag.
-      final customerUpdates = <String, dynamic>{
+      tx.update(customerRef, {
         'points':    newBalance,
         'updatedAt': FieldValue.serverTimestamp(),
-      };
-      if (!welcomeGranted) customerUpdates['welcomeBonusGranted'] = true;
-      tx.update(customerRef, customerUpdates);
+      });
 
       // Append earned-points log entry.
       tx.set(
@@ -221,21 +339,6 @@ class FirestoreService {
           'by':      'system',
         },
       );
-
-      // Append welcome-bonus entry if this is the first paid order.
-      if (!welcomeGranted) {
-        tx.set(
-          customers.doc(customerId).collection('pointsLog').doc(),
-          {
-            'type':    'welcome_bonus',
-            'points':  bonus,
-            'orderId': orderId,
-            'balance': newBalance,
-            'at':      FieldValue.serverTimestamp(),
-            'by':      'system',
-          },
-        );
-      }
 
       // Mark order — prevents any future double-award.
       tx.update(orderRef, {
@@ -319,6 +422,7 @@ class FirestoreService {
         'paymentMethod':      'Points',
         'paymentStatus':      'Paid',
         'status':             'Pending',
+        'isHistorical':       false,
         'isRewardRedemption': true,
         'rewardItem':         rewardItem,
         'pointsCost':         pointsCost,
@@ -441,6 +545,66 @@ class FirestoreService {
   /// Emits null-data snapshots when the doc doesn't exist (treated as disabled).
   static Stream<DocumentSnapshot> streamSmsConfig() =>
       _db.doc('config/sms').snapshots();
+
+  // ── Messaging ──────────────────────────────────────────────────────────────
+
+  static CollectionReference get _conversations =>
+      _db.collection('conversations');
+
+  /// All conversations, newest activity first.
+  static Stream<QuerySnapshot> streamConversations() =>
+      _conversations.orderBy('lastMessageAt', descending: true).snapshots();
+
+  /// Messages for one conversation in chronological order.
+  static Stream<QuerySnapshot> streamMessages(String customerId) =>
+      _conversations
+          .doc(customerId)
+          .collection('messages')
+          .orderBy('at')
+          .snapshots();
+
+  /// Sends a message and upserts the conversation header.
+  /// [senderRole] is 'customer' or 'staff'.
+  static Future<void> sendMessage({
+    required String customerId,
+    required String customerName,
+    required String text,
+    required String senderRole,
+    required String senderName,
+  }) async {
+    final convoRef = _conversations.doc(customerId);
+    final msgRef   = convoRef.collection('messages').doc();
+    final batch    = _db.batch();
+
+    batch.set(msgRef, {
+      'text':       text,
+      'senderRole': senderRole,
+      'senderName': senderName,
+      'at':         FieldValue.serverTimestamp(),
+      'read':       false,
+    });
+
+    batch.set(convoRef, {
+      'customerId':    customerId,
+      'customerName':  customerName,
+      'lastMessage':   text,
+      'lastMessageAt': FieldValue.serverTimestamp(),
+      if (senderRole == 'customer') 'unreadByStaff':    true,
+      if (senderRole != 'customer') 'unreadByCustomer': true,
+    }, SetOptions(merge: true));
+
+    await batch.commit();
+  }
+
+  /// Clears the unread flag for [readerRole] ('staff' or 'customer').
+  static Future<void> markConversationRead(
+      String customerId, String readerRole) async {
+    final field =
+        readerRole == 'staff' ? 'unreadByStaff' : 'unreadByCustomer';
+    try {
+      await _conversations.doc(customerId).update({field: false});
+    } catch (_) {} // doc may not exist on first open
+  }
 
   /// Calls the notifyCustomerSms Cloud Function (manual staff trigger).
   /// Throws [FirebaseFunctionsException] on error — callers should handle it.

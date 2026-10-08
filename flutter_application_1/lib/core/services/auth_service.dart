@@ -107,7 +107,6 @@ class AuthService {
           'address':            address.trim(),
           'type':               'New',
           'points':             0,
-          'welcomeBonusGranted': false,
           'createdAt':          FieldValue.serverTimestamp(),
         });
       }

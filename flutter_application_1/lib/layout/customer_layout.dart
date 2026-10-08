@@ -8,6 +8,7 @@ import 'package:flutter_application_1/features/customer_portal/screens/customer_
 import 'package:flutter_application_1/features/customer_portal/screens/customer_track_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_rewards_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
+import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
 
 class CustomerLayout extends StatefulWidget {
   const CustomerLayout({super.key});
@@ -20,7 +21,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   String? _displayName;
   late final List<Widget> _screens;
 
-  static const int _profileIndex = 6;
+  static const int _profileIndex = 7;
 
   final List<_NavItem> _navItems = [
     _NavItem(icon: Icons.home_rounded,                label: 'Home',       shortLabel: 'Home'),
@@ -28,8 +29,9 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     _NavItem(icon: Icons.water_drop_rounded,          label: 'My Gallons', shortLabel: 'Gallons'),
     _NavItem(icon: Icons.receipt_long_rounded,        label: 'History',    shortLabel: 'History'),
     _NavItem(icon: Icons.local_shipping_rounded,      label: 'Track',      shortLabel: 'Track'),
-    _NavItem(icon: Icons.card_giftcard_rounded,       label: 'Rewards',    shortLabel: 'Rewards'),
-    _NavItem(icon: Icons.manage_accounts_outlined,    label: 'My Profile', shortLabel: 'Profile'),
+    _NavItem(icon: Icons.card_giftcard_rounded,          label: 'Rewards',    shortLabel: 'Rewards'),
+    _NavItem(icon: Icons.chat_bubble_outline_rounded,    label: 'Messages',   shortLabel: 'Messages'),
+    _NavItem(icon: Icons.manage_accounts_outlined,       label: 'My Profile', shortLabel: 'Profile'),
   ];
 
   @override
@@ -51,6 +53,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       const CustomerHistoryScreen(),
       const CustomerTrackScreen(),
       const CustomerRewardsScreen(),
+      const CustomerMessagesScreen(),
       const CustomerProfileScreen(),
     ];
   }
@@ -139,7 +142,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: List.generate(6, (i) => _desktopNavLink(i)),
+              children: List.generate(7, (i) => _desktopNavLink(i)),
             ),
           ),
         ),
@@ -310,7 +313,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         child: SizedBox(
           height: 62,
           child: Row(
-            children: List.generate(6, (i) {
+            children: List.generate(7, (i) {
               final item = _navItems[i];
               final isActive = _selectedIndex == i;
               return Expanded(

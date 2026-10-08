@@ -29,10 +29,10 @@ class AppColors {
   AppColors._();
 
   static const _dark = _AppPalette(
-    bg:        Color(0xFF0A1929),
-    surface:   Color(0xFF0F2438),
-    surface2:  Color(0xFF163044),
-    border:    Color(0xFF1C3A52),
+    bg:        Color(0xFF091523),
+    surface:   Color(0xFF0D2035),
+    surface2:  Color(0xFF142C42),
+    border:    Color(0xFF1E3E58),
     accent:    Color(0xFF00D4FF),
     accent2:   Color(0xFF00C49A),
     warn:      Color(0xFFF5A623),
@@ -40,16 +40,16 @@ class AppColors {
     text:      Color(0xFFE0F0FF),
     text2:     Color(0xFF6B9BB8),
     muted:     Color(0xFF3D6882),
-    onAccent:  Color(0xFF0A1929),
-    onAccent2: Color(0xFF0A1929),
-    onWarn:    Color(0xFF0A1929),
+    onAccent:  Color(0xFF091523),
+    onAccent2: Color(0xFF091523),
+    onWarn:    Color(0xFF091523),
   );
 
   static const _light = _AppPalette(
-    bg:        Color(0xFFF5F7FA),
-    surface:   Color(0xFFFAFBFC),
-    surface2:  Color(0xFFECF0F4),
-    border:    Color(0xFFD6DCE5),
+    bg:        Color(0xFFF0F4F8),
+    surface:   Color(0xFFFFFFFF),
+    surface2:  Color(0xFFE8EEF5),
+    border:    Color(0xFFBDC9D6),
     accent:    Color(0xFF186880),
     accent2:   Color(0xFF0F6A4E),
     warn:      Color(0xFF9E6000),

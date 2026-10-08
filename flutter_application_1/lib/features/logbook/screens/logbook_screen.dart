@@ -28,10 +28,194 @@ class _LogbookScreenState extends State<LogbookScreen> {
   String? _error;
   bool   _warnCurrentMonth = false;
 
+  // ── Month navigation ─────────────────────────────────────────────────────
+  DateTime  _logbookMonth     = DateTime.now();
+  bool      _monthInitialized = false;
+  DateTime? _earliestMonth;   // null until loaded; ← disabled while null
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _initDefaultMonth();
+    _initEarliestMonth();
+  }
+
+  Future<void> _initDefaultMonth() async {
+    try {
+      // Composite index required: isHistorical ASC + createdAt DESC (firestore.indexes.json).
+      // Fetch a small window and apply a minimum-records guard so a handful of stray
+      // test entries cannot hijack the default over a month with bulk data.
+      final snap = await FirestoreService.orders
+          .where('isHistorical', isEqualTo: true)
+          .orderBy('createdAt', descending: true)
+          .limit(20)
+          .get();
+
+      if (snap.docs.isEmpty || !mounted) return;
+
+      // Group by month, take the first month that has >= 5 records.
+      // With the composite index the docs arrive newest-first, so the first
+      // qualifying month is the latest month with meaningful data.
+      final Map<String, List<Timestamp>> byMonth = {};
+      for (final doc in snap.docs) {
+        final data = doc.data() as Map<String, dynamic>;
+        final ts   = data['createdAt'] as Timestamp?;
+        if (ts == null) continue;
+        final d   = ts.toDate();
+        final key = '${d.year}-${d.month.toString().padLeft(2, '0')}';
+        (byMonth[key] ??= []).add(ts);
+      }
+      // Walk months in descending order (already newest-first from the query)
+      for (final entry in byMonth.entries) {
+        if (entry.value.length >= 5) {
+          final d = entry.value.first.toDate();
+          setState(() => _logbookMonth = DateTime(d.year, d.month));
+          return;
+        }
+      }
+      // Fallback: use the latest record even if its month has < 5 entries
+      final ts = (snap.docs.first.data() as Map<String, dynamic>)['createdAt'] as Timestamp;
+      final d  = ts.toDate();
+      setState(() => _logbookMonth = DateTime(d.year, d.month));
+    } catch (e) {
+      debugPrint('_initDefaultMonth failed: $e');
+    } finally {
+      if (mounted) setState(() => _monthInitialized = true);
+    }
+  }
+
+  Future<void> _initEarliestMonth() async {
+    try {
+      // Same composite index (isHistorical ASC, createdAt DESC) — Firestore indexes
+      // are bidirectional, so ascending order works without an extra index.
+      final snap = await FirestoreService.orders
+          .where('isHistorical', isEqualTo: true)
+          .orderBy('createdAt', descending: false)
+          .limit(1)
+          .get();
+      if (snap.docs.isEmpty || !mounted) return;
+      final ts = (snap.docs.first.data() as Map<String, dynamic>)['createdAt'] as Timestamp;
+      final d  = ts.toDate();
+      setState(() => _earliestMonth = DateTime(d.year, d.month));
+    } catch (e) {
+      debugPrint('_initEarliestMonth failed: $e');
+    }
+  }
+
+  bool get _atOldestMonth {
+    if (_earliestMonth == null) return true; // keep ← disabled while loading
+    return _logbookMonth.year == _earliestMonth!.year &&
+        _logbookMonth.month == _earliestMonth!.month;
+  }
+
+  bool get _atCurrentMonth {
+    final now = DateTime.now();
+    return _logbookMonth.year == now.year && _logbookMonth.month == now.month;
+  }
+
+  void _prevMonth() {
+    if (_atOldestMonth) return;
+    setState(() =>
+        _logbookMonth = DateTime(_logbookMonth.year, _logbookMonth.month - 1));
+  }
+
+  void _nextMonth() {
+    final now  = DateTime.now();
+    final next = DateTime(_logbookMonth.year, _logbookMonth.month + 1);
+    if (next.year > now.year || (next.year == now.year && next.month > now.month)) return;
+    setState(() => _logbookMonth = next);
+  }
+
+  void _showMonthPicker(BuildContext ctx) {
+    final earliest = _earliestMonth;
+    if (earliest == null) return;
+    final now     = DateTime.now();
+    final ceiling = DateTime(now.year, now.month);
+    const abbr    = ['Jan','Feb','Mar','Apr','May','Jun',
+                     'Jul','Aug','Sep','Oct','Nov','Dec'];
+
+    showDialog(
+      context: ctx,
+      builder: (_) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text('Jump to Month', style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+                IconButton(
+                  icon: Icon(Icons.close, size: 16, color: AppColors.muted),
+                  onPressed: () => Navigator.pop(ctx),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(28, 28),
+                    fixedSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              ...List.generate(ceiling.year - earliest.year + 1, (yi) {
+                final year   = earliest.year + yi;
+                final mStart = year == earliest.year ? earliest.month : 1;
+                final mEnd   = year == ceiling.year  ? ceiling.month  : 12;
+                return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text('$year', style: TextStyle(
+                        fontSize: 10, color: AppColors.muted,
+                        fontWeight: FontWeight.w600, letterSpacing: 0.5)),
+                  ),
+                  Wrap(spacing: 6, runSpacing: 6, children: List.generate(
+                    mEnd - mStart + 1, (mi) {
+                      final m   = mStart + mi;
+                      final sel = _logbookMonth.year == year &&
+                                  _logbookMonth.month == m;
+                      return GestureDetector(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          setState(() => _logbookMonth = DateTime(year, m));
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: sel ? AppColors.accent2 : AppColors.surface2,
+                            border: Border.all(color: sel
+                                ? AppColors.accent2 : AppColors.border),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(abbr[m - 1], style: TextStyle(
+                              fontSize: 12,
+                              color: sel
+                                  ? AppColors.onAccent2 : AppColors.text2,
+                              fontWeight: sel
+                                  ? FontWeight.w600 : FontWeight.normal)),
+                        ),
+                      );
+                    },
+                  )),
+                  const SizedBox(height: 10),
+                ]);
+              }),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text('Cancel',
+                      style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -360,18 +544,36 @@ class _LogbookScreenState extends State<LogbookScreen> {
   // ── History list ─────────────────────────────────────────────────────────────
 
   Widget _historyPanel() {
+    // Show a loading placeholder while the default month is being resolved
+    if (!_monthInitialized) {
+      return Container(
+        padding: const EdgeInsets.all(40),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+      );
+    }
+
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamLogbookOrders(),
+      stream: FirestoreService.streamLogbookOrdersByMonth(_logbookMonth),
       builder: (context, snap) {
+        // Filter isHistorical client-side on the small per-month result set
         final docs = snap.data?.docs ?? [];
         final orders = docs
             .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-            .toList()
-          ..sort((a, b) {
-            final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
-            final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
-            return tb.compareTo(ta);
-          });
+            .where((o) => o.isHistorical)
+            .toList();
+
+        final totalAmt = orders.fold(0.0, (s, o) => s + o.amount);
+        final countLabel = '${orders.length} record${orders.length == 1 ? '' : 's'}';
+        final amtLabel   = '₱${totalAmt.toStringAsFixed(0)}';
+
+        const months = ['January','February','March','April','May','June',
+                        'July','August','September','October','November','December'];
+        final monthLabel = '${months[_logbookMonth.month - 1]} ${_logbookMonth.year}';
 
         return Container(
           decoration: BoxDecoration(
@@ -380,14 +582,71 @@ class _LogbookScreenState extends State<LogbookScreen> {
             borderRadius: BorderRadius.circular(10),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+            // ── Header: title + month nav + summary ────────────────────────
             Padding(
-              padding: const EdgeInsets.all(14),
-              child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+              child: Row(children: [
                 Text('Historical Records', style: AppTextStyles.cardTitle),
-                Text('${orders.length} entr${orders.length == 1 ? 'y' : 'ies'}',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                const Spacer(),
+                // Month nav strip
+                IconButton(
+                  icon: Icon(Icons.chevron_left_rounded, size: 18,
+                      color: _atOldestMonth
+                          ? AppColors.muted.withValues(alpha: 0.35)
+                          : AppColors.text2),
+                  onPressed: _atOldestMonth ? null : _prevMonth,
+                  tooltip: 'Previous month',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(28, 28),
+                    fixedSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => _showMonthPicker(context),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(monthLabel,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600,
+                              color: AppColors.text)),
+                      const SizedBox(width: 3),
+                      Icon(Icons.arrow_drop_down_rounded, size: 14, color: AppColors.muted),
+                    ]),
+                  ),
+                ),
+                IconButton(
+                  icon: Icon(Icons.chevron_right_rounded, size: 18,
+                      color: _atCurrentMonth
+                          ? AppColors.muted.withValues(alpha: 0.35)
+                          : AppColors.text2),
+                  onPressed: _atCurrentMonth ? null : _nextMonth,
+                  tooltip: 'Next month',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(28, 28),
+                    fixedSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
               ]),
             ),
+
+            // ── Summary row ────────────────────────────────────────────────
+            if (snap.connectionState != ConnectionState.waiting && orders.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                child: Text('$countLabel · $amtLabel total',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              ),
+
             Divider(color: AppColors.border, height: 1),
 
             if (snap.connectionState == ConnectionState.waiting)
@@ -401,10 +660,10 @@ class _LogbookScreenState extends State<LogbookScreen> {
                 child: Center(child: Column(children: [
                   Icon(Icons.book_outlined, size: 40, color: AppColors.muted),
                   const SizedBox(height: 10),
-                  Text('No historical records yet.',
+                  Text('No records for $monthLabel.',
                       style: TextStyle(fontSize: 13, color: AppColors.muted)),
                   const SizedBox(height: 4),
-                  Text('Use the form to add your first backfill entry.',
+                  Text('Use the form to add entries, or navigate to another month.',
                       style: TextStyle(fontSize: 11, color: AppColors.muted)),
                 ])),
               )

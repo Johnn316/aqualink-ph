@@ -90,7 +90,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirestoreService.streamOrders(),
+      stream: FirestoreService.streamLiveOrders(),
       builder: (context, ordSnap) {
         if (ordSnap.hasError) return _streamError('orders');
         return StreamBuilder<QuerySnapshot>(
@@ -287,42 +287,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Widget _bars(Map<int, int> data, int maxVal) {
     final safeMax = maxVal == 0 ? 1 : maxVal;
+    // bar drawing area height; day labels + count labels sit outside this
+    const double barArea = 116.0;
     return SizedBox(
-      height: 120,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: List.generate(7, (i) {
-          final count = data[i] ?? 0;
-          final ratio = count / safeMax;
-          final isToday = i == 6;
-          return Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3),
-              child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                if (count > 0)
-                  Text('$count',
-                      style: TextStyle(fontSize: 8, color: AppColors.muted)),
-                const SizedBox(height: 2),
-                Container(
-                  height: (96 * ratio).clamp(4.0, 96.0),
-                  decoration: BoxDecoration(
-                    color: isToday
-                        ? AppColors.accent
-                        : ratio >= 0.7
-                            ? AppColors.accent2
-                            : AppColors.border,
-                    borderRadius:
-                        const BorderRadius.vertical(top: Radius.circular(3)),
+      height: 140,
+      child: Stack(children: [
+        // Grid lines at 33% and 66%
+        Positioned.fill(
+          bottom: 20, // leave room for day labels
+          child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            const SizedBox(),
+            Divider(height: 1, color: AppColors.border.withValues(alpha: 0.5)),
+            Divider(height: 1, color: AppColors.border.withValues(alpha: 0.5)),
+            const SizedBox(height: 4),
+          ]),
+        ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: List.generate(7, (i) {
+            final count = data[i] ?? 0;
+            final ratio = count / safeMax;
+            final isToday = i == 6;
+            final barColor = isToday
+                ? AppColors.accent
+                : ratio >= 0.7
+                    ? AppColors.accent2
+                    : AppColors.surface2;
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (count > 0)
+                    Text('$count',
+                        style: TextStyle(fontSize: 9, color: AppColors.muted)),
+                  const SizedBox(height: 2),
+                  Container(
+                    height: (barArea * ratio).clamp(4.0, barArea),
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius:
+                          const BorderRadius.vertical(top: Radius.circular(3)),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(_dayLabel(i),
-                    style: TextStyle(fontSize: 9, color: AppColors.muted)),
-              ]),
-            ),
-          );
-        }),
-      ),
+                  const SizedBox(height: 4),
+                  Text(_dayLabel(i),
+                      style: TextStyle(fontSize: 9, color: AppColors.muted)),
+                ]),
+              ),
+            );
+          }),
+        ),
+      ]),
     );
   }
 

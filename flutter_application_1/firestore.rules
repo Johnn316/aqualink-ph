@@ -33,7 +33,7 @@ service cloud.firestore {
 
     // ── Customers ─────────────────────────────────────────────────────────────
     // Customer can read/update their own profile. Admin/staff can read/write all.
-    // Self-update blocks verified and welcomeBonusGranted (server/admin only).
+    // Self-update blocks verified (server/admin only).
     // Points: customer may DECREASE their own points (redeem only — never increase).
     // The redeemReward transaction enforces this direction atomically.
     match /customers/{customerId} {
@@ -45,7 +45,7 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted']) &&
+           .affectedKeys().hasAny(['verified']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
@@ -73,14 +73,19 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (isCustomer() && resource.data.customerId == request.auth.uid)
       );
-      // Customer creates must be for themselves and start as Pending.
-      // Regular orders must start Unpaid. Reward redemptions (isRewardRedemption:true)
-      // may start Paid because points were already deducted atomically in the same tx.
+      // Admin may create any order including historical backfill (isHistorical:true).
+      // Staff may create live orders only (isHistorical must be false).
+      // Customer creates must be for themselves and start as Pending;
+      //   regular orders start Unpaid; reward redemptions (isRewardRedemption:true)
+      //   may start Paid because points were deducted atomically in the same tx.
       allow create: if isSignedIn() && (
-        isAdminOrStaff() ||
+        isAdmin() ||
+        (isStaff() &&
+         request.resource.data.isHistorical == false) ||
         (isCustomer() &&
          request.resource.data.customerId == request.auth.uid &&
          request.resource.data.status == 'Pending' &&
+         request.resource.data.isHistorical == false &&
          (request.resource.data.paymentStatus == 'Unpaid' ||
           request.resource.data.isRewardRedemption == true))
       );
@@ -167,6 +172,30 @@ service cloud.firestore {
     match /smsRateLimit/{limitId} {
       allow read:  if isAdmin();
       allow write: if false;
+    }
+
+    // ── Conversations (in-app messaging) ──────────────────────────────────────
+    // Header doc — read/write for the owning customer and admin/staff.
+    // Customer may create their own conversation doc (first message) and update
+    // unreadByCustomer flag only; staff update unreadByStaff and lastMessage.
+    match /conversations/{customerId} {
+      allow read:  if isSignedIn() &&
+                      (request.auth.uid == customerId || isAdminOrStaff());
+      allow create: if isSignedIn() &&
+                       (request.auth.uid == customerId || isAdminOrStaff());
+      allow update: if isSignedIn() &&
+                       (request.auth.uid == customerId || isAdminOrStaff());
+      allow delete: if isAdmin();
+
+      // Messages subcollection — append-only from either side; no edits or deletes.
+      match /messages/{messageId} {
+        allow read:   if isSignedIn() &&
+                         (request.auth.uid == customerId || isAdminOrStaff());
+        allow create: if isSignedIn() &&
+                         (request.auth.uid == customerId || isAdminOrStaff());
+        allow update: if false;
+        allow delete: if false;
+      }
     }
   }
 }

@@ -12,8 +12,7 @@ import 'package:flutter_application_1/features/customers/models/customer_model.d
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 
 class OrdersScreen extends StatefulWidget {
-  final String searchQuery;
-  const OrdersScreen({super.key, this.searchQuery = ''});
+  const OrdersScreen({super.key});
   @override
   State<OrdersScreen> createState() => _OrdersScreenState();
 }
@@ -22,25 +21,59 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String _tab = 'All';
   final _tabs = ['All', 'Pending', 'Confirmed', 'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
 
+  // ── Search ────────────────────────────────────────────────────────────────
+  String _searchQuery = '';
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+
   // SMS config gate — streamed live so flipping enabled:true activates UI instantly.
   bool _smsEnabled = false;
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
+
+  // Customer map — keyed by doc ID; used for verified/blocked badges with zero per-row reads.
+  Map<String, dynamic> _customerMap = {};
+  StreamSubscription<QuerySnapshot>?  _customerSub;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _searchCtrl.addListener(() {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) setState(() => _searchQuery = _searchCtrl.text);
+      });
+    });
     _listenSmsConfig();
+    _listenCustomers();
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _debounce?.cancel();
+    _searchCtrl.dispose();
     _smsConfigSub?.cancel();
+    _customerSub?.cancel();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
+
+  // Relative for ≤24 h ("5m ago", "2h ago"), absolute for older ("Oct 2, 3:45 PM").
+  String _relTime(DateTime? dt) {
+    if (dt == null) return '—';
+    final diff = DateTime.now().difference(dt);
+    if (diff.inMinutes < 1)  return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+    if (diff.inHours   < 24) return '${diff.inHours}h ago';
+    const mo = ['Jan','Feb','Mar','Apr','May','Jun',
+                 'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h    = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    final min  = dt.minute.toString().padLeft(2, '0');
+    return '${mo[dt.month - 1]} ${dt.day}, $h:$min $ampm';
+  }
 
   void _listenSmsConfig() {
     _smsConfigSub = FirestoreService.streamSmsConfig().listen((snap) {
@@ -49,6 +82,44 @@ class _OrdersScreenState extends State<OrdersScreen> {
       if (mounted) setState(() => _smsEnabled = enabled);
     });
   }
+
+  void _listenCustomers() {
+    _customerSub = FirestoreService.streamCustomers().listen((snap) {
+      if (mounted) {
+        setState(() {
+          _customerMap = {
+            for (final d in snap.docs)
+              d.id: d.data() as Map<String, dynamic>
+          };
+        });
+      }
+    });
+  }
+
+  Widget _customerStatusChip(String customerId) {
+    final data = _customerMap[customerId];
+    if (data == null) return const SizedBox.shrink();
+    final blocked  = data['blocked']  as bool? ?? false;
+    final verified = data['verified'] as bool? ?? false;
+    if (blocked)   return _miniChip(Icons.block_rounded,        'Blocked',     AppColors.danger);
+    if (!verified) return _miniChip(Icons.new_releases_outlined, 'Unverified', AppColors.warn);
+    return const SizedBox.shrink();
+  }
+
+  Widget _miniChip(IconData icon, String label, Color color) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.1),
+      border: Border.all(color: color.withValues(alpha: 0.4)),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 9, color: color),
+      const SizedBox(width: 3),
+      Text(label, style: TextStyle(fontSize: 9, color: color,
+          fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+    ]),
+  );
 
   // Returns true for statuses that have an SMS template.
   bool _hasNotifyableStatus(OrderModel o) =>
@@ -86,16 +157,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
   );
 
   List<OrderModel> _filter(List<OrderModel> orders) {
-    // Status-tab filter
     final tabFiltered = _tab == 'All'
         ? orders
         : orders.where((o) => o.status == _tab).toList();
-    // Search filter — customer name OR order ID, case-insensitive
-    final q = widget.searchQuery.trim().toLowerCase();
+    final q = _searchQuery.trim().toLowerCase();
     if (q.isEmpty) return tabFiltered;
     return tabFiltered.where((o) {
       return o.customerName.toLowerCase().contains(q) ||
-             (o.id ?? '').toLowerCase().contains(q);
+             (o.id ?? '').toLowerCase().contains(q) ||
+             o.customerContact.toLowerCase().contains(q);
     }).toList();
   }
 
@@ -104,7 +174,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return Container(
       color: AppColors.bg,
       child: StreamBuilder<QuerySnapshot>(
-        stream: FirestoreService.streamOrders(),
+        stream: FirestoreService.streamLiveOrders(),
         builder: (context, snapshot) {
           if (snapshot.hasError) return _streamError();
           final orders = (snapshot.data?.docs ?? [])
@@ -192,9 +262,57 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  // Search bar
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        controller: _searchCtrl,
+                        style: TextStyle(fontSize: 13, color: AppColors.text),
+                        decoration: InputDecoration(
+                          hintText: 'Search by name, phone, or order ID…',
+                          hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                          prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
+                          prefixIconConstraints:
+                              const BoxConstraints(minWidth: 36, minHeight: 36),
+                          suffixIcon: _searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon: Icon(Icons.close, size: 15, color: AppColors.muted),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size(28, 28),
+                                    fixedSize: const Size(28, 28),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                )
+                              : null,
+                          filled: true,
+                          fillColor: AppColors.surface2,
+                          isDense: true,
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.border)),
+                          enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.border)),
+                          focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   // Tabs
                   Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(children: _tabs.map((t) {
@@ -251,10 +369,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       child: Center(child: Column(children: [
                         Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.muted),
                         const SizedBox(height: 12),
-                        Text('No orders', style: TextStyle(fontSize: 14, color: AppColors.muted)),
+                        Text(
+                          _searchQuery.isNotEmpty
+                              ? 'No results for "${_searchQuery.trim()}"'
+                              : 'No orders',
+                          style: TextStyle(fontSize: 14, color: AppColors.muted),
+                        ),
                         const SizedBox(height: 4),
-                        Text('Tap "New Order" to get started',
-                            style: TextStyle(fontSize: 12, color: AppColors.border)),
+                        Text(
+                          _searchQuery.isNotEmpty
+                              ? 'Try a different name, phone, or order ID'
+                              : 'Tap "New Order" to get started',
+                          style: TextStyle(fontSize: 12, color: AppColors.border),
+                        ),
                       ])),
                     )
                   else
@@ -278,6 +405,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           DataColumn(label: Text('Amount',    style: _colStyle())),
                           DataColumn(label: Text('Payment',   style: _colStyle())),
                           DataColumn(label: Text('Status',    style: _colStyle())),
+                          DataColumn(label: Text('Time',      style: _colStyle())),
                           DataColumn(label: Text('Actions',   style: _colStyle())),
                         ],
                         rows: filtered.map((o) {
@@ -308,6 +436,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                         fontWeight: FontWeight.w500)),
                                     Text(o.customerContact, style: TextStyle(
                                         fontSize: 10, color: AppColors.text2)),
+                                    _customerStatusChip(o.customerId),
                                   ],
                                 ),
                               )),
@@ -324,6 +453,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               DataCell(_paymentCell(o)),
                               // Status
                               DataCell(_statusBadge(o.status)),
+                              // Time placed
+                              DataCell(Text(
+                                _relTime(o.createdAt),
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.muted,
+                                    fontFamily: 'monospace'),
+                              )),
                               // Actions
                               DataCell(_actionButtons(context, o)),
                             ],
@@ -439,12 +576,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         fontSize: 15,
                         color: AppColors.text,
                         fontWeight: FontWeight.bold)),
+                _customerStatusChip(o.customerId),
                 const SizedBox(height: 2),
                 Text(o.displayId,
                     style: TextStyle(
                         fontSize: 11,
                         color: AppColors.muted,
                         fontFamily: 'monospace')),
+                Text(_relTime(o.createdAt),
+                    style: TextStyle(fontSize: 10, color: AppColors.muted)),
               ]),
             ),
             _statusBadge(o.status),
@@ -1051,10 +1191,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _confirmAdvance(BuildContext context, OrderModel o,
       String nextStatus, String nextLabel) {
     final showPayOption = (nextStatus == 'Delivered' || nextStatus == 'Picked Up') && o.paymentStatus == 'Unpaid';
-    bool alsoMarkPaid = showPayOption; // default checked when delivering unpaid
 
     showDialog(
       context: context,
+      barrierDismissible: !showPayOption,
       builder: (_) => StatefulBuilder(
         builder: (ctx, setS) => Dialog(
           backgroundColor: AppColors.surface,
@@ -1080,92 +1220,129 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   style: TextStyle(color: AppColors.muted, fontSize: 13),
                   textAlign: TextAlign.center),
 
-              // ── Mark Paid checkbox — only when delivering an unpaid order ──
+              // ── Payment gate: forced choice when completing an unpaid order ──
               if (showPayOption) ...[
                 const SizedBox(height: 14),
-                GestureDetector(
-                  onTap: () => setS(() => alsoMarkPaid = !alsoMarkPaid),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: alsoMarkPaid
-                          ? AppColors.accent2.withValues(alpha: 0.08)
-                          : AppColors.surface2,
-                      border: Border.all(
-                        color: alsoMarkPaid
-                            ? AppColors.accent2.withValues(alpha: 0.4)
-                            : AppColors.border,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(children: [
-                      Icon(
-                        alsoMarkPaid
-                            ? Icons.check_box
-                            : Icons.check_box_outline_blank,
-                        color: alsoMarkPaid
-                            ? AppColors.accent2
-                            : AppColors.muted,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Also mark payment as received'
-                          ' (₱${o.amount.toStringAsFixed(0)})',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: alsoMarkPaid
-                                ? AppColors.accent2
-                                : AppColors.text2,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ]),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn.withValues(alpha: 0.08),
+                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
+                    borderRadius: BorderRadius.circular(8),
                   ),
+                  child: Row(children: [
+                    Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
+                      'Choose how to proceed:',
+                      style: TextStyle(fontSize: 12, color: AppColors.warn,
+                          fontWeight: FontWeight.w500),
+                    )),
+                  ]),
                 ),
-              ],
-
-              const SizedBox(height: 20),
-              Row(children: [
-                Expanded(child: OutlinedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.muted,
-                      side: BorderSide(color: AppColors.border)),
-                  child: const Text('Back'),
-                )),
-                const SizedBox(width: 12),
-                Expanded(child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent,
-                      foregroundColor: Colors.white),
-                  onPressed: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, nextStatus);
-                    if (showPayOption && alsoMarkPaid) {
-                      await FirestoreService.updateOrderPayment(
-                          o.id!, 'Paid');
-                    }
-                    if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent2,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.check_circle_outline, size: 15),
+                    label: Text('Payment Received — Paid + $nextStatus',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    onPressed: () async {
+                      await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                      await FirestoreService.updateOrderPayment(o.id!, 'Paid');
                       if (o.isRefill) {
                         await FirestoreService.refillGallons(o.gallonIds);
                       } else {
                         await FirestoreService.autoRegisterGallons(
-                          orderId:      o.id!,
-                          customerId:   o.customerId,
-                          customerName: o.customerName,
-                          quantity:     o.quantity,
+                          orderId: o.id!, customerId: o.customerId,
+                          customerName: o.customerName, quantity: o.quantity,
                         );
                       }
-                    }
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  child: Text(nextLabel),
-                )),
-              ]),
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.warn,
+                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.pending_outlined, size: 15),
+                    label: Text('$nextStatus — Keep Payment Pending',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    onPressed: () async {
+                      await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                      await FirestoreService.logPendingDelivery(o.id!);
+                      if (o.isRefill) {
+                        await FirestoreService.refillGallons(o.gallonIds);
+                      } else {
+                        await FirestoreService.autoRegisterGallons(
+                          orderId: o.id!, customerId: o.customerId,
+                          customerName: o.customerName, quantity: o.quantity,
+                        );
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border),
+                    ),
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Back'),
+                  ),
+                ),
+              ] else ...[
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border)),
+                    child: const Text('Back'),
+                  )),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white),
+                    onPressed: () async {
+                      await FirestoreService.updateOrderStatus(
+                          o.id!, nextStatus);
+                      if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                        if (o.isRefill) {
+                          await FirestoreService.refillGallons(o.gallonIds);
+                        } else {
+                          await FirestoreService.autoRegisterGallons(
+                            orderId:      o.id!,
+                            customerId:   o.customerId,
+                            customerName: o.customerName,
+                            quantity:     o.quantity,
+                          );
+                        }
+                      }
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    child: Text(nextLabel),
+                  )),
+                ]),
+              ],
             ]),
           ),
         ),
@@ -1320,7 +1497,6 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   bool _updatingStatus  = false;
   bool _updatingPayment = false;
   bool _cancelling      = false;
-  bool _alsoMarkPaid    = true;
   bool _notifying       = false;
 
   OrderModel get o => widget.order;
@@ -1564,7 +1740,9 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                                   Icon(
                                     wasPaid
                                         ? Icons.check_circle_outline
-                                        : Icons.undo,
+                                        : status == 'PendingAcknowledged'
+                                            ? Icons.pending_outlined
+                                            : Icons.undo,
                                     size: 13,
                                     color: wasPaid
                                         ? AppColors.accent2
@@ -1574,7 +1752,10 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                                   Expanded(child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text('Marked $status by $byName',
+                                      Text(
+                                          status == 'PendingAcknowledged'
+                                              ? 'Delivered with payment pending by $byName'
+                                              : 'Marked $status by $byName',
                                           style: TextStyle(fontSize: 12,
                                               color: AppColors.text2),
                                           overflow: TextOverflow.ellipsis),
@@ -1600,103 +1781,138 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
 
                 // ── Action footer ─────────────────────────────────────────
                 if (!isCancelled && !isDelivered && nextLabel.isNotEmpty) ...[
-                  // When delivering an unpaid order, offer to mark paid too
-                  if (nextStatus == 'Delivered' && !isPaid) ...[
-                    GestureDetector(
-                      onTap: () =>
-                          setState(() => _alsoMarkPaid = !_alsoMarkPaid),
-                      child: Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: _alsoMarkPaid
-                              ? AppColors.accent2.withValues(alpha: 0.08)
-                              : AppColors.surface2,
-                          border: Border.all(
-                            color: _alsoMarkPaid
-                                ? AppColors.accent2.withValues(alpha: 0.4)
-                                : AppColors.border,
-                          ),
-                          borderRadius: BorderRadius.circular(8),
+                  // Payment gate: forced choice when completing an unpaid order
+                  if ((nextStatus == 'Delivered' || nextStatus == 'Picked Up') && !isPaid) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.warn.withValues(alpha: 0.08),
+                        border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(
+                          'Payment of ₱${o.amount.toStringAsFixed(0)} unpaid — choose:',
+                          style: TextStyle(fontSize: 12, color: AppColors.warn,
+                              fontWeight: FontWeight.w500),
+                        )),
+                      ]),
+                    ),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _updatingStatus ? null : () async {
+                          setState(() => _updatingStatus = true);
+                          final nav = Navigator.of(context);
+                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                          if (nextStatus == 'Delivered') {
+                            if (o.isRefill) {
+                              await FirestoreService.refillGallons(o.gallonIds);
+                            } else {
+                              await FirestoreService.autoRegisterGallons(
+                                orderId: o.id!, customerId: o.customerId,
+                                customerName: o.customerName, quantity: o.quantity,
+                              );
+                            }
+                          }
+                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent2,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
                         ),
-                        child: Row(children: [
-                          Icon(
-                            _alsoMarkPaid
-                                ? Icons.check_box
-                                : Icons.check_box_outline_blank,
-                            color: _alsoMarkPaid
-                                ? AppColors.accent2
-                                : AppColors.muted,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Also mark payment as received'
-                              ' (₱${o.amount.toStringAsFixed(0)})',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: _alsoMarkPaid
-                                    ? AppColors.accent2
-                                    : AppColors.text2,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ]),
+                        icon: _updatingStatus
+                            ? const SizedBox(width: 15, height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.check_circle_outline, size: 15),
+                        label: const Text('Payment Received — Paid + Delivered',
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _updatingStatus ? null : () async {
+                          setState(() => _updatingStatus = true);
+                          final nav = Navigator.of(context);
+                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          await FirestoreService.logPendingDelivery(o.id!);
+                          if (nextStatus == 'Delivered') {
+                            if (o.isRefill) {
+                              await FirestoreService.refillGallons(o.gallonIds);
+                            } else {
+                              await FirestoreService.autoRegisterGallons(
+                                orderId: o.id!, customerId: o.customerId,
+                                customerName: o.customerName, quantity: o.quantity,
+                              );
+                            }
+                          }
+                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.warn,
+                          side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: _updatingStatus
+                            ? SizedBox(width: 15, height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.warn))
+                            : const Icon(Icons.pending_outlined, size: 15),
+                        label: const Text('Deliver — Keep Payment Pending',
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                      ),
+                    ),
+                  ] else ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _updatingStatus
+                            ? null
+                            : () async {
+                                setState(() => _updatingStatus = true);
+                                final nav = Navigator.of(context);
+                                await FirestoreService.updateOrderStatus(
+                                    o.id!, nextStatus);
+                                if (nextStatus == 'Delivered') {
+                                  if (o.isRefill) {
+                                    await FirestoreService.refillGallons(
+                                        o.gallonIds);
+                                  } else {
+                                    await FirestoreService.autoRegisterGallons(
+                                      orderId:      o.id!,
+                                      customerId:   o.customerId,
+                                      customerName: o.customerName,
+                                      quantity:     o.quantity,
+                                    );
+                                  }
+                                }
+                                if (mounted) {
+                                  setState(() => _updatingStatus = false);
+                                  nav.pop();
+                                }
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: nextColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                        ),
+                        icon: _updatingStatus
+                            ? const SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : Icon(nextIcon, size: 16),
+                        label: Text(nextLabel,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
                       ),
                     ),
                   ],
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton.icon(
-                      onPressed: _updatingStatus
-                          ? null
-                          : () async {
-                              setState(() => _updatingStatus = true);
-                              final nav = Navigator.of(context);
-                              await FirestoreService.updateOrderStatus(
-                                  o.id!, nextStatus);
-                              if (nextStatus == 'Delivered' &&
-                                  !isPaid &&
-                                  _alsoMarkPaid) {
-                                await FirestoreService.updateOrderPayment(
-                                    o.id!, 'Paid');
-                              }
-                              if (nextStatus == 'Delivered') {
-                                if (o.isRefill) {
-                                  await FirestoreService.refillGallons(
-                                      o.gallonIds);
-                                } else {
-                                  await FirestoreService.autoRegisterGallons(
-                                    orderId:      o.id!,
-                                    customerId:   o.customerId,
-                                    customerName: o.customerName,
-                                    quantity:     o.quantity,
-                                  );
-                                }
-                              }
-                              if (mounted) {
-                                setState(() => _updatingStatus = false);
-                                nav.pop();
-                              }
-                            },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: nextColor,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      icon: _updatingStatus
-                          ? const SizedBox(
-                              width: 16, height: 16,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white))
-                          : Icon(nextIcon, size: 16),
-                      label: Text(nextLabel,
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                    ),
-                  ),
                   const SizedBox(height: 8),
                 ],
 

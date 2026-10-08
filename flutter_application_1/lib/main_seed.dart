@@ -6,6 +6,7 @@
 
 // ignore_for_file: avoid_print
 
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -177,6 +178,260 @@ class _SeedScreenState extends State<_SeedScreen> {
     }
   }
 
+  Future<void> _cleanInventory() async {
+    setState(() => _busy = true);
+    _append('── Clean Inventory ──────────────────');
+    final db  = FirebaseFirestore.instance;
+    final col = db.collection('inventory');
+
+    // Read every doc — no filter (we want to see the full state)
+    final snap = await col.get();
+    _append('  Found ${snap.docs.length} total doc(s)');
+
+    // Group by name
+    final Map<String, List<QueryDocumentSnapshot<Map<String, dynamic>>>> byName = {};
+    for (final doc in snap.docs) {
+      final name = doc.data()['name'] as String? ?? '';
+      (byName[name] ??= []).add(doc);
+    }
+
+    final List<DocumentReference> toDelete = [];
+    final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>> kept = {};
+
+    for (final entry in byName.entries) {
+      final name = entry.key;
+      final docs = entry.value;
+
+      if (!_kTargetNames.contains(name)) {
+        // Not a target item — delete every copy
+        for (final d in docs) {
+          toDelete.add(d.reference);
+          _append('  DELETE (non-target): "$name" [${d.id}]');
+        }
+      } else {
+        // Target item — keep the copy with the highest 'total'; delete the rest
+        final sorted = List.of(docs)
+          ..sort((a, b) {
+            final aT = (a.data()['total'] as num?)?.toInt() ?? 0;
+            final bT = (b.data()['total'] as num?)?.toInt() ?? 0;
+            return bT.compareTo(aT); // descending
+          });
+        kept[name] = sorted.first;
+        _append('  KEEP: "$name" [${sorted.first.id}]'
+            ' (total=${sorted.first.data()['total'] ?? 0})');
+        for (final d in sorted.skip(1)) {
+          toDelete.add(d.reference);
+          _append('  DELETE (duplicate): "$name" [${d.id}]'
+              ' (total=${d.data()['total'] ?? 0})');
+        }
+      }
+    }
+
+    // Execute deletions
+    if (toDelete.isNotEmpty) {
+      var batch = db.batch();
+      int n = 0;
+      for (final ref in toDelete) {
+        batch.delete(ref);
+        n++;
+        if (n % 400 == 0) { await batch.commit(); batch = db.batch(); }
+      }
+      if (n % 400 != 0) await batch.commit();
+      _append('  Deleted ${toDelete.length} doc(s)');
+    } else {
+      _append('  Nothing to delete');
+    }
+
+    // Create any target items that were completely absent
+    int created = 0;
+    for (final name in _kTargetNames) {
+      if (!kept.containsKey(name)) {
+        await col.add(Map<String, dynamic>.from(_kDefaultInventory[name]!));
+        _append('  CREATED (was missing): "$name"');
+        created++;
+      }
+    }
+
+    final finalCount = kept.length + created;
+    _append('');
+    _append('── Complete: ${kept.length} kept'
+        ' · ${toDelete.length} deleted · $created created');
+    _append('   Inventory now has $finalCount doc(s) — target: 3');
+    _append(finalCount == 3
+        ? '   ✓ Exactly 3 items confirmed. Safe to run again (idempotent).'
+        : '   ✗ Unexpected count ($finalCount) — check Firestore manually.');
+
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _backfillLiveOrders() async {
+    setState(() => _busy = true);
+    _append('── Backfill isHistorical:false ───────');
+    final db = FirebaseFirestore.instance;
+    try {
+      _append('  Reading all order docs…');
+      final snap = await db.collection('orders').get();
+      _append('  Read ${snap.docs.length} total doc(s)');
+
+      // Find docs where isHistorical field is entirely absent (not true, not false).
+      final toFix = snap.docs.where((d) {
+        return !d.data().containsKey('isHistorical');
+      }).toList();
+
+      if (toFix.isEmpty) {
+        _append('  No docs missing isHistorical — nothing to do.');
+        _append('  ✓ streamLiveOrders() is safe to use.');
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+
+      _append('  Found ${toFix.length} doc(s) missing the field — writing isHistorical:false…');
+      var batch = db.batch();
+      int count = 0;
+      for (final doc in toFix) {
+        batch.update(doc.reference, {'isHistorical': false});
+        count++;
+        if (count % 400 == 0) {
+          await batch.commit();
+          _append('  Batch committed ($count of ${toFix.length})…');
+          batch = db.batch();
+        }
+      }
+      if (count % 400 != 0) await batch.commit();
+      _append('  Done — $count doc(s) updated.');
+      _append('  ✓ streamLiveOrders() will now return these documents.');
+    } catch (e) {
+      _append('  ERROR: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _migrateSubscribedCustomers() async {
+    setState(() => _busy = true);
+    _append('── Migrate Subscribed → Regular ──────');
+    final db = FirebaseFirestore.instance;
+    try {
+      final snap = await db.collection('customers')
+          .where('type', isEqualTo: 'Subscribed')
+          .get();
+      if (snap.docs.isEmpty) {
+        _append('  No customers with type "Subscribed" found — nothing to do.');
+      } else {
+        _append('  Found ${snap.docs.length} customer(s) to migrate…');
+        var batch = db.batch();
+        int count = 0;
+        for (final doc in snap.docs) {
+          batch.update(doc.reference, {'type': 'Regular'});
+          count++;
+          if (count % 400 == 0) {
+            await batch.commit();
+            _append('  Batch committed ($count of ${snap.docs.length})…');
+            batch = db.batch();
+          }
+        }
+        if (count % 400 != 0) await batch.commit();
+        _append('  Done — $count customer(s) updated to "Regular".');
+      }
+    } catch (e) {
+      _append('  ERROR: $e');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importHistorical() async {
+    setState(() => _busy = true);
+    _append('── Import Historical Data ────────────');
+    final db     = FirebaseFirestore.instance;
+    final bundle = DefaultAssetBundle.of(context);
+
+    try {
+      // Step 1: clear existing historical+demo orders to allow safe re-run
+      _append('Clearing existing historical records…');
+      final existing = await db.collection('orders')
+          .where('isHistorical', isEqualTo: true)
+          .where('_demo', isEqualTo: true)
+          .get();
+      if (existing.docs.isNotEmpty) {
+        var delBatch = db.batch();
+        int dc = 0;
+        for (final d in existing.docs) {
+          delBatch.delete(d.reference);
+          dc++;
+          if (dc % 400 == 0) { await delBatch.commit(); delBatch = db.batch(); }
+        }
+        if (dc % 400 != 0) await delBatch.commit();
+        _append('  Cleared ${existing.docs.length} existing historical record(s)');
+      } else {
+        _append('  Nothing to clear');
+      }
+
+      // Step 2: load JSON from assets
+      _append('Loading historical_orders.json…');
+      final raw = await bundle.loadString('assets/historical_orders.json');
+      final List<dynamic> records = jsonDecode(raw) as List<dynamic>;
+      _append('  Loaded ${records.length} records');
+
+      // Step 3: write in batches of 400
+      _append('Writing to Firestore…');
+      var batch = db.batch();
+      int written = 0;
+      int batchNum = 1;
+      for (final item in records) {
+        final r = item as Map<String, dynamic>;
+        final dateStr = r['date'] as String;
+        final parts = dateStr.split('-');
+        final dt = DateTime(
+          int.parse(parts[0]),
+          int.parse(parts[1]),
+          int.parse(parts[2]),
+          12, 0, 0,
+        );
+        final doc = <String, dynamic>{
+          'customerName':    r['customerName'] ?? '',
+          'customerContact': '',
+          'address':         r['address'] ?? '',
+          'amount':          (r['amount'] as num).toDouble(),
+          'quantity':        (r['quantity'] as num).toInt(),
+          'orderCategory':   r['orderCategory'] ?? 'Refill',
+          'type':            r['type'] ?? 'Delivery',
+          'paymentMethod':   'Cash',
+          'paymentStatus':   'Paid',
+          'status':          'Delivered',
+          'createdAt':       Timestamp.fromDate(dt),
+          'customerId':      '',
+          'isHistorical':    true,
+          'pointsAwarded':   true,
+          '_demo':           true,
+        };
+        batch.set(db.collection('orders').doc(), doc);
+        written++;
+        if (written % 400 == 0) {
+          await batch.commit();
+          _append('  Batch $batchNum committed ($written of ${records.length})…');
+          batchNum++;
+          batch = db.batch();
+        }
+      }
+      if (written % 400 != 0) {
+        await batch.commit();
+        _append('  Batch $batchNum committed (final)');
+      }
+
+      _append('');
+      _append('══ IMPORT COMPLETE ════════════════════════════');
+      _append('  ${records.length} historical orders written');
+      _append('  isHistorical: true  |  _demo: true  |  status: Delivered');
+      _append('  Re-run is safe — existing records are cleared first.');
+    } catch (e, st) {
+      _append('✗ ERROR: $e');
+      _append('$st');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -243,6 +498,62 @@ class _SeedScreenState extends State<_SeedScreen> {
                     ),
                   ),
                 ]),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _cleanInventory,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFF59E0B),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Clean Inventory',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _importHistorical,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF6366F1),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Import Historical Data',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _migrateSubscribedCustomers,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F766E),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Migrate: Subscribed → Regular (one-time)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _backfillLiveOrders,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF7C3AED),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Backfill isHistorical:false on Live Orders (one-time)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
                 const SizedBox(height: 8),
                 const Text('Recommended: tap Wipe first, then Seed — safe to run multiple times.',
                     style: TextStyle(color: Color(0xFF64748B), fontSize: 11)),
@@ -380,6 +691,7 @@ Map<String, dynamic> _o({
     'cashTendered':   ?tender,
     'change':         ?change,
     'notes':          ?notes,
+    'isHistorical': false,
     '_demo': true,
   };
 }
@@ -424,12 +736,12 @@ Map<String, Map<String, dynamic>> _customerDocs() => {
   },
   'demo_c05': {
     'fullName': 'Evangeline Flores',       'contact': '09561234571',
-    'address':  '90 A. Mabini St, Caloocan City',    'type': 'Subscribed',
+    'address':  '90 A. Mabini St, Caloocan City',    'type': 'Regular',
     'verified': true,  '_demo': true,
   },
   'demo_c06': {
     'fullName': 'Mark Anthony Villanueva', 'contact': '09651234572',
-    'address':  '23 P. Burgos St, Caloocan City',    'type': 'Subscribed',
+    'address':  '23 P. Burgos St, Caloocan City',    'type': 'Regular',
     'verified': true,  '_demo': true,
   },
   'demo_c07': {
@@ -505,13 +817,13 @@ Map<String, Map<String, dynamic>> _gallonDocs() {
   add('demo_g_13', 'demo_c04', 3, 'GAL-DEMO-013');
   add('demo_g_14', 'demo_c04', 3, 'GAL-DEMO-014');
   add('demo_g_15', 'demo_c04', 2, 'GAL-DEMO-015');
-  // c05 — 5 gallons (Subscribed, frequent customer)
+  // c05 — 5 gallons (Regular, frequent customer)
   add('demo_g_16', 'demo_c05', 7, 'GAL-DEMO-016');
   add('demo_g_17', 'demo_c05', 7, 'GAL-DEMO-017');
   add('demo_g_18', 'demo_c05', 6, 'GAL-DEMO-018');
   add('demo_g_19', 'demo_c05', 6, 'GAL-DEMO-019');
   add('demo_g_20', 'demo_c05', 5, 'GAL-DEMO-020');
-  // c06 — 4 gallons (Subscribed)
+  // c06 — 4 gallons (Regular)
   add('demo_g_21', 'demo_c06', 5, 'GAL-DEMO-021');
   add('demo_g_22', 'demo_c06', 5, 'GAL-DEMO-022');
   add('demo_g_23', 'demo_c06', 4, 'GAL-DEMO-023');
@@ -527,6 +839,35 @@ Map<String, Map<String, dynamic>> _gallonDocs() {
 
   return docs;
 }
+
+// ─── Inventory cleanup constants ─────────────────────────────────────────
+
+const Set<String> _kTargetNames = {
+  '5-Gallon Container',
+  'Large Bottle 1L',
+  'Small Bottle 500ml',
+};
+
+// Canonical defaults used when a target item is missing after cleanup.
+// Stock numbers are zeroed deliberately — real live data is never overwritten,
+// only missing items are created so staff can enter real counts.
+const Map<String, Map<String, Object>> _kDefaultInventory = {
+  '5-Gallon Container': {
+    'name': '5-Gallon Container', 'category': 'Gallon', 'unit': 'pcs',
+    'total': 0, 'available': 0, 'outInUse': 0, 'damaged': 0,
+    'reorderLevel': 10,
+  },
+  'Large Bottle 1L': {
+    'name': 'Large Bottle 1L', 'category': 'Supply', 'unit': 'pcs',
+    'total': 0, 'available': 0, 'outInUse': 0, 'damaged': 0,
+    'reorderLevel': 10,
+  },
+  'Small Bottle 500ml': {
+    'name': 'Small Bottle 500ml', 'category': 'Supply', 'unit': 'pcs',
+    'total': 0, 'available': 0, 'outInUse': 0, 'damaged': 0,
+    'reorderLevel': 10,
+  },
+};
 
 // ─── Inventory (3 sellable end-products) ──────────────────────────────────
 List<Map<String, dynamic>> _inventoryDocs() => [

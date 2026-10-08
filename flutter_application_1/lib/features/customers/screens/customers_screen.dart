@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
@@ -12,15 +15,28 @@ class CustomersScreen extends StatefulWidget {
 }
 
 class _CustomersScreenState extends State<CustomersScreen> {
+  // ── Search ────────────────────────────────────────────────────────────────
+  String _searchQuery = '';
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _searchCtrl.addListener(() {
+      _debounce?.cancel();
+      _debounce = Timer(const Duration(milliseconds: 250), () {
+        if (mounted) setState(() => _searchQuery = _searchCtrl.text);
+      });
+    });
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _debounce?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -51,10 +67,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
           final customers = (snapshot.data?.docs ?? [])
               .map((d) => CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
               .toList();
-          final total      = customers.length;
-          final regular    = customers.where((c) => c.type == 'Regular').length;
-          final subscribed = customers.where((c) => c.type == 'Subscribed').length;
-          final verified   = customers.where((c) => c.verified).length;
+          final total    = customers.length;
+          final regular  = customers.where((c) => c.type == 'Regular').length;
+          final newCount = customers.where((c) => c.type == 'New').length;
+          final verified = customers.where((c) => c.verified).length;
+
+          final q = _searchQuery.trim().toLowerCase();
+          final displayedCustomers = q.isEmpty
+              ? customers
+              : customers.where((c) =>
+                  c.fullName.toLowerCase().contains(q) ||
+                  c.contact.toLowerCase().contains(q) ||
+                  c.address.toLowerCase().contains(q)).toList();
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -78,15 +102,144 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
               // ── KPI row ─────────────────────────────────────────────────
               Row(children: [
-                _kpi('TOTAL',      total.toString(),      AppColors.accent,             Icons.people),
+                Expanded(child: KpiCard(label: 'TOTAL',    value: total.toString(),    accentColor: AppColors.accent,  iconData: Icons.people,           horizontal: true)),
                 const SizedBox(width: 12),
-                _kpi('REGULAR',    regular.toString(),    AppColors.accent2,            Icons.person),
+                Expanded(child: KpiCard(label: 'REGULAR',  value: regular.toString(),  accentColor: AppColors.accent2, iconData: Icons.person,           horizontal: true)),
                 const SizedBox(width: 12),
-                _kpi('SUBSCRIBED', subscribed.toString(), AppColors.warn,               Icons.star),
+                Expanded(child: KpiCard(label: 'NEW',      value: newCount.toString(), accentColor: AppColors.warn,    iconData: Icons.person_add,       horizontal: true)),
                 const SizedBox(width: 12),
-                _kpi('VERIFIED',   verified.toString(),   AppColors.accent2,      Icons.verified_user),
+                Expanded(child: KpiCard(label: 'VERIFIED', value: verified.toString(), accentColor: AppColors.accent2, iconData: Icons.verified_user,    horizontal: true)),
               ]),
-              const SizedBox(height: 24),
+              const SizedBox(height: 16),
+
+              // ── Top Customers by Revenue ─────────────────────────────────
+              StreamBuilder<QuerySnapshot>(
+                stream: FirestoreService.streamOrders(),
+                builder: (context, ordSnap) {
+                  final orders = (ordSnap.data?.docs ?? [])
+                      .map((d) => OrderModel.fromMap(
+                          d.id, d.data() as Map<String, dynamic>))
+                      .where((o) =>
+                          o.paymentStatus == 'Paid' &&
+                          o.status != 'Cancelled' &&
+                          o.customerName.isNotEmpty)
+                      .toList();
+
+                  // Group by customerName: sum revenue + track latest order date
+                  final Map<String, double>    totals    = {};
+                  final Map<String, DateTime?> lastDates = {};
+                  for (final o in orders) {
+                    totals[o.customerName] =
+                        (totals[o.customerName] ?? 0) + o.amount;
+                    if (o.createdAt != null) {
+                      final prev = lastDates[o.customerName];
+                      if (prev == null || o.createdAt!.isAfter(prev)) {
+                        lastDates[o.customerName] = o.createdAt;
+                      }
+                    }
+                  }
+
+                  if (totals.isEmpty) return const SizedBox.shrink();
+
+                  final ranked = totals.entries.toList()
+                    ..sort((a, b) => b.value.compareTo(a.value));
+                  final top5 = ranked.take(5).toList();
+
+                  const monthAbbr = [
+                    'Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec',
+                  ];
+                  String fmtDate(DateTime? d) {
+                    if (d == null) return '—';
+                    return '${monthAbbr[d.month - 1]} ${d.day}, ${d.year}';
+                  }
+                  String fmtAmt(double v) =>
+                      v >= 1000 ? '₱${(v / 1000).toStringAsFixed(1)}k'
+                                : '₱${v.toStringAsFixed(0)}';
+
+                  return Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface,
+                      border: Border.all(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                        child: Row(children: [
+                          Icon(Icons.emoji_events_outlined,
+                              size: 15, color: AppColors.accent2),
+                          const SizedBox(width: 6),
+                          Text('Top Customers',
+                              style: AppTextStyles.cardTitle),
+                          const SizedBox(width: 6),
+                          Text('· by revenue (all time)',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppColors.muted)),
+                        ]),
+                      ),
+                      Divider(color: AppColors.border, height: 1),
+                      ...top5.asMap().entries.map((entry) {
+                        final rank  = entry.key + 1;
+                        final name  = entry.value.key;
+                        final total = entry.value.value;
+                        final last  = lastDates[name];
+                        final isTop = rank == 1;
+                        return Container(
+                          color: isTop
+                              ? AppColors.accent2.withValues(alpha: 0.05)
+                              : null,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 10),
+                          child: Row(children: [
+                            SizedBox(
+                              width: 20,
+                              child: Text('$rank',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: isTop
+                                          ? AppColors.accent2
+                                          : AppColors.muted,
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(name,
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.text,
+                                      fontWeight: isTop
+                                          ? FontWeight.w600
+                                          : FontWeight.normal),
+                                  overflow: TextOverflow.ellipsis),
+                            ),
+                            const SizedBox(width: 12),
+                            Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                              Text(fmtAmt(total),
+                                  style: TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.accent2,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures()
+                                      ])),
+                              Text(fmtDate(last),
+                                  style: TextStyle(
+                                      fontSize: 10, color: AppColors.muted)),
+                            ]),
+                          ]),
+                        );
+                      }),
+                    ]),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
 
               // ── Customer table ───────────────────────────────────────────
               Container(
@@ -98,12 +251,70 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                      Text('Customer List', style: AppTextStyles.cardTitle),
-                      Text('$total record${total == 1 ? "" : "s"}',
-                          style: TextStyle(fontSize: 11, color: AppColors.muted)),
-                    ]),
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('Customer List', style: AppTextStyles.cardTitle),
+                            Text(
+                              _searchQuery.isNotEmpty
+                                  ? '${displayedCustomers.length} of $total'
+                                  : '$total record${total == 1 ? "" : "s"}',
+                              style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 36,
+                          child: TextField(
+                            controller: _searchCtrl,
+                            style: TextStyle(fontSize: 13, color: AppColors.text),
+                            decoration: InputDecoration(
+                              hintText: 'Search by name, phone, or address…',
+                              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                              prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
+                              prefixIconConstraints:
+                                  const BoxConstraints(minWidth: 36, minHeight: 36),
+                              suffixIcon: _searchQuery.isNotEmpty
+                                  ? IconButton(
+                                      icon: Icon(Icons.close, size: 15,
+                                          color: AppColors.muted),
+                                      onPressed: () {
+                                        _searchCtrl.clear();
+                                        setState(() => _searchQuery = '');
+                                      },
+                                      style: IconButton.styleFrom(
+                                        minimumSize: const Size(28, 28),
+                                        fixedSize: const Size(28, 28),
+                                        padding: EdgeInsets.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                    )
+                                  : null,
+                              filled: true,
+                              fillColor: AppColors.surface2,
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 8),
+                              border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: AppColors.border)),
+                              enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: AppColors.border)),
+                              focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide:
+                                      BorderSide(color: AppColors.accent, width: 1.5)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Divider(color: AppColors.border, height: 1),
                   if (customers.isEmpty)
@@ -115,6 +326,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
                         Text('No customers yet',
                             style: TextStyle(fontSize: 14, color: AppColors.muted)),
                         Text('Click Add Customer to get started',
+                            style: TextStyle(fontSize: 12, color: AppColors.border)),
+                      ])),
+                    )
+                  else if (displayedCustomers.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(48),
+                      child: Center(child: Column(children: [
+                        Icon(Icons.search_off, size: 48, color: AppColors.muted),
+                        const SizedBox(height: 12),
+                        Text('No results for "${_searchQuery.trim()}"',
+                            style: TextStyle(fontSize: 14, color: AppColors.muted)),
+                        const SizedBox(height: 4),
+                        Text('Try a different name, phone, or address',
                             style: TextStyle(fontSize: 12, color: AppColors.border)),
                       ])),
                     )
@@ -151,7 +375,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               DataColumn(label: SizedBox(width: wVerified, child: Text('Verified', style: _colStyle()))),
                               DataColumn(label: SizedBox(width: wActions,  child: Text('Actions',  style: _colStyle()))),
                             ],
-                            rows: customers.map((c) => DataRow(cells: [
+                            rows: displayedCustomers.map((c) => DataRow(cells: [
                               // Customer name + avatar — Expanded clips long names gracefully
                               DataCell(SizedBox(width: wCustomer, child: Row(children: [
                                 CircleAvatar(
@@ -242,37 +466,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
       fontSize: 10, color: AppColors.muted,
       fontWeight: FontWeight.w600, letterSpacing: 0.5);
 
-  Widget _kpi(String label, String value, Color color, IconData icon) =>
-      Expanded(child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, color: color, size: 18),
-          ),
-          const SizedBox(width: 12),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(label, style: TextStyle(fontSize: 9, color: AppColors.muted,
-                letterSpacing: 1, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 2),
-            Text(value, style: TextStyle(fontSize: 22, color: color,
-                fontWeight: FontWeight.bold, fontFamily: 'monospace')),
-          ]),
-        ]),
-      ));
-
   Widget _typeChip(String type) {
-    final color = type == 'Subscribed' ? AppColors.warn
-        : type == 'Regular' ? AppColors.accent2
+    final color = type == 'Regular' ? AppColors.accent2
+        : type == 'New' ? AppColors.warn
         : AppColors.muted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -399,7 +595,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               dropdownColor: AppColors.surface2,
               style: TextStyle(color: AppColors.text, fontSize: 13),
               decoration: _dropDeco('Customer Type'),
-              items: ['Regular', 'Subscribed', 'New'].map((t) => DropdownMenuItem(
+              items: ['Regular', 'New'].map((t) => DropdownMenuItem(
                   value: t, child: Text(t, style: TextStyle(color: AppColors.text)))).toList(),
               onChanged: (v) => setS(() => type = v!),
             ),
@@ -462,7 +658,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               dropdownColor: AppColors.surface2,
               style: TextStyle(color: AppColors.text, fontSize: 13),
               decoration: _dropDeco('Customer Type'),
-              items: ['Regular', 'Subscribed', 'New'].map((t) => DropdownMenuItem(
+              items: ['Regular', 'New'].map((t) => DropdownMenuItem(
                   value: t, child: Text(t, style: TextStyle(color: AppColors.text)))).toList(),
               onChanged: (v) => setS(() => type = v!),
             ),

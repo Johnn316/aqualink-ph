@@ -11,6 +11,7 @@ import 'package:flutter_application_1/features/analytics/screens/analytics_scree
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
+import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 
 class MainLayout extends StatefulWidget {
   final String role;
@@ -25,11 +26,6 @@ class _MainLayoutState extends State<MainLayout> {
   late final List<Widget> _screens;
   String _userName = '';
 
-  // Search state — wired to OrdersScreen only (index 1).
-  // Cleared whenever the user switches to a different screen.
-  String _searchQuery = '';
-  final _searchCtrl = TextEditingController();
-
   // Orders screen is always at nav index 1.
   static const _ordersIdx = 1;
 
@@ -39,10 +35,6 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   void _selectScreen(int index) {
-    if (index != _ordersIdx && _searchQuery.isNotEmpty) {
-      _searchCtrl.clear();
-      _searchQuery = '';
-    }
     setState(() => _selectedIndex = index);
   }
 
@@ -58,7 +50,8 @@ class _MainLayoutState extends State<MainLayout> {
       _NavItem(icon: Icons.qr_code_rounded,        label: 'QR Tracking'),
       _NavItem(icon: Icons.local_shipping_rounded, label: 'Delivery'),
       _NavItem(icon: Icons.inventory_2_rounded,    label: 'Inventory'),
-      _NavItem(icon: Icons.people_rounded,         label: 'Customers'),
+      _NavItem(icon: Icons.people_rounded,                    label: 'Customers'),
+      _NavItem(icon: Icons.chat_bubble_outline_rounded,       label: 'Inbox'),
       if (isAdmin)
         _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
       if (isAdmin)
@@ -77,6 +70,7 @@ class _MainLayoutState extends State<MainLayout> {
       const DeliveryScreen(),
       InventoryScreen(role: widget.role),
       const CustomersScreen(),
+      StaffConversationsScreen(role: widget.role),
       if (isAdmin) const AnalyticsScreen(),
       if (isAdmin) const ExpensesScreen(),
       if (isAdmin) const LogbookScreen(),
@@ -87,18 +81,13 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
-    _searchCtrl.dispose();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
 
-  // Returns the widget to show in the main content area.
-  // Orders screen is built here so it always receives the current searchQuery.
   Widget get _currentScreen {
-    if (_selectedIndex == _ordersIdx) {
-      return OrdersScreen(searchQuery: _searchQuery);
-    }
+    if (_selectedIndex == _ordersIdx) return const OrdersScreen();
     return _screens[_selectedIndex];
   }
 
@@ -192,7 +181,6 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget _buildTopBar(bool isMobile) {
-    final onOrders = _selectedIndex == _ordersIdx;
     return Container(
       height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -226,39 +214,6 @@ class _MainLayoutState extends State<MainLayout> {
           onPressed: _toggleTheme,
           tooltip: AppColors.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
         ),
-        // Search — functional on Orders screen, visible on desktop only.
-        // On other screens it's still tappable but the query has no consumer.
-        if (!isMobile)
-          SizedBox(
-            width: 180,
-            height: 32,
-            child: TextField(
-              controller: _searchCtrl,
-              onChanged: (v) => setState(() => _searchQuery = v),
-              style: TextStyle(fontSize: 12, color: AppColors.text),
-              decoration: InputDecoration(
-                hintText: onOrders ? 'Search orders...' : 'Search...',
-                hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                prefixIcon: Icon(Icons.search, size: 14, color: AppColors.muted),
-                prefixIconConstraints:
-                    const BoxConstraints(minWidth: 32, minHeight: 32),
-                filled: true,
-                fillColor: AppColors.surface2,
-                isDense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: AppColors.border)),
-                enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: AppColors.border)),
-                focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                    borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
-              ),
-            ),
-          ),
         const SizedBox(width: 8),
         // Avatar — tapping opens profile/logout menu
         PopupMenuButton<String>(
