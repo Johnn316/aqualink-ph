@@ -12,7 +12,7 @@ class OrderModel {
   final String type;             // 'Walk-in' | 'Delivery' | 'Pick-up'
   final String paymentMethod;    // 'Cash' | 'GCash' | 'COD'
   final String paymentStatus;    // 'Paid' | 'Unpaid'
-  final String status;           // 'Pending' | 'Confirmed' | 'In Transit' | 'Delivered' | 'Cancelled'
+  final String status;           // 'Pending' | 'Confirmed' | 'In Transit' | 'Delivered' | 'Ready for Pickup' | 'Picked Up' | 'Completed' | 'Cancelled'
   final List<String> gallonIds;  // Firestore doc IDs of gallons being refilled (Refill orders only)
   final String? notes;
   final DateTime? createdAt;

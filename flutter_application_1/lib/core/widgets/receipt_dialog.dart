@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
-@JS('window.print')
-external void _windowPrint();
+// Calls printReceiptHtml() defined in web/index.html.
+// Opens a new window containing only the receipt so the Flutter app UI
+// (navigation, etc.) is never included in the printout.
+@JS('printReceiptHtml')
+external void _printReceiptHtml(String html);
 
 class ReceiptDialog extends StatelessWidget {
   final OrderModel order;
@@ -202,7 +205,7 @@ class ReceiptDialog extends StatelessWidget {
                   Expanded(child: ElevatedButton.icon(
                     onPressed: () {
                       Navigator.pop(context);
-                      _windowPrint();
+                      _printReceiptHtml(_buildReceiptHtml(order));
                     },
                     style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.accent,
@@ -219,6 +222,102 @@ class ReceiptDialog extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  // ── Print helpers ─────────────────────────────────────────────────────────
+
+  /// Builds a standalone HTML string for the receipt print window.
+  static String _buildReceiptHtml(OrderModel o) {
+    final isPaid = o.paymentStatus == 'Paid';
+    final dateStr = o.createdAt != null ? _formatDateStatic(o.createdAt!) : '—';
+    final paidColor = isPaid ? '#388e3c' : '#f57c00';
+
+    String items;
+    if (o.type == 'Walk-in' && (o.notes?.isNotEmpty ?? false)) {
+      items = o.notes!.split(' | ')
+          .where((s) => s.trim().isNotEmpty)
+          .map((s) => '<tr><td colspan="3" style="padding:4px 0;font-size:12px;">$s</td></tr>')
+          .join();
+    } else {
+      final unitPrice = o.quantity > 0 ? o.amount / o.quantity : 0.0;
+      items = '''<tr>
+        <td style="padding:4px 0;font-size:12px;">Purified Water Gallon</td>
+        <td style="text-align:center;font-size:12px;">×${o.quantity}</td>
+        <td style="text-align:right;font-size:12px;font-family:monospace;">₱${o.amount.toStringAsFixed(2)}</td>
+      </tr>
+      <tr><td colspan="3" style="font-size:10px;color:#888;">₱${unitPrice.toStringAsFixed(2)} per unit</td></tr>''';
+    }
+
+    final tendered = (o.cashTendered ?? 0) > 0
+        ? '<tr><td style="color:#555;">Amount Tendered</td>'
+          '<td></td><td style="text-align:right;font-family:monospace;">₱${(o.cashTendered ?? 0).toStringAsFixed(2)}</td></tr>'
+          '<tr><td style="color:#388e3c;">Change</td>'
+          '<td></td><td style="text-align:right;font-family:monospace;color:#388e3c;">₱${(o.change ?? 0).toStringAsFixed(2)}</td></tr>'
+        : '';
+
+    return '''<!DOCTYPE html><html><head><meta charset="UTF-8">
+<title>Receipt — ${o.displayId}</title>
+<style>
+  body{font-family:sans-serif;max-width:400px;margin:20px auto;padding:20px;color:#212121;}
+  @media print{body{margin:0;}}
+  .hdr{background:linear-gradient(135deg,#1565c0,#2e7d32);color:#fff;padding:14px;border-radius:8px;text-align:center;margin-bottom:14px;}
+  .section{font-size:9px;color:#9e9e9e;text-transform:uppercase;letter-spacing:1px;font-weight:700;margin:10px 0 4px;}
+  .divider{border:none;border-top:1px solid #e0e0e0;margin:10px 0;}
+  table{width:100%;border-collapse:collapse;}
+  td{padding:3px 0;font-size:11px;vertical-align:top;}
+  .lbl{color:#757575;width:120px;}
+  .footer{text-align:center;font-size:10px;color:#9e9e9e;margin-top:14px;}
+</style></head><body>
+<div class="hdr">
+  <div style="font-size:16px;font-weight:700;">AquaLink PH</div>
+  <div style="font-size:11px;opacity:.8;">Edelycalie Water Refilling Station</div>
+  <div style="font-size:10px;opacity:.6;">Esguerra St., Caloocan City</div>
+</div>
+<div style="display:flex;justify-content:space-between;align-items:center;">
+  <span style="font-size:13px;font-weight:800;letter-spacing:1px;">OFFICIAL RECEIPT</span>
+  <span style="font-size:11px;font-weight:700;color:$paidColor;">${isPaid ? '✓ PAID' : '⏳ UNPAID'}</span>
+</div>
+<hr class="divider">
+<div class="section">Order Information</div>
+<table><tr><td class="lbl">Order ID</td><td style="font-family:monospace;color:#1565c0;">${o.displayId}</td></tr>
+<tr><td class="lbl">Date</td><td>$dateStr</td></tr>
+<tr><td class="lbl">Order Type</td><td>${o.type}</td></tr></table>
+<div class="section">Customer</div>
+<table><tr><td class="lbl">Name</td><td>${o.customerName}</td></tr>
+<tr><td class="lbl">Contact</td><td>${o.customerContact}</td></tr>
+${o.type == 'Delivery' && o.address.isNotEmpty ? '<tr><td class="lbl">Address</td><td>${o.address}</td></tr>' : ''}
+</table>
+<hr class="divider">
+<div class="section">Items</div>
+<table>$items</table>
+<hr class="divider">
+<table>
+<tr><td>Subtotal</td><td></td><td style="text-align:right;font-family:monospace;">₱${o.amount.toStringAsFixed(2)}</td></tr>
+<tr><td>Delivery Fee</td><td></td><td style="text-align:right;font-family:monospace;color:#9e9e9e;">₱0.00</td></tr>
+<tr><td style="font-weight:700;">TOTAL</td><td></td><td style="text-align:right;font-family:monospace;font-weight:700;color:#1565c0;">₱${o.amount.toStringAsFixed(2)}</td></tr>
+</table>
+<hr class="divider">
+<div class="section">Payment</div>
+<table>
+<tr><td class="lbl">Method</td><td>${o.paymentMethod}</td></tr>
+<tr><td class="lbl">Status</td><td style="color:$paidColor;">${o.paymentStatus}</td></tr>
+$tendered
+</table>
+<div class="footer">
+  <p>Thank you for choosing Edelycalie!</p>
+  <p>Business Hours: Mon–Fri  8:00 AM – 5:00 PM</p>
+  <p>This receipt serves as proof of purchase.</p>
+</div>
+</body></html>''';
+  }
+
+  static String _formatDateStatic(DateTime dt) {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h    = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
+    final m    = dt.minute.toString().padLeft(2, '0');
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}  $h:$m $ampm';
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────

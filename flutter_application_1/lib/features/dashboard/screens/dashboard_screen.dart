@@ -81,15 +81,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return labels[d.weekday % 7];
   }
 
-  BadgeType _badge(String status) {
-    switch (status) {
-      case 'Delivered':  return BadgeType.delivered;
-      case 'In Transit': return BadgeType.transit;
-      case 'Confirmed':  return BadgeType.pending;
-      case 'Cancelled':  return BadgeType.cancelled;
-      default:           return BadgeType.pending;
-    }
-  }
+  BadgeType _badge(String status) => switch (status) {
+    'Delivered'        => BadgeType.delivered,
+    'Picked Up'        => BadgeType.delivered,
+    'In Transit'       => BadgeType.transit,
+    'Confirmed'        => BadgeType.pending,
+    'Ready for Pickup' => BadgeType.pending,
+    'Pending'          => BadgeType.pending,
+    'Cancelled'        => BadgeType.cancelled,
+    'Completed'        => BadgeType.walkin,
+    _                  => BadgeType.pending,
+  };
 
   // ── build ─────────────────────────────────────────────────────────────────
   @override

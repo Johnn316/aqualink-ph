@@ -333,6 +333,15 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             icon: Icons.block_rounded,
             text: 'Account flagged as fake by staff.',
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: _smallBtn(
+              label: 'Unblock Account',
+              icon: Icons.lock_open_outlined,
+              color: AppColors.warn,
+              onTap: () => _confirmUnblock(context, o),
+            ),
+          ),
           const SizedBox(height: 4),
         ] else if (!isVerified) ...[
           _verifyBanner(
@@ -685,6 +694,45 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   o.customerId, verified: true);
             },
             child: const Text('Verify Customer',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmUnblock(BuildContext context, OrderModel o) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Row(children: [
+          Icon(Icons.lock_open_outlined, color: AppColors.warn, size: 18),
+          const SizedBox(width: 8),
+          Text('Unblock Account?',
+              style: TextStyle(color: AppColors.text, fontSize: 16,
+                  fontWeight: FontWeight.bold)),
+        ]),
+        content: Text(
+          'Remove the fake/blocked flag from ${o.customerName}\'s account?\n\n'
+          'The red badge will stop appearing on their future orders.',
+          style: TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.warn,
+                foregroundColor: Colors.white),
+            onPressed: () async {
+              Navigator.pop(context);
+              await FirestoreService.unblockCustomer(o.customerId);
+            },
+            child: const Text('Unblock Account',
                 style: TextStyle(fontWeight: FontWeight.w600)),
           ),
         ],

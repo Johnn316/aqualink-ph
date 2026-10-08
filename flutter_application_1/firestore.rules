@@ -49,7 +49,7 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted',
+           .affectedKeys().hasAny(['verified',
                                    'termsAcceptedAt', 'termsVersion']) &&
          (
            !request.resource.data.diff(resource.data)
@@ -92,7 +92,11 @@ service cloud.firestore {
          request.resource.data.status == 'Pending' &&
          request.resource.data.isHistorical == false &&
          (request.resource.data.paymentStatus == 'Unpaid' ||
-          request.resource.data.isRewardRedemption == true))
+          request.resource.data.isRewardRedemption == true) &&
+         // GCash orders must carry a reference number
+         (request.resource.data.paymentMethod != 'GCash' ||
+          (request.resource.data.gcashRefNumber is string &&
+           request.resource.data.gcashRefNumber.size() > 0)))
       );
       allow update: if isAdminOrStaff();
       allow delete: if isAdmin();

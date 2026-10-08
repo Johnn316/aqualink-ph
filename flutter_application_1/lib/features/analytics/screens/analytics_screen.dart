@@ -1325,10 +1325,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final newGallonCount = active.where((o) => o.orderCategory == 'New Gallon').length;
     final productTotal   = refillCount + newGallonCount;
 
-    final cashCount  = active.where((o) => o.paymentMethod == 'Cash').length;
+    // COD is treated as Cash (legacy method no longer offered; merged here).
+    final cashCount  = active.where((o) => o.paymentMethod == 'Cash' || o.paymentMethod == 'COD').length;
     final gcashCount = active.where((o) => o.paymentMethod == 'GCash').length;
-    final codCount   = active.where((o) => o.paymentMethod == 'COD').length;
-    final payTotal   = cashCount + gcashCount + codCount;
+    final payTotal   = cashCount + gcashCount;
 
     final hasData = productTotal > 0 || payTotal > 0;
 
@@ -1355,10 +1355,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 _mixBar('Cash',  cashCount,  payTotal, AppColors.accent),
                 const SizedBox(height: 6),
                 _mixBar('GCash', gcashCount, payTotal, AppColors.accent2),
-                if (codCount > 0) ...[
-                  const SizedBox(height: 6),
-                  _mixBar('COD', codCount, payTotal, AppColors.warn),
-                ],
               ] else
                 Text('No orders', style: TextStyle(fontSize: 12, color: AppColors.muted)),
             ])

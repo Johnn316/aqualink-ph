@@ -168,6 +168,9 @@ class FirestoreService {
   static Future<void> blockCustomer(String id) =>
       customers.doc(id).update({'blocked': true});
 
+  static Future<void> unblockCustomer(String id) =>
+      customers.doc(id).update({'blocked': false});
+
   /// Auto-registers gallons when an order is marked Delivered.
   /// Creates one gallon record per quantity ordered, linked to the customer.
   static Future<void> autoRegisterGallons({
@@ -512,6 +515,49 @@ class FirestoreService {
     });
   }
 
+  /// Atomically deducts [quantity] from inventory AND creates an order in a
+  /// single transaction so both succeed or neither does.
+  /// Replaces the old two-step pattern that leaked inventory on order-write failure.
+  /// Returns the newly created [DocumentReference].
+  static Future<DocumentReference> deductInventoryAndAddOrder({
+    required String inventoryItemName,
+    required int quantity,
+    required Map<String, dynamic> orderData,
+  }) async {
+    final snap = await inventory
+        .where('name', isEqualTo: inventoryItemName)
+        .limit(1)
+        .get();
+    if (snap.docs.isEmpty) {
+      // Item not seeded yet — fall back to order-only write (no deduction needed).
+      return addOrder(orderData);
+    }
+    final inventoryRef = inventory.doc(snap.docs.first.id);
+    final orderRef     = orders.doc(); // pre-generate ID so we can use tx.set
+    await _db.runTransaction((tx) async {
+      final invDoc  = await tx.get(inventoryRef);
+      final invData = invDoc.data() as Map<String, dynamic>;
+      final available = invData['available'] as int? ?? 0;
+      final outInUse  = invData['outInUse']  as int? ?? 0;
+      if (available < quantity) {
+        throw Exception(
+            'Not enough "$inventoryItemName" in stock. '
+            'Available: $available, Requested: $quantity.');
+      }
+      tx.update(inventoryRef, {
+        'available': available - quantity,
+        'outInUse':  outInUse  + quantity,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(orderRef, {
+        ...orderData,
+        'isHistorical': false,
+        'createdAt':    FieldValue.serverTimestamp(),
+      });
+    });
+    return orderRef;
+  }
+
   /// Restores [quantity] of a specific inventory item back to [available].
   /// Called on order cancellation or rollback.
   static Future<void> restoreInventoryByName(String name, int quantity) async {
@@ -534,10 +580,6 @@ class FirestoreService {
       });
     });
   }
-
-  /// Stream of orders for a specific customer — sort client-side.
-  static Stream<QuerySnapshot> streamCustomerOrders(String uid) =>
-      orders.where('customerId', isEqualTo: uid).snapshots();
 
   // ── SMS ────────────────────────────────────────────────────────────────────
 

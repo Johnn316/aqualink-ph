@@ -14,6 +14,20 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <script>
+    // Opens a new window containing only the receipt HTML and triggers the
+    // browser print dialog for that window, so the navigation and app UI
+    // are never included in the printout.
+    function printReceiptHtml(html) {
+      var w = window.open('', '_blank', 'width=520,height=760');
+      if (!w) return;
+      w.document.write(html);
+      w.document.close();
+      w.focus();
+      w.onafterprint = function() { w.close(); };
+      w.print();
+    }
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

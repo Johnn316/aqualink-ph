@@ -355,12 +355,6 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                           AppColors.accent2,
                           '+',
                         ),
-                        'welcome_bonus' => (
-                          Icons.card_giftcard_rounded,
-                          'Welcome bonus',
-                          AppColors.warn,
-                          '+',
-                        ),
                         'redeemed' => (
                           Icons.redeem_rounded,
                           rewardItem.isNotEmpty

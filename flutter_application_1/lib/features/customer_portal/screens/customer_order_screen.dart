@@ -204,8 +204,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
     }
 
+    if (_paymentMethod == 'GCash' && _gcashRefCtrl.text.trim().isEmpty) {
+      setState(() => _error = 'Please enter your GCash reference number.');
+      return;
+    }
+
     setState(() { _loading = true; _error = null; _success = null; });
-    bool inventoryDeducted = false;
     try {
       final user = AuthService.currentUser;
       if (user == null) throw Exception('Not logged in. Please sign in again.');
@@ -238,17 +242,21 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         orderData['cashTendered'] = _cashTendered;
         orderData['change']       = change;
       }
-      if (_paymentMethod == 'GCash' && _gcashRefCtrl.text.trim().isNotEmpty) {
+      if (_paymentMethod == 'GCash') {
         orderData['gcashRefNumber'] = _gcashRefCtrl.text.trim();
       }
 
-      // Only deduct container stock for New Gallon orders.
+      // New Gallon: inventory deduction and order creation are a single transaction.
+      // Refill: no inventory touched — create the order directly.
       if (_orderCategory == 'New Gallon') {
-        await FirestoreService.deductInventoryByName('5-Gallon Container', qty);
-        inventoryDeducted = true;
+        await FirestoreService.deductInventoryAndAddOrder(
+          inventoryItemName: '5-Gallon Container',
+          quantity: qty,
+          orderData: orderData,
+        );
+      } else {
+        await FirestoreService.addOrder(orderData);
       }
-
-      await FirestoreService.addOrder(orderData);
 
       // Save delivery address back to profile
       if (_orderType == 'Delivery' && _addressCtrl.text.trim().isNotEmpty) {
@@ -283,11 +291,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         if (mounted) widget.onOrderPlaced!();
       }
     } catch (e) {
-      if (inventoryDeducted) {
-        try {
-          await FirestoreService.restoreInventoryByName('5-Gallon Container', _effectiveQty);
-        } catch (_) {}
-      }
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);

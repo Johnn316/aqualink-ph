@@ -89,7 +89,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
         _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
       });
     } catch (e) {
-      debugPrint('_initDefaultMonth failed: $e');
+      // ignore: init failure leaves month unset
     } finally {
       if (mounted) setState(() => _monthInitialized = true);
     }
@@ -102,20 +102,14 @@ class _LogbookScreenState extends State<LogbookScreen> {
           .orderBy('createdAt', descending: false)
           .limit(1)
           .get();
-      debugPrint('[logbook] _initEarliestMonth: got ${snap.docs.length} docs');
-      if (snap.docs.isEmpty) {
-        debugPrint('[logbook] _initEarliestMonth: no historical orders found');
-        return;
-      }
+      if (snap.docs.isEmpty) return;
       if (!mounted) return;
       final data = snap.docs.first.data() as Map<String, dynamic>;
-      debugPrint('[logbook] _initEarliestMonth: first doc data keys=${data.keys.toList()}, createdAt=${data['createdAt']} (${data['createdAt'].runtimeType})');
       final ts = data['createdAt'] as Timestamp;
       final d  = ts.toDate();
       setState(() => _earliestMonth = DateTime(d.year, d.month));
-      debugPrint('[logbook] _initEarliestMonth: resolved to $_earliestMonth');
-    } catch (e, st) {
-      debugPrint('[logbook] _initEarliestMonth FAILED: $e\n$st');
+    } catch (e) {
+      // ignore: leave _earliestMonth null
     }
   }
 

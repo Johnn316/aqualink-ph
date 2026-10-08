@@ -1523,7 +1523,13 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     }
   }
 
-  static const _statusSteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+  List<String> get _statusSteps {
+    switch (o.type) {
+      case 'Walk-in': return ['Completed'];
+      case 'Pick-up': return ['Pending', 'Ready for Pickup', 'Picked Up'];
+      default:        return ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+    }
+  }
 
   int get _stepIndex => _statusSteps.indexOf(o.status);
 
@@ -1552,29 +1558,43 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     final isCancelled = o.status == 'Cancelled';
     final isDelivered = o.status == 'Delivered';
 
-    final nextStatus = switch (o.status) {
-      'Pending'    => 'Confirmed',
-      'Confirmed'  => 'In Transit',
-      'In Transit' => 'Delivered',
-      _            => '',
-    };
-    final nextLabel = switch (o.status) {
-      'Pending'    => 'Confirm Order',
-      'Confirmed'  => 'Dispatch for Delivery',
-      'In Transit' => 'Mark as Delivered',
-      _            => '',
-    };
+    final nextStatus = o.type == 'Pick-up'
+        ? switch (o.status) {
+            'Pending'          => 'Ready for Pickup',
+            'Ready for Pickup' => 'Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirmed',
+            'Confirmed'  => 'In Transit',
+            'In Transit' => 'Delivered',
+            _            => '',
+          };
+    final nextLabel = o.type == 'Pick-up'
+        ? switch (o.status) {
+            'Pending'          => 'Confirm Order',
+            'Ready for Pickup' => 'Mark as Picked Up',
+            _                  => '',
+          }
+        : switch (o.status) {
+            'Pending'    => 'Confirm Order',
+            'Confirmed'  => 'Dispatch for Delivery',
+            'In Transit' => 'Mark as Delivered',
+            _            => '',
+          };
     final nextIcon = switch (o.status) {
-      'Pending'    => Icons.thumb_up_outlined,
-      'Confirmed'  => Icons.local_shipping_outlined,
-      'In Transit' => Icons.check_circle_outline,
-      _            => Icons.circle,
+      'Pending'          => Icons.thumb_up_outlined,
+      'Confirmed'        => Icons.local_shipping_outlined,
+      'In Transit'       => Icons.check_circle_outline,
+      'Ready for Pickup' => Icons.check_circle_outline,
+      _                  => Icons.circle,
     };
     final nextColor = switch (o.status) {
-      'Pending'    => AppColors.accent,
-      'Confirmed'  => AppColors.warn,
-      'In Transit' => AppColors.accent2,
-      _            => AppColors.muted,
+      'Pending'          => AppColors.accent,
+      'Confirmed'        => AppColors.warn,
+      'In Transit'       => AppColors.accent2,
+      'Ready for Pickup' => AppColors.accent2,
+      _                  => AppColors.muted,
     };
 
     return Dialog(
@@ -1831,7 +1851,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                           final nav = Navigator.of(context);
                           await FirestoreService.updateOrderStatus(o.id!, nextStatus);
                           await FirestoreService.updateOrderPayment(o.id!, 'Paid');
-                          if (nextStatus == 'Delivered') {
+                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {
                               await FirestoreService.refillGallons(o.gallonIds);
                             } else {
@@ -1865,7 +1885,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                           final nav = Navigator.of(context);
                           await FirestoreService.updateOrderStatus(o.id!, nextStatus);
                           await FirestoreService.logPendingDelivery(o.id!);
-                          if (nextStatus == 'Delivered') {
+                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {
                               await FirestoreService.refillGallons(o.gallonIds);
                             } else {
@@ -1901,7 +1921,8 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                                 final nav = Navigator.of(context);
                                 await FirestoreService.updateOrderStatus(
                                     o.id!, nextStatus);
-                                if (nextStatus == 'Delivered') {
+                                if (nextStatus == 'Delivered' ||
+                                    nextStatus == 'Picked Up') {
                                   if (o.isRefill) {
                                     await FirestoreService.refillGallons(
                                         o.gallonIds);
@@ -2167,10 +2188,13 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   }
 
   IconData _stepIcon(String step) => switch (step) {
-    'Confirmed'  => Icons.thumb_up_outlined,
-    'In Transit' => Icons.local_shipping_outlined,
-    'Delivered'  => Icons.check_circle_outline,
-    _            => Icons.circle_outlined,
+    'Confirmed'        => Icons.thumb_up_outlined,
+    'In Transit'       => Icons.local_shipping_outlined,
+    'Delivered'        => Icons.check_circle_outline,
+    'Ready for Pickup' => Icons.storefront_outlined,
+    'Picked Up'        => Icons.check_circle_outline,
+    'Completed'        => Icons.check_circle_outline,
+    _                  => Icons.circle_outlined,
   };
 
   Widget _sectionLabel(String text) => Text(text.toUpperCase(),
@@ -2598,12 +2622,12 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
 
               _label('Payment Method'),
               const SizedBox(height: 4),
-              Row(children: ['Cash', 'GCash', 'COD'].map((m) {
+              Row(children: ['Cash', 'GCash'].map((m) {
                 final active = _paymentMethod == m;
                 return Expanded(child: GestureDetector(
                   onTap: () => setState(() => _paymentMethod = m),
                   child: Container(
-                    margin: EdgeInsets.only(right: m != 'COD' ? 8 : 0),
+                    margin: EdgeInsets.only(right: m != 'GCash' ? 8 : 0),
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     decoration: BoxDecoration(
                       color: active ? AppColors.accent2 : AppColors.surface2,
@@ -2632,9 +2656,7 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
                   Text(
                     _paymentMethod == 'Cash'
                         ? 'Cash orders are marked as Paid immediately.'
-                        : _paymentMethod == 'GCash'
-                            ? 'GCash orders start as Unpaid — mark paid after screenshot confirmation.'
-                            : 'COD orders start as Unpaid — mark paid upon delivery.',
+                        : 'GCash orders start as Unpaid — mark paid after screenshot confirmation.',
                     style: TextStyle(fontSize: 10, color: AppColors.muted),
                   ),
                 ]),
