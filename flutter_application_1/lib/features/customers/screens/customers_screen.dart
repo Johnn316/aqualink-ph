@@ -147,6 +147,28 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ]),
               const SizedBox(height: 16),
 
+              // ── Admin: orphaned-account repair note ──────────────────────
+              if (widget.role == 'admin') ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.info_outline, size: 13, color: AppColors.muted),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Orphaned account (email already registered but no record here)? '
+                      'Delete from Firebase Console → Authentication, then ask the customer to register again.',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    )),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+              ],
+
               // ── Customer table ───────────────────────────────────────────
               Container(
                 width: double.infinity,

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/ph_phone.dart';
@@ -28,7 +29,15 @@ class AuthService {
       password: password,
     );
     final doc = await _db.collection('users').doc(cred.user!.uid).get();
-    if (!doc.exists) throw Exception('User record not found. Contact admin.');
+    if (!doc.exists) {
+      // Auth succeeded but no users doc — registration was incomplete.
+      // Sign out first so _AuthGate resets; store message so the new LoginScreen shows it.
+      debugPrint('[AuthService.signIn] users doc missing for ${cred.user!.uid}');
+      _pendingRegistrationError =
+          'Account setup incomplete — please contact the station.';
+      await _auth.signOut();
+      throw Exception('Account setup incomplete — please contact the station.');
+    }
     final data = doc.data()!;
     if ((data['active'] as bool? ?? true) == false) {
       await _auth.signOut();
@@ -44,9 +53,15 @@ class AuthService {
     if (user == null) return null;
     final doc  = await _db.collection('users').doc(user.uid).get();
     final data = doc.data();
-    if (data == null) return null;
+    if (data == null) {
+      debugPrint('[AuthService.getRole] users doc missing for ${user.uid}');
+      _pendingRegistrationError =
+          'Account setup incomplete — please contact the station.';
+      await _auth.signOut();
+      return null;
+    }
     if ((data['active'] as bool? ?? true) == false) {
-      await _auth.signOut(); // auth stream fires null → LoginScreen shown
+      await _auth.signOut();
       return null;
     }
     return (data['role'] as String?)?.toLowerCase();
@@ -145,8 +160,19 @@ class AuthService {
       // Store error BEFORE delete() — delete fires authStateChanges(null), which
       // replaces the current widget tree before _register()'s catch can render it.
       // The new LoginScreen reads this via AuthService.pendingRegistrationError.
-      _pendingRegistrationError = e.toString().replaceFirst('Exception: ', '');
-      try { await cred.user!.delete(); } catch (_) {}
+      final errMsg = e.toString().replaceFirst('Exception: ', '');
+      _pendingRegistrationError = errMsg;
+      // Use currentUser (live reference) and verify uid to avoid a stale cred.user.
+      final orphan = _auth.currentUser;
+      if (orphan != null && orphan.uid == uid) {
+        try {
+          await orphan.delete();
+        } catch (deleteErr) {
+          debugPrint('[AuthService.registerUser] Auth cleanup failed ($uid): $deleteErr');
+          _pendingRegistrationError =
+              '$errMsg\n\nYour email may be reserved — please contact the station to reset it.';
+        }
+      }
       rethrow;
     }
 
