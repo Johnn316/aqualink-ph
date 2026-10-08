@@ -337,9 +337,19 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                       .compareTo(b['name'] as String? ?? ''));
                 });
                 if (docs.isEmpty) return _emptyCard();
+
+                // Count active admins so we can block demoting/deactivating
+                // the last one — the portal must always have at least one.
+                final activeAdminCount = docs
+                    .where((d) =>
+                        (d['role'] as String? ?? '') == 'admin' &&
+                        (d['active'] as bool? ?? true))
+                    .length;
+
                 return _card(Column(children: [
                   for (int i = 0; i < docs.length; i++)
                     _buildRow(docs[i].id, docs[i].data(), adminUid,
+                        activeAdminCount: activeAdminCount,
                         isLast: i == docs.length - 1),
                 ]));
               },
@@ -456,6 +466,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     String uid,
     Map<String, dynamic> d,
     String adminUid, {
+    required int  activeAdminCount,
     required bool isLast,
   }) {
     final name   = d['name']   as String? ?? '—';
@@ -464,6 +475,29 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     final active = d['active'] as bool?   ?? true;
     final ts     = d['createdAt'] as Timestamp?;
     final isSelf = uid == adminUid;
+
+    // Demoting or deactivating the last active admin would lock the portal.
+    final isOnlyActiveAdmin =
+        role == 'admin' && active && activeAdminCount <= 1;
+
+    final canDemote = !isSelf && !isOnlyActiveAdmin;
+    // Deactivating: blocked if self or last active admin.
+    // Reactivating (active == false): no restrictions.
+    final canToggleActive =
+        active ? (!isSelf && !isOnlyActiveAdmin) : true;
+
+    final demoteTooltip = isSelf
+        ? 'You cannot change your own role.'
+        : isOnlyActiveAdmin
+            ? 'Cannot demote the last active admin.'
+            : null;
+    final deactivateTooltip = !active
+        ? null
+        : isSelf
+            ? 'You cannot deactivate your own account.'
+            : isOnlyActiveAdmin
+                ? 'Cannot deactivate the last active admin.'
+                : null;
 
     final initials = name.trim().split(RegExp(r'\s+'))
         .where((w) => w.isNotEmpty)
@@ -530,13 +564,16 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
             _actionBtn(
               label: role == 'admin' ? '→ Staff' : '→ Admin',
               color: AppColors.warn,
-              enabled: !isSelf,
+              enabled: canDemote,
+              tooltip: demoteTooltip,
               onTap: () => _changeRole(uid, role),
             ),
             const SizedBox(width: 6),
             _actionBtn(
               label: active ? 'Deactivate' : 'Reactivate',
               color: active ? AppColors.danger : AppColors.accent2,
+              enabled: canToggleActive,
+              tooltip: deactivateTooltip,
               onTap: () => _setActive(uid, name, !active),
             ),
           ]),
@@ -620,25 +657,31 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     required String label,
     required Color color,
     required VoidCallback onTap,
-    bool enabled = true,
-  }) =>
-      GestureDetector(
-        onTap: enabled ? onTap : null,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: enabled
-                ? color.withValues(alpha: 0.10) : AppColors.surface2,
-            border: Border.all(
-                color: enabled
-                    ? color.withValues(alpha: 0.35) : AppColors.border),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(label,
-              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
-                  color: enabled ? color : AppColors.muted)),
+    bool    enabled = true,
+    String? tooltip,
+  }) {
+    final btn = GestureDetector(
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: enabled
+              ? color.withValues(alpha: 0.10) : AppColors.surface2,
+          border: Border.all(
+              color: enabled
+                  ? color.withValues(alpha: 0.35) : AppColors.border),
+          borderRadius: BorderRadius.circular(6),
         ),
-      );
+        child: Text(label,
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600,
+                color: enabled ? color : AppColors.muted)),
+      ),
+    );
+    if (!enabled && tooltip != null) {
+      return Tooltip(message: tooltip, child: btn);
+    }
+    return btn;
+  }
 
   Widget _card(Widget child) => Container(
     width: double.infinity,
