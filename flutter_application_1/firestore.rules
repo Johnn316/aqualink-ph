@@ -45,7 +45,7 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified']) &&
+           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
@@ -176,23 +176,35 @@ service cloud.firestore {
 
     // ── Conversations (in-app messaging) ──────────────────────────────────────
     // Header doc — read/write for the owning customer and admin/staff.
-    // Customer may create their own conversation doc (first message) and update
-    // unreadByCustomer flag only; staff update unreadByStaff and lastMessage.
     match /conversations/{customerId} {
       allow read:  if isSignedIn() &&
                       (request.auth.uid == customerId || isAdminOrStaff());
-      allow create: if isSignedIn() &&
-                       (request.auth.uid == customerId || isAdminOrStaff());
+      // Customer may only create a conversation whose document ID matches their
+      // own UID, and the stored customerId field must also match — no spoofing.
+      allow create: if isSignedIn() && (
+        isAdminOrStaff() ||
+        (request.auth.uid == customerId &&
+         request.resource.data.customerId == request.auth.uid)
+      );
       allow update: if isSignedIn() &&
                        (request.auth.uid == customerId || isAdminOrStaff());
       allow delete: if isAdmin();
 
-      // Messages subcollection — append-only from either side; no edits or deletes.
+      // Messages — append-only; no edits or deletes.
+      // senderId must equal the authenticated user's UID.
+      // senderRole must match the caller's actual role so a customer cannot
+      // impersonate staff by writing senderRole:'staff'.
       match /messages/{messageId} {
         allow read:   if isSignedIn() &&
                          (request.auth.uid == customerId || isAdminOrStaff());
         allow create: if isSignedIn() &&
-                         (request.auth.uid == customerId || isAdminOrStaff());
+                         request.resource.data.senderId == request.auth.uid &&
+                         (
+                           (request.auth.uid == customerId &&
+                            request.resource.data.senderRole == 'customer') ||
+                           (isAdminOrStaff() &&
+                            request.resource.data.senderRole in ['staff', 'admin'])
+                         );
         allow update: if false;
         allow delete: if false;
       }

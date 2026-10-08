@@ -578,6 +578,7 @@ class FirestoreService {
 
     batch.set(msgRef, {
       'text':       text,
+      'senderId':   FirebaseAuth.instance.currentUser?.uid ?? '',
       'senderRole': senderRole,
       'senderName': senderName,
       'at':         FieldValue.serverTimestamp(),
