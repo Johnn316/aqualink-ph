@@ -3,7 +3,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 
 // Quick-reply templates — tap fills the input (staff can edit before sending).
 // {firstName} is replaced by the customer's first name at fill time.
@@ -31,11 +33,30 @@ class _StaffConversationsScreenState
   String? _openId;
   String  _openName = '';
   late final Stream<QuerySnapshot> _conversationsStream;
+  Map<String, String> _contactMap = {};
+  StreamSubscription<QuerySnapshot>? _customerSub;
 
   @override
   void initState() {
     super.initState();
     _conversationsStream = FirestoreService.streamConversations();
+    _customerSub = FirestoreService.streamCustomers().listen((snap) {
+      if (mounted) {
+        setState(() {
+          _contactMap = {
+            for (final d in snap.docs)
+              d.id: ((d.data() as Map<String, dynamic>)['contact'] as String?
+                  ?? ''),
+          };
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _customerSub?.cancel();
+    super.dispose();
   }
 
   void _openConversation(String customerId, String customerName) {
@@ -57,9 +78,10 @@ class _StaffConversationsScreenState
         SizedBox(
           width: 300,
           child: _ConversationList(
-            selectedId: _openId,
-            onSelect:   _openConversation,
-            stream:     _conversationsStream,
+            selectedId:  _openId,
+            onSelect:    _openConversation,
+            stream:      _conversationsStream,
+            contactMap:  _contactMap,
           ),
         ),
         VerticalDivider(
@@ -90,9 +112,10 @@ class _StaffConversationsScreenState
       );
     }
     return _ConversationList(
-      selectedId: null,
-      onSelect:   _openConversation,
-      stream:     _conversationsStream,
+      selectedId:  null,
+      onSelect:    _openConversation,
+      stream:      _conversationsStream,
+      contactMap:  _contactMap,
     );
   }
 }
@@ -133,9 +156,14 @@ class _ConversationList extends StatelessWidget {
   final String? selectedId;
   final void Function(String id, String name) onSelect;
   final Stream<QuerySnapshot> stream;
+  final Map<String, String> contactMap;
 
-  const _ConversationList(
-      {required this.selectedId, required this.onSelect, required this.stream});
+  const _ConversationList({
+    required this.selectedId,
+    required this.onSelect,
+    required this.stream,
+    this.contactMap = const {},
+  });
 
   String _relTime(DateTime dt) {
     final diff = DateTime.now().difference(dt);
@@ -224,13 +252,15 @@ class _ConversationList extends StatelessWidget {
                   final selected = cid == selectedId;
 
                   return _ConversationTile(
-                    initials: _initials(name),
-                    name:     name,
-                    preview:  last,
+                    initials:  _initials(name),
+                    name:      name,
+                    subLine:   CustomerModel.subLine(
+                        cid, contactMap[cid] ?? ''),
+                    preview:   last,
                     timeLabel: at != null ? _relTime(at) : '',
-                    unread:   unread,
-                    selected: selected,
-                    onTap:    () => onSelect(cid, name),
+                    unread:    unread,
+                    selected:  selected,
+                    onTap:     () => onSelect(cid, name),
                   );
                 },
               );
@@ -245,6 +275,7 @@ class _ConversationList extends StatelessWidget {
 class _ConversationTile extends StatelessWidget {
   final String initials;
   final String name;
+  final String subLine;
   final String preview;
   final String timeLabel;
   final bool   unread;
@@ -254,6 +285,7 @@ class _ConversationTile extends StatelessWidget {
   const _ConversationTile({
     required this.initials,
     required this.name,
+    this.subLine = '',
     required this.preview,
     required this.timeLabel,
     required this.unread,
@@ -343,6 +375,13 @@ class _ConversationTile extends StatelessWidget {
                             ? FontWeight.w600
                             : FontWeight.normal)),
               ]),
+              if (subLine.isNotEmpty) ...[
+                const SizedBox(height: 1),
+                Text(subLine,
+                    style: AppTextStyles.labelMd.copyWith(
+                        color: AppColors.text2),
+                    overflow: TextOverflow.ellipsis),
+              ],
               const SizedBox(height: 3),
               Text(preview,
                   style: TextStyle(

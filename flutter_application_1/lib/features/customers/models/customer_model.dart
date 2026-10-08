@@ -9,6 +9,28 @@ class CustomerModel {
   final bool verified;
   final DateTime? createdAt;
 
+  String get customerCode {
+    if (id == null) return '';
+    return 'AQ-${(id!.length >= 6 ? id!.substring(0, 6) : id!).toUpperCase()}';
+  }
+
+  static String codeFromId(String? id) {
+    if (id == null || id.isEmpty) return '';
+    return 'AQ-${(id.length >= 6 ? id.substring(0, 6) : id).toUpperCase()}';
+  }
+
+  static String subLine(String? customerId, String contact) {
+    final code   = codeFromId(customerId);
+    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
+    final l4     = digits.length >= 4
+        ? '•••• ${digits.substring(digits.length - 4)}'
+        : '';
+    if (code.isEmpty && l4.isEmpty) return '';
+    if (l4.isEmpty) return code;
+    if (code.isEmpty) return l4;
+    return '$code · $l4';
+  }
+
   CustomerModel({
     this.id,
     required this.fullName,

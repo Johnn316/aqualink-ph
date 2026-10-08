@@ -600,6 +600,11 @@ class _QrScreenState extends State<QrScreen> {
             Text(g.customerName,
                 style: TextStyle(fontSize: 20, color: AppColors.text,
                     fontWeight: FontWeight.bold)),
+            Text(CustomerModel.subLine(
+                    g.customerId,
+                    _scannedContact.isNotEmpty ? _scannedContact : ''),
+                style: AppTextStyles.labelMd.copyWith(
+                    color: AppColors.text2)),
             const SizedBox(height: 2),
             Text(g.gallonCode,
                 style: TextStyle(fontSize: 12, color: AppColors.muted,

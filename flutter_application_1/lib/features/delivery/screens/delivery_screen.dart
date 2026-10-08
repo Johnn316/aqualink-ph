@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
+import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class DeliveryScreen extends StatefulWidget {
@@ -270,8 +271,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               Text(o.customerName,
                   style: TextStyle(fontSize: 15, color: AppColors.text,
                       fontWeight: FontWeight.bold)),
-              Text(o.customerContact,
-                  style: TextStyle(fontSize: 12, color: AppColors.text2)),
+              Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                  style: AppTextStyles.labelMd.copyWith(
+                      color: AppColors.text2)),
               Text('Placed ${_relTime(o.createdAt)}',
                   style: TextStyle(
                       fontSize: 11,

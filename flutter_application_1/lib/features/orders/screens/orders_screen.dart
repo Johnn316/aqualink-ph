@@ -165,9 +165,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final q = _searchQuery.trim().toLowerCase();
     if (q.isEmpty) return tabFiltered;
     return tabFiltered.where((o) {
+      final digits = o.customerContact.replaceAll(RegExp(r'[^\d]'), '');
+      final l4 = digits.length >= 4
+          ? digits.substring(digits.length - 4)
+          : digits;
       return o.customerName.toLowerCase().contains(q) ||
              (o.id ?? '').toLowerCase().contains(q) ||
-             o.customerContact.toLowerCase().contains(q);
+             o.customerContact.toLowerCase().contains(q) ||
+             CustomerModel.codeFromId(o.customerId).toLowerCase().contains(q) ||
+             l4.contains(q);
     }).toList();
   }
 
@@ -436,8 +442,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     Text(o.customerName, style: TextStyle(
                                         fontSize: 12, color: AppColors.text,
                                         fontWeight: FontWeight.w500)),
-                                    Text(o.customerContact, style: TextStyle(
-                                        fontSize: 10, color: AppColors.text2)),
+                                    Text(CustomerModel.subLine(
+                                            o.customerId, o.customerContact),
+                                        style: TextStyle(
+                                            fontSize: 10, color: AppColors.text2)),
                                     _customerStatusChip(o.customerId),
                                   ],
                                 ),
@@ -578,6 +586,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         fontSize: 15,
                         color: AppColors.text,
                         fontWeight: FontWeight.bold)),
+                Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                    style: AppTextStyles.labelMd.copyWith(
+                        color: AppColors.text2)),
                 _customerStatusChip(o.customerId),
                 const SizedBox(height: 2),
                 Text(o.displayId,
@@ -2061,7 +2072,9 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
 
   Widget _infoGrid() => Column(children: [
     Row(children: [
-      Expanded(child: _infoTile('Customer', o.customerName,
+      Expanded(child: _infoTile(
+          'Customer',
+          '${o.customerName}\n${CustomerModel.subLine(o.customerId, o.customerContact)}',
           icon: Icons.person_outline)),
       const SizedBox(width: 12),
       Expanded(child: _infoTile('Contact', o.customerContact,
@@ -2436,8 +2449,18 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
                       decoration: _inputDeco(),
                       items: _customers.map((c) => DropdownMenuItem(
                         value: c,
-                        child: Text('${c.fullName}  •  ${c.contact}',
-                            style: TextStyle(color: AppColors.text, fontSize: 13)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(c.fullName,
+                                style: TextStyle(
+                                    color: AppColors.text, fontSize: 13)),
+                            Text(CustomerModel.subLine(c.id, c.contact),
+                                style: AppTextStyles.labelMd.copyWith(
+                                    color: AppColors.text2)),
+                          ],
+                        ),
                       )).toList(),
                       onChanged: (c) {
                         setState(() {

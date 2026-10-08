@@ -77,12 +77,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
           final verified = customers.where((c) => c.verified).length;
 
           final q = _searchQuery.trim().toLowerCase();
-          final displayedCustomers = q.isEmpty
-              ? customers
-              : customers.where((c) =>
-                  c.fullName.toLowerCase().contains(q) ||
-                  c.contact.toLowerCase().contains(q) ||
-                  c.address.toLowerCase().contains(q)).toList();
+          final displayedCustomers = (q.isEmpty
+              ? List<CustomerModel>.from(customers)
+              : customers.where((c) {
+                  final digits = c.contact.replaceAll(RegExp(r'[^\d]'), '');
+                  final l4 = digits.length >= 4
+                      ? digits.substring(digits.length - 4)
+                      : digits;
+                  return c.fullName.toLowerCase().contains(q) ||
+                      c.contact.toLowerCase().contains(q) ||
+                      c.address.toLowerCase().contains(q) ||
+                      c.customerCode.toLowerCase().contains(q) ||
+                      l4.contains(q);
+                }).toList())
+            ..sort((a, b) {
+              final ln = a.lastName.toLowerCase()
+                  .compareTo(b.lastName.toLowerCase());
+              if (ln != 0) return ln;
+              return a.firstName.toLowerCase()
+                  .compareTo(b.firstName.toLowerCase());
+            });
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -120,11 +134,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
               StreamBuilder<QuerySnapshot>(
                 stream: _ordersStream,
                 builder: (context, ordSnap) {
-                  bool isAnon(String name) {
-                    final n = name.toLowerCase().replaceAll(
-                        RegExp(r'[\s\-_]+'), '');
-                    return n.isEmpty || n == 'walkin';
-                  }
+                  final custById = {
+                    for (final c in customers) c.id ?? '': c,
+                  };
 
                   final orders = (ordSnap.data?.docs ?? [])
                       .map((d) => OrderModel.fromMap(
@@ -132,20 +144,22 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       .where((o) =>
                           o.paymentStatus == 'Paid' &&
                           o.status != 'Cancelled' &&
-                          !isAnon(o.customerName))
+                          o.customerId.isNotEmpty)
                       .toList();
 
                   final Map<String, double>    totals      = {};
                   final Map<String, int>       orderCounts = {};
                   final Map<String, DateTime?> lastDates   = {};
+                  final Map<String, String>    nameById    = {};
                   for (final o in orders) {
-                    final n = o.customerName;
-                    totals[n]      = (totals[n] ?? 0) + o.amount;
-                    orderCounts[n] = (orderCounts[n] ?? 0) + 1;
+                    final id = o.customerId;
+                    totals[id]      = (totals[id] ?? 0) + o.amount;
+                    orderCounts[id] = (orderCounts[id] ?? 0) + 1;
+                    nameById[id] ??= custById[id]?.fullName ?? o.customerName;
                     if (o.createdAt != null) {
-                      final prev = lastDates[n];
+                      final prev = lastDates[id];
                       if (prev == null || o.createdAt!.isAfter(prev)) {
-                        lastDates[n] = o.createdAt;
+                        lastDates[id] = o.createdAt;
                       }
                     }
                   }
@@ -251,10 +265,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             height: 1),
                         ...top5.asMap().entries.map((entry) {
                           final rank        = entry.key + 1;
-                          final name        = entry.value.key;
+                          final cid         = entry.value.key;
                           final total       = entry.value.value;
-                          final count       = orderCounts[name] ?? 0;
-                          final last        = lastDates[name];
+                          final count       = orderCounts[cid] ?? 0;
+                          final last        = lastDates[cid];
+                          final displayName = nameById[cid] ?? '—';
+                          final custContact = custById[cid]?.contact ?? '';
                           final isTop       = rank == 1;
                           final barFraction = top1Revenue > 0 ? total / top1Revenue : 0.0;
                           final sharePct    = grandTotal > 0 ? (total / grandTotal * 100).round() : 0;
@@ -277,14 +293,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               ),
                               const SizedBox(width: 8),
                               Expanded(
-                                child: Text(name,
-                                    style: TextStyle(
-                                        fontSize: 13,
-                                        color: AppColors.text,
-                                        fontWeight: isTop
-                                            ? FontWeight.w600
-                                            : FontWeight.normal),
-                                    overflow: TextOverflow.ellipsis),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(displayName,
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            color: AppColors.text,
+                                            fontWeight: isTop
+                                                ? FontWeight.w600
+                                                : FontWeight.normal),
+                                        overflow: TextOverflow.ellipsis),
+                                    Text(CustomerModel.subLine(cid, custContact),
+                                        style: AppTextStyles.labelMd.copyWith(
+                                            color: AppColors.text2),
+                                        overflow: TextOverflow.ellipsis),
+                                  ],
+                                ),
                               ),
                               const SizedBox(width: 8),
                               SizedBox(
@@ -380,7 +405,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             controller: _searchCtrl,
                             style: TextStyle(fontSize: 13, color: AppColors.text),
                             decoration: InputDecoration(
-                              hintText: 'Search by name, phone, or address…',
+                              hintText: 'Search by name, code, phone, or address…',
                               hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
                               prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
                               prefixIconConstraints:
@@ -495,10 +520,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                   ),
                                 ),
                                 const SizedBox(width: 10),
-                                Expanded(child: Text(c.fullName,
-                                    style: TextStyle(color: AppColors.text,
-                                        fontSize: 13, fontWeight: FontWeight.w500),
-                                    overflow: TextOverflow.ellipsis, maxLines: 1)),
+                                Expanded(child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(c.fullName,
+                                        style: TextStyle(color: AppColors.text,
+                                            fontSize: 13, fontWeight: FontWeight.w500),
+                                        overflow: TextOverflow.ellipsis, maxLines: 1),
+                                    Text(CustomerModel.subLine(c.id, c.contact),
+                                        style: AppTextStyles.labelMd.copyWith(
+                                            color: AppColors.text2),
+                                        overflow: TextOverflow.ellipsis, maxLines: 1),
+                                  ],
+                                )),
                               ]))),
                               // Contact
                               DataCell(SizedBox(width: wContact, child: Text(c.contact,
@@ -724,14 +759,56 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
-                  final fn = _capName(firstNameCtrl.text);
-                  final ln = _capName(lastNameCtrl.text);
+                  final fn      = _capName(firstNameCtrl.text);
+                  final ln      = _capName(lastNameCtrl.text);
+                  final contact = contactCtrl.text.trim();
                   if (fn.isEmpty) return;
+                  // Phone duplicate check — advisory only, admin can still proceed.
+                  final existing = await _findCustomerByPhone(contact);
+                  if (existing != null && ctx.mounted) {
+                    final proceed = await showDialog<bool>(
+                      context: ctx,
+                      builder: (wCtx) => AlertDialog(
+                        backgroundColor: AppColors.surface,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12)),
+                        title: Row(children: [
+                          Icon(Icons.warning_amber,
+                              color: AppColors.warn, size: 18),
+                          const SizedBox(width: 8),
+                          Text('Phone Already Registered',
+                              style: TextStyle(color: AppColors.text,
+                                  fontSize: 15, fontWeight: FontWeight.bold)),
+                        ]),
+                        content: Text(
+                          'This number is already linked to:\n'
+                          '${existing.fullName}  (${existing.customerCode})\n\n'
+                          'You can still add this customer.',
+                          style: TextStyle(color: AppColors.muted, fontSize: 13),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(wCtx, false),
+                            child: Text('Cancel',
+                                style: TextStyle(color: AppColors.muted)),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.warn,
+                                foregroundColor: Colors.white),
+                            onPressed: () => Navigator.pop(wCtx, true),
+                            child: const Text('Proceed Anyway'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (proceed != true) return;
+                  }
                   await FirestoreService.addCustomer({
                     'fullName':  '$fn $ln'.trim(),
                     'firstName': fn,
                     'lastName':  ln,
-                    'contact':   contactCtrl.text.trim(),
+                    'contact':   contact,
                     'address':   addressCtrl.text.trim(),
                     'type':      type,
                   });
@@ -834,6 +911,34 @@ class _CustomersScreenState extends State<CustomersScreen> {
   static String _capName(String s) {
     return s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
         .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
+  }
+
+  static Future<CustomerModel?> _findCustomerByPhone(String contact) async {
+    if (contact.isEmpty) return null;
+    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
+    String normalized = '';
+    if (digits.length == 11 && digits.startsWith('0')) {
+      normalized = '+63${digits.substring(1)}';
+    } else if (digits.length == 12 && digits.startsWith('63')) {
+      normalized = '+$digits';
+    } else if (digits.length == 10) {
+      normalized = '+63$digits';
+    } else {
+      return null;
+    }
+    try {
+      final phoneDoc = await FirebaseFirestore.instance
+          .collection('phoneIndex').doc(normalized).get();
+      if (!phoneDoc.exists) return null;
+      final uid = phoneDoc.data()?['uid'] as String?;
+      if (uid == null || uid.isEmpty) return null;
+      final custDoc = await FirestoreService.customers.doc(uid).get();
+      if (!custDoc.exists) return null;
+      return CustomerModel.fromMap(
+          uid, custDoc.data() as Map<String, dynamic>);
+    } catch (_) {
+      return null;
+    }
   }
 
   void _confirmDelete(BuildContext context, CustomerModel c) {
