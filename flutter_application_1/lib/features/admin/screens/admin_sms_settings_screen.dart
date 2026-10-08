@@ -11,6 +11,11 @@ class AdminSmsSettingsScreen extends StatefulWidget {
   State<AdminSmsSettingsScreen> createState() => _AdminSmsSettingsScreenState();
 }
 
+// Cloud Functions are not yet deployed — SMS cannot be sent in the current build.
+const _kSmsInactiveReason =
+    'SMS notifications are configured but inactive — requires the '
+    'Semaphore SMS gateway via Cloud Functions, planned for live deployment.';
+
 class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   // Config stream
   StreamSubscription<DocumentSnapshot>? _configSub;
@@ -145,7 +150,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                       Text('SMS Alerts',
                           style: AppTextStyles.heading2
                               .copyWith(color: AppColors.text)),
-                      Text('Delivery status notifications via UniSMS',
+                      Text('Delivery status notifications via Semaphore SMS',
                           style: AppTextStyles.bodySmall
                               .copyWith(color: AppColors.muted)),
                     ]),
@@ -166,40 +171,40 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                         label: Text(_saving ? 'Saving…' : 'Save Changes'),
                       ),
                   ]),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 16),
 
-                  // ── Enable / Disable toggle ─────────────────────────
-                  _card(
-                    child: Row(children: [
-                      Expanded(child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text('SMS Notifications',
+                  // ── Inactive banner ─────────────────────────────────
+                  _inactiveBanner(),
+                  const SizedBox(height: 20),
+
+                  // ── Enable / Disable toggle (disabled — CF not deployed) ──
+                  Tooltip(
+                    message: _kSmsInactiveReason,
+                    child: _card(
+                      child: Row(children: [
+                        Expanded(child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text('SMS Notifications',
+                              style: TextStyle(
+                                  color: AppColors.text,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14)),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Inactive — Cloud Functions not yet deployed',
                             style: TextStyle(
-                                color: AppColors.text,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14)),
-                        const SizedBox(height: 4),
-                        Text(
-                          _enabled
-                              ? 'Active — customers will receive SMS updates'
-                              : 'Inactive — no SMS will be sent',
-                          style: TextStyle(
-                              color: _enabled
-                                  ? AppColors.accent2
-                                  : AppColors.muted,
-                              fontSize: 12),
+                                color: AppColors.muted,
+                                fontSize: 12),
+                          ),
+                        ])),
+                        Switch(
+                          value: _enabled,
+                          activeThumbColor: AppColors.accent,
+                          onChanged: null,
                         ),
-                      ])),
-                      Switch(
-                        value: _enabled,
-                        activeThumbColor: AppColors.accent,
-                        onChanged: (v) {
-                          setState(() => _enabled = v);
-                          _markDirty();
-                        },
-                      ),
-                    ]),
+                      ]),
+                    ),
                   ),
                   const SizedBox(height: 16),
 
@@ -214,7 +219,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                         style: TextStyle(
                             fontSize: 13, color: AppColors.text),
                         decoration: _inputDec(
-                            hint: 'e.g. AQUALINKPH (verify with UniSMS)'),
+                            hint: 'e.g. AQUALINKPH (verify with Semaphore)'),
                         onChanged: (v) {
                           _senderId = v;
                           _markDirty();
@@ -223,8 +228,8 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Leave "system" to use the default UniSMS sender. '
-                        'Custom IDs require UniSMS approval.',
+                        'Leave "system" to use the default Semaphore sender. '
+                        'Custom IDs require Semaphore approval.',
                         style: TextStyle(
                             fontSize: 11, color: AppColors.muted),
                       ),
@@ -378,6 +383,29 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
             ),
     );
   }
+
+  Widget _inactiveBanner() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: AppColors.warn.withValues(alpha: 0.10),
+          border: Border.all(color: AppColors.warn.withValues(alpha: 0.40)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.info_outline_rounded,
+              size: 18, color: AppColors.warn),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _kSmsInactiveReason,
+              style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.warn,
+                  height: 1.5),
+            ),
+          ),
+        ]),
+      );
 
   Widget _card({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
