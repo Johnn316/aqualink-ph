@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/legal/legal_text.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
@@ -12,9 +13,10 @@ class CustomerProfileScreen extends StatefulWidget {
 }
 
 class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
-  final _nameCtrl    = TextEditingController();
-  final _contactCtrl = TextEditingController();
-  final _addressCtrl = TextEditingController();
+  final _firstNameCtrl = TextEditingController();
+  final _lastNameCtrl  = TextEditingController();
+  final _contactCtrl   = TextEditingController();
+  final _addressCtrl   = TextEditingController();
 
   bool    _loading  = true;
   bool    _saving   = false;
@@ -45,23 +47,43 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final data = snap.data() ?? {};
       final v = (data['verified'] as bool?) ?? false;
       if (v != _verified) setState(() => _verified = v);
-      // Sync profile fields from any external edit (e.g. staff portal).
-      // Skip if the controller is actively focused to avoid overwriting typed text.
-      final incomingName    = (data['fullName'] ?? data['name'] ?? '') as String;
+      // Sync name from firstName/lastName if available, else fullName.
+      final fn = (data['firstName'] ?? '') as String;
+      final ln = (data['lastName']  ?? '') as String;
+      final full = (data['fullName'] ?? data['name'] ?? '') as String;
+      final incomingFirst = fn.isNotEmpty ? fn : _splitFirst(full);
+      final incomingLast  = ln.isNotEmpty ? ln : _splitLast(full);
       final raw             = (data['contact'] ?? '') as String;
       final incomingContact = raw.isEmpty ? '+63' : raw;
       final incomingAddress = (data['address'] ?? '') as String;
-      if (_nameCtrl.text    != incomingName)    _nameCtrl.text    = incomingName;
-      if (_contactCtrl.text != incomingContact) _contactCtrl.text = incomingContact;
-      if (_addressCtrl.text != incomingAddress) _addressCtrl.text = incomingAddress;
+      if (_firstNameCtrl.text != incomingFirst) _firstNameCtrl.text = incomingFirst;
+      if (_lastNameCtrl.text  != incomingLast)  _lastNameCtrl.text  = incomingLast;
+      if (_contactCtrl.text   != incomingContact) _contactCtrl.text = incomingContact;
+      if (_addressCtrl.text   != incomingAddress) _addressCtrl.text = incomingAddress;
     });
+  }
+
+  static String _splitFirst(String full) {
+    final idx = full.lastIndexOf(' ');
+    return idx >= 0 ? full.substring(0, idx).trim() : full.trim();
+  }
+
+  static String _splitLast(String full) {
+    final idx = full.lastIndexOf(' ');
+    return idx >= 0 ? full.substring(idx + 1).trim() : '';
+  }
+
+  static String _cap(String s) {
+    return s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
   }
 
   @override
   void dispose() {
     _sub?.cancel();
     themeNotifier.removeListener(_onTheme);
-    _nameCtrl.dispose();
+    _firstNameCtrl.dispose();
+    _lastNameCtrl.dispose();
     _contactCtrl.dispose();
     _addressCtrl.dispose();
     super.dispose();
@@ -81,24 +103,29 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           .get();
       if (mounted) {
         final data = doc.exists ? doc.data()! : <String, dynamic>{};
-        // customers doc uses 'fullName'; fall back to 'name' from users doc
-        _nameCtrl.text    = (data['fullName'] ?? data['name'] ?? '') as String;
-        final savedContact = (data['contact'] ?? '') as String;
-        _contactCtrl.text = savedContact.isEmpty ? '+63' : savedContact;
-        _addressCtrl.text = (data['address']  ?? '') as String;
-        _verified         = data['verified']  as bool? ?? false;
+        final fn   = (data['firstName'] ?? '') as String;
+        final ln   = (data['lastName']  ?? '') as String;
+        final full = (data['fullName'] ?? data['name'] ?? '') as String;
+        _firstNameCtrl.text = fn.isNotEmpty ? fn : _splitFirst(full);
+        _lastNameCtrl.text  = ln.isNotEmpty ? ln : _splitLast(full);
+        final savedContact  = (data['contact'] ?? '') as String;
+        _contactCtrl.text   = savedContact.isEmpty ? '+63' : savedContact;
+        _addressCtrl.text   = (data['address'] ?? '') as String;
+        _verified           = data['verified'] as bool? ?? false;
       }
     } catch (_) {}
     if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _save() async {
-    final name    = _nameCtrl.text.trim();
-    final contact = _contactCtrl.text.trim();
-    final address = _addressCtrl.text.trim();
+    final firstName = _cap(_firstNameCtrl.text);
+    final lastName  = _cap(_lastNameCtrl.text);
+    final contact   = _contactCtrl.text.trim();
+    final address   = _addressCtrl.text.trim();
+    final fullName  = '$firstName $lastName'.trim();
 
-    if (name.isEmpty) {
-      setState(() => _error = 'Name cannot be empty.');
+    if (firstName.isEmpty) {
+      setState(() => _error = 'First name cannot be empty.');
       return;
     }
     setState(() { _saving = true; _error = null; _success = null; });
@@ -110,7 +137,9 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           .collection('customers')
           .doc(user.uid)
           .set({
-            'fullName':  name,
+            'fullName':  fullName,
+            'firstName': firstName,
+            'lastName':  lastName,
             'contact':   contact,
             'address':   address,
             'email':     user.email ?? '',
@@ -121,7 +150,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           .collection('users')
           .doc(user.uid)
           .set({
-            'name':      name,
+            'name':      fullName,
             'contact':   contact,
             'updatedAt': FieldValue.serverTimestamp(),
           }, SetOptions(merge: true));
@@ -137,13 +166,66 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   }
 
   String get _initials {
-    final n = _nameCtrl.text.trim();
-    if (n.isEmpty) return 'C';
-    final parts = n.split(' ').where((p) => p.isNotEmpty).toList();
-    if (parts.length >= 2) {
-      return '${parts.first[0]}${parts.last[0]}'.toUpperCase();
-    }
-    return parts.first[0].toUpperCase();
+    final fn = _firstNameCtrl.text.trim();
+    final ln = _lastNameCtrl.text.trim();
+    if (fn.isEmpty && ln.isEmpty) return 'C';
+    if (ln.isNotEmpty) return '${fn.isNotEmpty ? fn[0] : ''}${ln[0]}'.toUpperCase();
+    return fn[0].toUpperCase();
+  }
+
+  void _showLegalDialog(String title, String content) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 500,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 16, 0),
+              child: Row(children: [
+                Expanded(child: Text(title,
+                    style: TextStyle(color: AppColors.text,
+                        fontSize: 15, fontWeight: FontWeight.bold))),
+                IconButton(
+                  icon: Icon(Icons.close, color: AppColors.muted, size: 20),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ]),
+            ),
+            const Divider(height: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Text(content,
+                    style: TextStyle(color: AppColors.text2, fontSize: 12.5,
+                        height: 1.6)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
@@ -155,9 +237,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           constraints: const BoxConstraints(maxWidth: 500),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-            // ── Header ──────────────────────────────────────────────────
-            Text('My Profile',
-                style: AppTextStyles.heading1),
+            Text('My Profile', style: AppTextStyles.heading1),
             const SizedBox(height: 4),
             Text('Update your name, contact number, and delivery address.',
                 style: AppTextStyles.bodySmall),
@@ -187,27 +267,22 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  Text(_email,
-                      style: AppTextStyles.bodySmall),
+                  Text(_email, style: AppTextStyles.bodySmall),
                   const SizedBox(height: 4),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
                       color: AppColors.accent.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                          color: AppColors.accent.withValues(alpha: 0.3)),
+                      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
                     ),
                     child: Text('Customer',
-                        style: AppTextStyles.labelMd.copyWith(
-                            color: AppColors.accent)),
+                        style: AppTextStyles.labelMd.copyWith(color: AppColors.accent)),
                   ),
                   if (_verified) ...[
                     const SizedBox(height: 6),
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: const Color(0xFF10B981).withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(20),
@@ -215,8 +290,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                             color: const Color(0xFF10B981).withValues(alpha: 0.35)),
                       ),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        const Icon(Icons.verified_user,
-                            size: 12, color: Color(0xFF10B981)),
+                        const Icon(Icons.verified_user, size: 12, color: Color(0xFF10B981)),
                         const SizedBox(width: 5),
                         const Text('Verified',
                             style: TextStyle(fontSize: 12,
@@ -237,20 +311,29 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   border: Border.all(color: AppColors.border),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Personal Information',
-                      style: AppTextStyles.heading2.copyWith(
-                          color: AppColors.text2)),
+                      style: AppTextStyles.heading2.copyWith(color: AppColors.text2)),
                   const SizedBox(height: 16),
 
-                  _field(
-                    controller: _nameCtrl,
-                    label: 'Full Name',
-                    hint: 'e.g. Juan dela Cruz',
-                    icon: Icons.person_outline,
-                    onChanged: (_) => setState(() {}),
-                  ),
+                  // First + Last name side by side
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: _field(
+                      controller: _firstNameCtrl,
+                      label: 'First Name',
+                      hint: 'e.g. Juan',
+                      icon: Icons.person_outline,
+                      onChanged: (_) => setState(() {}),
+                    )),
+                    const SizedBox(width: 10),
+                    Expanded(child: _field(
+                      controller: _lastNameCtrl,
+                      label: 'Last Name',
+                      hint: 'e.g. dela Cruz',
+                      icon: Icons.person_outline,
+                      onChanged: (_) => setState(() {}),
+                    )),
+                  ]),
                   const SizedBox(height: 14),
                   _field(
                     controller: _contactCtrl,
@@ -273,8 +356,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
               // ── Info note ─────────────────────────────────────────────
               Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
                   color: AppColors.surface2,
                   borderRadius: BorderRadius.circular(8),
@@ -293,8 +375,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               // ── Messages ──────────────────────────────────────────────
               if (_error   != null) _msgBox(_error!,   AppColors.danger),
               if (_success != null) _msgBox(_success!, AppColors.accent2),
-              if (_error != null || _success != null)
-                const SizedBox(height: 12),
+              if (_error != null || _success != null) const SizedBox(height: 12),
 
               // ── Save button ───────────────────────────────────────────
               GestureDetector(
@@ -303,12 +384,9 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   decoration: BoxDecoration(
-                    gradient: _saving
-                        ? null
-                        : LinearGradient(colors: [
-                            AppColors.accent,
-                            const Color(0xFF0B8CE0),
-                          ]),
+                    gradient: _saving ? null : LinearGradient(colors: [
+                      AppColors.accent, const Color(0xFF0B8CE0),
+                    ]),
                     color: _saving ? AppColors.surface2 : null,
                     borderRadius: BorderRadius.circular(8),
                   ),
@@ -323,32 +401,53 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                               color: Colors.white)),
                 ),
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
+
+              // ── Terms & Privacy ───────────────────────────────────────
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Legal',
+                      style: AppTextStyles.labelMd.copyWith(color: AppColors.text2)),
+                  const SizedBox(height: 10),
+                  _legalRow(
+                    icon: Icons.description_outlined,
+                    label: 'Terms and Conditions',
+                    onTap: () => _showLegalDialog('Terms and Conditions', LegalText.terms),
+                  ),
+                  const SizedBox(height: 8),
+                  _legalRow(
+                    icon: Icons.privacy_tip_outlined,
+                    label: 'Privacy Notice (RA 10173)',
+                    onTap: () => _showLegalDialog('Privacy Notice', LegalText.privacy),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 12),
 
               // ── Danger zone ───────────────────────────────────────────
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
                   color: AppColors.surface,
-                  border: Border.all(
-                      color: AppColors.danger.withValues(alpha: 0.3)),
+                  border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Account',
-                      style: AppTextStyles.labelMd.copyWith(
-                          color: AppColors.text2)),
+                      style: AppTextStyles.labelMd.copyWith(color: AppColors.text2)),
                   const SizedBox(height: 10),
                   Row(children: [
-                    Icon(Icons.email_outlined,
-                        size: 14, color: AppColors.muted),
+                    Icon(Icons.email_outlined, size: 14, color: AppColors.muted),
                     const SizedBox(width: 8),
                     Expanded(child: Text(_email,
-                        style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.text))),
-                    Text('Email (cannot change)',
-                        style: AppTextStyles.labelMd),
+                        style: AppTextStyles.bodySmall.copyWith(color: AppColors.text))),
+                    Text('Email (cannot change)', style: AppTextStyles.labelMd),
                   ]),
                   const SizedBox(height: 10),
                   GestureDetector(
@@ -358,21 +457,17 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 10),
                       decoration: BoxDecoration(
                         color: AppColors.danger.withValues(alpha: 0.06),
-                        border: Border.all(
-                            color: AppColors.danger.withValues(alpha: 0.3)),
+                        border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
                         borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.logout, size: 14,
-                                color: AppColors.danger),
-                            const SizedBox(width: 6),
-                            Text('Sign Out',
-                                style: AppTextStyles.bodySmall.copyWith(
-                                    color: AppColors.danger,
-                                    fontWeight: FontWeight.w600)),
-                          ]),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(Icons.logout, size: 14, color: AppColors.danger),
+                        const SizedBox(width: 6),
+                        Text('Sign Out',
+                            style: AppTextStyles.bodySmall.copyWith(
+                                color: AppColors.danger,
+                                fontWeight: FontWeight.w600)),
+                      ]),
                     ),
                   ),
                 ]),
@@ -384,13 +479,27 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     );
   }
 
+  Widget _legalRow({required IconData icon, required String label, required VoidCallback onTap}) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Row(children: [
+        Icon(icon, size: 14, color: AppColors.muted),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label,
+            style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.accent,
+                decoration: TextDecoration.underline))),
+        Icon(Icons.chevron_right, size: 16, color: AppColors.muted),
+      ]),
+    );
+  }
+
   void _confirmLogout(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         title: Text('Sign Out?',
             style: TextStyle(color: AppColors.text, fontSize: 16,
                 fontWeight: FontWeight.bold)),
@@ -399,8 +508,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Cancel',
-                style: TextStyle(color: AppColors.muted)),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
           ),
           TextButton(
             onPressed: () {
@@ -408,8 +516,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               AuthService.signOut();
             },
             child: Text('Sign Out',
-                style: TextStyle(color: AppColors.danger,
-                    fontWeight: FontWeight.w600)),
+                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
           ),
         ],
       ),
@@ -441,8 +548,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           prefixIcon: Icon(icon, size: 16, color: AppColors.muted),
           filled: true,
           fillColor: AppColors.surface2,
-          contentPadding: const EdgeInsets.symmetric(
-              horizontal: 12, vertical: 12),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(6),
               borderSide: BorderSide(color: AppColors.border)),

@@ -45,7 +45,8 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted']) &&
+           .affectedKeys().hasAny(['verified', 'welcomeBonusGranted',
+                                   'termsAcceptedAt', 'termsVersion']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||

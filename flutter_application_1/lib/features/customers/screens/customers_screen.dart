@@ -675,9 +675,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   void _showAddDialog(BuildContext context) {
-    final nameCtrl    = TextEditingController();
-    final contactCtrl = TextEditingController(text: '+63');
-    final addressCtrl = TextEditingController();
+    final firstNameCtrl = TextEditingController();
+    final lastNameCtrl  = TextEditingController();
+    final contactCtrl   = TextEditingController(text: '+63');
+    final addressCtrl   = TextEditingController();
     String type = 'Regular';
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
@@ -691,7 +692,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
             Text('Add New Customer', style: TextStyle(color: AppColors.text,
                 fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 20),
-            _field(nameCtrl, 'Full Name', Icons.person),
+            Row(children: [
+              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person)),
+              const SizedBox(width: 10),
+              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
+            ]),
             const SizedBox(height: 12),
             _field(contactCtrl, 'Contact Number', Icons.phone),
             const SizedBox(height: 12),
@@ -719,12 +724,16 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
-                  if (nameCtrl.text.isEmpty) return;
+                  final fn = _capName(firstNameCtrl.text);
+                  final ln = _capName(lastNameCtrl.text);
+                  if (fn.isEmpty) return;
                   await FirestoreService.addCustomer({
-                    'fullName': nameCtrl.text.trim(),
-                    'contact':  contactCtrl.text.trim(),
-                    'address':  addressCtrl.text.trim(),
-                    'type':     type,
+                    'fullName':  '$fn $ln'.trim(),
+                    'firstName': fn,
+                    'lastName':  ln,
+                    'contact':   contactCtrl.text.trim(),
+                    'address':   addressCtrl.text.trim(),
+                    'type':      type,
                   });
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
@@ -738,9 +747,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   void _showEditDialog(BuildContext context, CustomerModel c) {
-    final nameCtrl    = TextEditingController(text: c.fullName);
-    final contactCtrl = TextEditingController(text: c.contact);
-    final addressCtrl = TextEditingController(text: c.address);
+    final firstNameCtrl = TextEditingController(text: c.firstName);
+    final lastNameCtrl  = TextEditingController(text: c.lastName);
+    final contactCtrl   = TextEditingController(text: c.contact);
+    final addressCtrl   = TextEditingController(text: c.address);
     String type = c.type;
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
@@ -754,7 +764,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
             Text('Edit Customer', style: TextStyle(color: AppColors.text,
                 fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 20),
-            _field(nameCtrl, 'Full Name', Icons.person),
+            Row(children: [
+              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person)),
+              const SizedBox(width: 10),
+              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
+            ]),
             const SizedBox(height: 12),
             _field(contactCtrl, 'Contact Number', Icons.phone),
             const SizedBox(height: 12),
@@ -782,25 +796,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
-                  final name    = nameCtrl.text.trim();
+                  final fn      = _capName(firstNameCtrl.text);
+                  final ln      = _capName(lastNameCtrl.text);
                   final contact = contactCtrl.text.trim();
                   final address = addressCtrl.text.trim();
-                  // Update customers collection (all customer docs)
+                  final full    = '$fn $ln'.trim();
                   await FirestoreService.customers.doc(c.id).update({
-                    'fullName':  name,
+                    'fullName':  full,
+                    'firstName': fn,
+                    'lastName':  ln,
                     'contact':   contact,
                     'address':   address,
                     'type':      type,
                     'updatedAt': FieldValue.serverTimestamp(),
                   });
-                  // Mirror name + contact to users collection so the
-                  // customer portal home screen stays in sync.
                   try {
                     await FirebaseFirestore.instance
                         .collection('users')
                         .doc(c.id)
                         .update({
-                      'name':      name,
+                      'name':      full,
                       'contact':   contact,
                       'updatedAt': FieldValue.serverTimestamp(),
                     });
@@ -814,6 +829,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
       ),
     ));
+  }
+
+  static String _capName(String s) {
+    return s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
   }
 
   void _confirmDelete(BuildContext context, CustomerModel c) {

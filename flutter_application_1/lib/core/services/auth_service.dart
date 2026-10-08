@@ -58,13 +58,16 @@ class AuthService {
   /// Signs out the newly created user before returning.
   /// Returns the uid of the new account.
   static Future<String> registerUser({
-    required String name,
+    required String firstName,
+    required String lastName,
     required String email,
     required String password,
     required String role,
     String contact = '',
     String address = '',
+    bool   termsAccepted = false,
   }) async {
+    final fullName        = '$firstName $lastName'.trim();
     final normalizedPhone = _normalizePhone(contact.trim());
 
     final cred = await _auth.createUserWithEmailAndPassword(
@@ -91,7 +94,7 @@ class AuthService {
       }
 
       await _db.collection('users').doc(uid).set({
-        'name':      name.trim(),
+        'name':      fullName,
         'email':     email.trim(),
         'role':      'customer', // always 'customer' at creation — Firestore rule constraint
         'contact':   contact.trim(),
@@ -100,14 +103,20 @@ class AuthService {
 
       if (role.toLowerCase() == 'customer') {
         await _db.collection('customers').doc(uid).set({
-          'uid':                uid,
-          'fullName':           name.trim(),
-          'email':              email.trim(),
-          'contact':            contact.trim(),
-          'address':            address.trim(),
-          'type':               'New',
-          'points':             0,
-          'createdAt':          FieldValue.serverTimestamp(),
+          'uid':              uid,
+          'fullName':         fullName,
+          'firstName':        firstName.trim(),
+          'lastName':         lastName.trim(),
+          'email':            email.trim(),
+          'contact':          contact.trim(),
+          'address':          address.trim(),
+          'type':             'New',
+          'points':           0,
+          'createdAt':        FieldValue.serverTimestamp(),
+          if (termsAccepted) ...{
+            'termsAcceptedAt': FieldValue.serverTimestamp(),
+            'termsVersion':    '1.0',
+          },
         });
       }
     } catch (e) {

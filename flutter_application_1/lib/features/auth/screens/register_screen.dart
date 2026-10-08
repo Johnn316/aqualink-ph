@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 
 /// Private account registration portal — accessible at /register.
@@ -22,18 +23,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _codeError;
 
   // Step 2 — account form
-  final _formKey = GlobalKey<FormState>();
-  final _nameCtrl    = TextEditingController();
-  final _emailCtrl   = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  final _confirmCtrl = TextEditingController();
-  final _contactCtrl = TextEditingController();
-  final _addressCtrl = TextEditingController();
+  final _formKey         = GlobalKey<FormState>();
+  final _firstNameCtrl   = TextEditingController();
+  final _lastNameCtrl    = TextEditingController();
+  final _emailCtrl       = TextEditingController();
+  final _passwordCtrl    = TextEditingController();
+  final _confirmCtrl     = TextEditingController();
+  final _contactCtrl     = TextEditingController();
+  final _addressCtrl     = TextEditingController();
 
-  String _selectedRole = 'customer';
-  bool _obscurePass    = true;
-  bool _obscureConfirm = true;
-  bool _loading        = false;
+  String _selectedRole   = 'customer';
+  bool _obscurePass      = true;
+  bool _obscureConfirm   = true;
+  bool _loading          = false;
+  bool _termsAccepted    = false;
   String? _successMsg;
   String? _errorMsg;
 
@@ -42,7 +45,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _pendingRole;
   final _adminEmailCtrl = TextEditingController();
   final _adminPassCtrl  = TextEditingController();
-  bool _loadingStep2 = false;
+  bool _loadingStep2    = false;
   bool _obscureAdminPass = true;
   String? _step2Error;
 
@@ -54,35 +57,43 @@ class _RegisterScreenState extends State<RegisterScreen> {
     }
   }
 
+  static String _cap(String s) {
+    return s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
+  }
+
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_selectedRole == 'customer' && !_termsAccepted) return;
     setState(() { _loading = true; _errorMsg = null; _successMsg = null; });
     try {
       final uid = await AuthService.registerUser(
-        name:     _nameCtrl.text,
-        email:    _emailCtrl.text,
-        password: _passwordCtrl.text,
-        role:     _selectedRole,
-        contact:  _contactCtrl.text,
-        address:  _addressCtrl.text,
+        firstName:     _cap(_firstNameCtrl.text),
+        lastName:      _cap(_lastNameCtrl.text),
+        email:         _emailCtrl.text,
+        password:      _passwordCtrl.text,
+        role:          _selectedRole,
+        contact:       _contactCtrl.text,
+        address:       _addressCtrl.text,
+        termsAccepted: _selectedRole == 'customer' && _termsAccepted,
       );
-      _nameCtrl.clear();
+      _firstNameCtrl.clear();
+      _lastNameCtrl.clear();
       _emailCtrl.clear();
       _passwordCtrl.clear();
       _confirmCtrl.clear();
       _contactCtrl.clear();
       _addressCtrl.clear();
+      setState(() => _termsAccepted = false);
       if (_selectedRole == 'customer') {
         setState(() {
-          _successMsg  = 'Customer account created! They can now log in at the customer portal.';
+          _successMsg   = 'Customer account created! They can now log in at the customer portal.';
           _selectedRole = 'customer';
         });
       } else {
-        // Non-customer accounts need a second step to assign the role, because
-        // the Firestore create rule only allows role:'customer' at creation time.
         setState(() {
-          _pendingUid  = uid;
-          _pendingRole = _selectedRole;
+          _pendingUid   = uid;
+          _pendingRole  = _selectedRole;
           _selectedRole = 'customer';
         });
       }
@@ -130,7 +141,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   void dispose() {
     _codeCtrl.dispose();
-    _nameCtrl.dispose();
+    _firstNameCtrl.dispose();
+    _lastNameCtrl.dispose();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _confirmCtrl.dispose();
@@ -152,7 +164,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
             constraints: const BoxConstraints(maxWidth: 480),
             child: Column(
               children: [
-                // Header
                 const SizedBox(height: 16),
                 Icon(Icons.water_drop_rounded, color: AppColors.accent, size: 48),
                 const SizedBox(height: 12),
@@ -164,7 +175,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     style: TextStyle(color: AppColors.text2, fontSize: 14)),
                 const SizedBox(height: 32),
 
-                if (!_accessGranted) _buildCodeGate() else _buildForm(),
+                if (!_accessGranted) _buildCodeGate() else _buildForm(context),
                 if (_pendingUid != null) ...[
                   const SizedBox(height: 20),
                   _buildStep2Panel(),
@@ -172,6 +183,61 @@ class _RegisterScreenState extends State<RegisterScreen> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  void _showLegalDialog(BuildContext context, String title, String content) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 500,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 16, 0),
+              child: Row(children: [
+                Expanded(child: Text(title,
+                    style: TextStyle(color: AppColors.text,
+                        fontSize: 15, fontWeight: FontWeight.bold))),
+                IconButton(
+                  icon: Icon(Icons.close, color: AppColors.muted, size: 20),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ]),
+            ),
+            const Divider(height: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Text(content,
+                    style: TextStyle(color: AppColors.text2, fontSize: 12.5,
+                        height: 1.6)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ),
+            ),
+          ]),
         ),
       ),
     );
@@ -341,7 +407,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _buildForm() {
+  Widget _buildForm(BuildContext context) {
+    final wide = MediaQuery.of(context).size.width >= 600;
+    final isCustomer = _selectedRole == 'customer';
+    final canSubmit = !_loading && (!isCustomer || _termsAccepted);
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -366,9 +435,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
             ]),
             const SizedBox(height: 20),
 
-            // Name
-            _field(_nameCtrl, 'Full Name', Icons.person_outline,
-                validator: (v) => v!.trim().isEmpty ? 'Required' : null),
+            // First + Last name — side by side on wide screens, stacked on narrow
+            if (wide)
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: _field(_firstNameCtrl, 'First Name', Icons.person_outline,
+                    validator: (v) => v!.trim().isEmpty ? 'Required' : null)),
+                const SizedBox(width: 12),
+                Expanded(child: _field(_lastNameCtrl, 'Last Name', Icons.person_outline,
+                    validator: (v) => v!.trim().isEmpty ? 'Required' : null)),
+              ])
+            else ...[
+              _field(_firstNameCtrl, 'First Name', Icons.person_outline,
+                  validator: (v) => v!.trim().isEmpty ? 'Required' : null),
+              const SizedBox(height: 14),
+              _field(_lastNameCtrl, 'Last Name', Icons.person_outline,
+                  validator: (v) => v!.trim().isEmpty ? 'Required' : null),
+            ],
             const SizedBox(height: 14),
 
             // Email
@@ -387,7 +469,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             const SizedBox(height: 14),
 
             // Address — only for customer
-            if (_selectedRole == 'customer') ...[
+            if (isCustomer) ...[
               _field(_addressCtrl, 'Default Delivery Address (optional)',
                   Icons.location_on_outlined),
               const SizedBox(height: 14),
@@ -410,7 +492,61 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   if (v != _passwordCtrl.text) return 'Passwords do not match';
                   return null;
                 }),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
+
+            // Terms & Privacy consent — required for customer accounts
+            if (isCustomer) ...[
+              GestureDetector(
+                onTap: () => setState(() => _termsAccepted = !_termsAccepted),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(
+                    width: 20, height: 20,
+                    child: Checkbox(
+                      value: _termsAccepted,
+                      onChanged: (v) => setState(() => _termsAccepted = v ?? false),
+                      activeColor: AppColors.accent,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: RichText(
+                      text: TextSpan(
+                        style: TextStyle(color: AppColors.text2, fontSize: 12.5),
+                        children: [
+                          const TextSpan(text: 'I agree to the '),
+                          WidgetSpan(
+                            child: GestureDetector(
+                              onTap: () => _showLegalDialog(
+                                  context, 'Terms and Conditions', LegalText.terms),
+                              child: Text('Terms and Conditions',
+                                  style: TextStyle(
+                                      color: AppColors.accent,
+                                      fontSize: 12.5,
+                                      decoration: TextDecoration.underline)),
+                            ),
+                          ),
+                          const TextSpan(text: ' and the '),
+                          WidgetSpan(
+                            child: GestureDetector(
+                              onTap: () => _showLegalDialog(
+                                  context, 'Privacy Notice', LegalText.privacy),
+                              child: Text('Privacy Notice',
+                                  style: TextStyle(
+                                      color: AppColors.accent,
+                                      fontSize: 12.5,
+                                      decoration: TextDecoration.underline)),
+                            ),
+                          ),
+                          const TextSpan(text: '.'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 16),
+            ],
 
             // Feedback
             if (_successMsg != null)
@@ -425,12 +561,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
               height: 46,
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: Colors.white,
+                  backgroundColor: canSubmit ? AppColors.accent : AppColors.surface2,
+                  foregroundColor: canSubmit ? Colors.white : AppColors.muted,
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8)),
                 ),
-                onPressed: _loading ? null : _register,
+                onPressed: canSubmit ? _register : null,
                 child: _loading
                     ? const SizedBox(width: 20, height: 20,
                         child: CircularProgressIndicator(
