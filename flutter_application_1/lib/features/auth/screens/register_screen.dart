@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/utils/ph_phone.dart';
+import '../../../core/widgets/phone_field.dart';
 
 /// In-store customer registration — accessible at /register.
 /// Requires the team access code before any account can be created.
@@ -58,6 +60,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _register() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_termsAccepted) return;
+    if (_contactCtrl.text.isNotEmpty) {
+      final phoneErr = validatePHPhone(_contactCtrl.text.trim());
+      if (phoneErr != null) {
+        setState(() => _errorMsg = phoneErr);
+        return;
+      }
+    }
     setState(() { _loading = true; _errorMsg = null; _successMsg = null; });
     try {
       await AuthService.registerUser(
@@ -66,7 +75,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         email:         _emailCtrl.text,
         password:      _passwordCtrl.text,
         role:          'customer',
-        contact:       _contactCtrl.text,
+        contact:       normalizePHPhone(_contactCtrl.text.trim()),
         address:       _addressCtrl.text,
         termsAccepted: true,
       );
@@ -299,8 +308,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 }),
             const SizedBox(height: 14),
 
-            _field(_contactCtrl, 'Contact Number (optional)',
-                Icons.phone_outlined, keyboard: TextInputType.phone),
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Contact Number (optional)',
+                  style: TextStyle(color: AppColors.text2, fontSize: 13)),
+              const SizedBox(height: 6),
+              PhoneField(controller: _contactCtrl, borderRadius: 8),
+            ]),
             const SizedBox(height: 14),
 
             _field(_addressCtrl, 'Default Delivery Address (optional)',

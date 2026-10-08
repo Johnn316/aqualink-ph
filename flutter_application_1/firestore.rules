@@ -165,8 +165,9 @@ service cloud.firestore {
     // The registering user (newly signed in) writes only their own uid.
     match /phoneIndex/{phone} {
       allow read:   if isSignedIn();
-      allow create: if isSignedIn() &&
-                       request.resource.data.uid == request.auth.uid;
+      allow create: if isAdmin() ||
+                       (isSignedIn() &&
+                        request.resource.data.uid == request.auth.uid);
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }

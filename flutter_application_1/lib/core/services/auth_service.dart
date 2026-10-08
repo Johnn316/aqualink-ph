@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../utils/ph_phone.dart';
 
 class AuthService {
   static final _auth = FirebaseAuth.instance;
@@ -89,7 +90,7 @@ class AuthService {
     bool   termsAccepted = false,
   }) async {
     final fullName        = '$firstName $lastName'.trim();
-    final normalizedPhone = _normalizePhone(contact.trim());
+    final normalizedPhone = normalizePHPhone(contact.trim());
 
     final cred = await _auth.createUserWithEmailAndPassword(
       email: email.trim(),
@@ -151,22 +152,6 @@ class AuthService {
 
     await _auth.signOut();
     return uid;
-  }
-
-  /// Normalises a Philippine phone number to E.164 (+639xxxxxxxxx).
-  /// Returns empty string if the input is empty or unrecognisable.
-  static String _normalizePhone(String raw) {
-    if (raw.isEmpty) return '';
-    final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
-    if (digits.isEmpty) return '';
-    if (digits.length == 11 && digits.startsWith('0')) {
-      return '+63${digits.substring(1)}';      // 09xxxxxxxxx
-    }
-    if (digits.length == 12 && digits.startsWith('63')) {
-      return '+$digits';                        // 639xxxxxxxxx
-    }
-    if (digits.length == 10) return '+63$digits'; // 9xxxxxxxxx
-    return raw.trim();
   }
 
   /// Updates a user's role. The caller MUST be signed in as an admin —

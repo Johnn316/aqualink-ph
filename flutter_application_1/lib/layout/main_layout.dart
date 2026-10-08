@@ -72,7 +72,7 @@ class _MainLayoutState extends State<MainLayout> {
       const QrScreen(),
       const DeliveryScreen(),
       InventoryScreen(role: widget.role),
-      const CustomersScreen(),
+      CustomersScreen(role: widget.role),
       StaffConversationsScreen(role: widget.role),
       if (isAdmin) const AnalyticsScreen(),
       if (isAdmin) const ExpensesScreen(),

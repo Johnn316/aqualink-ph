@@ -5,6 +5,8 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
   const CustomerProfileScreen({super.key});
@@ -54,7 +56,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final incomingFirst = fn.isNotEmpty ? fn : _splitFirst(full);
       final incomingLast  = ln.isNotEmpty ? ln : _splitLast(full);
       final raw             = (data['contact'] ?? '') as String;
-      final incomingContact = raw.isEmpty ? '+63' : raw;
+      final incomingContact = phPhoneSuffix(raw);
       final incomingAddress = (data['address'] ?? '') as String;
       if (_firstNameCtrl.text != incomingFirst) _firstNameCtrl.text = incomingFirst;
       if (_lastNameCtrl.text  != incomingLast)  _lastNameCtrl.text  = incomingLast;
@@ -109,7 +111,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         _firstNameCtrl.text = fn.isNotEmpty ? fn : _splitFirst(full);
         _lastNameCtrl.text  = ln.isNotEmpty ? ln : _splitLast(full);
         final savedContact  = (data['contact'] ?? '') as String;
-        _contactCtrl.text   = savedContact.isEmpty ? '+63' : savedContact;
+        _contactCtrl.text   = phPhoneSuffix(savedContact);
         _addressCtrl.text   = (data['address'] ?? '') as String;
         _verified           = data['verified'] as bool? ?? false;
       }
@@ -120,7 +122,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   Future<void> _save() async {
     final firstName = _cap(_firstNameCtrl.text);
     final lastName  = _cap(_lastNameCtrl.text);
-    final contact   = _contactCtrl.text.trim();
     final address   = _addressCtrl.text.trim();
     final fullName  = '$firstName $lastName'.trim();
 
@@ -128,6 +129,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       setState(() => _error = 'First name cannot be empty.');
       return;
     }
+    if (_contactCtrl.text.isNotEmpty) {
+      final phoneErr = validatePHPhone(_contactCtrl.text.trim());
+      if (phoneErr != null) {
+        setState(() => _error = phoneErr);
+        return;
+      }
+    }
+    final contact = normalizePHPhone(_contactCtrl.text.trim());
     setState(() { _saving = true; _error = null; _success = null; });
     try {
       final user = AuthService.currentUser;
@@ -335,13 +344,13 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                     )),
                   ]),
                   const SizedBox(height: 14),
-                  _field(
-                    controller: _contactCtrl,
-                    label: 'Contact Number',
-                    hint: 'e.g. 09xx-xxx-xxxx',
-                    icon: Icons.phone_outlined,
-                    inputType: TextInputType.phone,
-                  ),
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Contact Number',
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.text2, fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 4),
+                    PhoneField(controller: _contactCtrl, borderRadius: 6),
+                  ]),
                   const SizedBox(height: 14),
                   _field(
                     controller: _addressCtrl,

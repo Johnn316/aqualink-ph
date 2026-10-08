@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
+import '../../../core/utils/ph_phone.dart';
+import '../../../core/widgets/phone_field.dart';
 
 class LoginScreen extends StatefulWidget {
   /// Which portal this login screen belongs to: 'admin', 'staff', or 'customer'.
@@ -170,6 +172,13 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    if (_contactCtrl.text.isNotEmpty) {
+      final phoneErr = validatePHPhone(_contactCtrl.text.trim());
+      if (phoneErr != null) {
+        setState(() => _error = phoneErr);
+        return;
+      }
+    }
     setState(() { _loading = true; _error = null; });
     try {
       await AuthService.registerUser(
@@ -178,7 +187,7 @@ class _LoginScreenState extends State<LoginScreen> {
         email:         email,
         password:      pass,
         role:          'customer',
-        contact:       _contactCtrl.text.trim(),
+        contact:       normalizePHPhone(_contactCtrl.text.trim()),
         termsAccepted: true,
       );
       // No navigation needed — _AuthGate's StreamBuilder handles routing.
@@ -403,12 +412,13 @@ class _LoginScreenState extends State<LoginScreen> {
                             ]);
                     }),
                     const SizedBox(height: 10),
-                    _inputField(
-                      controller: _contactCtrl,
-                      label: 'Contact Number',
-                      hint: 'e.g. 09xx-xxx-xxxx',
-                      icon: Icons.phone_outlined,
-                    ),
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Contact Number',
+                          style: TextStyle(fontSize: 11, color: AppColors.text2,
+                              fontWeight: FontWeight.w500)),
+                      const SizedBox(height: 4),
+                      PhoneField(controller: _contactCtrl, borderRadius: 6),
+                    ]),
                     const SizedBox(height: 10),
                   ],
 

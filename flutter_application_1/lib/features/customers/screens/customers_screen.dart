@@ -4,11 +4,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 
 class CustomersScreen extends StatefulWidget {
-  const CustomersScreen({super.key});
+  final String role;
+  const CustomersScreen({super.key, this.role = 'staff'});
   @override
   State<CustomersScreen> createState() => _CustomersScreenState();
 }
@@ -19,6 +22,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
   late final Stream<QuerySnapshot> _customersStream;
+  bool _seederRunning = false;
 
   @override
   void initState() {
@@ -105,6 +109,22 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ])),
                 const SizedBox(width: 8),
+                if (widget.role == 'admin') ...[
+                  OutlinedButton.icon(
+                    onPressed: _seederRunning ? null : () => _normalizePhones(context),
+                    icon: _seederRunning
+                        ? const SizedBox(
+                            width: 14, height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.auto_fix_high, size: 16),
+                    label: const Text('Migrate Phones'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 ElevatedButton.icon(
                   onPressed: () => _showAddDialog(context),
                   icon: const Icon(Icons.person_add, size: 16),
@@ -290,7 +310,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 )),
                               ]))),
                               // Contact
-                              DataCell(SizedBox(width: wContact, child: Text(c.contact,
+                              DataCell(SizedBox(width: wContact, child: Text(
+                                  formatPHPhone(c.contact),
                                   style: TextStyle(color: AppColors.text2, fontSize: 12),
                                   overflow: TextOverflow.ellipsis))),
                               // Address — largest column
@@ -466,9 +487,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   void _showAddDialog(BuildContext context) {
     final firstNameCtrl = TextEditingController();
     final lastNameCtrl  = TextEditingController();
-    final contactCtrl   = TextEditingController(text: '+63');
+    final contactCtrl   = TextEditingController();
     final addressCtrl   = TextEditingController();
     String type = 'Regular';
+    String phoneErr = '';
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
         backgroundColor: AppColors.surface,
@@ -487,7 +509,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
             ]),
             const SizedBox(height: 12),
-            _field(contactCtrl, 'Contact Number', Icons.phone),
+            PhoneField(controller: contactCtrl, borderRadius: 8),
+            if (phoneErr.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(phoneErr, style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ],
             const SizedBox(height: 12),
             _field(addressCtrl, 'Address', Icons.location_on),
             const SizedBox(height: 12),
@@ -513,12 +539,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
-                  final fn      = _capName(firstNameCtrl.text);
-                  final ln      = _capName(lastNameCtrl.text);
-                  final contact = contactCtrl.text.trim();
+                  final fn     = _capName(firstNameCtrl.text);
+                  final ln     = _capName(lastNameCtrl.text);
+                  final suffix = contactCtrl.text.trim();
                   if (fn.isEmpty) return;
+                  if (suffix.isNotEmpty) {
+                    final ve = validatePHPhone(suffix);
+                    if (ve != null) { setS(() => phoneErr = ve); return; }
+                  }
+                  setS(() => phoneErr = '');
+                  final contact = normalizePHPhone(suffix);
                   // Phone duplicate check — advisory only, admin can still proceed.
-                  final existing = await _findCustomerByPhone(contact);
+                  final existing = contact.isNotEmpty
+                      ? await _findCustomerByPhone(contact)
+                      : null;
                   if (existing != null && ctx.mounted) {
                     final proceed = await showDialog<bool>(
                       context: ctx,
@@ -580,9 +614,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
   void _showEditDialog(BuildContext context, CustomerModel c) {
     final firstNameCtrl = TextEditingController(text: c.firstName);
     final lastNameCtrl  = TextEditingController(text: c.lastName);
-    final contactCtrl   = TextEditingController(text: c.contact);
+    final contactCtrl   = TextEditingController(text: phPhoneSuffix(c.contact));
     final addressCtrl   = TextEditingController(text: c.address);
     String type = c.type;
+    String phoneErr = '';
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
         backgroundColor: AppColors.surface,
@@ -601,7 +636,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
             ]),
             const SizedBox(height: 12),
-            _field(contactCtrl, 'Contact Number', Icons.phone),
+            PhoneField(controller: contactCtrl, borderRadius: 8),
+            if (phoneErr.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(phoneErr, style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ],
             const SizedBox(height: 12),
             _field(addressCtrl, 'Address', Icons.location_on),
             const SizedBox(height: 12),
@@ -627,11 +666,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
                 onPressed: () async {
-                  final fn      = _capName(firstNameCtrl.text);
-                  final ln      = _capName(lastNameCtrl.text);
-                  final contact = contactCtrl.text.trim();
+                  final fn     = _capName(firstNameCtrl.text);
+                  final ln     = _capName(lastNameCtrl.text);
+                  final suffix = contactCtrl.text.trim();
                   final address = addressCtrl.text.trim();
                   final full    = '$fn $ln'.trim();
+                  if (suffix.isNotEmpty) {
+                    final ve = validatePHPhone(suffix);
+                    if (ve != null) { setS(() => phoneErr = ve); return; }
+                  }
+                  setS(() => phoneErr = '');
+                  final contact = normalizePHPhone(suffix);
                   await FirestoreService.customers.doc(c.id).update({
                     'fullName':  full,
                     'firstName': fn,
@@ -669,17 +714,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   static Future<CustomerModel?> _findCustomerByPhone(String contact) async {
     if (contact.isEmpty) return null;
-    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
-    String normalized = '';
-    if (digits.length == 11 && digits.startsWith('0')) {
-      normalized = '+63${digits.substring(1)}';
-    } else if (digits.length == 12 && digits.startsWith('63')) {
-      normalized = '+$digits';
-    } else if (digits.length == 10) {
-      normalized = '+63$digits';
-    } else {
-      return null;
-    }
+    final normalized = normalizePHPhone(contact);
+    if (normalized.isEmpty) return null;
     try {
       final phoneDoc = await FirebaseFirestore.instance
           .collection('phoneIndex').doc(normalized).get();
@@ -693,6 +729,118 @@ class _CustomersScreenState extends State<CustomersScreen> {
     } catch (_) {
       return null;
     }
+  }
+
+  // ── Phone migration seeder ────────────────────────────────────────────────
+
+  Future<void> _normalizePhones(BuildContext context) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text('Migrate Phone Formats',
+            style: TextStyle(color: AppColors.text, fontSize: 15,
+                fontWeight: FontWeight.bold)),
+        content: Text(
+          'Normalizes all customer contact numbers and phoneIndex keys to '
+          '+639XXXXXXXXX format. Safe to run multiple times — already-normalized '
+          'records are skipped.',
+          style: TextStyle(color: AppColors.text2, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Run Migration'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+
+    setState(() => _seederRunning = true);
+    int customersFixed = 0;
+    int phoneIndexMigrated = 0;
+    String? errorMsg;
+
+    try {
+      final db = FirebaseFirestore.instance;
+
+      // 1. Normalize customers.contact + users.contact
+      final custSnap = await db.collection('customers').get();
+      for (final doc in custSnap.docs) {
+        final raw = (doc.data()['contact'] as String? ?? '').trim();
+        if (raw.isEmpty) continue;
+        final normalized = normalizePHPhone(raw);
+        if (normalized.isEmpty || normalized == raw) continue;
+        await doc.reference.update({'contact': normalized});
+        try {
+          await db.collection('users').doc(doc.id).update({'contact': normalized});
+        } catch (_) {}
+        customersFixed++;
+      }
+
+      // 2. Normalize phoneIndex keys (requires admin create rule in firestore.rules)
+      final piSnap = await db.collection('phoneIndex').get();
+      for (final doc in piSnap.docs) {
+        final key = doc.id;
+        final normalized = normalizePHPhone(key);
+        if (normalized.isEmpty || normalized == key) continue;
+        try {
+          final already = await db.collection('phoneIndex').doc(normalized).get();
+          if (!already.exists) {
+            await db.collection('phoneIndex').doc(normalized).set(doc.data());
+          }
+          await doc.reference.delete();
+          phoneIndexMigrated++;
+        } catch (_) {}
+      }
+    } catch (e) {
+      errorMsg = e.toString().replaceFirst('Exception: ', '');
+    } finally {
+      if (mounted) setState(() => _seederRunning = false);
+    }
+
+    if (!context.mounted) return;
+    final done = customersFixed == 0 && phoneIndexMigrated == 0;
+    showDialog(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Row(children: [
+          Icon(
+            errorMsg != null ? Icons.error_outline : Icons.check_circle_outline,
+            color: errorMsg != null ? AppColors.danger : AppColors.accent2,
+            size: 18),
+          const SizedBox(width: 8),
+          Text(errorMsg != null ? 'Migration Error' : 'Migration Complete',
+              style: TextStyle(color: AppColors.text, fontSize: 15,
+                  fontWeight: FontWeight.bold)),
+        ]),
+        content: Text(
+          errorMsg ??
+              (done
+                  ? 'All records already in +63 format — nothing to migrate.'
+                  : '$customersFixed customer contact'
+                    '${customersFixed == 1 ? "" : "s"} normalized.\n'
+                    '$phoneIndexMigrated phone index '
+                    '${phoneIndexMigrated == 1 ? "entry" : "entries"} migrated.'),
+          style: TextStyle(color: AppColors.text2, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx),
+            child: Text('OK', style: TextStyle(color: AppColors.accent)),
+          ),
+        ],
+      ),
+    );
   }
 
   void _confirmDelete(BuildContext context, CustomerModel c) {
