@@ -39,8 +39,12 @@ service cloud.firestore {
     match /customers/{customerId} {
       allow read:   if isSignedIn() &&
                        (request.auth.uid == customerId || isAdminOrStaff());
-      allow create: if isSignedIn() &&
-                       (request.auth.uid == customerId || isAdminOrStaff());
+      allow create: if isSignedIn() && (
+                       isAdminOrStaff() ||
+                       (request.auth.uid == customerId &&
+                        request.resource.data.termsAcceptedAt == request.time &&
+                        request.resource.data.termsVersion is string)
+                     );
       allow update: if isSignedIn() && (
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
