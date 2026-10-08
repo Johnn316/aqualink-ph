@@ -390,7 +390,7 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
   String _staffName = '';
   bool   _sending   = false;
   int    _prevCount = 0;
-  late final Stream<QuerySnapshot> _messagesStream;
+  late Stream<QuerySnapshot> _messagesStream;
 
   @override
   void initState() {
@@ -399,6 +399,18 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
     _messagesStream = FirestoreService.streamMessages(widget.customerId);
     _initStaff();
     FirestoreService.markConversationRead(widget.customerId, 'staff');
+  }
+
+  @override
+  void didUpdateWidget(_StaffChatPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.customerId != widget.customerId) {
+      _messagesStream = FirestoreService.streamMessages(widget.customerId);
+      _prevCount = 0;
+      _sending   = false;
+      _ctrl.clear();
+      FirestoreService.markConversationRead(widget.customerId, 'staff');
+    }
   }
 
   @override
