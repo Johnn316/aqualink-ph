@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -28,11 +28,13 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
   String? _error;
 
-  final _emailCtrl   = TextEditingController();
-  final _passCtrl    = TextEditingController();
-  final _confirmCtrl = TextEditingController();
-  final _nameCtrl    = TextEditingController();
-  final _contactCtrl = TextEditingController();
+  final _emailCtrl      = TextEditingController();
+  final _passCtrl       = TextEditingController();
+  final _confirmCtrl    = TextEditingController();
+  final _firstNameCtrl  = TextEditingController();
+  final _lastNameCtrl   = TextEditingController();
+  final _contactCtrl    = TextEditingController();
+  bool _termsAccepted   = false;
 
   /// The role is locked to the portal — user cannot change it.
   String get _role => widget.portal[0].toUpperCase() + widget.portal.substring(1);
@@ -101,7 +103,8 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _confirmCtrl.dispose();
-    _nameCtrl.dispose();
+    _firstNameCtrl.dispose();
+    _lastNameCtrl.dispose();
     _contactCtrl.dispose();
     super.dispose();
   }
@@ -139,14 +142,19 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   // ── Register (customer only) ──────────────────────────────────────────────
-  Future<void> _register() async {
-    final name  = _nameCtrl.text.trim();
-    final email = _emailCtrl.text.trim();
-    final pass  = _passCtrl.text;
-    final conf  = _confirmCtrl.text;
+  static String _cap(String s) =>
+      s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
+          .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
 
-    if (name.isEmpty || email.isEmpty || pass.isEmpty) {
-      setState(() => _error = 'Please fill in all fields.');
+  Future<void> _register() async {
+    final firstName = _firstNameCtrl.text.trim();
+    final lastName  = _lastNameCtrl.text.trim();
+    final email     = _emailCtrl.text.trim();
+    final pass      = _passCtrl.text;
+    final conf      = _confirmCtrl.text;
+
+    if (firstName.isEmpty || lastName.isEmpty || email.isEmpty || pass.isEmpty) {
+      setState(() => _error = 'Please fill in all required fields.');
       return;
     }
     if (pass != conf) {
@@ -157,37 +165,85 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'Password must be at least 6 characters.');
       return;
     }
+    if (!_termsAccepted) {
+      setState(() => _error = 'You must agree to the Terms and Privacy Notice.');
+      return;
+    }
 
     setState(() { _loading = true; _error = null; });
     try {
-      final cred = await FirebaseAuth.instance.createUserWithEmailAndPassword(
-        email: email,
-        password: pass,
+      await AuthService.registerUser(
+        firstName:     _cap(firstName),
+        lastName:      _cap(lastName),
+        email:         email,
+        password:      pass,
+        role:          'customer',
+        contact:       _contactCtrl.text.trim(),
+        termsAccepted: true,
       );
-      final contact = _contactCtrl.text.trim();
-      await FirebaseFirestore.instance.collection('users').doc(cred.user!.uid).set({
-        'name': name,
-        'email': email,
-        'role': 'customer',
-        'contact': contact,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      await FirebaseFirestore.instance.collection('customers').doc(cred.user!.uid).set({
-        'fullName': name,
-        'contact': contact.isNotEmpty ? contact : email,
-        'address': '',
-        'type': 'New',
-        'uid': cred.user!.uid,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
       // No navigation needed — _AuthGate's StreamBuilder handles routing.
     } on FirebaseAuthException catch (e) {
       setState(() => _error = _registerError(e.code, e.message));
     } catch (e) {
-      setState(() => _error = 'Error: $e');
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  void _showLegalDialog(BuildContext context, String title, String content) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: 500,
+            maxHeight: MediaQuery.of(ctx).size.height * 0.8,
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 20, 16, 0),
+              child: Row(children: [
+                Expanded(child: Text(title,
+                    style: TextStyle(color: AppColors.text,
+                        fontSize: 15, fontWeight: FontWeight.bold))),
+                IconButton(
+                  icon: Icon(Icons.close, color: AppColors.muted, size: 20),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ]),
+            ),
+            const Divider(height: 16),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                child: Text(content,
+                    style: TextStyle(color: AppColors.text2,
+                        fontSize: 12.5, height: 1.6)),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Close'),
+                ),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   String _authError(String code) {
@@ -309,14 +365,43 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 4),
                   ],
 
-                  // Name field (register only)
+                  // Name fields (register only) — side-by-side ≥600px, stacked below
                   if (_isRegister) ...[
-                    _inputField(
-                      controller: _nameCtrl,
-                      label: 'Full Name',
-                      hint: 'e.g. Juan dela Cruz',
-                      icon: Icons.person_outline,
-                    ),
+                    Builder(builder: (ctx) {
+                      final wide = MediaQuery.of(ctx).size.width >= 600;
+                      return wide
+                          ? Row(crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: _inputField(
+                                  controller: _firstNameCtrl,
+                                  label: 'First Name',
+                                  hint: 'e.g. Juan',
+                                  icon: Icons.person_outline,
+                                )),
+                                const SizedBox(width: 10),
+                                Expanded(child: _inputField(
+                                  controller: _lastNameCtrl,
+                                  label: 'Last Name',
+                                  hint: 'e.g. dela Cruz',
+                                  icon: Icons.person_outline,
+                                )),
+                              ])
+                          : Column(children: [
+                              _inputField(
+                                controller: _firstNameCtrl,
+                                label: 'First Name',
+                                hint: 'e.g. Juan',
+                                icon: Icons.person_outline,
+                              ),
+                              const SizedBox(height: 10),
+                              _inputField(
+                                controller: _lastNameCtrl,
+                                label: 'Last Name',
+                                hint: 'e.g. dela Cruz',
+                                icon: Icons.person_outline,
+                              ),
+                            ]);
+                    }),
                     const SizedBox(height: 10),
                     _inputField(
                       controller: _contactCtrl,
@@ -371,6 +456,70 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       onSubmit: (_) => _register(),
                     ),
+                    const SizedBox(height: 12),
+
+                    // Terms & Privacy consent
+                    GestureDetector(
+                      onTap: () =>
+                          setState(() => _termsAccepted = !_termsAccepted),
+                      child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        SizedBox(
+                          width: 20, height: 20,
+                          child: Checkbox(
+                            value: _termsAccepted,
+                            onChanged: (v) =>
+                                setState(() => _termsAccepted = v ?? false),
+                            activeColor: AppColors.accent,
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: RichText(
+                            text: TextSpan(
+                              style: TextStyle(
+                                  color: AppColors.text2, fontSize: 12.5),
+                              children: [
+                                const TextSpan(text: 'I agree to the '),
+                                WidgetSpan(
+                                  child: GestureDetector(
+                                    onTap: () => _showLegalDialog(
+                                        context,
+                                        'Terms and Conditions',
+                                        LegalText.terms),
+                                    child: Text('Terms and Conditions',
+                                        style: TextStyle(
+                                            color: AppColors.accent,
+                                            fontSize: 12.5,
+                                            decoration:
+                                                TextDecoration.underline)),
+                                  ),
+                                ),
+                                const TextSpan(text: ' and the '),
+                                WidgetSpan(
+                                  child: GestureDetector(
+                                    onTap: () => _showLegalDialog(
+                                        context,
+                                        'Privacy Notice',
+                                        LegalText.privacy),
+                                    child: Text('Privacy Notice',
+                                        style: TextStyle(
+                                            color: AppColors.accent,
+                                            fontSize: 12.5,
+                                            decoration:
+                                                TextDecoration.underline)),
+                                  ),
+                                ),
+                                const TextSpan(text: '.'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ),
                   ],
 
                   // Error message
@@ -395,20 +544,22 @@ class _LoginScreenState extends State<LoginScreen> {
 
                   // Submit button
                   GestureDetector(
-                    onTap: _loading
+                    onTap: (_loading || (_isRegister && !_termsAccepted))
                         ? null
                         : (_isRegister ? _register : _signIn),
                     child: Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       decoration: BoxDecoration(
-                        gradient: _loading
+                        gradient: (_loading || (_isRegister && !_termsAccepted))
                             ? null
                             : LinearGradient(colors: [
                                 accent,
                                 accent.withValues(alpha: 0.8),
                               ]),
-                        color: _loading ? AppColors.surface2 : null,
+                        color: (_loading || (_isRegister && !_termsAccepted))
+                            ? AppColors.surface2
+                            : null,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: _loading
@@ -451,8 +602,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _modeTab(String label, bool active) => Expanded(
     child: GestureDetector(
       onTap: () => setState(() {
-        _isRegister = label == 'Register';
-        _error = null;
+        _isRegister    = label == 'Register';
+        _error         = null;
+        _termsAccepted = false;
       }),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8),
