@@ -111,6 +111,10 @@ class AuthService {
       email: email.trim(),
       password: password,
     );
+    // Force the ID token into the Firestore SDK's cache before any writes.
+    // On Flutter Web, auth-state propagation is async; without this the first
+    // Firestore request can fire unauthenticated (request.auth == null → PERMISSION_DENIED).
+    await cred.user!.getIdToken();
     final uid = cred.user!.uid;
 
     try {
@@ -162,10 +166,16 @@ class AuthService {
       // The new LoginScreen reads this via AuthService.pendingRegistrationError.
       final errMsg = e.toString().replaceFirst('Exception: ', '');
       _pendingRegistrationError = errMsg;
-      // Use currentUser (live reference) and verify uid to avoid a stale cred.user.
-      final orphan = _auth.currentUser;
-      if (orphan != null && orphan.uid == uid) {
+      // cred.user is the direct reference from createUserWithEmailAndPassword —
+      // more reliable than _auth.currentUser, which can be null during auth-state
+      // propagation on Flutter Web.
+      // Re-authenticate first: on some Flutter Web SDK versions delete() requires
+      // recent-login even for a freshly created account.
+      final orphan = cred.user ?? _auth.currentUser;
+      if (orphan != null) {
         try {
+          await orphan.reauthenticateWithCredential(
+              EmailAuthProvider.credential(email: email.trim(), password: password));
           await orphan.delete();
         } catch (deleteErr) {
           debugPrint('[AuthService.registerUser] Auth cleanup failed ($uid): $deleteErr');
