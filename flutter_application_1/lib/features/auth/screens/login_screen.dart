@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:web/web.dart' as web;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
@@ -29,6 +30,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscureConfirm = true;
   bool _loading = false;
   String? _error;
+  String? _successMsg;
 
   final _emailCtrl      = TextEditingController();
   final _passCtrl       = TextEditingController();
@@ -119,7 +121,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'Please enter your credentials.');
       return;
     }
-    setState(() { _loading = true; _error = null; });
+    setState(() { _loading = true; _error = null; _successMsg = null; });
     try {
       final role = await AuthService.signIn(email, pass);
       if (!mounted) return;
@@ -179,7 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
     }
-    setState(() { _loading = true; _error = null; });
+    setState(() { _loading = true; _error = null; _successMsg = null; });
     try {
       await AuthService.registerUser(
         firstName:     _cap(firstName),
@@ -190,7 +192,9 @@ class _LoginScreenState extends State<LoginScreen> {
         contact:       normalizePHPhone(_contactCtrl.text.trim()),
         termsAccepted: true,
       );
-      // No navigation needed — _AuthGate's StreamBuilder handles routing.
+      if (mounted) setState(() => _successMsg = 'Account created — signing you in…');
+      await Future.delayed(const Duration(milliseconds: 1200));
+      web.window.location.reload();
     } on FirebaseAuthException catch (e) {
       setState(() => _error = _registerError(e.code, e.message));
     } catch (e) {
@@ -550,6 +554,25 @@ class _LoginScreenState extends State<LoginScreen> {
                               color: AppColors.danger)),
                     ),
                   ],
+
+                  // Success message
+                  if (_successMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF16A34A).withValues(alpha: 0.1),
+                        border: Border.all(
+                            color: const Color(0xFF16A34A).withValues(alpha: 0.4)),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(_successMsg!,
+                          style: const TextStyle(fontSize: 12,
+                              color: Color(0xFF16A34A))),
+                    ),
+                  ],
                   const SizedBox(height: 16),
 
                   // Submit button
@@ -614,6 +637,7 @@ class _LoginScreenState extends State<LoginScreen> {
       onTap: () => setState(() {
         _isRegister    = label == 'Register';
         _error         = null;
+        _successMsg    = null;
         _termsAccepted = false;
       }),
       child: Container(

@@ -17,8 +17,14 @@ String _getPortal() {
   return 'customer';
 }
 
+// Injected at build time via --dart-define=BUILD_TIME=<timestamp>.
+// Printed to the browser console on every app start so deployed builds
+// can be identified without opening the source.
+const _kBuildTime = String.fromEnvironment('BUILD_TIME', defaultValue: 'dev');
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  debugPrint('AquaLink build: $_kBuildTime');
   await Firebase.initializeApp(
     options: const FirebaseOptions(
       apiKey: 'AIzaSyAWp-t0KQsTN8uymRm_iiaADnFuOPuTaI0',
@@ -125,6 +131,9 @@ class _AuthGateState extends State<_AuthGate> {
     if (!AuthService.registering.value) {
       _roleFuture = null;
       _cachedUid  = null;
+      debugPrint('[_AuthGate] registering→false uid=${AuthService.currentUser?.uid ?? "null"} — role cache cleared');
+    } else {
+      debugPrint('[_AuthGate] registering→true uid=${AuthService.currentUser?.uid ?? "null"}');
     }
   }
 
@@ -154,6 +163,9 @@ class _AuthGateState extends State<_AuthGate> {
             // running on the brief event that arrives before the frame fires.
             if (AuthService.registering.value) return _loadingScaffold();
 
+            debugPrint('[_AuthGate] auth event uid=${snapshot.data?.uid ?? "null"} '
+                'state=${snapshot.connectionState.name} registering=${AuthService.registering.value} portal=${widget.portal}');
+
             if (snapshot.connectionState == ConnectionState.waiting) {
               return _loadingScaffold();
             }
@@ -174,6 +186,7 @@ class _AuthGateState extends State<_AuthGate> {
             final uid = snapshot.data!.uid;
             if (_roleFuture == null || _cachedUid != uid) {
               _cachedUid  = uid;
+              debugPrint('[_AuthGate] getRole() uid=$uid portal=${widget.portal}');
               _roleFuture = AuthService.getRole();
             }
 
@@ -184,6 +197,7 @@ class _AuthGateState extends State<_AuthGate> {
                   return _loadingScaffold();
                 }
                 final role = roleSnap.data ?? '';
+                debugPrint('[_AuthGate] role="$role" uid=${snapshot.data?.uid} portal=${widget.portal}');
 
                 // Security: role must match the portal the user is visiting.
                 if (widget.portal == 'admin' && role != 'admin') {
