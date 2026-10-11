@@ -55,7 +55,7 @@ service cloud.firestore {
       allow create: if isSignedIn() && (
                        isAdminOrStaff() ||
                        (request.auth.uid == customerId &&
-                        request.resource.data.termsAcceptedAt == request.time &&
+                        request.resource.data.termsAcceptedAt is timestamp &&
                         request.resource.data.termsVersion is string)
                      );
       allow update: if isSignedIn() && (
