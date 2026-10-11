@@ -10,6 +10,12 @@ class AuthService {
   static User? get currentUser => _auth.currentUser;
   static Stream<User?> get authStateChanges => _auth.authStateChanges();
 
+  // Set to true before createUserWithEmailAndPassword, cleared in the finally
+  // block of registerUser(). While true, _AuthGate shows a loading screen and
+  // skips getRole()/signOut() — preventing the race where _AuthGate reacts to
+  // the auth state change before registerUser() has written the Firestore docs.
+  static final registering = ValueNotifier<bool>(false);
+
   // Holds an error from a failed registration so the next LoginScreen instance
   // (created when user.delete() fires authStateChanges) can show it.
   // Consumed (cleared) on first read.
@@ -92,7 +98,7 @@ class AuthService {
   /// Enforces one-account-per-phone via a transactional phoneIndex write.
   /// If any Firestore write fails the Firebase Auth account is deleted so the
   /// email is not permanently locked.
-  /// Signs out the newly created user before returning.
+  /// On success the user remains signed in; _AuthGate routes them to CustomerLayout.
   /// Returns the uid of the new account.
   static Future<String> registerUser({
     required String firstName,
@@ -107,6 +113,10 @@ class AuthService {
     final fullName        = '$firstName $lastName'.trim();
     final normalizedPhone = normalizePHPhone(contact.trim());
 
+    // Block _AuthGate from reacting to the auth state change fired by
+    // createUserWithEmailAndPassword until all Firestore writes are done.
+    registering.value = true;
+
     // ── Step 1: Auth account create ──────────────────────────────────────────
     late UserCredential cred;
     try {
@@ -115,10 +125,12 @@ class AuthService {
         password: password,
       );
     } on FirebaseAuthException {
-      rethrow; // no account created → no cleanup
+      registering.value = false; // no account created, unblock immediately
+      rethrow;
     }
     final uid = cred.user!.uid;
 
+    try {
     // ── Step 2: Token refresh ─────────────────────────────────────────────────
     // Flutter Web: Firestore SDK picks up auth tokens asynchronously.
     // Without a forced refresh the first write can fire with request.auth == null
@@ -217,8 +229,11 @@ class AuthService {
       }
     }
 
-    await _auth.signOut();
+    // Stay signed in — _AuthGate will call getRole() and route to CustomerLayout.
     return uid;
+    } finally {
+      registering.value = false;
+    }
   }
 
   // Tags the error with the failing step, sets _pendingRegistrationError,
@@ -246,6 +261,9 @@ class AuthService {
         debugPrint('[registerUser] Auth cleanup FAILED (${user.uid}): $deleteErr');
         _pendingRegistrationError =
             '$tagged\n\nEmail reserved — contact the station to remove it.';
+        // delete() failed — sign out explicitly so _AuthGate doesn't route an
+        // incompletely-registered user into CustomerLayout.
+        await _auth.signOut();
       }
     } else {
       debugPrint('[registerUser] cred.user is null — cannot clean up');

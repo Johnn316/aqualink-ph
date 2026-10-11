@@ -123,59 +123,68 @@ class _AuthGateState extends State<_AuthGate> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<User?>(
-      stream: _authStream,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return _loadingScaffold();
-        }
-        if (snapshot.data == null) {
-          // User logged out — clear cached role so next login re-fetches.
-          _roleFuture = null;
-          _cachedUid  = null;
-          if (widget.portal == 'register') return const RegisterScreen();
-          return LoginScreen(
-            portal: widget.portal,
-            initialError: AuthService.pendingRegistrationError,
-          );
-        }
-        // Register portal is always shown regardless of auth state.
-        if (widget.portal == 'register') return const RegisterScreen();
-
-        // Only fetch role when the logged-in user changes, not on every rebuild.
-        final uid = snapshot.data!.uid;
-        if (_roleFuture == null || _cachedUid != uid) {
-          _cachedUid  = uid;
-          _roleFuture = AuthService.getRole();
-        }
-
-        return FutureBuilder<String?>(
-          future: _roleFuture,
-          builder: (context, roleSnap) {
-            if (roleSnap.connectionState == ConnectionState.waiting) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: AuthService.registering,
+      builder: (context, isRegistering, _) {
+        // While registration is in-flight, show a loading screen and skip all
+        // getRole()/signOut() logic — prevents the race where authStateChanges
+        // fires from createUserWithEmailAndPassword before the Firestore writes.
+        if (isRegistering) return _loadingScaffold();
+        return StreamBuilder<User?>(
+          stream: _authStream,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
               return _loadingScaffold();
             }
-            final role = roleSnap.data ?? '';
+            if (snapshot.data == null) {
+              // User logged out — clear cached role so next login re-fetches.
+              _roleFuture = null;
+              _cachedUid  = null;
+              if (widget.portal == 'register') return const RegisterScreen();
+              return LoginScreen(
+                portal: widget.portal,
+                initialError: AuthService.pendingRegistrationError,
+              );
+            }
+            // Register portal is always shown regardless of auth state.
+            if (widget.portal == 'register') return const RegisterScreen();
 
-            // Security: role must match the portal the user is visiting.
-            if (widget.portal == 'admin' && role != 'admin') {
-              AuthService.signOut();
-              return LoginScreen(portal: widget.portal,
-                  initialError: 'Access denied. This portal is for Admin only.');
-            }
-            if (widget.portal == 'staff' && role != 'staff') {
-              AuthService.signOut();
-              return LoginScreen(portal: widget.portal,
-                  initialError: 'Access denied. This portal is for Staff only.');
-            }
-            if (widget.portal == 'customer' && role != 'customer') {
-              AuthService.signOut();
-              return LoginScreen(portal: widget.portal,
-                  initialError: 'Access denied. Please use the correct portal.');
+            // Only fetch role when the logged-in user changes, not on every rebuild.
+            final uid = snapshot.data!.uid;
+            if (_roleFuture == null || _cachedUid != uid) {
+              _cachedUid  = uid;
+              _roleFuture = AuthService.getRole();
             }
 
-            if (role == 'customer') return const CustomerLayout();
-            return MainLayout(role: role);
+            return FutureBuilder<String?>(
+              future: _roleFuture,
+              builder: (context, roleSnap) {
+                if (roleSnap.connectionState == ConnectionState.waiting) {
+                  return _loadingScaffold();
+                }
+                final role = roleSnap.data ?? '';
+
+                // Security: role must match the portal the user is visiting.
+                if (widget.portal == 'admin' && role != 'admin') {
+                  AuthService.signOut();
+                  return LoginScreen(portal: widget.portal,
+                      initialError: 'Access denied. This portal is for Admin only.');
+                }
+                if (widget.portal == 'staff' && role != 'staff') {
+                  AuthService.signOut();
+                  return LoginScreen(portal: widget.portal,
+                      initialError: 'Access denied. This portal is for Staff only.');
+                }
+                if (widget.portal == 'customer' && role != 'customer') {
+                  AuthService.signOut();
+                  return LoginScreen(portal: widget.portal,
+                      initialError: 'Access denied. Please use the correct portal.');
+                }
+
+                if (role == 'customer') return const CustomerLayout();
+                return MainLayout(role: role);
+              },
+            );
           },
         );
       },
