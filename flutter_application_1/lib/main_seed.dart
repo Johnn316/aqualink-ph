@@ -432,6 +432,57 @@ class _SeedScreenState extends State<_SeedScreen> {
     }
   }
 
+  Future<void> _purgeOrphanPhoneIndex() async {
+    setState(() => _busy = true);
+    _append('── Purge Orphan phoneIndex entries ──');
+    final db = FirebaseFirestore.instance;
+    try {
+      final snap = await db.collection('phoneIndex').get();
+      _append('  Found ${snap.docs.length} phoneIndex doc(s)');
+      if (snap.docs.isEmpty) {
+        _append('  Nothing to do.');
+        if (mounted) setState(() => _busy = false);
+        return;
+      }
+
+      final List<DocumentReference> toDelete = [];
+      for (final doc in snap.docs) {
+        final uid = doc.data()['uid'] as String?;
+        if (uid == null || uid.isEmpty) {
+          _append('  ORPHAN (no uid field): ${doc.id}');
+          toDelete.add(doc.reference);
+          continue;
+        }
+        final userDoc = await db.collection('users').doc(uid).get();
+        if (!userDoc.exists) {
+          _append('  ORPHAN (no users doc): ${doc.id} → uid=$uid');
+          toDelete.add(doc.reference);
+        }
+      }
+
+      if (toDelete.isEmpty) {
+        _append('  No orphans found — all ${snap.docs.length} entries have a users doc.');
+      } else {
+        var batch = db.batch();
+        int n = 0;
+        for (final ref in toDelete) {
+          batch.delete(ref);
+          n++;
+          if (n % 400 == 0) { await batch.commit(); batch = db.batch(); }
+        }
+        if (n % 400 != 0) await batch.commit();
+        _append('  Deleted $n orphan(s).');
+      }
+
+      _append('── Done: ${snap.docs.length} scanned · ${toDelete.length} deleted'
+          ' · ${snap.docs.length - toDelete.length} kept');
+    } catch (e) {
+      _append('  ERROR: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -551,6 +602,20 @@ class _SeedScreenState extends State<_SeedScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 14),
                     ),
                     child: const Text('Backfill isHistorical:false on Live Orders (one-time)',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _busy ? null : _purgeOrphanPhoneIndex,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFFDC2626),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Purge Orphan phoneIndex Entries',
                         style: TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ),

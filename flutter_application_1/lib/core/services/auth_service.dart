@@ -142,31 +142,24 @@ class AuthService {
       throw Exception(await _cleanup(cred, email, password, 'token-refresh', e));
     }
 
-    // ── Step 3 (if phone provided): phoneIndex transaction ────────────────────
-    // Rule  : allow create: if isAdmin()
-    //           || (isSignedIn()
-    //               && request.resource.data.uid == request.auth.uid)
-    // Write : phoneIndex/{normalizedPhone}
-    //         { uid: uid, createdAt: serverTimestamp() }
-    // Match : request.resource.data.uid == request.auth.uid
-    //         → uid == uid  ✓
+    // ── Step 3 (if phone provided): phoneIndex create ────────────────────────
+    // Rule  : allow create if isSignedIn() && uid == request.auth.uid
+    //         allow update ONLY for admin
+    // A set() on a new doc → create (allowed).
+    // A set() on an existing doc → update (denied for non-admin) → permission-denied
+    // → translated to a user-friendly duplicate-number message below.
     if (normalizedPhone.isNotEmpty) {
       try {
-        await _db.runTransaction((tx) async {
-          final phoneRef = _db.collection('phoneIndex').doc(normalizedPhone);
-          final snap = await tx.get(phoneRef);
-          if (snap.exists) {
-            throw Exception(
-                'This phone number is already registered to another account.');
-          }
-          tx.set(phoneRef, {
-            'uid':       uid,
-            'createdAt': FieldValue.serverTimestamp(),
-          });
+        await _db.collection('phoneIndex').doc(normalizedPhone).set({
+          'uid':       uid,
+          'createdAt': FieldValue.serverTimestamp(),
         });
         debugPrint('[registerUser:phoneIndex] OK key=$normalizedPhone');
       } catch (e) {
-        throw Exception(await _cleanup(cred, email, password, 'phoneIndex', e));
+        final friendly = (e is FirebaseException && e.code == 'permission-denied')
+            ? Exception('This phone number is already registered — please sign in.')
+            : e;
+        throw Exception(await _cleanup(cred, email, password, 'phoneIndex', friendly));
       }
     }
 
@@ -236,14 +229,23 @@ class AuthService {
     }
   }
 
+  // Flutter Web boxes Dart exceptions thrown from JS Promise callbacks as
+  // "Dart exception thrown from converted Future: Exception: <original>".
+  // Strip the wrapper so banners show the real cause.
+  static String _unwrapWebError(Object e) {
+    if (e is FirebaseException) return e.message ?? e.code;
+    var s = e.toString();
+    const box = 'Dart exception thrown from converted Future: ';
+    if (s.contains(box)) s = s.substring(s.indexOf(box) + box.length);
+    return s.replaceFirst('Exception: ', '');
+  }
+
   // Tags the error with the failing step, sets _pendingRegistrationError,
   // deletes the orphaned Auth account, and returns the tagged string for rethrowing.
   static Future<String> _cleanup(
       UserCredential cred, String email, String password, String step, Object e) async {
     final code   = e is FirebaseException ? e.code : 'client';
-    final detail = e is FirebaseException
-        ? (e.message ?? e.toString())
-        : e.toString().replaceFirst('Exception: ', '');
+    final detail = _unwrapWebError(e);
     final tagged = 'Registration failed at [$step]: [$code] $detail';
     debugPrint('[registerUser] $tagged');
     _pendingRegistrationError = tagged;
