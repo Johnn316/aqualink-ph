@@ -114,6 +114,24 @@ class _AuthGateState extends State<_AuthGate> {
   void initState() {
     super.initState();
     _authStream = AuthService.authStateChanges;
+    // When registration finishes (registering → false), clear the role cache
+    // so the StreamBuilder calls a fresh getRole() for the newly-written docs.
+    // This listener fires synchronously before ValueListenableBuilder's own
+    // setState, so _roleFuture is null by the time the builder runs.
+    AuthService.registering.addListener(_onRegisteringChanged);
+  }
+
+  void _onRegisteringChanged() {
+    if (!AuthService.registering.value) {
+      _roleFuture = null;
+      _cachedUid  = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    AuthService.registering.removeListener(_onRegisteringChanged);
+    super.dispose();
   }
 
   Widget _loadingScaffold() => Scaffold(
@@ -126,13 +144,16 @@ class _AuthGateState extends State<_AuthGate> {
     return ValueListenableBuilder<bool>(
       valueListenable: AuthService.registering,
       builder: (context, isRegistering, _) {
-        // While registration is in-flight, show a loading screen and skip all
-        // getRole()/signOut() logic — prevents the race where authStateChanges
-        // fires from createUserWithEmailAndPassword before the Firestore writes.
         if (isRegistering) return _loadingScaffold();
         return StreamBuilder<User?>(
           stream: _authStream,
           builder: (context, snapshot) {
+            // Frame-timing safety: registering.value=true schedules a frame
+            // rebuild but createUserWithEmailAndPassword fires authStateChanges
+            // synchronously. This guard prevents getRole()/signOut() from
+            // running on the brief event that arrives before the frame fires.
+            if (AuthService.registering.value) return _loadingScaffold();
+
             if (snapshot.connectionState == ConnectionState.waiting) {
               return _loadingScaffold();
             }
