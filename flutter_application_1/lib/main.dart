@@ -143,9 +143,42 @@ class _AuthGateState extends State<_AuthGate> {
     super.dispose();
   }
 
-  Widget _loadingScaffold() => Scaffold(
+  Widget _splashScaffold({String? msg}) => Scaffold(
     backgroundColor: AppColors.bg,
-    body: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+    body: Center(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 64, height: 64,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [AppColors.accent, AppColors.accent.withValues(alpha: 0.7)],
+              begin: Alignment.topLeft, end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: const Center(
+            child: Icon(Icons.water_drop, color: Colors.white, size: 32),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text('AquaLink PH',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
+                color: AppColors.text, fontFamily: 'monospace')),
+        const SizedBox(height: 6),
+        Text('Edelycalie Water Refilling Station',
+            style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                fontWeight: FontWeight.w500)),
+        const SizedBox(height: 28),
+        SizedBox(width: 24, height: 24,
+            child: CircularProgressIndicator(
+                strokeWidth: 2.5, color: AppColors.accent)),
+        if (msg != null) ...[
+          const SizedBox(height: 16),
+          Text(msg,
+              style: TextStyle(fontSize: 13, color: AppColors.text2)),
+        ],
+      ]),
+    ),
   );
 
   @override
@@ -153,7 +186,9 @@ class _AuthGateState extends State<_AuthGate> {
     return ValueListenableBuilder<bool>(
       valueListenable: AuthService.registering,
       builder: (context, isRegistering, _) {
-        if (isRegistering) return _loadingScaffold();
+        if (isRegistering) {
+          return _splashScaffold(msg: 'Account created — signing you in…');
+        }
         return StreamBuilder<User?>(
           stream: _authStream,
           builder: (context, snapshot) {
@@ -161,13 +196,15 @@ class _AuthGateState extends State<_AuthGate> {
             // rebuild but createUserWithEmailAndPassword fires authStateChanges
             // synchronously. This guard prevents getRole()/signOut() from
             // running on the brief event that arrives before the frame fires.
-            if (AuthService.registering.value) return _loadingScaffold();
+            if (AuthService.registering.value) {
+              return _splashScaffold(msg: 'Account created — signing you in…');
+            }
 
             debugPrint('[_AuthGate] auth event uid=${snapshot.data?.uid ?? "null"} '
                 'state=${snapshot.connectionState.name} registering=${AuthService.registering.value} portal=${widget.portal}');
 
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return _loadingScaffold();
+              return _splashScaffold();
             }
             if (snapshot.data == null) {
               // User logged out — clear cached role so next login re-fetches.
@@ -194,7 +231,7 @@ class _AuthGateState extends State<_AuthGate> {
               future: _roleFuture,
               builder: (context, roleSnap) {
                 if (roleSnap.connectionState == ConnectionState.waiting) {
-                  return _loadingScaffold();
+                  return _splashScaffold();
                 }
                 final role = roleSnap.data ?? '';
                 debugPrint('[_AuthGate] role="$role" uid=${snapshot.data?.uid} portal=${widget.portal}');
