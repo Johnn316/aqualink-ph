@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:web/web.dart' as web;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
@@ -190,8 +191,10 @@ class _LoginScreenState extends State<LoginScreen> {
         contact:       normalizePHPhone(_contactCtrl.text.trim()),
         termsAccepted: true,
       );
-      // registering flag → false triggers _AuthGate to call getRole() and
-      // route directly to CustomerLayout — no reload needed.
+      // Full page reload: boots fresh with the Firebase Auth session already
+      // in localStorage so _AuthGate routes straight to CustomerLayout.
+      // The branded splash covers the brief reload/auth-rehydration window.
+      web.window.location.reload();
     } on FirebaseAuthException catch (e) {
       setState(() => _error = _registerError(e.code, e.message));
     } catch (e) {
