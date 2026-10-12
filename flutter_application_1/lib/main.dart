@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:web/web.dart' as web;
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
 import 'features/auth/screens/login_screen.dart';
@@ -36,6 +37,11 @@ void main() async {
     ),
   );
   runApp(AquaLinkApp(portal: _getPortal()));
+  // Remove the HTML splash the moment Flutter's first frame is painted,
+  // giving a seamless handoff with no blank-page gap.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    web.document.getElementById('_al_splash')?.remove();
+  });
 }
 
 class AquaLinkApp extends StatefulWidget {

@@ -12,8 +12,71 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
   <title>AquaLink PH</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    /* ── HTML splash — visible from first byte, removed after Flutter's first frame ── */
+    #_al_splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      background: #091523; /* dark: AppColors.bg dark */
+      transition: opacity 0.15s ease;
+    }
+    @media (prefers-color-scheme: light) {
+      #_al_splash                   { background: #F0F4F8; }
+      #_al_splash .al-logo          { background: linear-gradient(135deg, #186880, rgba(24,104,128,0.7)); }
+      #_al_splash .al-title         { color: #1C2B35; }
+      #_al_splash .al-sub           { color: #0F6A4E; }
+      #_al_splash .al-ring          { border-color: rgba(24,104,128,0.18); border-top-color: #186880; }
+    }
+    #_al_splash .al-logo {
+      width: 64px; height: 64px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #00D4FF, rgba(0,212,255,0.7));
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 20px;
+    }
+    #_al_splash .al-title {
+      font-family: monospace, monospace;
+      font-size: 20px;
+      font-weight: bold;
+      color: #E0F0FF;
+      margin: 0 0 6px;
+      letter-spacing: 0.01em;
+    }
+    #_al_splash .al-sub {
+      font-size: 12px;
+      font-weight: 500;
+      color: #00C49A;
+      margin: 0 0 28px;
+      font-family: system-ui, sans-serif;
+    }
+    #_al_splash .al-ring {
+      width: 24px; height: 24px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(0,212,255,0.18);
+      border-top-color: #00D4FF;
+      animation: _al_spin 0.8s linear infinite;
+    }
+    @keyframes _al_spin { to { transform: rotate(360deg); } }
+  </style>
 </head>
 <body>
+  <!-- HTML splash: shown from first byte until Flutter's first frame removes it -->
+  <div id="_al_splash">
+    <div class="al-logo">
+      <svg width="32" height="32" viewBox="0 0 24 24" fill="white" aria-hidden="true">
+        <path d="M12 2C8 7 4 10 4 14a8 8 0 0016 0c0-4-4-7-8-12z"/>
+      </svg>
+    </div>
+    <div class="al-title">AquaLink PH</div>
+    <div class="al-sub">Edelycalie Water Refilling Station</div>
+    <div class="al-ring"></div>
+  </div>
+
   <script>
     // Opens a new window containing only the receipt HTML and triggers the
     // browser print dialog for that window, so the navigation and app UI
