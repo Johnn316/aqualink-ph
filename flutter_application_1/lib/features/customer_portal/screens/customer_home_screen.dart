@@ -113,22 +113,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             if (bTs == null) return -1;
             return bTs.compareTo(aTs);
           });
-        final orders = docs
-            .map((d) => d.data() as Map<String, dynamic>)
-            .where((o) => o['isHistorical'] != true)
+        const doneStatuses = ['Delivered', 'Picked Up', 'Cancelled'];
+        final filteredDocs = docs
+            .where((d) => (d.data() as Map<String, dynamic>)['isHistorical'] != true)
             .toList();
 
-        final totalOrders = orders.length;
-        const doneStatuses = ['Delivered', 'Picked Up', 'Cancelled'];
-        final activeOrders = orders
-            .where((o) => !doneStatuses.contains(o['status']))
-            .length;
-
-        final Map<String, dynamic> activeOrder = orders.firstWhere(
-          (o) => !doneStatuses.contains(o['status']),
-          orElse: () => {},
-        );
-        final hasActive = activeOrder.isNotEmpty;
+        final totalOrders = filteredDocs.length;
+        final activeOrderDocs = filteredDocs.where((d) => !doneStatuses
+            .contains((d.data() as Map<String, dynamic>)['status'] as String? ?? ''))
+            .toList();
+        final activeOrders = activeOrderDocs.length;
+        final activeDocOrNull = activeOrderDocs.firstOrNull;
+        final hasActive = activeDocOrNull != null;
 
         return SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -283,7 +279,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 if (hasActive) ...[
                   _sectionLabel('Active Order'),
                   const SizedBox(height: 8),
-                  _activeOrderCard(activeOrder),
+                  _activeOrderCard(
+                    activeDocOrNull.data() as Map<String, dynamic>,
+                    activeDocOrNull.id,
+                  ),
                   const SizedBox(height: 20),
                 ],
 
@@ -523,11 +522,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
       );
 
-  Widget _activeOrderCard(Map<String, dynamic> order) {
+  Widget _activeOrderCard(Map<String, dynamic> order, String orderId) {
     final status = order['status'] as String? ?? 'Pending';
     final qty = order['quantity'] as int? ?? 1;
     final amount = (order['amount'] as num? ?? 0).toDouble();
     final type = order['type'] as String? ?? 'Delivery';
+    final shortCode = 'ORD-${orderId.substring(0, 6).toUpperCase()}';
 
     final Color statusColor = switch (status) {
       'Confirmed'        => AppColors.accent,
@@ -556,18 +556,18 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               style: AppTextStyles.bodySmall.copyWith(
                   color: statusColor, fontWeight: FontWeight.w600)),
           const SizedBox(width: 8),
-          Text('· $type',
-              style: AppTextStyles.bodySmall),
+          Text('· $type', style: AppTextStyles.bodySmall),
           const Spacer(),
-          Text('₱${amount.toStringAsFixed(0)}',
-              style: AppTextStyles.bodyCustomer.copyWith(
-                  color: AppColors.text, fontWeight: FontWeight.bold)),
+          Text(shortCode,
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.accent, fontWeight: FontWeight.w700,
+                  fontFamily: 'monospace')),
         ]),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Row(children: [
           Icon(Icons.water_drop, size: 14, color: AppColors.accent),
           const SizedBox(width: 4),
-          Text('$qty gallon${qty > 1 ? 's' : ''} ordered',
+          Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.text)),
         ]),
         const SizedBox(height: 4),
@@ -599,6 +599,29 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             ]),
           ),
         ],
+        const SizedBox(height: 12),
+        // Track button
+        GestureDetector(
+          onTap: widget.onTrackOrder,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: BoxDecoration(
+              color: statusColor.withValues(alpha: 0.08),
+              border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+              Icon(Icons.local_shipping_outlined,
+                  size: 14, color: statusColor),
+              const SizedBox(width: 6),
+              Text('Track Order',
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: statusColor, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        ),
       ]),
     );
   }

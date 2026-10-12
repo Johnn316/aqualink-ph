@@ -47,10 +47,13 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         onRewards:    () => setState(() => _selectedIndex = 5),
       ),
       CustomerOrderScreen(
-        onOrderPlaced: () => setState(() => _selectedIndex = 3),
+        onTrackOrder: () => setState(() => _selectedIndex = 4),
+        onGoHome:     () => setState(() => _selectedIndex = 0),
       ),
       const CustomerMyGallonsScreen(),
-      const CustomerHistoryScreen(),
+      CustomerHistoryScreen(
+        onTrackOrder: () => setState(() => _selectedIndex = 4),
+      ),
       const CustomerTrackScreen(),
       const CustomerRewardsScreen(),
       const CustomerMessagesScreen(),

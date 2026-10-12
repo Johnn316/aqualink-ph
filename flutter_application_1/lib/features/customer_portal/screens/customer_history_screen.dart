@@ -7,7 +7,8 @@ import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class CustomerHistoryScreen extends StatefulWidget {
-  const CustomerHistoryScreen({super.key});
+  final VoidCallback? onTrackOrder;
+  const CustomerHistoryScreen({super.key, this.onTrackOrder});
   @override
   State<CustomerHistoryScreen> createState() => _CustomerHistoryScreenState();
 }
@@ -16,6 +17,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   String _filter = 'All';
   final _filters = ['All', 'Delivered', 'Picked Up', 'Cancelled'];
   Stream<QuerySnapshot>? _ordersStream;
+  Stream<QuerySnapshot>? _activeOrdersStream;
 
   @override
   void initState() {
@@ -26,6 +28,13 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
       _ordersStream = FirebaseFirestore.instance
           .collection('orders')
           .where('customerId', isEqualTo: uid)
+          .snapshots();
+      _activeOrdersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('customerId', isEqualTo: uid)
+          .where('status', whereIn: [
+            'Pending', 'Confirmed', 'In Transit', 'Ready for Pickup'
+          ])
           .snapshots();
     }
   }
@@ -165,22 +174,91 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
 
               // Empty
               if (docs.isEmpty) {
+                // For "All" filter, check if there's an in-progress order.
+                if (_filter == 'All' && _activeOrdersStream != null) {
+                  return StreamBuilder<QuerySnapshot>(
+                    stream: _activeOrdersStream,
+                    builder: (context, activeSnap) {
+                      final hasActive =
+                          (activeSnap.data?.docs ?? []).isNotEmpty;
+                      return Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(28),
+                          child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                            Icon(
+                              hasActive
+                                  ? Icons.local_shipping_outlined
+                                  : Icons.receipt_long_outlined,
+                              size: 48,
+                              color: AppColors.muted.withValues(alpha: 0.4)),
+                            const SizedBox(height: 12),
+                            Text(
+                              hasActive
+                                  ? 'Your order is in progress'
+                                  : 'No completed orders yet.',
+                              style: TextStyle(
+                                  color: AppColors.text,
+                                  fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 4),
+                            Text(
+                              hasActive
+                                  ? 'Completed orders and receipts appear here.'
+                                  : 'Delivered orders and receipts will appear here.',
+                              style: TextStyle(
+                                  color: AppColors.muted, fontSize: 12),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (hasActive && widget.onTrackOrder != null) ...[
+                              const SizedBox(height: 16),
+                              GestureDetector(
+                                onTap: widget.onTrackOrder,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 20, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent
+                                        .withValues(alpha: 0.1),
+                                    border: Border.all(
+                                        color: AppColors.accent
+                                            .withValues(alpha: 0.4)),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                    Icon(Icons.local_shipping_outlined,
+                                        size: 15, color: AppColors.accent),
+                                    const SizedBox(width: 7),
+                                    Text('Track My Order',
+                                        style: AppTextStyles.bodySmall
+                                            .copyWith(
+                                                color: AppColors.accent,
+                                                fontWeight:
+                                                    FontWeight.w600)),
+                                  ]),
+                                ),
+                              ),
+                            ],
+                          ]),
+                        ),
+                      );
+                    },
+                  );
+                }
                 return Center(
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.receipt_long_outlined, size: 48,
                         color: AppColors.muted.withValues(alpha: 0.4)),
                     const SizedBox(height: 12),
                     Text(
-                      _filter == 'All'
-                          ? 'No completed orders yet.'
-                          : 'No $_filter orders.',
+                      'No $_filter orders.',
                       style: TextStyle(color: AppColors.text,
                           fontWeight: FontWeight.w600)),
                     const SizedBox(height: 4),
                     Text(
-                      _filter == 'All'
-                          ? 'Delivered orders and receipts will appear here.'
-                          : 'Try selecting a different filter.',
+                      'Try selecting a different filter.',
                       style: TextStyle(color: AppColors.muted,
                           fontSize: 12),
                       textAlign: TextAlign.center,

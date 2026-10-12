@@ -22,11 +22,12 @@ class _MaxValueFormatter extends TextInputFormatter {
 }
 
 class CustomerOrderScreen extends StatefulWidget {
-  /// Called after a successful order so the layout can switch to the
-  /// History tab automatically.
-  final VoidCallback? onOrderPlaced;
+  /// Called after "Track My Order" on the confirmation screen.
+  final VoidCallback? onTrackOrder;
+  /// Called after "Back to Home" on the confirmation screen.
+  final VoidCallback? onGoHome;
 
-  const CustomerOrderScreen({super.key, this.onOrderPlaced});
+  const CustomerOrderScreen({super.key, this.onTrackOrder, this.onGoHome});
   @override
   State<CustomerOrderScreen> createState() => _CustomerOrderScreenState();
 }
@@ -45,6 +46,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   bool   _loading        = false;
   String? _error;
   String? _success;
+
+  // Order confirmation state
+  bool _showConfirmation = false;
+  String? _confirmedOrderId;
+  Map<String, dynamic>? _confirmedOrder;
 
   // Bill amount input (Cash only)
   bool   _showBillInput = false;
@@ -153,11 +159,14 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           .where('customerId', isEqualTo: user.uid)
           .get();
       if (mounted) {
+        final gallons = snap.docs
+            .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
+            .toList();
         setState(() {
-          _myGallons = snap.docs
-              .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
-              .toList();
+          _myGallons      = gallons;
           _gallonsLoading = false;
+          // Auto-open New Gallon tab for customers who don't own one yet.
+          if (gallons.isEmpty) _orderCategory = 'New Gallon';
         });
       }
     } catch (_) {
@@ -248,14 +257,15 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
       // New Gallon: inventory deduction and order creation are a single transaction.
       // Refill: no inventory touched — create the order directly.
+      final DocumentReference orderRef;
       if (_orderCategory == 'New Gallon') {
-        await FirestoreService.deductInventoryAndAddOrder(
+        orderRef = await FirestoreService.deductInventoryAndAddOrder(
           inventoryItemName: '5-Gallon Container',
           quantity: qty,
           orderData: orderData,
         );
       } else {
-        await FirestoreService.addOrder(orderData);
+        orderRef = await FirestoreService.addOrder(orderData);
       }
 
       // Save delivery address back to profile
@@ -269,27 +279,25 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         } catch (_) {}
       }
 
-      final changeMsg = (change != null && change > 0)
-          ? '  Change: ₱${change.toStringAsFixed(0)}.'
-          : '';
+      _loadStock();
+
       setState(() {
-        _success = 'Order placed! Total ₱${total.toStringAsFixed(0)}.$changeMsg '
-            'The station will confirm shortly.';
-        _quantity = 1;
+        _showConfirmation  = true;
+        _confirmedOrderId  = orderRef.id;
+        _confirmedOrder    = Map<String, dynamic>.from(orderData)
+          ..['amount'] = total
+          ..['change'] = change;
+        // Reset form for next order
+        _quantity          = 1;
         _selectedGallonIds = {};
         _notesCtrl.clear();
         _billCtrl.clear();
         _gcashRefCtrl.clear();
         _cashTendered  = 0;
         _showBillInput = false;
+        _error         = null;
+        _success       = null;
       });
-
-      _loadStock();
-
-      if (widget.onOrderPlaced != null) {
-        await Future.delayed(const Duration(seconds: 2));
-        if (mounted) widget.onOrderPlaced!();
-      }
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -299,11 +307,19 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Show confirmation screen after a successful order.
+    if (_showConfirmation && _confirmedOrderId != null && _confirmedOrder != null) {
+      return _confirmationScreen(_confirmedOrderId!, _confirmedOrder!);
+    }
+
     final qty    = _effectiveQty;
     final total  = qty * _unitPrice;
     final change = (_cashTendered > 0 && _cashTendered >= total)
         ? _cashTendered - total
         : null;
+
+    // Info banner: shown at top when the customer has no gallons yet.
+    final bool showNoBannerYet = !_gallonsLoading && _myGallons.isEmpty;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -311,6 +327,30 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         child: Container(
           constraints: const BoxConstraints(maxWidth: 500),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+            // ── No-gallon info banner (first-timer) ──────────────────────
+            if (showNoBannerYet) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.accent2.withValues(alpha: 0.08),
+                  border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.info_outline, size: 16, color: AppColors.accent2),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    'New here? Start with a New Gallon — once it\'s delivered, '
+                    'you can order refills anytime.',
+                    style: AppTextStyles.bodyCustomer.copyWith(
+                        color: AppColors.accent2),
+                  )),
+                ]),
+              ),
+              const SizedBox(height: 12),
+            ],
 
             // ── Order Category Toggle ────────────────────────────────────
             Container(
@@ -380,27 +420,35 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 )
               else if (_myGallons.isEmpty)
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                      vertical: 36, horizontal: 24),
                   decoration: BoxDecoration(
                     color: AppColors.surface,
                     border: Border.all(color: AppColors.border),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                   child: Column(children: [
-                    Icon(Icons.water_drop_outlined, size: 36,
-                        color: AppColors.muted.withValues(alpha: 0.4)),
-                    const SizedBox(height: 8),
-                    Text('No registered gallons found.',
-                        style: AppTextStyles.bodySmall.copyWith(color: AppColors.text,
-                            fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 4),
+                    Container(
+                      width: 56, height: 56,
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.08),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(Icons.water_drop_outlined,
+                          size: 28, color: AppColors.accent.withValues(alpha: 0.6)),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('You don\'t have a gallon yet',
+                        style: AppTextStyles.heading2.copyWith(
+                            color: AppColors.text)),
+                    const SizedBox(height: 6),
                     Text(
-                      'You need to own a gallon first.\n'
-                      'Switch to "New Gallon" to purchase one.',
+                      'Order a New Gallon first — refills become available after delivery.',
                       textAlign: TextAlign.center,
                       style: AppTextStyles.bodySmall,
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 20),
                     GestureDetector(
                       onTap: () => setState(() {
                         _orderCategory = 'New Gallon';
@@ -408,17 +456,22 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                       }),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
+                            horizontal: 28, vertical: 12),
                         decoration: BoxDecoration(
-                          color: AppColors.accent.withValues(alpha: 0.1),
-                          border: Border.all(
-                              color: AppColors.accent.withValues(alpha: 0.4)),
-                          borderRadius: BorderRadius.circular(7),
+                          gradient: LinearGradient(
+                            colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+                          ),
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Text('Switch to New Gallon',
-                            style: AppTextStyles.bodySmall.copyWith(
-                                color: AppColors.accent,
-                                fontWeight: FontWeight.w600)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.add_circle_outline,
+                              size: 16, color: Colors.white),
+                          const SizedBox(width: 8),
+                          Text('Get a New Gallon',
+                              style: AppTextStyles.bodyCustomer.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold)),
+                        ]),
                       ),
                     ),
                   ]),
@@ -1079,5 +1132,212 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       borderRadius: BorderRadius.circular(6),
     ),
     child: Text(msg, style: AppTextStyles.bodySmall.copyWith(color: color)),
+  );
+
+  // ── Order Placed confirmation screen ─────────────────────────────────────
+  Widget _confirmationScreen(String orderId, Map<String, dynamic> order) {
+    final category  = order['orderCategory'] as String? ?? 'Refill';
+    final qty       = order['quantity']      as int?    ?? 1;
+    final total     = (order['amount']       as num?    ?? 0).toDouble();
+    final payment   = order['paymentMethod'] as String? ?? 'Cash';
+    final type      = order['type']          as String? ?? 'Delivery';
+    final gcashRef  = order['gcashRefNumber'] as String? ?? '';
+    final shortCode = 'ORD-${orderId.substring(0, 6).toUpperCase()}';
+
+    final nextSteps = type == 'Delivery'
+        ? ['Station confirms your order', 'Staff prepares your gallons', 'Rider delivers to your address']
+        : ['Station confirms your order', 'Staff prepares your gallons', 'Visit the station to pick up'];
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: Center(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(children: [
+            // ── Success icon ─────────────────────────────────────────
+            Container(
+              width: 72, height: 72,
+              decoration: BoxDecoration(
+                color: AppColors.accent2.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.check_circle_rounded,
+                  size: 40, color: AppColors.accent2),
+            ),
+            const SizedBox(height: 16),
+            Text('Order Placed!',
+                style: AppTextStyles.heading1.copyWith(color: AppColors.text)),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+              ),
+              child: Text(shortCode,
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.accent,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'monospace')),
+            ),
+            const SizedBox(height: 24),
+
+            // ── Order summary ────────────────────────────────────────
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(children: [
+                _summaryRow(Icons.water_drop_outlined, 'Category', category),
+                const SizedBox(height: 10),
+                _summaryRow(Icons.numbers_outlined, 'Quantity',
+                    '$qty gallon${qty > 1 ? 's' : ''}'),
+                const SizedBox(height: 10),
+                _summaryRow(Icons.payments_outlined, 'Total',
+                    '₱${total.toStringAsFixed(0)}'),
+                const SizedBox(height: 10),
+                _summaryRow(
+                    payment == 'GCash'
+                        ? Icons.phone_android_outlined
+                        : Icons.attach_money_outlined,
+                    'Payment', payment),
+                const SizedBox(height: 10),
+                _summaryRow(
+                    type == 'Delivery'
+                        ? Icons.delivery_dining_outlined
+                        : Icons.store_outlined,
+                    'Method', type),
+              ]),
+            ),
+            const SizedBox(height: 16),
+
+            // ── What happens next ────────────────────────────────────
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('What happens next',
+                    style: AppTextStyles.bodyCustomer.copyWith(
+                        fontWeight: FontWeight.w600, color: AppColors.text)),
+                const SizedBox(height: 14),
+                ...nextSteps.asMap().entries.map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Container(
+                      width: 22, height: 22,
+                      decoration: BoxDecoration(
+                        color: AppColors.accent.withValues(alpha: 0.1),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: AppColors.accent.withValues(alpha: 0.3)),
+                      ),
+                      child: Center(child: Text('${e.key + 1}',
+                          style: AppTextStyles.labelMd.copyWith(
+                              color: AppColors.accent,
+                              fontWeight: FontWeight.bold))),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text(e.value,
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.text))),
+                  ]),
+                )),
+                if (payment == 'GCash') ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: AppColors.warn.withValues(alpha: 0.08),
+                      border: Border.all(
+                          color: AppColors.warn.withValues(alpha: 0.3)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.info_outline,
+                          size: 14, color: AppColors.warn),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(
+                        gcashRef.isNotEmpty
+                            ? 'GCash ref: $gcashRef — staff will verify your payment.'
+                            : 'Staff will verify your GCash payment before confirming.',
+                        style: AppTextStyles.bodySmall.copyWith(
+                            color: AppColors.warn),
+                      )),
+                    ]),
+                  ),
+                ],
+              ]),
+            ),
+            const SizedBox(height: 24),
+
+            // ── Actions ──────────────────────────────────────────────
+            GestureDetector(
+              onTap: widget.onTrackOrder,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [AppColors.accent, const Color(0xFF0B8CE0)],
+                  ),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                  const Icon(Icons.local_shipping_outlined,
+                      size: 18, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Text('Track My Order',
+                      style: AppTextStyles.bodyCustomer.copyWith(
+                          color: Colors.white, fontWeight: FontWeight.bold)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              onTap: widget.onGoHome,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text('Back to Home',
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.bodyCustomer.copyWith(
+                        color: AppColors.text2, fontWeight: FontWeight.w600)),
+              ),
+            ),
+            const SizedBox(height: 20),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _summaryRow(IconData icon, String label, String value) => Row(
+    children: [
+      Icon(icon, size: 14, color: AppColors.muted),
+      const SizedBox(width: 8),
+      Text(label, style: AppTextStyles.bodySmall),
+      const Spacer(),
+      Text(value, style: AppTextStyles.bodySmall.copyWith(
+          color: AppColors.text, fontWeight: FontWeight.w600)),
+    ],
   );
 }
