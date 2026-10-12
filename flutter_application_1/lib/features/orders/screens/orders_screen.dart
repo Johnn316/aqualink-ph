@@ -1632,7 +1632,9 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   Widget build(BuildContext context) {
     final isPaid      = o.paymentStatus == 'Paid';
     final isCancelled = o.status == 'Cancelled';
-    final isDelivered = o.status == 'Delivered';
+    final isDelivered = o.status == 'Delivered' ||
+                        o.status == 'Picked Up'  ||
+                        o.status == 'Completed';
 
     final nextStatus = _orderNextStatus(o);
     final nextLabel  = _orderNextLabel(o, nextStatus);
@@ -2141,8 +2143,13 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       Icon(Icons.check_circle_outline, size: 14, color: AppColors.accent2),
                       const SizedBox(width: 6),
-                      Text('Order delivered & payment received',
-                          style: TextStyle(fontSize: 12, color: AppColors.accent2)),
+                      Text(
+                        o.status == 'Picked Up'
+                            ? 'Order picked up & payment received'
+                            : o.status == 'Completed'
+                                ? 'Walk-in order completed & payment received'
+                                : 'Order delivered & payment received',
+                        style: TextStyle(fontSize: 12, color: AppColors.accent2)),
                     ]),
                   ),
                   const SizedBox(height: 8),

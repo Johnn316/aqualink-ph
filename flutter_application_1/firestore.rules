@@ -88,6 +88,9 @@ service cloud.firestore {
     // ── Orders ────────────────────────────────────────────────────────────────
     // Customers can create orders for themselves and read their own orders.
     // Only admin/staff can update or delete orders.
+    // scan logs (scanLogs array field) and status advances (including the new
+    // Refill statuses: Gallons Collected, Refilling) are all covered by the
+    // isAdminOrStaff() update rule — no additional rules needed.
     match /orders/{orderId} {
       allow read: if isSignedIn() && (
         isAdminOrStaff() ||
