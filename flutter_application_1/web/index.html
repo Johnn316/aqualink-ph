@@ -1,6 +1,19 @@
 ﻿<!DOCTYPE html>
 <html>
 <head>
+  <!--
+    Theme-detection script: runs synchronously before any CSS or paint.
+    Reads the 'aqualink_theme' key written by AppColors.setDark/setLight() and
+    stamps data-aql-theme on <html> so the splash CSS below picks the right palette
+    with zero flash.  No prefers-color-scheme fallback — the app's default is dark
+    and it never follows the OS preference until the user explicitly toggles.
+  -->
+  <script>
+    (function(){
+      var t; try { t = localStorage.getItem('aqualink_theme'); } catch(_){}
+      document.documentElement.setAttribute('data-aql-theme', t === 'light' ? 'light' : 'dark');
+    })();
+  </script>
   <base href="/">
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
@@ -14,6 +27,7 @@
   <link rel="manifest" href="manifest.json">
   <style>
     /* ── HTML splash — visible from first byte, removed after Flutter's first frame ── */
+    /* Default palette: dark (app default; data-aql-theme="dark" is also set explicitly). */
     #_al_splash {
       position: fixed;
       inset: 0;
@@ -22,15 +36,8 @@
       align-items: center;
       justify-content: center;
       flex-direction: column;
-      background: #091523; /* dark: AppColors.bg dark */
+      background: #091523;
       transition: opacity 0.15s ease;
-    }
-    @media (prefers-color-scheme: light) {
-      #_al_splash                   { background: #F0F4F8; }
-      #_al_splash .al-logo          { background: linear-gradient(135deg, #186880, rgba(24,104,128,0.7)); }
-      #_al_splash .al-title         { color: #1C2B35; }
-      #_al_splash .al-sub           { color: #0F6A4E; }
-      #_al_splash .al-ring          { border-color: rgba(24,104,128,0.18); border-top-color: #186880; }
     }
     #_al_splash .al-logo {
       width: 64px; height: 64px;
@@ -60,6 +67,16 @@
       border: 2.5px solid rgba(0,212,255,0.18);
       border-top-color: #00D4FF;
       animation: _al_spin 0.8s linear infinite;
+    }
+    /* Light palette overrides — applied when data-aql-theme="light" is stamped
+       by the inline script above (reads 'aqualink_theme' from localStorage).    */
+    html[data-aql-theme="light"] #_al_splash         { background: #F0F4F8; }
+    html[data-aql-theme="light"] #_al_splash .al-logo { background: linear-gradient(135deg, #186880, rgba(24,104,128,0.7)); }
+    html[data-aql-theme="light"] #_al_splash .al-title { color: #1C2B35; }
+    html[data-aql-theme="light"] #_al_splash .al-sub  { color: #0F6A4E; }
+    html[data-aql-theme="light"] #_al_splash .al-ring {
+      border-color: rgba(24,104,128,0.18);
+      border-top-color: #186880;
     }
     @keyframes _al_spin { to { transform: rotate(360deg); } }
   </style>

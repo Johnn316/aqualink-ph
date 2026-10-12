@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:web/web.dart' as web;
 
 /// Global theme notifier. Toggle with:
 ///   themeNotifier.value = ThemeMode.light / ThemeMode.dark
 final themeNotifier = ValueNotifier<ThemeMode>(ThemeMode.dark);
+
+// localStorage key used by the HTML splash script and Dart startup.
+const _kThemeKey = 'aqualink_theme';
 
 class _AppPalette {
   final Color bg, surface, surface2, border, accent, accent2, warn, danger, text, text2, muted;
@@ -65,8 +69,28 @@ class AppColors {
   static _AppPalette _current = _dark;
   static bool get isDark => _current == _dark;
 
-  static void setDark()  { _current = _dark; }
-  static void setLight() { _current = _light; }
+  static void setDark() {
+    _current = _dark;
+    try { web.window.localStorage.setItem(_kThemeKey, 'dark'); } catch (_) {}
+  }
+
+  static void setLight() {
+    _current = _light;
+    try { web.window.localStorage.setItem(_kThemeKey, 'light'); } catch (_) {}
+  }
+
+  /// Reads the persisted theme from localStorage, syncs [_current], and
+  /// returns the matching [ThemeMode].  Call once in main() before runApp().
+  static ThemeMode loadSavedTheme() {
+    try {
+      if (web.window.localStorage.getItem(_kThemeKey) == 'light') {
+        _current = _light;
+        return ThemeMode.light;
+      }
+    } catch (_) {}
+    _current = _dark;
+    return ThemeMode.dark;
+  }
 
   static Color get bg        => _current.bg;
   static Color get surface   => _current.surface;

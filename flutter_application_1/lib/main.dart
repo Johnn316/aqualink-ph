@@ -26,6 +26,9 @@ const _kBuildTime = String.fromEnvironment('BUILD_TIME', defaultValue: 'dev');
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   debugPrint('AquaLink build: $_kBuildTime');
+  // Restore saved theme before the first frame so AppColors._current and
+  // themeNotifier.value are both correct when _AuthGate / _splashScaffold build.
+  themeNotifier.value = AppColors.loadSavedTheme();
   await Firebase.initializeApp(
     options: const FirebaseOptions(
       apiKey: 'AIzaSyAWp-t0KQsTN8uymRm_iiaADnFuOPuTaI0',
