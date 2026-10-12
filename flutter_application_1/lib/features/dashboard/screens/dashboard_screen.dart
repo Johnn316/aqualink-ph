@@ -82,15 +82,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   BadgeType _badge(String status) => switch (status) {
-    'Delivered'        => BadgeType.delivered,
-    'Picked Up'        => BadgeType.delivered,
-    'In Transit'       => BadgeType.transit,
-    'Confirmed'        => BadgeType.pending,
-    'Ready for Pickup' => BadgeType.pending,
-    'Pending'          => BadgeType.pending,
-    'Cancelled'        => BadgeType.cancelled,
-    'Completed'        => BadgeType.walkin,
-    _                  => BadgeType.pending,
+    'Delivered'         => BadgeType.delivered,
+    'Picked Up'         => BadgeType.delivered,
+    'In Transit'        => BadgeType.transit,
+    'Gallons Collected' => BadgeType.transit,
+    'Refilling'         => BadgeType.transit,
+    'Confirmed'         => BadgeType.pending,
+    'Ready for Pickup'  => BadgeType.pending,
+    'Pending'           => BadgeType.pending,
+    'Cancelled'         => BadgeType.cancelled,
+    'Completed'         => BadgeType.walkin,
+    _                   => BadgeType.pending,
   };
 
   // ── build ─────────────────────────────────────────────────────────────────

@@ -1144,9 +1144,31 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     final gcashRef  = order['gcashRefNumber'] as String? ?? '';
     final shortCode = 'ORD-${orderId.substring(0, 6).toUpperCase()}';
 
-    final nextSteps = type == 'Delivery'
-        ? ['Station confirms your order', 'Staff prepares your gallons', 'Rider delivers to your address']
-        : ['Station confirms your order', 'Staff prepares your gallons', 'Visit the station to pick up'];
+    final g = 'gallon${qty > 1 ? 's' : ''}';
+    final nextSteps = category == 'Refill'
+        ? (type == 'Delivery'
+            ? [
+                'Station confirms your order',
+                'Our rider picks up your empty $g',
+                'Your $g are refilled at the station',
+                'Rider returns your refilled $g to you',
+              ]
+            : [
+                'Drop off your empty $g at the station',
+                'Staff refills your $g',
+                'Pick up your refilled $g when ready',
+              ])
+        : (type == 'Delivery'
+            ? [
+                'Station confirms your order',
+                'Staff prepares your gallons',
+                'Rider delivers to your address',
+              ]
+            : [
+                'Station confirms your order',
+                'Staff prepares your gallons',
+                'Visit the station to pick up',
+              ]);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),

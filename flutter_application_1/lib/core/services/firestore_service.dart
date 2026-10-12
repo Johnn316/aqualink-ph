@@ -217,6 +217,29 @@ class FirestoreService {
     await batch.commit();
   }
 
+  static Future<void> logScanEvents(
+      String orderId, List<Map<String, dynamic>> logs) async {
+    if (logs.isEmpty) return;
+    final now = Timestamp.now();
+    final toStore = logs.map((l) => {...l, 'at': now}).toList();
+    await orders.doc(orderId).update({
+      'scanLogs': FieldValue.arrayUnion(toStore),
+    });
+  }
+
+  static Future<void> updateGallonsAtStation(
+      List<String> gallonDocIds) async {
+    if (gallonDocIds.isEmpty) return;
+    final batch = _db.batch();
+    for (final id in gallonDocIds) {
+      batch.update(gallons.doc(id), {
+        'status': 'At Station',
+        'lastUpdated': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
   static Future<void> updateOrderStatus(String id, String status) async {
     await orders.doc(id).update({
       'status': status,

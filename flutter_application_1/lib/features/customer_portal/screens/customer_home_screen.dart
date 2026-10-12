@@ -530,10 +530,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final shortCode = 'ORD-${orderId.substring(0, 6).toUpperCase()}';
 
     final Color statusColor = switch (status) {
-      'Confirmed'        => AppColors.accent,
-      'In Transit'       => AppColors.accent2,
-      'Ready for Pickup' => AppColors.accent2,
-      _                  => AppColors.warn,
+      'Confirmed'         => AppColors.accent,
+      'Gallons Collected' => AppColors.accent,
+      'Refilling'         => AppColors.accent,
+      'In Transit'        => AppColors.accent2,
+      'Ready for Pickup'  => AppColors.accent2,
+      _                   => AppColors.warn,
     };
 
     return Container(
@@ -574,7 +576,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         Text(order['address'] as String? ?? '—',
             style: AppTextStyles.bodySmall,
             maxLines: 1, overflow: TextOverflow.ellipsis),
-        if (status == 'In Transit' || status == 'Ready for Pickup') ...[
+        if (const {
+          'In Transit', 'Ready for Pickup',
+          'Gallons Collected', 'Refilling',
+        }.contains(status)) ...[
           const SizedBox(height: 10),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -585,17 +590,28 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             ),
             child: Row(children: [
               Icon(
-                status == 'Ready for Pickup'
-                    ? Icons.store_outlined
-                    : Icons.local_shipping_outlined,
+                switch (status) {
+                  'Ready for Pickup'  => Icons.store_outlined,
+                  'Gallons Collected' => Icons.local_shipping_outlined,
+                  'Refilling'         => Icons.water_drop_outlined,
+                  _                   => Icons.local_shipping_outlined,
+                },
                 size: 14, color: AppColors.accent2),
               const SizedBox(width: 6),
-              Text(
-                status == 'Ready for Pickup'
-                    ? 'Your order is ready! Visit the station to pick up.'
-                    : 'Your order is on the way!',
-                style: AppTextStyles.bodySmall.copyWith(
-                    color: AppColors.accent2, fontWeight: FontWeight.w500)),
+              Expanded(
+                child: Text(
+                  switch (status) {
+                    'Ready for Pickup'  =>
+                        'Your order is ready! Visit the station to pick up.',
+                    'Gallons Collected' =>
+                        'Your gallons were picked up — being refilled soon.',
+                    'Refilling'         =>
+                        'Your gallons are being refilled at the station.',
+                    _                   => 'Your order is on the way!',
+                  },
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.accent2, fontWeight: FontWeight.w500)),
+              ),
             ]),
           ),
         ],

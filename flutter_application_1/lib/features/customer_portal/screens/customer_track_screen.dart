@@ -22,7 +22,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
       _activeOrdersStream = FirebaseFirestore.instance
           .collection('orders')
           .where('customerId', isEqualTo: uid)
-          .where('status', whereIn: ['Pending', 'Confirmed', 'In Transit', 'Ready for Pickup'])
+          .where('status', whereIn: [
+            'Pending', 'Confirmed', 'Gallons Collected',
+            'Refilling', 'In Transit', 'Ready for Pickup',
+          ])
           .snapshots();
     }
   }
@@ -35,14 +38,40 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
 
   void _onTheme() => setState(() {});
 
-  static const _deliverySteps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
-  static const _pickupSteps   = ['Pending', 'Ready for Pickup', 'Picked Up'];
+  static const _deliverySteps       = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+  static const _pickupSteps         = ['Pending', 'Ready for Pickup', 'Picked Up'];
+  static const _refillDeliverySteps = [
+    'Pending', 'Confirmed', 'Gallons Collected', 'Refilling', 'In Transit', 'Delivered'
+  ];
+  static const _refillPickupSteps   = [
+    'Pending', 'Refilling', 'Ready for Pickup', 'Picked Up'
+  ];
 
-  List<String> _stepsFor(String type) =>
-      type == 'Pick-up' ? _pickupSteps : _deliverySteps;
+  static const _refillDeliveryLabels = [
+    'Placed', 'Confirmed', 'Collected', 'Refilling', 'Returning', 'Returned!'
+  ];
+  static const _refillPickupLabels   = [
+    'Placed', 'Refilling', 'Ready!', 'Done!'
+  ];
+  static const _deliveryLabels       = ['Placed', 'Confirmed', 'In Transit', 'Delivered'];
+  static const _pickupLabels         = ['Placed', 'Ready!', 'Done!'];
 
-  int _stepIndex(String status, String type) {
-    final steps = _stepsFor(type);
+  List<String> _stepsFor(String type, bool isRefill) {
+    if (isRefill && type == 'Pick-up') return _refillPickupSteps;
+    if (isRefill) return _refillDeliverySteps;
+    if (type == 'Pick-up') return _pickupSteps;
+    return _deliverySteps;
+  }
+
+  List<String> _labelsFor(String type, bool isRefill) {
+    if (isRefill && type == 'Pick-up') return _refillPickupLabels;
+    if (isRefill) return _refillDeliveryLabels;
+    if (type == 'Pick-up') return _pickupLabels;
+    return _deliveryLabels;
+  }
+
+  int _stepIndex(String status, String type, bool isRefill) {
+    final steps = _stepsFor(type, isRefill);
     final idx   = steps.indexOf(status);
     return idx < 0 ? 0 : idx;
   }
@@ -127,13 +156,15 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   }
 
   Widget _trackCard(Map<String, dynamic> data, String id) {
-    final status  = data['status']   as String? ?? 'Pending';
-    final qty     = data['quantity'] as int?    ?? 1;
-    final address = data['address']  as String? ?? '—';
-    final type    = data['type']     as String? ?? 'Delivery';
-    final amount  = (data['amount']  as num?    ?? 0).toDouble();
-    final steps       = _stepsFor(type);
-    final currentStep = _stepIndex(status, type);
+    final status   = data['status']        as String? ?? 'Pending';
+    final qty      = data['quantity']      as int?    ?? 1;
+    final address  = data['address']       as String? ?? '—';
+    final type     = data['type']          as String? ?? 'Delivery';
+    final amount   = (data['amount']       as num?    ?? 0).toDouble();
+    final isRefill = (data['orderCategory'] as String?) == 'Refill';
+    final steps       = _stepsFor(type, isRefill);
+    final labels      = _labelsFor(type, isRefill);
+    final currentStep = _stepIndex(status, type, isRefill);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -202,7 +233,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             SizedBox(
               width: 72,
               child: Text(
-                steps[stepIndex],
+                labels[stepIndex],
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 style: TextStyle(
