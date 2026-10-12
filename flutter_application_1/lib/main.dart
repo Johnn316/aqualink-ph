@@ -124,15 +124,15 @@ class _AuthGateState extends State<_AuthGate> {
   late final Stream<User?> _authStream;
   Future<String?>? _roleFuture;
   String? _cachedUid;
+  // Set true from registering→false (with user present) until the portal
+  // renders, so the "Account created — signing you in…" message is shown
+  // continuously through both registration and the role-loading phases.
+  bool _registrationSplash = false;
 
   @override
   void initState() {
     super.initState();
     _authStream = AuthService.authStateChanges;
-    // When registration finishes (registering → false), clear the role cache
-    // so the StreamBuilder calls a fresh getRole() for the newly-written docs.
-    // This listener fires synchronously before ValueListenableBuilder's own
-    // setState, so _roleFuture is null by the time the builder runs.
     AuthService.registering.addListener(_onRegisteringChanged);
   }
 
@@ -140,13 +140,18 @@ class _AuthGateState extends State<_AuthGate> {
     if (!AuthService.registering.value) {
       _roleFuture = null;
       _cachedUid  = null;
-      debugPrint('[_AuthGate] registering→false uid=${AuthService.currentUser?.uid ?? "null"} — role cache cleared');
+      final cu = AuthService.currentUser;
+      if (cu != null) {
+        // Registration succeeded. Pre-start the role fetch so it's already
+        // in-flight when the StreamBuilder delivers the auth event.
+        _registrationSplash = true;
+        _cachedUid           = cu.uid;
+        _roleFuture          = AuthService.getRole();
+      }
+      debugPrint('[_AuthGate] registering→false uid=${cu?.uid ?? "null"} — role cache cleared');
     } else {
       debugPrint('[_AuthGate] registering→true uid=${AuthService.currentUser?.uid ?? "null"}');
     }
-    // Trigger a synchronous rebuild so the StreamBuilder stays mounted.
-    // VLB would conditionally unmount StreamBuilder, losing the auth event
-    // fired by createUserWithEmailAndPassword before registration finishes.
     if (mounted) setState(() {});
   }
 
@@ -209,21 +214,32 @@ class _AuthGateState extends State<_AuthGate> {
 
         debugPrint('[_AuthGate] build: uid=${snapshot.data?.uid ?? "null"} '
             'state=${snapshot.connectionState.name} '
-            'registering=$isRegistering portal=${widget.portal}');
+            'registering=$isRegistering portal=${widget.portal} '
+            'regSplash=$_registrationSplash');
 
-        // During registration: always splash. Do not inspect the snapshot —
-        // the auth event may have arrived but Firestore writes are not done.
+        // During registration: always splash. Firestore writes are not done yet.
         if (isRegistering) {
           return _splashScaffold(msg: 'Account created — signing you in…');
         }
 
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return _splashScaffold();
+          // Keep the registration message visible during the stream warm-up.
+          return _splashScaffold(
+            msg: _registrationSplash ? 'Account created — signing you in…' : null,
+          );
         }
 
-        if (snapshot.data == null) {
-          _roleFuture = null;
-          _cachedUid  = null;
+        // ROOT-CAUSE FIX: After registering→false, the authStateChanges stream
+        // event may not have arrived yet (it fires as a JS microtask), so
+        // snapshot.data can be null even though the user IS signed in.
+        // currentUser is updated synchronously by the Firebase JS SDK the moment
+        // createUserWithEmailAndPassword() resolves — use it as the fallback.
+        final user = snapshot.data ?? AuthService.currentUser;
+
+        if (user == null) {
+          _roleFuture         = null;
+          _cachedUid          = null;
+          _registrationSplash = false;
           if (widget.portal == 'register') return const RegisterScreen();
           return LoginScreen(
             portal: widget.portal,
@@ -233,7 +249,7 @@ class _AuthGateState extends State<_AuthGate> {
 
         if (widget.portal == 'register') return const RegisterScreen();
 
-        final uid = snapshot.data!.uid;
+        final uid = user.uid;
         if (_roleFuture == null || _cachedUid != uid) {
           _cachedUid  = uid;
           debugPrint('[_AuthGate] getRole() uid=$uid portal=${widget.portal}');
@@ -244,10 +260,13 @@ class _AuthGateState extends State<_AuthGate> {
           future: _roleFuture,
           builder: (context, roleSnap) {
             if (roleSnap.connectionState == ConnectionState.waiting) {
-              return _splashScaffold();
+              // Maintain the same splash+message while the role is being fetched.
+              return _splashScaffold(
+                msg: _registrationSplash ? 'Account created — signing you in…' : null,
+              );
             }
             final role = roleSnap.data ?? '';
-            debugPrint('[_AuthGate] role="$role" uid=${snapshot.data?.uid} '
+            debugPrint('[_AuthGate] role="$role" uid=${user.uid} '
                 'portal=${widget.portal}');
 
             if (widget.portal == 'admin' && role != 'admin') {
@@ -265,6 +284,9 @@ class _AuthGateState extends State<_AuthGate> {
               return LoginScreen(portal: widget.portal,
                   initialError: 'Access denied. Please use the correct portal.');
             }
+
+            // Portal is about to show — clear the registration flag.
+            _registrationSplash = false;
 
             if (role == 'customer') return const CustomerLayout();
             return MainLayout(role: role);
