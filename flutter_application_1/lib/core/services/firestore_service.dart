@@ -199,7 +199,8 @@ class FirestoreService {
       orders.where('isHistorical', isEqualTo: false)
           .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed']).count().get(),
       orders.where('isHistorical', isEqualTo: false)
-          .where('paymentStatus', isEqualTo: 'Unpaid').count().get(),
+          .where('paymentStatus', isEqualTo: 'Unpaid')
+          .where('status', isNotEqualTo: 'Cancelled').count().get(),
     ]);
     return snaps.map((s) => s.count ?? 0).toList();
   }
