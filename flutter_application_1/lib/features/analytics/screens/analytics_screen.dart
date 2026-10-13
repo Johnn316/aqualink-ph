@@ -1,7 +1,7 @@
 ﻿import 'dart:async';
-// ignore: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:html' as html;
+import 'dart:js_interop';
 import 'dart:math';
+import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -1004,14 +1004,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         '$transactions');
 
     final csv = '﻿${buf.toString()}';
-    final blob = html.Blob([csv], 'text/csv;charset=utf-8');
-    final url = html.Url.createObjectUrlFromBlob(blob);
+    final blob = web.Blob(
+      [csv.toJS].toJS,
+      web.BlobPropertyBag(type: 'text/csv;charset=utf-8'),
+    );
+    final url = web.URL.createObjectURL(blob);
     final filename =
         'aqualink_report_${now.year}-${_csvPad(now.month)}-${_csvPad(now.day)}.csv';
-    html.AnchorElement(href: url)
+    web.HTMLAnchorElement()
+      ..href = url
       ..setAttribute('download', filename)
       ..click();
-    html.Url.revokeObjectUrl(url);
+    web.URL.revokeObjectURL(url);
   }
 
   String _csvField(String s) {
