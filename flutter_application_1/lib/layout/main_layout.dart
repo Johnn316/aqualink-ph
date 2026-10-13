@@ -13,6 +13,7 @@ import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
+import 'package:flutter_application_1/core/widgets/app_logo.dart';
 
 class MainLayout extends StatefulWidget {
   final String role;
@@ -281,14 +282,7 @@ class _MainLayoutState extends State<MainLayout> {
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
           child: Row(children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppColors.accent,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
-            ),
+            AppLogo(size: 28, iconSize: 14),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('AquaLink PH', style: TextStyle(color: AppColors.text,
@@ -413,13 +407,7 @@ class _MainLayoutState extends State<MainLayout> {
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
           child: Row(children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AppColors.accent, borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
-            ),
+            AppLogo(size: 28, iconSize: 14),
             const SizedBox(width: 8),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('AquaLink PH', style: TextStyle(color: AppColors.text,

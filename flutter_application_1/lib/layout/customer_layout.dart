@@ -9,6 +9,7 @@ import 'package:flutter_application_1/features/customer_portal/screens/customer_
 import 'package:flutter_application_1/features/customer_portal/screens/customer_rewards_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
+import 'package:flutter_application_1/core/widgets/app_logo.dart';
 
 class CustomerLayout extends StatefulWidget {
   const CustomerLayout({super.key});
@@ -116,17 +117,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       child: Row(children: [
         // Logo
         Row(children: [
-          Container(
-            width: 30, height: 30,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [AppColors.accent, AppColors.accent2],
-                begin: Alignment.topLeft, end: Alignment.bottomRight,
-              ),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 16),
-          ),
+          AppLogo(size: 30, iconSize: 15),
           const SizedBox(width: 10),
           Column(crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -227,16 +218,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       ),
       child: Row(children: [
         // Logo
-        Container(
-          width: 28, height: 28,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [AppColors.accent, AppColors.accent2],
-            ),
-            borderRadius: BorderRadius.circular(7),
-          ),
-          child: Icon(Icons.water_drop, color: AppColors.onAccent, size: 14),
-        ),
+        AppLogo(size: 28, iconSize: 14),
         const SizedBox(width: 8),
         Text('AquaLink PH',
             style: TextStyle(color: AppColors.text, fontSize: 15,

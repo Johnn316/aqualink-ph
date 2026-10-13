@@ -22,6 +22,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="AquaLink PH">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/svg+xml" href="aqualink_logo.svg">
   <link rel="icon" type="image/png" href="favicon.png"/>
   <title>AquaLink PH</title>
   <link rel="manifest" href="manifest.json">
@@ -31,8 +32,8 @@
     The file lives at assets/fonts/ in the Flutter web build output.
   -->
   <!-- Preload Inter-Bold (700, splash title) and Inter-Medium (500, splash subtitle). -->
-  <link rel="preload" href="assets/fonts/Inter-Bold.ttf"   as="font" type="font/ttf" crossorigin>
-  <link rel="preload" href="assets/fonts/Inter-Medium.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/Inter-Bold.ttf"   as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/assets/fonts/Inter-Medium.ttf" as="font" type="font/ttf" crossorigin>
   <style>
     /*
      * Bundle Inter as @font-face so the HTML splash and Flutter use the
@@ -42,28 +43,28 @@
      */
     @font-face {
       font-family: 'Inter';
-      src: url('assets/fonts/Inter-Medium.ttf') format('truetype');
+      src: url('assets/assets/fonts/Inter-Medium.ttf') format('truetype');
       font-weight: 500;
       font-style: normal;
       font-display: block;
     }
     @font-face {
       font-family: 'Inter';
-      src: url('assets/fonts/Inter-Regular.ttf') format('truetype');
+      src: url('assets/assets/fonts/Inter-Regular.ttf') format('truetype');
       font-weight: 400;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
       font-family: 'Inter';
-      src: url('assets/fonts/Inter-SemiBold.ttf') format('truetype');
+      src: url('assets/assets/fonts/Inter-SemiBold.ttf') format('truetype');
       font-weight: 600;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
       font-family: 'Inter';
-      src: url('assets/fonts/Inter-Bold.ttf') format('truetype');
+      src: url('assets/assets/fonts/Inter-Bold.ttf') format('truetype');
       font-weight: 700;
       font-style: normal;
       font-display: block;
@@ -132,7 +133,7 @@
   <div id="_al_splash">
     <div class="al-logo">
       <svg width="32" height="32" viewBox="0 0 24 24" fill="white" aria-hidden="true">
-        <path d="M12 2C8 7 4 10 4 14a8 8 0 0016 0c0-4-4-7-8-12z"/>
+        <path d="M12,2c-5.33,4.55-8,8.48-8,11.8c0,4.98,3.8,8.2,8,8.2s8-3.22,8-8.2C20,10.48,17.33,6.55,12,2z M7.83,14c0.37,0,0.67,0.26,0.74,0.62c0.41,2.22,2.28,2.98,3.64,2.87c0.43-0.02,0.79,0.32,0.79,0.75c0,0.4-0.32,0.73-0.72,0.75c-2.13,0.13-4.62-1.09-5.19-4.12C7.01,14.42,7.37,14,7.83,14z"/>
       </svg>
     </div>
     <div class="al-title">AquaLink PH</div>

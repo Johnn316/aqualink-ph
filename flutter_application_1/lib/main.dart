@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:web/web.dart' as web;
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
+import 'core/widgets/app_logo.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
 import 'layout/main_layout.dart';
@@ -172,19 +173,7 @@ class _AuthGateState extends State<_AuthGate> {
     backgroundColor: AppColors.bg,
     body: Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 64, height: 64,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [AppColors.accent, AppColors.accent.withValues(alpha: 0.7)],
-              begin: Alignment.topLeft, end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: const Center(
-            child: Icon(Icons.water_drop, color: Colors.white, size: 32),
-          ),
-        ),
+        const AppLogo(),
         const SizedBox(height: 20),
         Text('AquaLink PH',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,

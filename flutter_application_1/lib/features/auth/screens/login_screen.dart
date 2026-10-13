@@ -6,6 +6,7 @@ import '../../../core/services/auth_service.dart';
 import '../../../core/utils/errors.dart';
 import '../../../core/utils/ph_phone.dart';
 import '../../../core/widgets/phone_field.dart';
+import '../../../core/widgets/app_logo.dart';
 
 class LoginScreen extends StatefulWidget {
   /// Which portal this login screen belongs to: 'admin', 'staff', or 'customer'.
@@ -327,19 +328,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
 
                   // Portal icon / logo
-                  Container(
-                    width: 52, height: 52,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [accent, accent.withValues(alpha: 0.7)],
-                        begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  if (widget.portal == 'customer')
+                    const AppLogo(size: 52, iconSize: 26)
+                  else
+                    Container(
+                      width: 52, height: 52,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [accent, accent.withValues(alpha: 0.7)],
+                          begin: Alignment.topLeft, end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      borderRadius: BorderRadius.circular(14),
+                      child: Center(
+                        child: Icon(_portalIcon, color: Colors.white, size: 26),
+                      ),
                     ),
-                    child: Center(
-                      child: Icon(_portalIcon, color: Colors.white, size: 26),
-                    ),
-                  ),
                   const SizedBox(height: 12),
 
                   Text('AquaLink PH',

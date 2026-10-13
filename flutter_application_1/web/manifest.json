@@ -1,11 +1,11 @@
 {
-    "name": "flutter_application_1",
-    "short_name": "flutter_application_1",
+    "name": "AquaLink PH",
+    "short_name": "AquaLink",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#091523",
+    "theme_color": "#00D4FF",
+    "description": "AquaLink PH — Water Delivery & Refilling Station",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -1,5 +1,6 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'app_logo.dart';
 
 class Sidebar extends StatelessWidget {
   final String currentPage;
@@ -18,14 +19,7 @@ class Sidebar extends StatelessWidget {
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
           child: Row(children: [
-            Container(
-              width: 32, height: 32,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(colors: [AppColors.accent, AppColors.accent2]),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Center(child: Text('A', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16))),
-            ),
+            AppLogo(size: 32, iconSize: 16),
             const SizedBox(width: 10),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('AquaLink PH', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
