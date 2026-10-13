@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
 
@@ -708,6 +710,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   role: widget.role,
                   scrollController: scrollCtrl,
                   onGallons: () => _showGallonsDialog(context, c),
+                  onAddGallon: () => _showAddGallonDialog(context, c),
                   onEdit: () => _showEditDialog(context, c),
                   onToggleVerify: () => _toggleVerify(context, c),
                   onToggleBlock: () => _toggleBlock(context, c),
@@ -736,6 +739,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   customer: c,
                   role: widget.role,
                   onGallons: () => _showGallonsDialog(context, c),
+                  onAddGallon: () => _showAddGallonDialog(context, c),
                   onEdit: () => _showEditDialog(context, c),
                   onToggleVerify: () => _toggleVerify(context, c),
                   onToggleBlock: () => _toggleBlock(context, c),
@@ -1597,11 +1601,12 @@ class _GallonsDialogState extends State<_GallonsDialog> {
 
 // ── Customer detail card content ─────────────────────────────────────────────
 
-class _CustomerDetailContent extends StatelessWidget {
+class _CustomerDetailContent extends StatefulWidget {
   final CustomerModel customer;
   final String role;
   final ScrollController? scrollController;
   final VoidCallback onGallons;
+  final VoidCallback onAddGallon;
   final VoidCallback onEdit;
   final VoidCallback onToggleVerify;
   final VoidCallback onToggleBlock;
@@ -1613,6 +1618,7 @@ class _CustomerDetailContent extends StatelessWidget {
     required this.role,
     this.scrollController,
     required this.onGallons,
+    required this.onAddGallon,
     required this.onEdit,
     required this.onToggleVerify,
     required this.onToggleBlock,
@@ -1620,17 +1626,74 @@ class _CustomerDetailContent extends StatelessWidget {
     required this.onClose,
   });
 
-  String _maskPhone(String contact) {
-    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
-    if (digits.length >= 4) {
-      return '•••• ${digits.substring(digits.length - 4)}';
-    }
-    return contact.isNotEmpty ? contact : '—';
+  @override
+  State<_CustomerDetailContent> createState() => _CustomerDetailContentState();
+}
+
+class _CustomerDetailContentState extends State<_CustomerDetailContent> {
+  late final Future<List<OrderModel>> _ordersFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _ordersFuture = _fetchRecentOrders();
   }
+
+  Future<List<OrderModel>> _fetchRecentOrders() async {
+    if (widget.customer.id == null) return [];
+    try {
+      final snap = await FirestoreService.orders
+          .where('customerId', isEqualTo: widget.customer.id)
+          .limit(10)
+          .get();
+      final orders = snap.docs
+          .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+          .toList();
+      orders.sort((a, b) {
+        final ta = a.createdAt;
+        final tb = b.createdAt;
+        if (ta == null && tb == null) return 0;
+        if (ta == null) return 1;
+        if (tb == null) return -1;
+        return tb.compareTo(ta);
+      });
+      return orders.take(3).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void _launchTel(String contact) {
+    if (contact.isEmpty) return;
+    final a = web.HTMLAnchorElement();
+    a.href = 'tel:$contact';
+    a.click();
+  }
+
+  String _formatDate(DateTime dt) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year}';
+  }
+
+  Color _statusColor(String status) => switch (status) {
+    'Pending'               => AppColors.warn,
+    'Confirmed'             => AppColors.accent,
+    'On the Way to Pick Up' => AppColors.accent,
+    'Gallons Collected'     => AppColors.accent,
+    'Refilling'             => AppColors.warn,
+    'In Transit'            => AppColors.accent,
+    'Ready for Pickup'      => AppColors.accent2,
+    'Delivered'             => AppColors.accent2,
+    'Picked Up'             => AppColors.accent2,
+    'Completed'             => AppColors.accent2,
+    'Cancelled'             => AppColors.danger,
+    _                       => AppColors.muted,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final c = customer;
+    final c = widget.customer;
     final aqCode = CustomerModel.codeFromId(c.id);
     final displayType = _CustomersScreenState._displayType(c.type);
     final typeColor = displayType == 'Regular'
@@ -1640,9 +1703,9 @@ class _CustomerDetailContent extends StatelessWidget {
             : AppColors.muted;
 
     return ListView(
-      controller: scrollController,
+      controller: widget.scrollController,
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
-      shrinkWrap: scrollController == null,
+      shrinkWrap: widget.scrollController == null,
       children: [
         // ── Header ──────────────────────────────────────────────────────
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1657,7 +1720,8 @@ class _CustomerDetailContent extends StatelessWidget {
           ),
           const SizedBox(width: 14),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
               Text(c.fullName,
                   style: TextStyle(color: AppColors.text, fontSize: 16,
                       fontWeight: FontWeight.bold)),
@@ -1674,14 +1738,13 @@ class _CustomerDetailContent extends StatelessWidget {
                       : Icons.radio_button_unchecked,
                 ),
                 _badge(label: displayType, color: typeColor),
-                if (c.blocked)
-                  _badge(label: 'Blocked', color: AppColors.danger),
+                if (c.blocked) _badge(label: 'Blocked', color: AppColors.danger),
               ]),
             ]),
           ),
           IconButton(
             icon: Icon(Icons.close, color: AppColors.muted, size: 18),
-            onPressed: onClose,
+            onPressed: widget.onClose,
             padding: EdgeInsets.zero,
             visualDensity: VisualDensity.compact,
           ),
@@ -1691,42 +1754,150 @@ class _CustomerDetailContent extends StatelessWidget {
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 14),
 
-        // ── Info ─────────────────────────────────────────────────────────
-        _infoRow(Icons.phone_outlined, 'Phone', _maskPhone(c.contact)),
+        // ── Contact & details ────────────────────────────────────────────
+        // Phone — full number (staff need it) + tap-to-call
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.phone_outlined, size: 14, color: AppColors.muted),
+          const SizedBox(width: 10),
+          SizedBox(width: 52,
+            child: Text('Phone',
+                style: TextStyle(fontSize: 12, color: AppColors.muted,
+                    fontWeight: FontWeight.w500))),
+          Expanded(child: Text(
+            c.contact.isNotEmpty ? formatPHPhone(c.contact) : '—',
+            style: TextStyle(fontSize: 12, color: AppColors.text2),
+          )),
+          if (c.contact.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: () => _launchTel(c.contact),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.1),
+                  border: Border.all(
+                      color: AppColors.accent.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.call, size: 11, color: AppColors.accent),
+                  const SizedBox(width: 3),
+                  Text('Call',
+                      style: TextStyle(fontSize: 10, color: AppColors.accent,
+                          fontWeight: FontWeight.w600)),
+                ]),
+              ),
+            ),
+          ],
+        ]),
+        if (c.email.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _infoRow(Icons.email_outlined, 'Email', c.email),
+        ],
         const SizedBox(height: 8),
         _infoRow(Icons.location_on_outlined, 'Address',
             c.address.isNotEmpty ? c.address : '—'),
+        if (c.createdAt != null) ...[
+          const SizedBox(height: 8),
+          _infoRow(Icons.calendar_today_outlined, 'Joined',
+              _formatDate(c.createdAt!)),
+        ],
+        if (c.termsAcceptedAt != null) ...[
+          const SizedBox(height: 8),
+          _infoRow(Icons.gavel_outlined, 'Terms',
+              _formatDate(c.termsAcceptedAt!)),
+        ],
 
         const SizedBox(height: 16),
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 14),
 
         // ── Gallons row ──────────────────────────────────────────────────
-        InkWell(
-          onTap: onGallons,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(children: [
-              Container(
-                width: 32, height: 32,
-                decoration: BoxDecoration(
-                  color: AppColors.accent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(Icons.water_drop_outlined,
-                    color: AppColors.accent, size: 16),
+        Row(children: [
+          Expanded(
+            child: InkWell(
+              onTap: widget.onGallons,
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(children: [
+                  Container(
+                    width: 32, height: 32,
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(Icons.water_drop_outlined,
+                        color: AppColors.accent, size: 16),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(child: Text('Gallons',
+                      style: TextStyle(color: AppColors.text, fontSize: 13,
+                          fontWeight: FontWeight.w500))),
+                  Icon(Icons.chevron_right, color: AppColors.muted, size: 18),
+                ]),
               ),
-              const SizedBox(width: 12),
-              Expanded(child: Text('Gallons',
-                  style: TextStyle(color: AppColors.text, fontSize: 13,
-                      fontWeight: FontWeight.w500))),
-              Icon(Icons.chevron_right, color: AppColors.muted, size: 18),
-            ]),
+            ),
           ),
-        ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: widget.onAddGallon,
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.08),
+                border: Border.all(
+                    color: AppColors.accent.withValues(alpha: 0.3)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.add, size: 13, color: AppColors.accent),
+                const SizedBox(width: 4),
+                Text('Add', style: TextStyle(fontSize: 12,
+                    color: AppColors.accent, fontWeight: FontWeight.w500)),
+              ]),
+            ),
+          ),
+        ]),
 
         const SizedBox(height: 14),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 14),
+
+        // ── Recent Orders ────────────────────────────────────────────────
+        Text('Recent Orders',
+            style: TextStyle(fontSize: 11, color: AppColors.muted,
+                fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+        const SizedBox(height: 8),
+        FutureBuilder<List<OrderModel>>(
+          future: _ordersFuture,
+          builder: (ctx, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(child: SizedBox(
+                  width: 18, height: 18,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: AppColors.accent),
+                )),
+              );
+            }
+            final orders = snap.data ?? [];
+            if (orders.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('No orders yet.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              );
+            }
+            return Column(
+              children: orders.map((o) => _orderRow(ctx, o)).toList(),
+            );
+          },
+        ),
+
+        const SizedBox(height: 16),
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 16),
 
@@ -1736,14 +1907,14 @@ class _CustomerDetailContent extends StatelessWidget {
             icon: c.verified ? Icons.radio_button_unchecked : Icons.verified_user,
             label: c.verified ? 'Unverify' : 'Verify',
             color: c.verified ? AppColors.muted : AppColors.accent2,
-            onTap: onToggleVerify,
+            onTap: widget.onToggleVerify,
           )),
           const SizedBox(width: 10),
           Expanded(child: _actionBtn(
             icon: c.blocked ? Icons.lock_open_outlined : Icons.block,
             label: c.blocked ? 'Unblock' : 'Block',
             color: c.blocked ? AppColors.accent2 : AppColors.warn,
-            onTap: onToggleBlock,
+            onTap: widget.onToggleBlock,
           )),
         ]),
         const SizedBox(height: 10),
@@ -1752,25 +1923,26 @@ class _CustomerDetailContent extends StatelessWidget {
             icon: Icons.edit_outlined,
             label: 'Edit',
             color: AppColors.muted,
-            onTap: onEdit,
+            onTap: widget.onEdit,
           )),
           const SizedBox(width: 10),
-          // Destructive actions in ⋮ overflow
           SizedBox(
             height: 44,
             child: PopupMenuButton<String>(
               onSelected: (v) {
-                if (v == 'delete') onDelete();
+                if (v == 'delete') widget.onDelete();
               },
               color: AppColors.surface,
               itemBuilder: (_) => [
                 PopupMenuItem(
                   value: 'delete',
                   child: Row(children: [
-                    Icon(Icons.delete_outline, color: AppColors.danger, size: 16),
+                    Icon(Icons.delete_outline,
+                        color: AppColors.danger, size: 16),
                     const SizedBox(width: 8),
                     Text('Delete',
-                        style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                        style: TextStyle(
+                            color: AppColors.danger, fontSize: 13)),
                   ]),
                 ),
               ],
@@ -1783,13 +1955,56 @@ class _CustomerDetailContent extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Center(
-                  child: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
+                  child: Icon(Icons.more_vert,
+                      size: 18, color: AppColors.muted),
                 ),
               ),
             ),
           ),
         ]),
       ],
+    );
+  }
+
+  Widget _orderRow(BuildContext context, OrderModel o) {
+    final sc = _statusColor(o.status);
+    return InkWell(
+      onTap: () => showDialog(
+        context: context,
+        builder: (_) => _OrderMiniDialog(order: o),
+      ),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(children: [
+          Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(o.displayId,
+                style: TextStyle(color: AppColors.text, fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [FontFeature('tnum')])),
+            Text(o.createdAt != null ? _formatDate(o.createdAt!) : '—',
+                style: TextStyle(color: AppColors.muted, fontSize: 11)),
+          ])),
+          const SizedBox(width: 8),
+          Text('₱${o.amount.toStringAsFixed(0)}',
+              style: TextStyle(color: AppColors.text2, fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  fontFeatures: const [FontFeature('tnum')])),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: sc.withValues(alpha: 0.12),
+              border: Border.all(color: sc.withValues(alpha: 0.4)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(o.status,
+                style: TextStyle(fontSize: 10, color: sc,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      ),
     );
   }
 
@@ -1816,12 +2031,10 @@ class _CustomerDetailContent extends StatelessWidget {
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(icon, size: 14, color: AppColors.muted),
         const SizedBox(width: 10),
-        SizedBox(
-          width: 52,
+        SizedBox(width: 52,
           child: Text(label,
               style: TextStyle(fontSize: 12, color: AppColors.muted,
-                  fontWeight: FontWeight.w500)),
-        ),
+                  fontWeight: FontWeight.w500))),
         Expanded(child: Text(value,
             style: TextStyle(fontSize: 12, color: AppColors.text2))),
       ]);
@@ -1850,4 +2063,102 @@ class _CustomerDetailContent extends StatelessWidget {
           ]),
         ),
       );
+}
+
+// ── Order mini-dialog ─────────────────────────────────────────────────────────
+
+class _OrderMiniDialog extends StatelessWidget {
+  final OrderModel order;
+  const _OrderMiniDialog({required this.order});
+
+  String _fmt(DateTime dt) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} '
+        '${dt.hour.toString().padLeft(2, '0')}:'
+        '${dt.minute.toString().padLeft(2, '0')}';
+  }
+
+  Color _statusColor(String s) => switch (s) {
+    'Pending'   => AppColors.warn,
+    'Cancelled' => AppColors.danger,
+    'Delivered' => AppColors.accent2,
+    'Picked Up' => AppColors.accent2,
+    'Completed' => AppColors.accent2,
+    _           => AppColors.accent,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final o = order;
+    final sc = _statusColor(o.status);
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Expanded(child: Text(o.displayId,
+                  style: TextStyle(color: AppColors.text, fontSize: 15,
+                      fontWeight: FontWeight.bold))),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: sc.withValues(alpha: 0.12),
+                  border: Border.all(color: sc.withValues(alpha: 0.4)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(o.status,
+                    style: TextStyle(fontSize: 11, color: sc,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                onPressed: () => Navigator.pop(context),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+            ]),
+            const SizedBox(height: 12),
+            Divider(color: AppColors.border, height: 1),
+            const SizedBox(height: 10),
+            _row('Date',    o.createdAt != null ? _fmt(o.createdAt!) : '—'),
+            _row('Type',    o.type),
+            _row('Category', o.orderCategory),
+            _row('Qty',     '${o.quantity}'),
+            _row('Amount',  '₱${o.amount.toStringAsFixed(2)}'),
+            _row('Payment', '${o.paymentMethod} · ${o.paymentStatus}'),
+            if (o.notes != null && o.notes!.isNotEmpty)
+              _row('Notes', o.notes!),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text('Close',
+                    style: TextStyle(color: AppColors.accent)),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Row(children: [
+      SizedBox(width: 68,
+          child: Text(label,
+              style: TextStyle(fontSize: 12, color: AppColors.muted,
+                  fontWeight: FontWeight.w500))),
+      Expanded(child: Text(value,
+          style: TextStyle(fontSize: 12, color: AppColors.text2))),
+    ]),
+  );
 }

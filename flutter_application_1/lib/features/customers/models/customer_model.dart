@@ -1,3 +1,5 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+
 class CustomerModel {
   final String? id;
   final String fullName;
@@ -8,7 +10,9 @@ class CustomerModel {
   final String type;
   final bool verified;
   final bool blocked;
+  final String email;
   final DateTime? createdAt;
+  final DateTime? termsAcceptedAt;
 
   String get customerCode => codeFromId(id);
 
@@ -55,7 +59,9 @@ class CustomerModel {
     this.type = 'Regular',
     this.verified = false,
     this.blocked  = false,
+    this.email    = '',
     this.createdAt,
+    this.termsAcceptedAt,
   });
 
   Map<String, dynamic> toMap() => {
@@ -67,6 +73,7 @@ class CustomerModel {
     'type':      type,
     'verified':  verified,
     'blocked':   blocked,
+    'email':     email,
   };
 
   factory CustomerModel.fromMap(String id, Map<String, dynamic> map) {
@@ -89,9 +96,12 @@ class CustomerModel {
       lastName:  lastName,
       contact:   (map['contact']  ?? '') as String,
       address:   (map['address']  ?? '') as String,
-      type:      (map['type']     ?? 'Regular') as String,
-      verified:  map['verified']  as bool? ?? false,
-      blocked:   map['blocked']   as bool? ?? false,
+      type:            (map['type']     ?? 'Regular') as String,
+      verified:        map['verified']  as bool? ?? false,
+      blocked:         map['blocked']   as bool? ?? false,
+      email:           (map['email']    ?? '') as String,
+      createdAt:       (map['createdAt']       as Timestamp?)?.toDate(),
+      termsAcceptedAt: (map['termsAcceptedAt'] as Timestamp?)?.toDate(),
     );
   }
 }
