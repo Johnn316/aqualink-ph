@@ -1,10 +1,8 @@
-﻿import 'dart:async' show unawaited;
-import 'dart:js_interop';
+﻿import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:web/web.dart' as web;
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
 import 'core/widgets/app_logo.dart';
@@ -12,6 +10,11 @@ import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
 import 'layout/main_layout.dart';
 import 'layout/customer_layout.dart';
+
+/// Called from _AuthGate when the first real screen is painted.
+/// Triggers the HTML splash fade-out in index.html.
+@JS('_alReady')
+external void _jsAlReady();
 
 /// Reads the URL path and returns the portal: 'admin', 'staff', 'customer', or 'register'.
 String _getPortal() {
@@ -44,13 +47,6 @@ void main() async {
     ),
   );
   runApp(AquaLinkApp(portal: _getPortal()));
-  // Remove the HTML splash only after BOTH Flutter's first frame AND the
-  // bundled fonts are ready, so the handoff is always seamless.
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(web.document.fonts.ready.toDart.whenComplete(() {
-      web.document.getElementById('_al_splash')?.remove();
-    }));
-  });
 }
 
 class AquaLinkApp extends StatefulWidget {
@@ -136,6 +132,8 @@ class _AuthGateState extends State<_AuthGate> {
   // renders, so the "Account created — signing you in…" message is shown
   // continuously through both registration and the role-loading phases.
   bool _registrationSplash = false;
+  // Guards _jsAlReady() so it fires exactly once per app launch.
+  bool _splashDismissed = false;
 
   @override
   void initState() {
@@ -206,6 +204,22 @@ class _AuthGateState extends State<_AuthGate> {
         ),
       );
 
+  // Signals the HTML splash to fade out (once). Scheduled as a post-frame
+  // callback so it fires after the real screen's first paint, not mid-build.
+  void _notifyReady() {
+    if (_splashDismissed) return;
+    _splashDismissed = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _jsAlReady();
+    });
+  }
+
+  // Shown while auth/role is loading on initial launch — plain background,
+  // no logo.  The HTML splash (z-index 9999) covers this entirely; it is
+  // only revealed when _notifyReady() fades the HTML splash away.
+  Widget _emptyScreen() => Scaffold(backgroundColor: AppColors.bg,
+      body: const SizedBox.expand());
+
   @override
   Widget build(BuildContext context) {
     // StreamBuilder is ALWAYS in the tree so its subscription is never dropped.
@@ -224,16 +238,20 @@ class _AuthGateState extends State<_AuthGate> {
             'registering=$isRegistering portal=${widget.portal} '
             'regSplash=$_registrationSplash');
 
-        // During registration: always splash. Firestore writes are not done yet.
+        // During registration the user has already seen the real screen once,
+        // so the HTML splash is long gone.  Use the Flutter splash to bridge
+        // the Firestore-write → role-fetch gap.
         if (isRegistering) {
           return _splashScaffold(context, msg: 'Account created — signing you in…');
         }
 
         if (snapshot.connectionState == ConnectionState.waiting) {
           // Keep the registration message visible during the stream warm-up.
-          return _splashScaffold(context,
-            msg: _registrationSplash ? 'Account created — signing you in…' : null,
-          );
+          // For a cold initial load, show the empty screen — the HTML splash
+          // is still covering, so the user sees nothing change.
+          return _registrationSplash
+              ? _splashScaffold(context, msg: 'Account created — signing you in…')
+              : _emptyScreen();
         }
 
         // ROOT-CAUSE FIX: After registering→false, the authStateChanges stream
@@ -247,14 +265,21 @@ class _AuthGateState extends State<_AuthGate> {
           _roleFuture         = null;
           _cachedUid          = null;
           _registrationSplash = false;
-          if (widget.portal == 'register') return const RegisterScreen();
+          if (widget.portal == 'register') {
+            _notifyReady();
+            return const RegisterScreen();
+          }
+          _notifyReady();
           return LoginScreen(
             portal: widget.portal,
             initialError: AuthService.pendingRegistrationError,
           );
         }
 
-        if (widget.portal == 'register') return const RegisterScreen();
+        if (widget.portal == 'register') {
+          _notifyReady();
+          return const RegisterScreen();
+        }
 
         final uid = user.uid;
         if (_roleFuture == null || _cachedUid != uid) {
@@ -267,10 +292,9 @@ class _AuthGateState extends State<_AuthGate> {
           future: _roleFuture,
           builder: (context, roleSnap) {
             if (roleSnap.connectionState == ConnectionState.waiting) {
-              // Maintain the same splash+message while the role is being fetched.
-              return _splashScaffold(context,
-                msg: _registrationSplash ? 'Account created — signing you in…' : null,
-              );
+              return _registrationSplash
+                  ? _splashScaffold(context, msg: 'Account created — signing you in…')
+                  : _emptyScreen();
             }
             final role = roleSnap.data ?? '';
             debugPrint('[_AuthGate] role="$role" uid=${user.uid} '
@@ -278,22 +302,28 @@ class _AuthGateState extends State<_AuthGate> {
 
             if (widget.portal == 'admin' && role != 'admin') {
               AuthService.signOut();
+              _notifyReady();
               return LoginScreen(portal: widget.portal,
                   initialError: 'Access denied. This portal is for Admin only.');
             }
             if (widget.portal == 'staff' && role != 'staff') {
               AuthService.signOut();
+              _notifyReady();
               return LoginScreen(portal: widget.portal,
                   initialError: 'Access denied. This portal is for Staff only.');
             }
             if (widget.portal == 'customer' && role != 'customer') {
               AuthService.signOut();
+              _notifyReady();
               return LoginScreen(portal: widget.portal,
                   initialError: 'Access denied. Please use the correct portal.');
             }
 
-            // Portal is about to show — clear the registration flag.
+            // Portal is about to show — clear the registration flag and signal
+            // the HTML splash to fade out (first launch only; _notifyReady is
+            // idempotent for subsequent navigations).
             _registrationSplash = false;
+            _notifyReady();
 
             if (role == 'customer') return const CustomerLayout();
             return MainLayout(role: role);

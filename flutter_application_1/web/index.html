@@ -135,7 +135,7 @@
   </style>
 </head>
 <body>
-  <!-- HTML splash: shown from first byte until Flutter's first frame removes it -->
+  <!-- HTML splash: shown until Flutter signals ready via _alReady(); 15 s safety timeout removes it regardless -->
   <div id="_al_splash">
     <div class="al-logo">
       <svg width="32" height="32" viewBox="0 0 24 24" fill="white" aria-hidden="true">
@@ -159,6 +159,19 @@
       w.focus();
       w.onafterprint = function() { w.close(); };
       w.print();
+    }
+
+    // Called by Flutter (via dart:js_interop) when the first real screen is
+    // painted and ready.  Fades the HTML splash out over 150 ms then removes
+    // it.  A 15 s safety timeout fires _alReady() even if Flutter never calls
+    // it (e.g. a cold-start hang), so the page is never permanently blocked.
+    var _alTimer = setTimeout(function() { _alReady(); }, 15000);
+    function _alReady() {
+      clearTimeout(_alTimer);
+      var el = document.getElementById('_al_splash');
+      if (!el) return;
+      el.style.opacity = '0';                    // CSS already: transition: opacity 0.15s ease
+      setTimeout(function() { el.remove(); }, 160);
     }
   </script>
   <script src="flutter_bootstrap.js" async></script>
