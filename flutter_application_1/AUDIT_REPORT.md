@@ -213,4 +213,223 @@ a few hundred. A lazy-lookup (fetch-by-id on scan result) would be the clean fix
 
 ---
 
+## Section 1 — Button / Tap-Target Inventory
+
+*Compiled 2026-10-14. No TODO/FIXME/HACK/XXX comments found anywhere in the Dart source.
+No stub, do-nothing, or snackbar-only buttons were found — every tap target either
+performs a real Firestore write, opens a dialog/sheet, changes local form state, or
+triggers navigation.*
+
+### Admin/Staff: Orders Screen (`orders_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Quick Sale" GestureDetector | Opens `_QuickSaleDialog` |
+| "New Order" GestureDetector | Opens `_NewOrderDialog` |
+| Tab filter chips (All / Active / Pending / Finished / Cancelled) | Local filter state only |
+| Search field clear IconButton | Clears `_searchQuery` state |
+| "Load older finished orders" OutlinedButton | `_loadOlderFinished()` — paginated Firestore fetch |
+| Order row ID/customer cell GestureDetector | `_showOrderDetail` dialog |
+| Advance-status action chip | `_advanceWithScanCheck()` → `FirestoreService.updateOrderStatus` |
+| "Mark Paid" action chip | `confirmPaymentToggle` → `FirestoreService.updateOrderPayment` |
+| Cancel IconButton (table row) | `_confirmCancel` → `cancelOrderAndRestoreInventory` (atomic) |
+| View-details IconButton | `_showOrderDetail` dialog |
+| SMS Notify IconButton | `_notifyCustomer` → `FirestoreService.notifyCustomerSms` |
+| Receipt IconButton | Opens `ReceiptDialog` |
+| Delete IconButton | `_confirmDelete` → `orders.doc(id).delete()` |
+| Mobile card advance button | Same as advance-status chip |
+| Mobile card "Mark Paid" | `confirmPaymentToggle` → `FirestoreService.updateOrderPayment` |
+| Mobile card "Details" | Opens `_OrderDetailDialog` |
+| Mobile card "Notify" | `_notifyCustomer` → `FirestoreService.notifyCustomerSms` |
+| Mobile card "Cancel" | `_confirmCancel` → `cancelOrderAndRestoreInventory` |
+| Mobile card "Receipt" | Opens `ReceiptDialog` |
+| Mobile card ⋮ "Delete" item | `_confirmDelete` → `orders.doc(id).delete()` |
+| **`_OrderDetailDialog`** "Mark as Paid/Unpaid" | `confirmPaymentToggle` → `FirestoreService.updateOrderPayment` |
+| "Payment Received — Paid + Delivered" ElevatedButton | Status + payment + gallon registration writes |
+| "Deliver — Keep Payment Pending" OutlinedButton | `FirestoreService.updateOrderStatus('Delivered')` + `logPendingDelivery` |
+| Advance-status ElevatedButton (non-payment-gate) | `FirestoreService.updateOrderStatus` + gallon ops |
+| "Notify Customer via SMS" | `FirestoreService.notifyCustomerSms` |
+| "Cancel Order" (detail dialog) | `cancelOrderAndRestoreInventory` (atomic) |
+| "Print Receipt / Invoice" | Opens `ReceiptDialog` |
+| **`_NewOrderDialog`** form inputs GestureDetectors | Local state only |
+| `_NewOrderDialog` "Create Order" | `_submit()` → `FirestoreService.deductInventoryByName` + `addOrder` |
+| **`_QuickSaleDialog`** qty / denomination controls | Local state only |
+| `_QuickSaleDialog` "Complete Sale" | `_completeSale()` → deduct inventory + `addOrder` + `awardPointsForOrder` |
+
+---
+
+### Admin/Staff: Delivery Screen (`delivery_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| Status advance ElevatedButton (each card variant) | `_confirmAction` → `FirestoreService.updateOrderStatus` (+ gallon ops at Delivered) |
+| "Mark as Delivered" (unpaid order) | `_confirmDeliveryWithPayment` dialog |
+| "Mark Paid" OutlinedButton (inline) | `confirmPaymentToggle` → `FirestoreService.updateOrderPayment` |
+| "Print Receipt" OutlinedButton | Opens `ReceiptDialog` |
+| "Unblock Account" button | `_confirmUnblock` → `FirestoreService.unblockCustomer` |
+| "Verify Customer" button | `_confirmVerify` → `FirestoreService.verifyCustomer(..., verified: true)` |
+| "Flag as Fake" button | `_confirmFlagFake` → `FirestoreService.blockCustomer` |
+| **Payment dialog** "Paid + Delivered" | Status write + payment write + gallon register |
+| Payment dialog "Keep Payment Pending" | `FirestoreService.updateOrderStatus('Delivered')` only |
+| Payment dialog "Back" | `Navigator.pop` |
+
+---
+
+### Admin/Staff: Customers Screen (`customers_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Migrate Phones" OutlinedButton (Admin only) | Bulk-normalises phones in `customers` + `phoneIndex` |
+| "Add Customer" ElevatedButton | `_showAddDialog` → `FirestoreService.addCustomer` |
+| Verified badge GestureDetector | `_toggleVerify` → `FirestoreService.verifyCustomer` |
+| Gallons IconButton | Opens `_GallonsDialog` |
+| Edit IconButton | `_showEditDialog` → `customers.doc(id).update` + `users.doc(id).update` |
+| Delete IconButton | `_confirmDelete` → `customers.doc(id).delete()` |
+| Customer row InkWell (phone) | Opens detail bottom sheet |
+| **Detail card** "Call" GestureDetector | Opens `tel:` browser link |
+| Gallons count InkWell | Opens `_GallonsDialog` |
+| "Add gallon" GestureDetector | `_showAddGallonDialog` → `FirestoreService.addGallonsForCustomer` |
+| Order row InkWell | Opens read-only `_OrderMiniDialog` |
+| Verify / Block / Edit / Delete action buttons | Respective confirm dialogs → Firestore writes |
+| ⋮ "Delete" PopupMenuItem | `_confirmDelete` → `customers.doc(id).delete()` |
+| **`_GallonsDialog`** per-gallon Print IconButton | `printGallonLabels([g])` |
+| `_GallonsDialog` "Add Gallon" | `_showAddGallonDialog` → `FirestoreService.addGallonsForCustomer` |
+| `_GallonsDialog` "Print All" / "Print Unprinted" | `printGallonLabels(list)` |
+
+---
+
+### Admin/Staff: QR Tracking Screen (`qr_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Scan QR" ElevatedButton | Opens `_QrScannerDialog` |
+| "Register Gallon" ElevatedButton | `_showRegisterDialog` → `FirestoreService.addGallon` |
+| Scan-prompt banner GestureDetector | Opens `_QrScannerDialog` |
+| "Search" ElevatedButton (manual lookup) | `_lookupGallon()` — Firestore query by code |
+| "Mark Available / In Use / In Transit" buttons | `_updateStatus` → `FirestoreService.updateGallonStatus` |
+| "Print Label" button (scan result card) | `printGallonLabels([g])` + snackbar |
+| Registry row Print IconButton | `printGallonLabels([g])` + snackbar |
+| Registry row View QR IconButton | Opens `_showQrDialog` |
+| Registry row Delete IconButton | `_confirmDeleteGallon` → `gallons.doc(g.id).delete()` |
+| Phone card ⋮ "Delete gallon" | `_confirmDeleteGallon` → `gallons.doc(g.id).delete()` |
+| `_QrScannerDialog` Torch toggle | `_ctrl.toggleTorch()` |
+| `_showQrDialog` "Print QR Label" | `printGallonLabels([g])` |
+| `_showRegisterDialog` "Register" | `FirestoreService.addGallon` |
+
+---
+
+### Admin: Manage Staff Screen (`admin_manage_staff_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Add Account" / "Cancel" toggle | Toggles `_formExpanded` — local state only |
+| Password visibility IconButton | Toggles `_obscurePass` — local state only |
+| "Staff" / "Admin" role chips | `setState(() => _newRole = …)` — local state only |
+| "Create [Role] Account" ElevatedButton | `_createAccount()` → Firebase Auth `createUserWithEmailAndPassword` + `users.doc(uid).set(...)` |
+| "→ Staff" / "→ Admin" per-row button | `_changeRole(uid, role)` → `users.doc(uid).update({'role': next})` |
+| "Deactivate" / "Reactivate" per-row button | `_setActive(uid, name, !active)` → `users.doc(uid).update({'active': makeActive})` |
+
+---
+
+### Admin/Staff: Analytics Screen (`analytics_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| Period toggles (Week / Month / Year) | `setState(() => _selectedPeriod = …)` — local state only |
+| "Export CSV" GestureDetector | Builds CSV in memory → `HTMLAnchorElement..click()` browser download |
+| ← / → `_NavArrow` GestureDetectors | `_prevMonth/Week()` / `_nextMonth/Week()` — local state only |
+| Month/date label GestureDetector | `_showMonthPicker` dialog |
+| Month chip in picker | Sets `_viewMonth` + `Navigator.pop` |
+
+---
+
+### Admin/Staff: Inventory Screen (`inventory_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Load Defaults" GestureDetector | `_seedDefaults()` → `FirestoreService.addInventoryItem` for missing defaults |
+| "Add Item" GestureDetector | `_showAddDialog` → opens `_ItemDialog` (add mode) |
+| Restock GestureDetector (per item) | `_showRestockDialog` → `FirestoreService.restockItem` + optional `addExpense` |
+| Report Damaged GestureDetector | `_showDamagedDialog` → `FirestoreService.reportDamaged` |
+| Edit GestureDetector | `_showEditDialog` → `FirestoreService.updateInventoryItem` |
+| Delete GestureDetector | `_confirmDelete` → `FirestoreService.deleteInventoryItem` |
+| `_ItemDialog` "Save Changes" / "Add Item" | `_save()` → `updateInventoryItem` or `addInventoryItem` |
+
+---
+
+### Admin/Staff: Logbook Screen (`logbook_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| Date picker GestureDetector | `_pickDate()` → system date picker; sets `_date` state |
+| Type / Category / Payment DropdownButtons | Local state only |
+| "Add to Logbook" ElevatedButton | `_submit()` → `FirestoreService.addHistoricalOrder` (writes to `orders` with `isHistorical: true`) |
+| ← / → month nav + month picker | Local `_logbookMonth` state + stream reset |
+
+---
+
+### Customer Portal: Order Screen (`customer_order_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| Category / type / payment / gallon GestureDetectors | Local state only |
+| Qty − / + GestureDetectors | Local `_quantity` state only |
+| "Place Order" GestureDetector | `_placeOrder()` → `FirestoreService.deductInventoryAndAddOrder` or `addOrder` + saves address |
+| "Track My Order" / "Back to Home" (confirmation) | Nav callbacks — no Firestore write |
+
+---
+
+### Customer Portal: Home Screen (`customer_home_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Order Now" / "Place an Order" GestureDetectors | `widget.onPlaceOrder()` — nav callback |
+| "Track My Order" / active-order "Track Order" GestureDetectors | `widget.onTrackOrder()` — nav callback |
+| Points card GestureDetector | `widget.onRewards()` — nav callback |
+
+---
+
+### Customer Portal: Track Screen (`customer_track_screen.dart`)
+
+Read-only — no tap targets.
+
+---
+
+### Customer Portal: History Screen (`customer_history_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| Filter chips (All / Delivered / Picked Up / Cancelled) | Local filter state only |
+| "Track My Order" banner GestureDetector (active order) | `widget.onTrackOrder()` — nav callback |
+| "View Receipt" GestureDetector (finished orders) | Opens `ReceiptDialog` — read-only |
+
+---
+
+### Customer Portal: My Gallons Screen (`customer_my_gallons_screen.dart`)
+
+Read-only — no tap targets.
+
+---
+
+### Customer Portal: Profile Screen (`customer_profile_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Save Changes" GestureDetector | `_save()` → `customers/{uid}` + `users/{uid}` Firestore writes |
+| "Terms and Conditions" GestureDetector | Opens read-only legal dialog |
+| "Privacy Notice" GestureDetector | Opens read-only legal dialog |
+| "Sign Out" GestureDetector | `_confirmLogout` confirm → `AuthService.signOut()` |
+
+---
+
+### Customer Portal: Rewards Screen (`customer_rewards_screen.dart`)
+
+| Target | Action |
+|--------|--------|
+| "Redeem" ElevatedButton (per catalog item) | `_showRedeemSheet` → `_RedeemSheet` bottom sheet |
+| `_RedeemSheet` Delivery / Pick-up toggles | Local state only |
+| `_RedeemSheet` "Confirm Redemption" | `_confirm()` → `FirestoreService.redeemReward` — deducts points + creates fulfillment order |
+
+---
+
 *Run `flutter analyze` after applying any recommended fixes.*
