@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -179,7 +179,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           Expanded(
             child: Text('ORD-${id.substring(0, 6).toUpperCase()}',
                 style: TextStyle(fontSize: 13, color: AppColors.accent,
-                    fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                    fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),

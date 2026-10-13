@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -360,7 +360,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       Expanded(child: Text(label,
           style: TextStyle(fontSize: 11, color: AppColors.text2))),
       Text('$count', style: TextStyle(fontSize: 11, color: color,
-          fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+          fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
     ]),
   );
 
@@ -380,7 +380,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         Text(label.toUpperCase(),
             style: TextStyle(fontSize: 9, color: AppColors.muted, letterSpacing: 0.5)),
         Text(value, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-            color: color, fontFamily: 'monospace')),
+            color: color, fontFeatures: const [FontFeature('tnum')])),
       ]),
     ]),
   );

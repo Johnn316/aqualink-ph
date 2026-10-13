@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+﻿import 'dart:async' show unawaited;
 import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
@@ -188,7 +188,7 @@ class _AuthGateState extends State<_AuthGate> {
         const SizedBox(height: 20),
         Text('AquaLink PH',
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                color: AppColors.text, fontFamily: 'monospace')),
+                color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
         const SizedBox(height: 6),
         Text('Edelycalie Water Refilling Station',
             style: TextStyle(fontSize: 12, color: AppColors.accent2,

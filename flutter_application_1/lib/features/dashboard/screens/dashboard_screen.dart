@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
@@ -379,7 +379,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         Text(label, style: TextStyle(fontSize: 11, color: AppColors.muted)),
         Text(val, style: TextStyle(
             fontSize: 11, color: color,
-            fontFamily: 'monospace', fontWeight: FontWeight.w600)),
+            fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
       ]),
       const SizedBox(height: 4),
       LinearProgressIndicator(
@@ -408,7 +408,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(o.displayId,
-                    style: TextStyle(fontSize: 11, fontFamily: 'monospace',
+                    style: TextStyle(fontSize: 11, fontFeatures: const [FontFeature('tnum')],
                         color: AppColors.accent, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(o.customerName,
@@ -483,7 +483,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
-              fontFamily: mono ? 'monospace' : null,
+              fontFeatures: mono ? const [FontFeature('tnum')] : null,
               color: color ??
                   (muted ? AppColors.muted : AppColors.text2),
             )),

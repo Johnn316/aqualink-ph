@@ -1,4 +1,4 @@
-// Run: flutter run -d chrome -t lib/main_seed.dart
+﻿// Run: flutter run -d chrome -t lib/main_seed.dart
 // Purpose: seed Firestore with _demo:true flagged data for the AquaLink PH defense demo.
 // Wipe then Seed is safe to run repeatedly — Wipe removes every _demo:true doc first.
 // This file has no connection to main.dart; it never ships in the production build.
@@ -641,7 +641,7 @@ class _SeedScreenState extends State<_SeedScreen> {
                         style: const TextStyle(
                           color: Color(0xFF94A3B8),
                           fontSize: 12,
-                          fontFamily: 'monospace',
+                          fontFeatures: [FontFeature('tnum')],
                           height: 1.6,
                         ),
                       ),

@@ -1,4 +1,4 @@
-import 'dart:js_interop';
+﻿import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -124,7 +124,7 @@ class ReceiptDialog extends StatelessWidget {
                     const SizedBox(width: 12),
                     Text('₱${order.amount.toStringAsFixed(2)}',
                         style: TextStyle(fontSize: 13, color: AppColors.text,
-                            fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                            fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
                   ]),
                   const SizedBox(height: 4),
                   Row(children: [
@@ -356,7 +356,7 @@ $tendered
             const SizedBox(width: 12),
             Text('₱${total.toStringAsFixed(2)}',
                 style: TextStyle(fontSize: 13, color: AppColors.text,
-                    fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                    fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
           ]),
           Text('  ₱${unitPrice.toStringAsFixed(2)} each',
               style: TextStyle(fontSize: 11, color: AppColors.muted)),
@@ -391,7 +391,7 @@ $tendered
                   fontSize: 11,
                   color: color ?? AppColors.text,
                   fontWeight: FontWeight.w500,
-                  fontFamily: mono ? 'monospace' : null))),
+                  fontFeatures: mono ? const [FontFeature('tnum')] : null))),
         ]),
       );
 
@@ -408,7 +408,7 @@ $tendered
                 fontSize: bold ? 14 : 12,
                 color: color ?? (muted ? AppColors.muted : AppColors.text),
                 fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
-                fontFamily: 'monospace')),
+                fontFeatures: const [FontFeature('tnum')])),
       ]);
 
   String _formatDate(DateTime dt) {

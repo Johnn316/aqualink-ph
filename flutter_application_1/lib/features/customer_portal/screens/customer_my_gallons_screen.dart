@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -159,7 +159,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
                   ? galCode
                   : 'GAL-${id.substring(0, 6).toUpperCase()}',
               style: TextStyle(fontSize: 13, color: AppColors.text,
-                  fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                  fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
           const SizedBox(height: 2),
           if (qrCode.isNotEmpty)
             Text('QR: $qrCode',

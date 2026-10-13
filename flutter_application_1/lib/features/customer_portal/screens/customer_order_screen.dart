@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -556,7 +556,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                                 Text(code, style: AppTextStyles.bodySmall.copyWith(
                                     color: AppColors.text,
                                     fontWeight: FontWeight.w600,
-                                    fontFamily: 'monospace')),
+                                    fontFeatures: const [FontFeature('tnum')])),
                                 Text('Fills: $fills  ·  Status: $status',
                                     style: AppTextStyles.labelMd),
                               ],
@@ -897,7 +897,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                         _MaxValueFormatter(99999),
                       ],
                       style: TextStyle(fontSize: 22, color: AppColors.text,
-                          fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                          fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
                       decoration: InputDecoration(
                         prefixText: '₱ ',
                         prefixStyle: TextStyle(fontSize: 18,
@@ -1202,7 +1202,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   style: AppTextStyles.bodySmall.copyWith(
                       color: AppColors.accent,
                       fontWeight: FontWeight.bold,
-                      fontFamily: 'monospace')),
+                      fontFeatures: const [FontFeature('tnum')])),
             ),
             const SizedBox(height: 24),
 

@@ -30,14 +30,15 @@
     crossorigin is required by browsers for all font preloads.
     The file lives at assets/fonts/ in the Flutter web build output.
   -->
+  <!-- Preload Inter-Bold (700, splash title) and Inter-Medium (500, splash subtitle). -->
+  <link rel="preload" href="assets/fonts/Inter-Bold.ttf"   as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="assets/fonts/Inter-Medium.ttf" as="font" type="font/ttf" crossorigin>
   <style>
     /*
      * Bundle Inter as @font-face so the HTML splash and Flutter use the
-     * same physical font files.  font-display:block on the 500-weight face
-     * (used in the splash subtitle) ensures the browser never shows a
-     * fallback during the splash; all other weights use swap so body text
-     * does not block rendering.
+     * same physical font files.  font-display:block on 700 and 500 (both
+     * used in the splash) ensures the browser never shows a fallback;
+     * other weights use swap so body text does not block rendering.
      */
     @font-face {
       font-family: 'Inter';
@@ -65,7 +66,7 @@
       src: url('assets/fonts/Inter-Bold.ttf') format('truetype');
       font-weight: 700;
       font-style: normal;
-      font-display: swap;
+      font-display: block;
     }
 
     /* ── HTML splash — visible from first byte, removed after Flutter's first frame ── */
@@ -89,10 +90,11 @@
       margin-bottom: 20px;
     }
     #_al_splash .al-title {
-      /* 'Courier New', monospace matches Flutter's fontFamily:'monospace' resolution */
-      font-family: 'Courier New', monospace;
+      /* Inter 700 matches Flutter's _splashScaffold title (fontWeight: w700,
+         fontFamily: 'Inter' inherited from ThemeData) */
+      font-family: 'Inter', sans-serif;
       font-size: 20px;
-      font-weight: bold;
+      font-weight: 700;
       color: #E0F0FF;
       margin: 0 0 6px;
       -webkit-font-smoothing: antialiased;
@@ -108,9 +110,10 @@
       -webkit-font-smoothing: antialiased;
     }
     #_al_splash .al-ring {
+      /* No track: matches Flutter's CircularProgressIndicator (Material 2, no background arc) */
       width: 24px; height: 24px;
       border-radius: 50%;
-      border: 2.5px solid rgba(0,212,255,0.18);
+      border: 2.5px solid transparent;
       border-top-color: #00D4FF;
       animation: _al_spin 0.8s linear infinite;
     }
@@ -120,10 +123,7 @@
     html[data-aql-theme="light"] #_al_splash .al-logo { background: linear-gradient(135deg, #186880, rgba(24,104,128,0.7)); }
     html[data-aql-theme="light"] #_al_splash .al-title { color: #1C2B35; }
     html[data-aql-theme="light"] #_al_splash .al-sub  { color: #0F6A4E; }
-    html[data-aql-theme="light"] #_al_splash .al-ring {
-      border-color: rgba(24,104,128,0.18);
-      border-top-color: #186880;
-    }
+    html[data-aql-theme="light"] #_al_splash .al-ring { border-top-color: #186880; }
     @keyframes _al_spin { to { transform: rotate(360deg); } }
   </style>
 </head>

@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -555,7 +555,7 @@ class _QrScreenState extends State<QrScreen> {
                                     style: TextStyle(
                                         fontSize: 11,
                                         color: AppColors.muted,
-                                        fontFamily: 'monospace')),
+                                        fontFeatures: const [FontFeature('tnum')])),
                                 trailing: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -684,7 +684,7 @@ class _QrScreenState extends State<QrScreen> {
                   overflow: TextOverflow.ellipsis),
               Text('${g.gallonCode}  •  Fills: ${g.fillCount}×',
                   style: TextStyle(fontSize: 11, color: AppColors.muted,
-                      fontFamily: 'monospace')),
+                      fontFeatures: const [FontFeature('tnum')])),
             ])),
           ]),
           const SizedBox(height: 8),
@@ -790,7 +790,7 @@ class _QrScreenState extends State<QrScreen> {
             const SizedBox(height: 2),
             Text(g.gallonCode,
                 style: TextStyle(fontSize: 12, color: AppColors.muted,
-                    fontFamily: 'monospace')),
+                    fontFeatures: const [FontFeature('tnum')])),
           ]),
           _statusChip(g.status),
         ]),

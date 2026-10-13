@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -339,7 +339,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 const SizedBox(height: 2),
                 Text('₱${_fmtAmt(monthTotal)}',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-                        color: AppColors.danger, fontFamily: 'monospace')),
+                        color: AppColors.danger, fontFeatures: const [FontFeature('tnum')])),
               ])),
               Text('${thisMonth.length} record${thisMonth.length == 1 ? '' : 's'}',
                   style: TextStyle(fontSize: 11, color: AppColors.muted)),
@@ -400,7 +400,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         const SizedBox(width: 10),
         Text('₱${_fmtAmt(e.amount)}',
             style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                color: AppColors.text, fontFamily: 'monospace')),
+                color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
         const SizedBox(width: 8),
         GestureDetector(
           onTap: () => _confirmDelete(context, e),

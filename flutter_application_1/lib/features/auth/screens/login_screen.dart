@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
@@ -344,7 +344,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                   Text('AquaLink PH',
                       style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                          color: AppColors.text, fontFamily: 'monospace')),
+                          color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
                   Text(_portalTitle,
                       style: TextStyle(fontSize: 12, color: accent,
                           fontWeight: FontWeight.w600)),

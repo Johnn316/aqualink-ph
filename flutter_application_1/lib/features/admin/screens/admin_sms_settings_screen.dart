@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -368,7 +368,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                                     style: TextStyle(
                                         fontSize: 10,
                                         color: AppColors.muted,
-                                        fontFamily: 'monospace'),
+                                        fontFeatures: const [FontFeature('tnum')]),
                                   ),
                               ]),
                             );

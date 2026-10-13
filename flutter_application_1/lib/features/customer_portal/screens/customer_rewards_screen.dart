@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -403,7 +403,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                                   Text(dateStr,
                                       style: AppTextStyles.bodySmall
                                           .copyWith(
-                                              fontFamily: 'monospace')),
+                                              fontFeatures: const [FontFeature('tnum')])),
                                 ]),
                               ),
                               Text(

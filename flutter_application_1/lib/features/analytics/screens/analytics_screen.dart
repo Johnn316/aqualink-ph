@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 // ignore: avoid_web_libraries_in_flutter, deprecated_member_use
 import 'dart:html' as html;
 import 'dart:math';
@@ -932,7 +932,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       Text(label, style: TextStyle(fontSize: 12, color: AppColors.muted)),
       Text(value,
           style: TextStyle(fontSize: 12, color: AppColors.text,
-              fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+              fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
     ]),
   );
 
@@ -947,7 +947,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       const SizedBox(height: 4),
       Text(value,
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700,
-              color: color, fontFamily: 'monospace')),
+              color: color, fontFeatures: const [FontFeature('tnum')])),
     ]),
   );
 
@@ -1035,7 +1035,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       const SizedBox(height: 4),
       Text(value,
           style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-              color: color, fontFamily: 'monospace')),
+              color: color, fontFeatures: const [FontFeature('tnum')])),
       const SizedBox(height: 2),
       Text(sub, style: TextStyle(fontSize: 10, color: AppColors.muted)),
     ]),

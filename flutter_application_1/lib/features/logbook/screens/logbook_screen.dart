@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -695,7 +695,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         Row(children: [
                           Text(o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
                               style: TextStyle(fontSize: 11, color: AppColors.muted,
-                                  fontFamily: 'monospace')),
+                                  fontFeatures: const [FontFeature('tnum')])),
                           const Spacer(),
                           _payStatusChip(o.paymentStatus),
                         ]),
@@ -714,7 +714,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         Row(children: [
                           Text('₱${o.amount.toStringAsFixed(0)}',
                               style: TextStyle(fontSize: 13, color: AppColors.accent2,
-                                  fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                                  fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')])),
                           const SizedBox(width: 12),
                           Text('${o.quantity} gal',
                               style: TextStyle(fontSize: 12, color: AppColors.text2)),
@@ -746,7 +746,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         DataCell(Text(
                             o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
                             style: TextStyle(fontSize: 11, color: AppColors.muted,
-                                fontFamily: 'monospace'))),
+                                fontFeatures: const [FontFeature('tnum')]))),
                         DataCell(ConstrainedBox(
                             constraints: const BoxConstraints(minWidth: 140),
                             child: Text(o.customerName,
@@ -759,10 +759,10 @@ class _LogbookScreenState extends State<LogbookScreen> {
                             style: TextStyle(fontSize: 11, color: AppColors.text2))),
                         DataCell(Text('${o.quantity}',
                             style: TextStyle(fontSize: 12, color: AppColors.text,
-                                fontFamily: 'monospace'))),
+                                fontFeatures: const [FontFeature('tnum')]))),
                         DataCell(Text('₱${o.amount.toStringAsFixed(0)}',
                             style: TextStyle(fontSize: 12, color: AppColors.accent2,
-                                fontWeight: FontWeight.w600, fontFamily: 'monospace'))),
+                                fontWeight: FontWeight.w600, fontFeatures: const [FontFeature('tnum')]))),
                         DataCell(Text(o.paymentMethod,
                             style: TextStyle(fontSize: 11, color: AppColors.text2))),
                         DataCell(_payStatusChip(o.paymentStatus)),

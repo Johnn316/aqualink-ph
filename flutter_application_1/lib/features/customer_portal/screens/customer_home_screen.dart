@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -564,7 +564,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           Text(shortCode,
               style: AppTextStyles.bodySmall.copyWith(
                   color: AppColors.accent, fontWeight: FontWeight.w700,
-                  fontFamily: 'monospace')),
+                  fontFeatures: const [FontFeature('tnum')])),
         ]),
         const SizedBox(height: 8),
         Row(children: [

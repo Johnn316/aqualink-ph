@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 
 class Sidebar extends StatelessWidget {
@@ -28,7 +28,7 @@ class Sidebar extends StatelessWidget {
             ),
             const SizedBox(width: 10),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('AquaLink PH', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.text, fontFamily: 'monospace')),
+              Text('AquaLink PH', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
               Text('Water Station', style: TextStyle(fontSize: 10, color: AppColors.muted)),
             ]),
           ]),

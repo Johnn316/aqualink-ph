@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -319,7 +319,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
             child: Text('ORD-${id.substring(0, 6).toUpperCase()}',
                 style: TextStyle(fontSize: 13, color: AppColors.accent,
                     fontWeight: FontWeight.w700,
-                    fontFamily: 'monospace')),
+                    fontFeatures: const [FontFeature('tnum')])),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -367,7 +367,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
           Icon(Icons.access_time, size: 12, color: AppColors.muted),
           const SizedBox(width: 4),
           Text(dateStr,
-              style: AppTextStyles.bodySmall.copyWith(fontFamily: 'monospace')),
+              style: AppTextStyles.bodySmall.copyWith(fontFeatures: const [FontFeature('tnum')])),
           const Spacer(),
           if (payStatus == 'Paid')
             Row(children: [

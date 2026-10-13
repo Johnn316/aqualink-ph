@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -910,7 +910,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             onTap: () => _showOrderDetail(context, o),
                             child: Text(o.displayId, style: TextStyle(
                                 fontSize: 12, color: AppColors.accent,
-                                fontFamily: 'monospace', fontWeight: FontWeight.w600)),
+                                fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
                           )),
                           // Customer
                           DataCell(GestureDetector(
@@ -949,7 +949,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             style: TextStyle(
                                 fontSize: 11,
                                 color: AppColors.muted,
-                                fontFamily: 'monospace'),
+                                fontFeatures: const [FontFeature('tnum')]),
                           )),
                           // Actions
                           DataCell(_actionButtons(context, o)),
@@ -1319,7 +1319,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     style: TextStyle(
                         fontSize: 11,
                         color: AppColors.muted,
-                        fontFamily: 'monospace')),
+                        fontFeatures: const [FontFeature('tnum')])),
                 Text(_relTime(o.createdAt),
                     style: TextStyle(fontSize: 10, color: AppColors.muted)),
               ]),
@@ -1611,7 +1611,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         fit: BoxFit.scaleDown,
         alignment: Alignment.centerLeft,
         child: Text(value, style: TextStyle(fontSize: 22,
-            fontWeight: FontWeight.w700, color: color, fontFamily: 'monospace')),
+            fontWeight: FontWeight.w700, color: color, fontFeatures: const [FontFeature('tnum')])),
       ),
     ]),
   );
@@ -1715,7 +1715,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           Text(
             'Ref: ${o.gcashRefNumber}',
             style: TextStyle(
-                fontSize: 9, color: AppColors.muted, fontFamily: 'monospace'),
+                fontSize: 9, color: AppColors.muted, fontFeatures: const [FontFeature('tnum')]),
             overflow: TextOverflow.ellipsis,
           ),
         ],
@@ -2324,7 +2324,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(o.displayId, style: TextStyle(
                         fontSize: 16, fontWeight: FontWeight.bold,
-                        color: AppColors.text, fontFamily: 'monospace')),
+                        color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
                     if (o.createdAt != null)
                       Text(_formatDate(o.createdAt!),
                           style: TextStyle(fontSize: 11, color: AppColors.muted)),
@@ -2390,14 +2390,14 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                       if (o.gcashRefNumber != null && o.gcashRefNumber!.isNotEmpty)
                         Text('Ref: ${o.gcashRefNumber}',
                             style: TextStyle(fontSize: 11, color: AppColors.muted,
-                                fontFamily: 'monospace')),
+                                fontFeatures: const [FontFeature('tnum')])),
                       Text(isPaid ? 'Payment received' : 'Payment pending',
                           style: TextStyle(fontSize: 11,
                               color: isPaid ? AppColors.accent2 : AppColors.danger)),
                     ])),
                     Text('₱${o.amount.toStringAsFixed(0)}',
                         style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                            color: AppColors.text, fontFamily: 'monospace')),
+                            color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
                   ]),
                 ),
 
@@ -2505,7 +2505,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                                         Text(_formatDate(at),
                                             style: TextStyle(fontSize: 10,
                                                 color: AppColors.muted,
-                                                fontFamily: 'monospace')),
+                                                fontFeatures: const [FontFeature('tnum')])),
                                     ],
                                   )),
                                 ],
@@ -3255,7 +3255,7 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
                         child: Text('$code  ·  $status',
                             style: TextStyle(
                                 fontSize: 11, color: AppColors.accent2,
-                                fontFamily: 'monospace')),
+                                fontFeatures: const [FontFeature('tnum')])),
                       );
                     }).toList(),
                   ),
@@ -3787,7 +3787,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                         style: TextStyle(fontSize: 13,
                                             fontWeight: FontWeight.w700,
                                             color: AppColors.accent2,
-                                            fontFamily: 'monospace')),
+                                            fontFeatures: const [FontFeature('tnum')])),
                                   ]),
                                 );
                               }),
@@ -3810,7 +3810,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                       const Spacer(),
                       Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
                           fontSize: 26, fontWeight: FontWeight.w900,
-                          color: AppColors.text, fontFamily: 'monospace')),
+                          color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
                     ]),
                   ),
 
@@ -3912,7 +3912,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                           color: active
                                               ? Colors.white
                                               : AppColors.text2,
-                                          fontFamily: 'monospace')),
+                                          fontFeatures: const [FontFeature('tnum')])),
                                 ),
                               );
                             }).toList(),
@@ -3931,7 +3931,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                 fontSize: 20,
                                 color: AppColors.text,
                                 fontWeight: FontWeight.bold,
-                                fontFamily: 'monospace'),
+                                fontFeatures: const [FontFeature('tnum')]),
                             decoration: InputDecoration(
                               prefixText: '₱ ',
                               prefixStyle: TextStyle(
@@ -3996,7 +3996,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                         fontSize: 20,
                                         fontWeight: FontWeight.bold,
                                         color: AppColors.accent2,
-                                        fontFamily: 'monospace')),
+                                        fontFeatures: const [FontFeature('tnum')])),
                               ]),
                             ),
                           ],
@@ -4141,7 +4141,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                         style: TextStyle(fontSize: 13,
                             fontWeight: FontWeight.w700,
                             color: AppColors.accent2,
-                            fontFamily: 'monospace')),
+                            fontFeatures: const [FontFeature('tnum')])),
                   ]),
                 );
               }),
@@ -4162,7 +4162,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
             const Spacer(),
             Text('₱${total.toStringAsFixed(0)}', style: TextStyle(
                 fontSize: 26, fontWeight: FontWeight.w900,
-                color: AppColors.text, fontFamily: 'monospace')),
+                color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
           ]),
         ),
 
@@ -4246,7 +4246,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                           style: TextStyle(
                               fontSize: 13, fontWeight: FontWeight.w700,
                               color: active ? Colors.white : AppColors.text2,
-                              fontFamily: 'monospace')),
+                              fontFeatures: const [FontFeature('tnum')])),
                     ),
                   );
                 }).toList(),
@@ -4261,7 +4261,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                 ],
                 style: TextStyle(
                     fontSize: 20, color: AppColors.text,
-                    fontWeight: FontWeight.bold, fontFamily: 'monospace'),
+                    fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
                 decoration: InputDecoration(
                   prefixText: '₱ ',
                   prefixStyle: TextStyle(
@@ -4312,7 +4312,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                         style: TextStyle(
                             fontSize: 20, fontWeight: FontWeight.bold,
                             color: AppColors.accent2,
-                            fontFamily: 'monospace')),
+                            fontFeatures: const [FontFeature('tnum')])),
                   ]),
                 ),
               ],

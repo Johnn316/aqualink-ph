@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -27,7 +27,7 @@ Future<bool?> confirmPaymentToggle(
       content: Column(mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(o.displayId,
-            style: TextStyle(color: AppColors.accent, fontFamily: 'monospace',
+            style: TextStyle(color: AppColors.accent, fontFeatures: const [FontFeature('tnum')],
                 fontWeight: FontWeight.w700, fontSize: 14)),
         const SizedBox(height: 4),
         Text('₱${o.amount.toStringAsFixed(0)} · ${o.paymentMethod}',
