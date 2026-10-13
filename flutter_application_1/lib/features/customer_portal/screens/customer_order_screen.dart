@@ -6,6 +6,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 // Caps numeric input at [max] — blocks any digit that would exceed it.
 class _MaxValueFormatter extends TextInputFormatter {
@@ -299,7 +300,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _success       = null;
       });
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }

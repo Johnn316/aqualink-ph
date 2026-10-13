@@ -237,6 +237,16 @@ class _ConversationList extends StatelessWidget {
                   ),
                 );
               }
+              final isPhone = MediaQuery.sizeOf(context).width < 600;
+              // Build name-frequency map for same-name disambiguation on phone
+              final nameCounts = <String, int>{};
+              if (isPhone) {
+                for (final d in docs) {
+                  final n = (d.data() as Map<String, dynamic>)['customerName'] as String? ?? 'Unknown';
+                  nameCounts[n] = (nameCounts[n] ?? 0) + 1;
+                }
+              }
+
               return ListView.builder(
                 itemCount: docs.length,
                 itemBuilder: (ctx, i) {
@@ -251,11 +261,15 @@ class _ConversationList extends StatelessWidget {
                       data['unreadByStaff'] as bool? ?? false;
                   final selected = cid == selectedId;
 
+                  // On phone: hide subLine unless two+ rows share this name
+                  final showSub = !isPhone || (nameCounts[name] ?? 0) > 1;
+
                   return _ConversationTile(
                     initials:  _initials(name),
                     name:      name,
-                    subLine:   CustomerModel.subLine(
-                        cid, contactMap[cid] ?? ''),
+                    subLine:   showSub
+                        ? CustomerModel.subLine(cid, contactMap[cid] ?? '')
+                        : '',
                     preview:   last,
                     timeLabel: at != null ? _relTime(at) : '',
                     unread:    unread,

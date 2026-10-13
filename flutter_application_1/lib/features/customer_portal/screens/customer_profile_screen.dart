@@ -5,6 +5,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
@@ -167,7 +168,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       if (mounted) setState(() => _success = 'Profile updated successfully!');
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+        setState(() => _error = friendlyError(e));
       }
     } finally {
       if (mounted) setState(() => _saving = false);

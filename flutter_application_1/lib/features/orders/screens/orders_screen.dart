@@ -10,6 +10,7 @@ import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -2967,8 +2968,28 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   final _nameCtrl   = TextEditingController();
   final _tenderCtrl = TextEditingController();
 
+  StreamSubscription<QuerySnapshot>? _inventorySub;
+  Map<String, int> _stockMap = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _inventorySub = FirestoreService.streamInventory().listen((snap) {
+      if (mounted) {
+        setState(() {
+          _stockMap = {
+            for (final d in snap.docs)
+              ((d.data() as Map<String, dynamic>)['name'] as String? ?? ''):
+              ((d.data() as Map<String, dynamic>)['available'] as int? ?? 0),
+          };
+        });
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _inventorySub?.cancel();
     _nameCtrl.dispose();
     _tenderCtrl.dispose();
     super.dispose();
@@ -3008,8 +3029,12 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
       for (final entry in _cart.entries) {
         final p = _products[entry.key];
         if (p.inventoryName != null) {
-          await FirestoreService.deductInventoryByName(
-              p.inventoryName!, entry.value);
+          try {
+            await FirestoreService.deductInventoryByName(
+                p.inventoryName!, entry.value);
+          } catch (_) {
+            throw Exception('${p.name} is out of stock');
+          }
         }
       }
 
@@ -3052,7 +3077,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
       if (!mounted) return;
       nav.pop(OrderModel.fromMap(ref.id, {...data, 'createdAt': Timestamp.now()}));
     } catch (e) {
-      if (mounted) setState(() { _saving = false; _error = e.toString(); });
+      if (mounted) setState(() { _saving = false; _error = friendlyError(e); });
     }
   }
 
@@ -3794,18 +3819,29 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   // Product card widget — shared between narrow and wide grid layouts.
   Widget _buildProductCard(int i) {
-    final p   = _products[i];
-    final qty = _cart[i] ?? 0;
-    final sel = qty > 0;
+    final p          = _products[i];
+    final qty        = _cart[i] ?? 0;
+    final sel        = qty > 0;
+    final stockVal   = (p.inventoryName != null && _stockMap.containsKey(p.inventoryName!))
+        ? _stockMap[p.inventoryName!]!
+        : null;
+    final outOfStock = stockVal != null && stockVal <= 0;
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 130),
       decoration: BoxDecoration(
-        color: sel
-            ? AppColors.accent2.withValues(alpha: 0.08)
-            : AppColors.surface2,
+        color: outOfStock
+            ? AppColors.surface2.withValues(alpha: 0.5)
+            : sel
+                ? AppColors.accent2.withValues(alpha: 0.08)
+                : AppColors.surface2,
         border: Border.all(
-          color: sel ? AppColors.accent2.withValues(alpha: 0.5) : AppColors.border,
-          width: sel ? 1.5 : 1,
+          color: outOfStock
+              ? AppColors.danger.withValues(alpha: 0.35)
+              : sel
+                  ? AppColors.accent2.withValues(alpha: 0.5)
+                  : AppColors.border,
+          width: sel || outOfStock ? 1.5 : 1,
         ),
         borderRadius: BorderRadius.circular(10),
       ),
@@ -3813,18 +3849,34 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(p.icon, size: 26,
-              color: sel ? AppColors.accent2 : AppColors.muted),
+              color: outOfStock ? AppColors.muted.withValues(alpha: 0.4)
+                  : sel ? AppColors.accent2 : AppColors.muted),
           const SizedBox(height: 4),
           Text(p.name, textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  color: sel ? AppColors.text : AppColors.text2)),
+                  color: outOfStock ? AppColors.muted
+                      : sel ? AppColors.text : AppColors.text2)),
           Text(p.unit,
               style: TextStyle(fontSize: 9, color: AppColors.muted)),
-          Text('₱${p.price.toStringAsFixed(0)}',
-              style: TextStyle(fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: sel ? AppColors.accent2 : AppColors.muted)),
+          if (outOfStock)
+            Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.danger.withValues(alpha: 0.12),
+                border: Border.all(color: AppColors.danger.withValues(alpha: 0.4)),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('Out of stock',
+                  style: TextStyle(fontSize: 9, color: AppColors.danger,
+                      fontWeight: FontWeight.w600)),
+            )
+          else
+            Text('₱${p.price.toStringAsFixed(0)}',
+                style: TextStyle(fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: sel ? AppColors.accent2 : AppColors.muted)),
           const SizedBox(height: 8),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             _qBtn(Icons.remove, () => _adjust(i, -1), enabled: qty > 0),
@@ -3833,7 +3885,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                     style: TextStyle(fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: sel ? AppColors.accent2 : AppColors.muted))),
-            _qBtn(Icons.add, () => _adjust(i, 1)),
+            _qBtn(Icons.add, () => _adjust(i, 1), enabled: !outOfStock),
           ]),
         ],
       ),
