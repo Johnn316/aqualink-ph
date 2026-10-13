@@ -69,7 +69,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Widget build(BuildContext context) {
     return Container(
       color: AppColors.bg,
-      child: StreamBuilder<QuerySnapshot>(
+      child: LayoutBuilder(
+        builder: (context, constraints) => StreamBuilder<QuerySnapshot>(
         stream: _customersStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _streamError();
@@ -103,9 +104,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   .compareTo(b.firstName.toLowerCase());
             });
 
-          final screenWidth = MediaQuery.sizeOf(context).width;
-          final isNarrow = screenWidth < 1024;
-          final isPhone  = screenWidth < 600;
+          // Use the content-area width (window minus sidebar) so landscape
+          // tablets with a 200 px sidebar still get the list view up to 1100 px.
+          final contentWidth = constraints.maxWidth;
+          final isNarrow = contentWidth < 1100;
+          final isPhone  = MediaQuery.sizeOf(context).width < 600;
           if (isNarrow) {
             return _buildListLayout(
                 context, customers, displayedCustomers,
@@ -413,10 +416,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
           );
         },
       ),
+      ),
     );
   }
 
-  // ── Narrow layout (phone < 600 and tablet 600–1023) ──────────────────────
+  // ── Narrow layout (phone < 600 and tablet < 1100 content-area) ───────────
 
   Widget _buildListLayout(
     BuildContext context,
