@@ -2732,15 +2732,25 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     child: OutlinedButton(
                       onPressed: _cancelling ? null : () async {
                         setState(() => _cancelling = true);
-                        final nav = Navigator.of(context);
+                        final nav       = Navigator.of(context);
+                        final messenger = ScaffoldMessenger.of(context);
                         final confirm = await _confirmCancelInDialog(context);
                         if (confirm == true) {
-                          await FirestoreService.cancelOrder(o.id!);
-                          if (!o.isRefill) {
-                            final itemName = o.inventoryItemName ?? '5-Gallon Container';
-                            await FirestoreService.restoreInventoryByName(itemName, o.quantity);
+                          try {
+                            final itemName = o.isRefill ? null
+                                : (o.inventoryItemName ?? '5-Gallon Container');
+                            await FirestoreService.cancelOrderAndRestoreInventory(
+                              o.id!, inventoryItemName: itemName, qty: o.quantity);
+                            if (mounted) nav.pop();
+                          } catch (e) {
+                            if (mounted) {
+                              setState(() => _cancelling = false);
+                              messenger.showSnackBar(SnackBar(
+                                content: Text('Cancel failed: ${friendlyError(e)}'),
+                                backgroundColor: AppColors.danger,
+                              ));
+                            }
                           }
-                          if (mounted) nav.pop();
                         } else {
                           if (mounted) setState(() => _cancelling = false);
                         }
