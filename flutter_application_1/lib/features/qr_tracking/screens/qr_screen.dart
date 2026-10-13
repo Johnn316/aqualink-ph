@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
 
 class QrScreen extends StatefulWidget {
   const QrScreen({super.key});
@@ -503,8 +504,36 @@ class _QrScreenState extends State<QrScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     _statusChip(g.status),
-                                    const SizedBox(width: 8),
-                                    // Quick scan button per row
+                                    const SizedBox(width: 4),
+                                    if (g.printed)
+                                      Container(
+                                        margin: const EdgeInsets.only(right: 4),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.accent2.withValues(alpha: 0.12),
+                                          border: Border.all(
+                                              color: AppColors.accent2.withValues(alpha: 0.4)),
+                                          borderRadius: BorderRadius.circular(4),
+                                        ),
+                                        child: Text('Printed',
+                                            style: TextStyle(
+                                                fontSize: 9,
+                                                color: AppColors.accent2,
+                                                fontWeight: FontWeight.w600)),
+                                      ),
+                                    IconButton(
+                                      onPressed: () async {
+                                        final messenger = ScaffoldMessenger.of(context);
+                                        await printGallonLabels([g]);
+                                        messenger.showSnackBar(SnackBar(
+                                            content: const Text('Label sent to printer'),
+                                            backgroundColor: AppColors.accent2));
+                                      },
+                                      icon: Icon(Icons.print_outlined,
+                                          size: 18, color: AppColors.accent),
+                                      tooltip: 'Print QR Label',
+                                    ),
                                     IconButton(
                                       onPressed: () =>
                                           _showQrDialog(context, g),
@@ -660,6 +689,13 @@ class _QrScreenState extends State<QrScreen> {
               AppColors.warn, () => _updateStatus(g.id!, 'In Use')),
           _actionBtn('Mark In Transit',
               AppColors.accent, () => _updateStatus(g.id!, 'In Transit')),
+          _actionBtn('Print Label', AppColors.accent, () {
+            final messenger = ScaffoldMessenger.of(context);
+            printGallonLabels([g]).then((_) => messenger.showSnackBar(
+                SnackBar(
+                    content: const Text('Label sent to printer'),
+                    backgroundColor: AppColors.accent2)));
+          }),
         ]),
       ]),
     );
@@ -689,7 +725,7 @@ class _QrScreenState extends State<QrScreen> {
         ]),
       );
 
-  Widget _actionBtn(String label, Color color, VoidCallback onTap) =>
+  Widget _actionBtn(String label, Color color, Function() onTap) =>
       GestureDetector(
         onTap: onTap,
         child: Container(
@@ -772,6 +808,25 @@ class _QrScreenState extends State<QrScreen> {
             const SizedBox(height: 12),
             _statusChip(g.status),
             const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  Navigator.pop(context);
+                  await printGallonLabels([g]);
+                  messenger.showSnackBar(SnackBar(
+                      content: const Text('Label sent to printer'),
+                      backgroundColor: AppColors.accent2));
+                },
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent2,
+                    foregroundColor: Colors.white),
+                icon: const Icon(Icons.print_outlined, size: 16),
+                label: const Text('Print QR Label'),
+              ),
+            ),
+            const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(

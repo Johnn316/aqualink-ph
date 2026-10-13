@@ -8,6 +8,8 @@ import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
+import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
 
 class CustomersScreen extends StatefulWidget {
   final String role;
@@ -279,12 +281,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       const double hMargin   = 16;
                       const double colGap    = 8;
                       final double colsWidth = lc.maxWidth - (2 * hMargin + 5 * colGap);
-                      final double wCustomer = colsWidth * 0.22;
+                      final double wCustomer = colsWidth * 0.20;
                       final double wContact  = colsWidth * 0.14;
-                      final double wAddress  = colsWidth * 0.30;
+                      final double wAddress  = colsWidth * 0.28;
                       final double wType     = colsWidth * 0.10;
                       final double wVerified = colsWidth * 0.14;
-                      final double wActions  = colsWidth * 0.10;
+                      final double wActions  = colsWidth * 0.14;
 
                       return SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -379,6 +381,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               // Actions — compact, stays right-sized
                               DataCell(SizedBox(width: wActions, child: Row(
                                   mainAxisSize: MainAxisSize.min, children: [
+                                _iconBtn(Icons.water_drop_outlined, AppColors.accent,
+                                    'Gallons', () => _showGallonsDialog(context, c)),
+                                const SizedBox(width: 4),
                                 _iconBtn(Icons.edit, AppColors.muted, 'Edit',
                                     () => _showEditDialog(context, c)),
                                 const SizedBox(width: 4),
@@ -865,6 +870,93 @@ class _CustomersScreenState extends State<CustomersScreen> {
     );
   }
 
+  // ── Gallon management ─────────────────────────────────────────────────────
+
+  void _showGallonsDialog(BuildContext context, CustomerModel c) {
+    showDialog(
+      context: context,
+      builder: (_) => _GallonsDialog(
+        customer: c,
+        role: widget.role,
+        onAddGallon: () => _showAddGallonDialog(context, c),
+      ),
+    );
+  }
+
+  void _showAddGallonDialog(BuildContext context, CustomerModel c) {
+    int qty = 1;
+    showDialog(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text('Add Gallon — ${c.fullName}',
+                    style: TextStyle(color: AppColors.text, fontSize: 15,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                Text(
+                  'Registers existing physical gallons and generates QR codes.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  IconButton(
+                    onPressed: qty > 1 ? () => setS(() => qty--) : null,
+                    icon: Icon(Icons.remove_circle_outline,
+                        color: qty > 1 ? AppColors.accent : AppColors.border),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('$qty gallon${qty > 1 ? 's' : ''}',
+                      style: TextStyle(color: AppColors.text, fontSize: 16,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: qty < 20 ? () => setS(() => qty++) : null,
+                    icon: Icon(Icons.add_circle_outline,
+                        color: qty < 20 ? AppColors.accent : AppColors.border),
+                  ),
+                ]),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border)),
+                    child: const Text('Cancel'),
+                  )),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white),
+                    icon: const Icon(Icons.qr_code, size: 16),
+                    label: const Text('Register'),
+                    onPressed: () async {
+                      await FirestoreService.addGallonsForCustomer(
+                        customerId: c.id!,
+                        customerName: c.fullName,
+                        quantity: qty,
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                  )),
+                ]),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _confirmDelete(BuildContext context, CustomerModel c) {
     showDialog(context: context, builder: (_) => Dialog(
       backgroundColor: AppColors.surface,
@@ -921,5 +1013,188 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ]),
       ),
     ));
+  }
+}
+
+// ── Gallons dialog ─────────────────────────────────────────────────────────
+
+class _GallonsDialog extends StatefulWidget {
+  final CustomerModel customer;
+  final String role;
+  final VoidCallback onAddGallon;
+
+  const _GallonsDialog({
+    required this.customer,
+    required this.role,
+    required this.onAddGallon,
+  });
+
+  @override
+  State<_GallonsDialog> createState() => _GallonsDialogState();
+}
+
+class _GallonsDialogState extends State<_GallonsDialog> {
+  StreamSubscription<QuerySnapshot>? _sub;
+  List<GallonModel> _gallons = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = FirestoreService.streamCustomerGallons(widget.customer.id!)
+        .listen((snap) {
+      if (!mounted) return;
+      setState(() {
+        _gallons = snap.docs
+            .map((d) => GallonModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .toList();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _printAll() async {
+    if (_gallons.isEmpty) return;
+    await printGallonLabels(_gallons);
+  }
+
+  Future<void> _printUnprinted() async {
+    final unprinted = _gallons.where((g) => !g.printed).toList();
+    if (unprinted.isEmpty) return;
+    await printGallonLabels(unprinted);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final aqCode = CustomerModel.codeFromId(widget.customer.id!);
+    final isAdmin = widget.role == 'admin';
+    final unprinted = _gallons.where((g) => !g.printed).toList();
+
+    return Dialog(
+      backgroundColor: AppColors.surface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480, maxHeight: 600),
+        child: Column(children: [
+          // Header
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
+            child: Row(children: [
+              Icon(Icons.water_drop, color: AppColors.accent, size: 20),
+              const SizedBox(width: 8),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(widget.customer.fullName,
+                    style: TextStyle(color: AppColors.text, fontSize: 14,
+                        fontWeight: FontWeight.bold)),
+                Text(aqCode,
+                    style: TextStyle(color: AppColors.muted, fontSize: 11)),
+              ])),
+              Text('${_gallons.length} gallon${_gallons.length != 1 ? 's' : ''}',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12)),
+              IconButton(
+                icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                onPressed: () => Navigator.pop(context),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+            ]),
+          ),
+          const SizedBox(height: 8),
+          Divider(color: AppColors.border, height: 1),
+
+          // Gallon list
+          Expanded(child: _gallons.isEmpty
+              ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.water_drop_outlined, color: AppColors.border, size: 40),
+                  const SizedBox(height: 8),
+                  Text('No gallons registered',
+                      style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                ]))
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  itemCount: _gallons.length,
+                  separatorBuilder: (_, i) => Divider(
+                      color: AppColors.border, height: 1, indent: 16, endIndent: 16),
+                  itemBuilder: (_, i) {
+                    final g = _gallons[i];
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                      leading: Icon(Icons.qr_code_2, color: AppColors.accent, size: 22),
+                      title: Text(g.gallonCode,
+                          style: TextStyle(color: AppColors.text, fontSize: 13,
+                              fontWeight: FontWeight.w600)),
+                      subtitle: Text(g.status,
+                          style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (g.printed)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            margin: const EdgeInsets.only(right: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.accent2.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                  color: AppColors.accent2.withValues(alpha: 0.4)),
+                            ),
+                            child: Text('Printed',
+                                style: TextStyle(
+                                    color: AppColors.accent2, fontSize: 10,
+                                    fontWeight: FontWeight.w600)),
+                          ),
+                        IconButton(
+                          icon: Icon(Icons.print_outlined,
+                              color: AppColors.accent, size: 18),
+                          tooltip: 'Print Label',
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => printGallonLabels([g]),
+                        ),
+                      ]),
+                    );
+                  },
+                )),
+
+          Divider(color: AppColors.border, height: 1),
+
+          // Footer actions
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                onPressed: widget.onAddGallon,
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.accent,
+                    side: BorderSide(color: AppColors.accent)),
+                icon: const Icon(Icons.add, size: 15),
+                label: const Text('Add Gallon'),
+              ),
+              if (_gallons.isNotEmpty)
+                ElevatedButton.icon(
+                  onPressed: _printAll,
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white),
+                  icon: const Icon(Icons.print, size: 15),
+                  label: const Text('Print All'),
+                ),
+              if (isAdmin && unprinted.isNotEmpty)
+                ElevatedButton.icon(
+                  onPressed: _printUnprinted,
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent2,
+                      foregroundColor: AppColors.onAccent2),
+                  icon: const Icon(Icons.print_outlined, size: 15),
+                  label: Text('Print Unprinted (${unprinted.length})'),
+                ),
+            ]),
+          ),
+        ]),
+      ),
+    );
   }
 }

@@ -217,6 +217,47 @@ class FirestoreService {
     await batch.commit();
   }
 
+  static Stream<QuerySnapshot> streamCustomerGallons(String customerId) =>
+      gallons.where('customerId', isEqualTo: customerId).snapshots();
+
+  static Future<void> markGallonsPrinted(List<String> ids) async {
+    if (ids.isEmpty) return;
+    final batch = _db.batch();
+    for (final id in ids) {
+      batch.update(gallons.doc(id), {
+        'printed':     true,
+        'printedAt':   FieldValue.serverTimestamp(),
+        'lastUpdated': FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
+  static Future<void> addGallonsForCustomer({
+    required String customerId,
+    required String customerName,
+    required int quantity,
+  }) async {
+    final batch = _db.batch();
+    for (int i = 0; i < quantity; i++) {
+      final ref = gallons.doc();
+      final prefix = ref.id.substring(0, 6).toUpperCase();
+      final gallonCode = 'GAL-$prefix-01';
+      batch.set(ref, {
+        'gallonCode':   gallonCode,
+        'qrCode':       'AQUALINK:$gallonCode:$customerId',
+        'customerId':   customerId,
+        'customerName': customerName,
+        'status':       'In Use',
+        'fillCount':    0,
+        'condition':    'Good',
+        'createdAt':    FieldValue.serverTimestamp(),
+        'lastUpdated':  FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  }
+
   static Future<void> updateGallonsAtStation(
       List<String> gallonDocIds) async {
     if (gallonDocIds.isEmpty) return;
