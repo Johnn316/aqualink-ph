@@ -491,15 +491,19 @@ class _QrScreenState extends State<QrScreen> {
                           ),
                         )
                       else
-                        ...gallons.asMap().entries.map((entry) {
+                        ListView.builder(
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: gallons.length,
+                          itemBuilder: (ctx, index) {
                           final isPhone =
-                              MediaQuery.sizeOf(context).width < 600;
-                          final g = entry.value;
+                              MediaQuery.sizeOf(ctx).width < 600;
+                          final g = gallons[index];
                           if (isPhone) {
-                            return _gallonPhoneCard(context, g, entry.key > 0);
+                            return _gallonPhoneCard(ctx, g, index > 0);
                           }
                           return Column(children: [
-                            if (entry.key > 0)
+                            if (index > 0)
                               Divider(color: AppColors.border, height: 1),
                             ListTile(
                               contentPadding: const EdgeInsets.symmetric(

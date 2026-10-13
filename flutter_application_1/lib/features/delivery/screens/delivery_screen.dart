@@ -215,10 +215,15 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ]),
                 )
               else
-                ...active.asMap().entries.map((e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: _deliveryCard(context, e.key + 1, e.value),
-                )),
+                ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: active.length,
+                  itemBuilder: (_, i) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _deliveryCard(context, i + 1, active[i]),
+                  ),
+                ),
             ]),
           ),
         );

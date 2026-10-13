@@ -523,11 +523,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
               'No results for "${_searchQuery.trim()}"',
               'Try a different name, phone, or address')
         else
-          ...displayed.map((c) {
-            final showCode = (nameCounts[c.fullName] ?? 0) > 1;
-            final isExp = _expandedIds.contains(c.id);
-            return _phoneCard(context, c, isExp, showCode);
-          }),
+          ListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: displayed.length,
+            itemBuilder: (_, i) {
+              final c = displayed[i];
+              final showCode = (nameCounts[c.fullName] ?? 0) > 1;
+              final isExp = _expandedIds.contains(c.id);
+              return _phoneCard(context, c, isExp, showCode);
+            },
+          ),
       ]),
     );
   }
