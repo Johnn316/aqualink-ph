@@ -23,8 +23,8 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           .collection('orders')
           .where('customerId', isEqualTo: uid)
           .where('status', whereIn: [
-            'Pending', 'Confirmed', 'Gallons Collected',
-            'Refilling', 'In Transit', 'Ready for Pickup',
+            'Pending', 'Confirmed', 'On the Way to Pick Up',
+            'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
           ])
           .snapshots();
     }
@@ -41,14 +41,15 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   static const _deliverySteps       = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
   static const _pickupSteps         = ['Pending', 'Ready for Pickup', 'Picked Up'];
   static const _refillDeliverySteps = [
-    'Pending', 'Confirmed', 'Gallons Collected', 'Refilling', 'In Transit', 'Delivered'
+    'Pending', 'Confirmed', 'On the Way to Pick Up',
+    'Gallons Collected', 'Refilling', 'In Transit', 'Delivered'
   ];
   static const _refillPickupSteps   = [
     'Pending', 'Refilling', 'Ready for Pickup', 'Picked Up'
   ];
 
   static const _refillDeliveryLabels = [
-    'Placed', 'Confirmed', 'Collected', 'Refilling', 'Returning', 'Returned!'
+    'Placed', 'Confirmed', 'On the Way', 'Collected', 'Refilling', 'Returning', 'Returned!'
   ];
   static const _refillPickupLabels   = [
     'Placed', 'Refilling', 'Ready!', 'Done!'

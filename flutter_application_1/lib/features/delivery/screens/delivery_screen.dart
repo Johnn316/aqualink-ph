@@ -7,7 +7,6 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
-import 'package:flutter_application_1/core/widgets/gallon_scan_dialog.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -234,10 +233,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final isInTransit = o.status == 'In Transit';
     final isPaid      = o.paymentStatus == 'Paid';
     final statusColor = switch (o.status) {
-      'In Transit'        => AppColors.accent,
-      'Gallons Collected' => AppColors.accent,
-      'Refilling'         => AppColors.accent,
-      _                   => AppColors.warn,
+      'In Transit'            => AppColors.accent,
+      'On the Way to Pick Up' => AppColors.accent,
+      'Gallons Collected'     => AppColors.accent,
+      'Refilling'             => AppColors.accent,
+      _                       => AppColors.warn,
     };
     final cData      = _customerMap[o.customerId];
     final isBlocked  = cData?['blocked']  as bool? ?? false;
@@ -383,28 +383,43 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           child: Column(children: [
             // Primary action — big button
             if (isRefill && o.status == 'Confirmed')
-              // Refill: collect gallons from customer (QR required)
               _bigBtn(
-                label: 'Collect Gallons',
+                label: 'Head Out for Pickup',
+                icon: Icons.directions_outlined,
+                color: AppColors.warn,
+                onTap: () => _confirmAction(
+                  context, o,
+                  title: 'Head Out for Pickup?',
+                  message: 'Mark order as On the Way to Pick Up for ${o.customerName}?',
+                  confirmLabel: 'Head Out',
+                  confirmColor: AppColors.warn,
+                  onConfirm: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, 'On the Way to Pick Up');
+                  },
+                ),
+              )
+            else if (isRefill && o.status == 'On the Way to Pick Up')
+              _bigBtn(
+                label: 'Mark Gallons Collected',
                 icon: Icons.inventory_2_outlined,
                 color: AppColors.accent,
-                onTap: () async {
-                  final logs = await GallonScanDialog.show(context,
-                      orderId: o.id!,
-                      gallonIds: o.gallonIds,
-                      step: 'collected',
-                      orderCustomerId: o.customerId);
-                  if (logs == null || !context.mounted) return;
-                  await FirestoreService.updateOrderStatus(
-                      o.id!, 'Gallons Collected');
-                  await FirestoreService.logScanEvents(o.id!, logs);
-                  if (o.gallonIds.isNotEmpty) {
-                    await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                  }
-                },
+                onTap: () => _confirmAction(
+                  context, o,
+                  title: 'Gallons Collected?',
+                  message: 'Confirm you have picked up the empty gallons from ${o.customerName}?',
+                  confirmLabel: 'Collected',
+                  confirmColor: AppColors.accent,
+                  onConfirm: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, 'Gallons Collected');
+                    if (o.gallonIds.isNotEmpty) {
+                      await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                    }
+                  },
+                ),
               )
             else if (isRefill && o.status == 'Gallons Collected')
-              // Waiting for refill — no action available from rider
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 14),
@@ -424,7 +439,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ]),
               )
             else if (isRefill && o.status == 'Refilling')
-              // Dispatch return delivery
               _bigBtn(
                 label: 'Dispatch Return Delivery',
                 icon: Icons.local_shipping_rounded,
@@ -443,27 +457,24 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ),
               )
             else if (isRefill && isInTransit)
-              // Return delivery — scan gallons on delivery
               _bigBtn(
                 label: 'Mark as Delivered',
                 icon: Icons.check_circle_rounded,
                 color: AppColors.accent2,
-                onTap: () async {
-                  final logs = await GallonScanDialog.show(context,
-                      orderId: o.id!,
-                      gallonIds: o.gallonIds,
-                      step: 'returned',
-                      orderCustomerId: o.customerId);
-                  if (logs == null || !context.mounted) return;
-                  if (isPaid) {
-                    await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                    await FirestoreService.logScanEvents(o.id!, logs);
-                    await FirestoreService.refillGallons(o.gallonIds);
-                  } else {
-                    _confirmDeliveryWithPaymentRefill(
-                        context, o, logs);
-                  }
-                },
+                onTap: isPaid
+                    ? () => _confirmAction(
+                        context, o,
+                        title: 'Order Delivered?',
+                        message:
+                            'Confirm delivery of refilled gallons to ${o.customerName}?',
+                        confirmLabel: 'Delivered',
+                        confirmColor: AppColors.accent2,
+                        onConfirm: () async {
+                          await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
+                          await FirestoreService.refillGallons(o.gallonIds);
+                        },
+                      )
+                    : () => _confirmDeliveryWithPayment(context, o),
               )
             else if (!isInTransit)
               _bigBtn(
@@ -633,106 +644,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       customerName: o.customerName, quantity: o.quantity,
                     );
                   }
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.muted,
-                  side: BorderSide(color: AppColors.border),
-                ),
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Back'),
-              ),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
-
-  // ── Payment-gate dialog for refill return delivery (carries scan logs) ───
-
-  void _confirmDeliveryWithPaymentRefill(
-      BuildContext context, OrderModel o, List<Map<String, dynamic>> logs) {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.check_circle_outline, color: AppColors.accent2, size: 40),
-            const SizedBox(height: 12),
-            Text('Order Delivered?', style: TextStyle(
-                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text('Confirm delivery to ${o.customerName}.',
-                style: TextStyle(color: AppColors.muted, fontSize: 13),
-                textAlign: TextAlign.center),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.warn.withValues(alpha: 0.08),
-                border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(children: [
-                Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                const SizedBox(width: 8),
-                Expanded(child: Text(
-                  'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
-                  'Choose how to proceed:',
-                  style: TextStyle(fontSize: 12, color: AppColors.warn,
-                      fontWeight: FontWeight.w500),
-                )),
-              ]),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent2,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: const Icon(Icons.check_circle_outline, size: 15),
-                label: const Text('Payment Received — Paid + Delivered',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                  await FirestoreService.updateOrderPayment(o.id!, 'Paid');
-                  await FirestoreService.logScanEvents(o.id!, logs);
-                  await FirestoreService.refillGallons(o.gallonIds);
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.warn,
-                  side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: const Icon(Icons.pending_outlined, size: 15),
-                label: const Text('Delivered — Keep Payment Pending',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                  await FirestoreService.logPendingDelivery(o.id!);
-                  await FirestoreService.logScanEvents(o.id!, logs);
-                  await FirestoreService.refillGallons(o.gallonIds);
                 },
               ),
             ),

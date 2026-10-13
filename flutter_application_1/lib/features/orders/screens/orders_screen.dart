@@ -10,8 +10,6 @@ import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
-import 'package:flutter_application_1/core/widgets/gallon_scan_dialog.dart';
-
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -25,12 +23,13 @@ String _orderNextStatus(OrderModel o) {
   }
   if (o.isRefill) {
     return switch (o.status) {
-      'Pending'           => 'Confirmed',
-      'Confirmed'         => 'Gallons Collected',
-      'Gallons Collected' => 'Refilling',
-      'Refilling'         => 'In Transit',
-      'In Transit'        => 'Delivered',
-      _                   => '',
+      'Pending'               => 'Confirmed',
+      'Confirmed'             => 'On the Way to Pick Up',
+      'On the Way to Pick Up' => 'Gallons Collected',
+      'Gallons Collected'     => 'Refilling',
+      'Refilling'             => 'In Transit',
+      'In Transit'            => 'Delivered',
+      _                       => '',
     };
   }
   if (o.type == 'Pick-up') {
@@ -49,54 +48,39 @@ String _orderNextStatus(OrderModel o) {
 }
 
 String _orderNextLabel(OrderModel o, String nextStatus) => switch (nextStatus) {
-  'Confirmed'         => 'Confirm Order',
-  'Gallons Collected' => 'Mark Gallons Collected',
-  'Refilling'         => 'Start Refilling',
-  'In Transit'        => 'Out for Delivery',
-  'Ready for Pickup'  => 'Ready for Pickup',
-  'Delivered'         => 'Mark Delivered',
-  'Picked Up'         => 'Mark Picked Up',
-  _                   => '',
+  'Confirmed'             => 'Confirm Order',
+  'On the Way to Pick Up' => 'Head Out for Pickup',
+  'Gallons Collected'     => 'Mark Gallons Collected',
+  'Refilling'             => 'Start Refilling',
+  'In Transit'            => 'Out for Delivery',
+  'Ready for Pickup'      => 'Ready for Pickup',
+  'Delivered'             => 'Mark Delivered',
+  'Picked Up'             => 'Mark Picked Up',
+  _                       => '',
 };
 
 String _orderNextLabelShort(OrderModel o, String nextStatus) => switch (nextStatus) {
-  'Confirmed'         => 'Confirm',
-  'Gallons Collected' => 'Collected',
-  'Refilling'         => 'Refilling',
-  'In Transit'        => 'Dispatch',
-  'Ready for Pickup'  => 'Ready',
-  'Delivered'         => 'Deliver',
-  'Picked Up'         => 'Picked Up',
-  _                   => '',
+  'Confirmed'             => 'Confirm',
+  'On the Way to Pick Up' => 'Head Out',
+  'Gallons Collected'     => 'Collected',
+  'Refilling'             => 'Refilling',
+  'In Transit'            => 'Dispatch',
+  'Ready for Pickup'      => 'Ready',
+  'Delivered'             => 'Deliver',
+  'Picked Up'             => 'Picked Up',
+  _                       => '',
 };
 
 Color _orderNextColor(String currentStatus) => switch (currentStatus) {
-  'Pending'           => AppColors.accent,
-  'Confirmed'         => AppColors.warn,
-  'Gallons Collected' => AppColors.accent,
-  'Refilling'         => AppColors.warn,
-  'Ready for Pickup'  => AppColors.accent2,
-  'In Transit'        => AppColors.accent2,
-  _                   => AppColors.muted,
+  'Pending'               => AppColors.accent,
+  'Confirmed'             => AppColors.warn,
+  'On the Way to Pick Up' => AppColors.accent,
+  'Gallons Collected'     => AppColors.accent,
+  'Refilling'             => AppColors.warn,
+  'Ready for Pickup'      => AppColors.accent2,
+  'In Transit'            => AppColors.accent2,
+  _                       => AppColors.muted,
 };
-
-bool _orderNeedsQrScan(OrderModel o, String nextStatus) {
-  if (!o.isRefill) return false;
-  if (o.type == 'Delivery') {
-    return nextStatus == 'Gallons Collected' || nextStatus == 'Delivered';
-  }
-  if (o.type == 'Pick-up') {
-    return nextStatus == 'Refilling' || nextStatus == 'Picked Up';
-  }
-  return false;
-}
-
-String _orderQrScanStep(OrderModel o, String nextStatus) {
-  if (o.type == 'Pick-up') {
-    return nextStatus == 'Refilling' ? 'dropped_off' : 'picked_up';
-  }
-  return nextStatus == 'Gallons Collected' ? 'collected' : 'returned';
-}
 
 bool _orderGallonsToStation(OrderModel o, String nextStatus) {
   if (!o.isRefill) return false;
@@ -112,7 +96,7 @@ class OrdersScreen extends StatefulWidget {
 
 class _OrdersScreenState extends State<OrdersScreen> {
   String _tab = 'All';
-  final _tabs = ['All', 'Pending', 'Confirmed', 'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+  final _tabs = ['All', 'Pending', 'Confirmed', 'On the Way to Pick Up', 'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
 
   // ── Search ────────────────────────────────────────────────────────────────
   String _searchQuery = '';
@@ -613,17 +597,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
     // Status colour
     final statusColor = switch (o.status) {
-      'Pending'           => AppColors.warn,
-      'Confirmed'         => AppColors.accent,
-      'Gallons Collected' => AppColors.accent,
-      'Refilling'         => AppColors.accent,
-      'In Transit'        => AppColors.accent,
-      'Ready for Pickup'  => AppColors.accent2,
-      'Delivered'         => AppColors.accent2,
-      'Picked Up'         => AppColors.accent2,
-      'Completed'         => AppColors.accent2,
-      'Cancelled'         => AppColors.danger,
-      _                   => AppColors.muted,
+      'Pending'               => AppColors.warn,
+      'Confirmed'             => AppColors.accent,
+      'On the Way to Pick Up' => AppColors.accent,
+      'Gallons Collected'     => AppColors.accent,
+      'Refilling'             => AppColors.accent,
+      'In Transit'            => AppColors.accent,
+      'Ready for Pickup'      => AppColors.accent2,
+      'Delivered'             => AppColors.accent2,
+      'Picked Up'             => AppColors.accent2,
+      'Completed'             => AppColors.accent2,
+      'Cancelled'             => AppColors.danger,
+      _                       => AppColors.muted,
     };
 
     return Container(
@@ -823,21 +808,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
-  Future<void> _advanceWithScanCheck(BuildContext context, OrderModel o,
-      String nextStatus, String nextLabel) async {
-    if (_orderNeedsQrScan(o, nextStatus) && o.gallonIds.isNotEmpty) {
-      final logs = await GallonScanDialog.show(context,
-          orderId: o.id!,
-          gallonIds: o.gallonIds,
-          step: _orderQrScanStep(o, nextStatus),
-          orderCustomerId: o.customerId);
-      if (logs == null || !context.mounted) return;
-      _confirmAdvance(context, o, nextStatus, nextLabel,
-          scanLogs: logs,
-          gallonsToAtStation: _orderGallonsToStation(o, nextStatus));
-    } else {
-      _confirmAdvance(context, o, nextStatus, nextLabel);
-    }
+  void _advanceWithScanCheck(BuildContext context, OrderModel o,
+      String nextStatus, String nextLabel) {
+    _confirmAdvance(context, o, nextStatus, nextLabel,
+        gallonsToAtStation: _orderGallonsToStation(o, nextStatus));
   }
 
   Widget _mobileBigBtn({
@@ -1078,28 +1052,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Widget _statusBadge(String status) {
     final color = switch (status) {
-      'Delivered'         => AppColors.accent2,
-      'Picked Up'         => AppColors.accent2,
-      'Completed'         => AppColors.accent2,
-      'In Transit'        => AppColors.accent,
-      'Gallons Collected' => AppColors.accent,
-      'Refilling'         => AppColors.accent,
-      'Confirmed'         => AppColors.warn,
-      'Ready for Pickup'  => AppColors.warn,
-      'Cancelled'         => AppColors.danger,
-      _                   => AppColors.muted,
+      'Delivered'             => AppColors.accent2,
+      'Picked Up'             => AppColors.accent2,
+      'Completed'             => AppColors.accent2,
+      'In Transit'            => AppColors.accent,
+      'On the Way to Pick Up' => AppColors.accent,
+      'Gallons Collected'     => AppColors.accent,
+      'Refilling'             => AppColors.accent,
+      'Confirmed'             => AppColors.warn,
+      'Ready for Pickup'      => AppColors.warn,
+      'Cancelled'             => AppColors.danger,
+      _                       => AppColors.muted,
     };
     final icon = switch (status) {
-      'Delivered'         => Icons.check_circle_outline,
-      'Picked Up'         => Icons.shopping_bag_outlined,
-      'Completed'         => Icons.point_of_sale_outlined,
-      'In Transit'        => Icons.local_shipping_outlined,
-      'Gallons Collected' => Icons.inventory_2_outlined,
-      'Refilling'         => Icons.water_drop_outlined,
-      'Confirmed'         => Icons.thumb_up_outlined,
-      'Ready for Pickup'  => Icons.store_outlined,
-      'Cancelled'         => Icons.cancel_outlined,
-      _                   => Icons.schedule,
+      'Delivered'             => Icons.check_circle_outline,
+      'Picked Up'             => Icons.shopping_bag_outlined,
+      'Completed'             => Icons.point_of_sale_outlined,
+      'In Transit'            => Icons.local_shipping_outlined,
+      'On the Way to Pick Up' => Icons.directions_outlined,
+      'Gallons Collected'     => Icons.inventory_2_outlined,
+      'Refilling'             => Icons.water_drop_outlined,
+      'Confirmed'             => Icons.thumb_up_outlined,
+      'Ready for Pickup'      => Icons.store_outlined,
+      'Cancelled'             => Icons.cancel_outlined,
+      _                       => Icons.schedule,
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1264,7 +1240,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
     OrderModel o,
     String nextStatus,
     String nextLabel, {
-    List<Map<String, dynamic>> scanLogs = const [],
     bool gallonsToAtStation = false,
   }) {
     final showPayOption = (nextStatus == 'Delivered' || nextStatus == 'Picked Up') && o.paymentStatus == 'Unpaid';
@@ -1332,7 +1307,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                     onPressed: () async {
                       await FirestoreService.updateOrderStatus(o.id!, nextStatus);
-                      if (scanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, scanLogs);
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                       await FirestoreService.updateOrderPayment(o.id!, 'Paid');
                       if (o.isRefill) {
@@ -1361,7 +1335,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                     onPressed: () async {
                       await FirestoreService.updateOrderStatus(o.id!, nextStatus);
-                      if (scanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, scanLogs);
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                       await FirestoreService.logPendingDelivery(o.id!);
                       if (o.isRefill) {
@@ -1406,7 +1379,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     onPressed: () async {
                       await FirestoreService.updateOrderStatus(
                           o.id!, nextStatus);
-                      if (scanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, scanLogs);
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                       if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                         if (o.isRefill) {
@@ -1581,7 +1553,6 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   bool _updatingPayment = false;
   bool _cancelling      = false;
   bool _notifying       = false;
-  List<Map<String, dynamic>> _pendingScanLogs = [];
   Stream<QuerySnapshot>? _paymentLogStream;
 
   OrderModel get o => widget.order;
@@ -1602,7 +1573,8 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
           ? ['Pending', 'Refilling', 'Ready for Pickup', 'Picked Up']
           : ['Pending', 'Ready for Pickup', 'Picked Up'];
       default: return isRefill
-          ? ['Pending', 'Confirmed', 'Gallons Collected', 'Refilling', 'In Transit', 'Delivered']
+          ? ['Pending', 'Confirmed', 'On the Way to Pick Up', 'Gallons Collected',
+             'Refilling', 'In Transit', 'Delivered']
           : ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
     }
   }
@@ -1639,17 +1611,17 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     final nextStatus = _orderNextStatus(o);
     final nextLabel  = _orderNextLabel(o, nextStatus);
     final nextIcon = switch (nextStatus) {
-      'Confirmed'         => Icons.thumb_up_outlined,
-      'Gallons Collected' => Icons.inventory_2_outlined,
-      'Refilling'         => Icons.water_drop_outlined,
-      'In Transit'        => Icons.local_shipping_outlined,
-      'Ready for Pickup'  => Icons.store_outlined,
-      'Delivered'         => Icons.check_circle_outline,
-      'Picked Up'         => Icons.shopping_bag_outlined,
-      _                   => Icons.arrow_circle_right_outlined,
+      'Confirmed'             => Icons.thumb_up_outlined,
+      'On the Way to Pick Up' => Icons.directions_outlined,
+      'Gallons Collected'     => Icons.inventory_2_outlined,
+      'Refilling'             => Icons.water_drop_outlined,
+      'In Transit'            => Icons.local_shipping_outlined,
+      'Ready for Pickup'      => Icons.store_outlined,
+      'Delivered'             => Icons.check_circle_outline,
+      'Picked Up'             => Icons.shopping_bag_outlined,
+      _                       => Icons.arrow_circle_right_outlined,
     };
-    final nextColor  = _orderNextColor(o.status);
-    final needsQrScan = _orderNeedsQrScan(o, nextStatus) && o.gallonIds.isNotEmpty;
+    final nextColor      = _orderNextColor(o.status);
     final gallonsToStation = _orderGallonsToStation(o, nextStatus);
 
     return Dialog(
@@ -1878,171 +1850,141 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
 
                 // ── Action footer ─────────────────────────────────────────
                 if (!isCancelled && !isDelivered && nextLabel.isNotEmpty) ...[
-                  // Scan gate: require gallon verification before advancing
-                  if (needsQrScan && _pendingScanLogs.isEmpty) ...[
+                  // Payment gate: forced choice when completing an unpaid order
+                  if ((nextStatus == 'Delivered' || nextStatus == 'Picked Up') && !isPaid) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.warn.withValues(alpha: 0.08),
+                        border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(children: [
+                        Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(
+                          'Payment of ₱${o.amount.toStringAsFixed(0)} unpaid — choose:',
+                          style: TextStyle(fontSize: 12, color: AppColors.warn,
+                              fontWeight: FontWeight.w500),
+                        )),
+                      ]),
+                    ),
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 13),
-                        ),
-                        icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
-                        label: const Text('Scan Gallons to Enable Advance',
-                            style: TextStyle(fontWeight: FontWeight.w600)),
-                        onPressed: () async {
-                          final logs = await GallonScanDialog.show(context,
-                              orderId: o.id!,
-                              gallonIds: o.gallonIds,
-                              step: _orderQrScanStep(o, nextStatus),
-                              orderCustomerId: o.customerId);
-                          if (logs != null && mounted) {
-                            setState(() => _pendingScanLogs = logs);
+                        onPressed: _updatingStatus ? null : () async {
+                          setState(() => _updatingStatus = true);
+                          final nav = Navigator.of(context);
+                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                          await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                            if (o.isRefill) {
+                              await FirestoreService.refillGallons(o.gallonIds);
+                            } else {
+                              await FirestoreService.autoRegisterGallons(
+                                orderId: o.id!, customerId: o.customerId,
+                                customerName: o.customerName, quantity: o.quantity,
+                              );
+                            }
                           }
+                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
                         },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent2,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: _updatingStatus
+                            ? const SizedBox(width: 15, height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.check_circle_outline, size: 15),
+                        label: const Text('Payment Received — Paid + Delivered',
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _updatingStatus ? null : () async {
+                          setState(() => _updatingStatus = true);
+                          final nav = Navigator.of(context);
+                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                          await FirestoreService.logPendingDelivery(o.id!);
+                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                            if (o.isRefill) {
+                              await FirestoreService.refillGallons(o.gallonIds);
+                            } else {
+                              await FirestoreService.autoRegisterGallons(
+                                orderId: o.id!, customerId: o.customerId,
+                                customerName: o.customerName, quantity: o.quantity,
+                              );
+                            }
+                          }
+                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.warn,
+                          side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: _updatingStatus
+                            ? SizedBox(width: 15, height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.warn))
+                            : const Icon(Icons.pending_outlined, size: 15),
+                        label: const Text('Deliver — Keep Payment Pending',
+                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                       ),
                     ),
                   ] else ...[
-                    // Payment gate: forced choice when completing an unpaid order
-                    if ((nextStatus == 'Delivered' || nextStatus == 'Picked Up') && !isPaid) ...[
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.warn.withValues(alpha: 0.08),
-                          border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(children: [
-                          Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                          const SizedBox(width: 8),
-                          Expanded(child: Text(
-                            'Payment of ₱${o.amount.toStringAsFixed(0)} unpaid — choose:',
-                            style: TextStyle(fontSize: 12, color: AppColors.warn,
-                                fontWeight: FontWeight.w500),
-                          )),
-                        ]),
-                      ),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _updatingStatus ? null : () async {
-                            setState(() => _updatingStatus = true);
-                            final nav = Navigator.of(context);
-                            await FirestoreService.updateOrderStatus(o.id!, nextStatus);
-                            if (_pendingScanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, _pendingScanLogs);
-                            if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                            await FirestoreService.updateOrderPayment(o.id!, 'Paid');
-                            if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                              if (o.isRefill) {
-                                await FirestoreService.refillGallons(o.gallonIds);
-                              } else {
-                                await FirestoreService.autoRegisterGallons(
-                                  orderId: o.id!, customerId: o.customerId,
-                                  customerName: o.customerName, quantity: o.quantity,
-                                );
-                              }
-                            }
-                            if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.accent2,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          icon: _updatingStatus
-                              ? const SizedBox(width: 15, height: 15,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                              : const Icon(Icons.check_circle_outline, size: 15),
-                          label: const Text('Payment Received — Paid + Delivered',
-                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _updatingStatus ? null : () async {
-                            setState(() => _updatingStatus = true);
-                            final nav = Navigator.of(context);
-                            await FirestoreService.updateOrderStatus(o.id!, nextStatus);
-                            if (_pendingScanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, _pendingScanLogs);
-                            if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                            await FirestoreService.logPendingDelivery(o.id!);
-                            if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                              if (o.isRefill) {
-                                await FirestoreService.refillGallons(o.gallonIds);
-                              } else {
-                                await FirestoreService.autoRegisterGallons(
-                                  orderId: o.id!, customerId: o.customerId,
-                                  customerName: o.customerName, quantity: o.quantity,
-                                );
-                              }
-                            }
-                            if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.warn,
-                            side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          icon: _updatingStatus
-                              ? SizedBox(width: 15, height: 15,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.warn))
-                              : const Icon(Icons.pending_outlined, size: 15),
-                          label: const Text('Deliver — Keep Payment Pending',
-                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                        ),
-                      ),
-                    ] else ...[
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _updatingStatus
-                              ? null
-                              : () async {
-                                  setState(() => _updatingStatus = true);
-                                  final nav = Navigator.of(context);
-                                  await FirestoreService.updateOrderStatus(
-                                      o.id!, nextStatus);
-                                  if (_pendingScanLogs.isNotEmpty) await FirestoreService.logScanEvents(o.id!, _pendingScanLogs);
-                                  if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                                  if (nextStatus == 'Delivered' ||
-                                      nextStatus == 'Picked Up') {
-                                    if (o.isRefill) {
-                                      await FirestoreService.refillGallons(
-                                          o.gallonIds);
-                                    } else {
-                                      await FirestoreService.autoRegisterGallons(
-                                        orderId:      o.id!,
-                                        customerId:   o.customerId,
-                                        customerName: o.customerName,
-                                        quantity:     o.quantity,
-                                      );
-                                    }
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _updatingStatus
+                            ? null
+                            : () async {
+                                setState(() => _updatingStatus = true);
+                                final nav = Navigator.of(context);
+                                await FirestoreService.updateOrderStatus(
+                                    o.id!, nextStatus);
+                                if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                                if (nextStatus == 'Delivered' ||
+                                    nextStatus == 'Picked Up') {
+                                  if (o.isRefill) {
+                                    await FirestoreService.refillGallons(
+                                        o.gallonIds);
+                                  } else {
+                                    await FirestoreService.autoRegisterGallons(
+                                      orderId:      o.id!,
+                                      customerId:   o.customerId,
+                                      customerName: o.customerName,
+                                      quantity:     o.quantity,
+                                    );
                                   }
-                                  if (mounted) {
-                                    setState(() => _updatingStatus = false);
-                                    nav.pop();
-                                  }
-                                },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: nextColor,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                          ),
-                          icon: _updatingStatus
-                              ? const SizedBox(
-                                  width: 16, height: 16,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: Colors.white))
-                              : Icon(nextIcon, size: 16),
-                          label: Text(nextLabel,
-                              style: const TextStyle(fontWeight: FontWeight.w600)),
+                                }
+                                if (mounted) {
+                                  setState(() => _updatingStatus = false);
+                                  nav.pop();
+                                }
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: nextColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
                         ),
+                        icon: _updatingStatus
+                            ? const SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : Icon(nextIcon, size: 16),
+                        label: Text(nextLabel,
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
                       ),
-                    ],
+                    ),
                   ],
                   const SizedBox(height: 8),
                 ],

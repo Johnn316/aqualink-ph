@@ -217,16 +217,6 @@ class FirestoreService {
     await batch.commit();
   }
 
-  static Future<void> logScanEvents(
-      String orderId, List<Map<String, dynamic>> logs) async {
-    if (logs.isEmpty) return;
-    final now = Timestamp.now();
-    final toStore = logs.map((l) => {...l, 'at': now}).toList();
-    await orders.doc(orderId).update({
-      'scanLogs': FieldValue.arrayUnion(toStore),
-    });
-  }
-
   static Future<void> updateGallonsAtStation(
       List<String> gallonDocIds) async {
     if (gallonDocIds.isEmpty) return;

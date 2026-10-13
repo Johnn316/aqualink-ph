@@ -33,8 +33,8 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
           .collection('orders')
           .where('customerId', isEqualTo: uid)
           .where('status', whereIn: [
-            'Pending', 'Confirmed', 'Gallons Collected',
-            'Refilling', 'In Transit', 'Ready for Pickup'
+            'Pending', 'Confirmed', 'On the Way to Pick Up',
+            'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup'
           ])
           .snapshots();
     }
@@ -49,15 +49,16 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   void _onTheme() => setState(() {});
 
   Color _statusColor(String status) => switch (status) {
-    'Delivered'         => AppColors.accent2,
-    'Picked Up'         => AppColors.accent2,
-    'Cancelled'         => AppColors.danger,
-    'Ready for Pickup'  => AppColors.warn,
-    'In Transit'        => AppColors.accent,
-    'Confirmed'         => AppColors.accent,
-    'Gallons Collected' => AppColors.accent,
-    'Refilling'         => AppColors.accent,
-    _                   => AppColors.warn,
+    'Delivered'             => AppColors.accent2,
+    'Picked Up'             => AppColors.accent2,
+    'Cancelled'             => AppColors.danger,
+    'Ready for Pickup'      => AppColors.warn,
+    'In Transit'            => AppColors.accent,
+    'Confirmed'             => AppColors.accent,
+    'On the Way to Pick Up' => AppColors.accent,
+    'Gallons Collected'     => AppColors.accent,
+    'Refilling'             => AppColors.accent,
+    _                       => AppColors.warn,
   };
 
   @override
