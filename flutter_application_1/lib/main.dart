@@ -169,31 +169,42 @@ class _AuthGateState extends State<_AuthGate> {
     super.dispose();
   }
 
-  Widget _splashScaffold({String? msg}) => Scaffold(
-    backgroundColor: AppColors.bg,
-    body: Center(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        const AppLogo(),
-        const SizedBox(height: 20),
-        Text('AquaLink PH',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
-                color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
-        const SizedBox(height: 6),
-        Text('Edelycalie Water Refilling Station',
-            style: TextStyle(fontSize: 12, color: AppColors.accent2,
-                fontWeight: FontWeight.w500)),
-        const SizedBox(height: 28),
-        SizedBox(width: 24, height: 24,
-            child: CircularProgressIndicator(
-                strokeWidth: 2.5, color: AppColors.accent)),
-        if (msg != null) ...[
-          const SizedBox(height: 16),
-          Text(msg,
-              style: TextStyle(fontSize: 13, color: AppColors.text2)),
-        ],
-      ]),
-    ),
-  );
+  // context is required so MediaQuery.removePadding can zero out any
+  // system-overlay insets (status bar, PWA safe-area) before Scaffold sees
+  // them.  Without this, Scaffold.body starts below the top inset and Center
+  // positions the column lower than the HTML splash does, causing a visible
+  // downward jump at handoff.
+  Widget _splashScaffold(BuildContext context, {String? msg}) =>
+      MediaQuery.removePadding(
+        context: context,
+        removeTop: true,
+        removeBottom: true,
+        child: Scaffold(
+          backgroundColor: AppColors.bg,
+          body: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const AppLogo(),
+              const SizedBox(height: 20),
+              Text('AquaLink PH',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
+                      color: AppColors.text)),
+              const SizedBox(height: 6),
+              Text('Edelycalie Water Refilling Station',
+                  style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                      fontWeight: FontWeight.w500)),
+              const SizedBox(height: 28),
+              SizedBox(width: 24, height: 24,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2.5, color: AppColors.accent)),
+              if (msg != null) ...[
+                const SizedBox(height: 16),
+                Text(msg,
+                    style: TextStyle(fontSize: 13, color: AppColors.text2)),
+              ],
+            ]),
+          ),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -215,12 +226,12 @@ class _AuthGateState extends State<_AuthGate> {
 
         // During registration: always splash. Firestore writes are not done yet.
         if (isRegistering) {
-          return _splashScaffold(msg: 'Account created — signing you in…');
+          return _splashScaffold(context, msg: 'Account created — signing you in…');
         }
 
         if (snapshot.connectionState == ConnectionState.waiting) {
           // Keep the registration message visible during the stream warm-up.
-          return _splashScaffold(
+          return _splashScaffold(context,
             msg: _registrationSplash ? 'Account created — signing you in…' : null,
           );
         }
@@ -257,7 +268,7 @@ class _AuthGateState extends State<_AuthGate> {
           builder: (context, roleSnap) {
             if (roleSnap.connectionState == ConnectionState.waiting) {
               // Maintain the same splash+message while the role is being fetched.
-              return _splashScaffold(
+              return _splashScaffold(context,
                 msg: _registrationSplash ? 'Account created — signing you in…' : null,
               );
             }

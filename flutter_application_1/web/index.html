@@ -35,6 +35,9 @@
   <link rel="preload" href="assets/assets/fonts/Inter-Bold.ttf"   as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="assets/assets/fonts/Inter-Medium.ttf" as="font" type="font/ttf" crossorigin>
   <style>
+    /* Browser reset — remove default body margin so position:fixed centering
+       is never offset by an 8px browser gutter. */
+    html, body { margin: 0; padding: 0; }
     /*
      * Bundle Inter as @font-face so the HTML splash and Flutter use the
      * same physical font files.  font-display:block on 700 and 500 (both
@@ -91,21 +94,24 @@
       margin-bottom: 20px;
     }
     #_al_splash .al-title {
-      /* Inter 700 matches Flutter's _splashScaffold title (fontWeight: w700,
-         fontFamily: 'Inter' inherited from ThemeData) */
+      /* Inter 700 @ 20px.  line-height:1.21 = Inter's (ascender+descender)/UPM
+         = 2478/2048 ≈ 1.21, matching Flutter's paragraph height exactly so the
+         HTML and Flutter stacks are the same total height → zero Y-shift on
+         handoff. */
       font-family: 'Inter', sans-serif;
       font-size: 20px;
       font-weight: 700;
+      line-height: 1.21;
       color: #E0F0FF;
       margin: 0 0 6px;
       -webkit-font-smoothing: antialiased;
     }
     #_al_splash .al-sub {
-      /* Inter-Medium matches Flutter's _splashScaffold subtitle (fontWeight: w500,
-         fontFamily: 'Inter' inherited from ThemeData) */
-      font-family: 'Inter', system-ui, sans-serif;
+      /* Inter 500 @ 12px — same line-height ratio as the title. */
+      font-family: 'Inter', sans-serif;
       font-size: 12px;
       font-weight: 500;
+      line-height: 1.21;
       color: #00C49A;
       margin: 0 0 28px;
       -webkit-font-smoothing: antialiased;
