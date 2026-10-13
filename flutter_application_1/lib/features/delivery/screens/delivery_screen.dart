@@ -126,105 +126,144 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
         return Container(
           color: AppColors.bg,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-
-              // ── Header ───────────────────────────────────────────────────
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Delivery Queue', style: AppTextStyles.pageTitle),
-                    Text('Active deliveries for today',
-                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                  ]),
-                  // Business hours badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent2.withValues(alpha: 0.1),
-                      border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
-                      borderRadius: BorderRadius.circular(6),
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    // ── Header ─────────────────────────────────────────────
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text('Delivery Queue', style: AppTextStyles.pageTitle),
+                          Text('Active deliveries for today',
+                              style: TextStyle(
+                                  fontSize: 12, color: AppColors.muted)),
+                        ]),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent2.withValues(alpha: 0.1),
+                            border: Border.all(
+                                color: AppColors.accent2.withValues(alpha: 0.3)),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.access_time,
+                                size: 13, color: AppColors.accent2),
+                            const SizedBox(width: 6),
+                            Text('Open: Mon–Fri  8 AM – 5 PM',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.accent2,
+                                    fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                      ],
                     ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.access_time, size: 13, color: AppColors.accent2),
-                      const SizedBox(width: 6),
-                      Text('Open: Mon–Fri  8 AM – 5 PM',
-                          style: TextStyle(fontSize: 11, color: AppColors.accent2,
-                              fontWeight: FontWeight.w600)),
-                    ]),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
+                    const SizedBox(height: 16),
 
-              // ── KPI cards ─────────────────────────────────────────────────
-              LayoutBuilder(builder: (_, c) {
-                final isNarrow = c.maxWidth < 500;
-                final kpis = [
-                  KpiCard(label: "Today's Total", value: '${active.length + completedToday}', accentColor: AppColors.text),
-                  KpiCard(label: 'To Deliver',     value: '${active.length}',                  accentColor: AppColors.warn),
-                  KpiCard(label: 'Done Today',     value: '$completedToday',                   accentColor: AppColors.accent2),
-                  KpiCard(label: 'Gallons Out',    value: '$totalGallonsToday',                accentColor: AppColors.accent),
-                ];
-                if (isNarrow) {
-                  return Column(children: [
-                    Row(children: [
-                      Expanded(child: kpis[0]), const SizedBox(width: 10),
-                      Expanded(child: kpis[1]),
-                    ]),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(child: kpis[2]), const SizedBox(width: 10),
-                      Expanded(child: kpis[3]),
-                    ]),
-                  ]);
-                }
-                return Row(children: [
-                  for (int i = 0; i < kpis.length; i++) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(child: kpis[i]),
-                  ],
-                ]);
-              }),
-              const SizedBox(height: 20),
+                    // ── KPI cards ───────────────────────────────────────────
+                    LayoutBuilder(builder: (_, c) {
+                      final isNarrow = c.maxWidth < 500;
+                      final kpis = [
+                        KpiCard(
+                            label: "Today's Total",
+                            value: '${active.length + completedToday}',
+                            accentColor: AppColors.text),
+                        KpiCard(
+                            label: 'To Deliver',
+                            value: '${active.length}',
+                            accentColor: AppColors.warn),
+                        KpiCard(
+                            label: 'Done Today',
+                            value: '$completedToday',
+                            accentColor: AppColors.accent2),
+                        KpiCard(
+                            label: 'Gallons Out',
+                            value: '$totalGallonsToday',
+                            accentColor: AppColors.accent),
+                      ];
+                      if (isNarrow) {
+                        return Column(children: [
+                          Row(children: [
+                            Expanded(child: kpis[0]),
+                            const SizedBox(width: 10),
+                            Expanded(child: kpis[1]),
+                          ]),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: kpis[2]),
+                            const SizedBox(width: 10),
+                            Expanded(child: kpis[3]),
+                          ]),
+                        ]);
+                      }
+                      return Row(children: [
+                        for (int i = 0; i < kpis.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 12),
+                          Expanded(child: kpis[i]),
+                        ],
+                      ]);
+                    }),
+                    const SizedBox(height: 20),
 
-              // ── Active delivery cards (simplified for staff) ───────────────
-              if (active.isEmpty)
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 48),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    border: Border.all(color: AppColors.border),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(children: [
-                    Icon(Icons.local_shipping_outlined, size: 48,
-                        color: AppColors.muted.withValues(alpha: 0.4)),
-                    const SizedBox(height: 12),
-                    Text('No active deliveries',
-                        style: TextStyle(fontSize: 15, color: AppColors.muted,
-                            fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 4),
-                    Text('All caught up for today!',
-                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    // ── Empty state ─────────────────────────────────────────
+                    if (active.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          border: Border.all(color: AppColors.border),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(children: [
+                          Icon(Icons.local_shipping_outlined,
+                              size: 48,
+                              color: AppColors.muted.withValues(alpha: 0.4)),
+                          const SizedBox(height: 12),
+                          Text('No active deliveries',
+                              style: TextStyle(
+                                  fontSize: 15,
+                                  color: AppColors.muted,
+                                  fontWeight: FontWeight.w500)),
+                          const SizedBox(height: 4),
+                          Text('All caught up for today!',
+                              style: TextStyle(
+                                  fontSize: 12, color: AppColors.muted)),
+                        ]),
+                      ),
                   ]),
-                )
-              else
-                ListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: active.length,
-                  itemBuilder: (_, i) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _deliveryCard(context, i + 1, active[i]),
+                ),
+              ),
+
+              // ── Delivery cards — lazy SliverList ──────────────────────────
+              if (active.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (_, i) => Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _deliveryCard(context, i + 1, active[i]),
+                      ),
+                      childCount: active.length,
+                    ),
                   ),
                 ),
-            ]),
+
+              const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
+            ],
           ),
         );
       },

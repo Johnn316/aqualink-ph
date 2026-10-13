@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -21,7 +22,9 @@ class _QrScreenState extends State<QrScreen> {
   String? _notFound;
   final _searchCtrl = TextEditingController();
   List<CustomerModel> _customers = [];
-  late final Stream<QuerySnapshot> _gallonsStream;
+  List<GallonModel> _gallons = [];
+  bool _gallonsLoading = true;
+  StreamSubscription<QuerySnapshot>? _gallonsSub;
 
   // Extra customer details loaded after a successful scan/lookup
   String _scannedContact       = '';
@@ -33,13 +36,33 @@ class _QrScreenState extends State<QrScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    _gallonsStream = FirestoreService.streamGallons();
+    _gallonsSub = FirestoreService.streamGallons().listen((snap) {
+      final sorted = [...snap.docs]..sort((a, b) {
+        final ta = ((a.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?)
+            ?.millisecondsSinceEpoch ?? 0;
+        final tb = ((b.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?)
+            ?.millisecondsSinceEpoch ?? 0;
+        return tb.compareTo(ta);
+      });
+      if (mounted) {
+        setState(() {
+          _gallons = sorted
+              .map((d) => GallonModel.fromMap(
+                  d.id, d.data() as Map<String, dynamic>))
+              .toList();
+          _gallonsLoading = false;
+        });
+      }
+    });
     _loadCustomers();
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _gallonsSub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -417,172 +440,189 @@ class _QrScreenState extends State<QrScreen> {
             ),
           ),
 
-          // ── All gallons registry ──────────────────────────────────────
+          // ── All gallons registry header ────────────────────────────
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            sliver: StreamBuilder<QuerySnapshot>(
-              stream: _gallonsStream,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return SliverToBoxAdapter(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(40),
-                        child:
-                            CircularProgressIndicator(color: AppColors.accent),
-                      ),
-                    ),
-                  );
-                }
-                final sortedDocs = [...(snapshot.data?.docs ?? [])]
-                  ..sort((a, b) {
-                    final ta = ((a.data() as Map<String, dynamic>)['createdAt']
-                            as Timestamp?)
-                        ?.millisecondsSinceEpoch ?? 0;
-                    final tb = ((b.data() as Map<String, dynamic>)['createdAt']
-                            as Timestamp?)
-                        ?.millisecondsSinceEpoch ?? 0;
-                    return tb.compareTo(ta); // newest first
-                  });
-                final gallons = sortedDocs
-                    .map((d) => GallonModel.fromMap(
-                        d.id, d.data() as Map<String, dynamic>))
-                    .toList();
-                return SliverToBoxAdapter(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      border: Border.all(color: AppColors.border),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('All Gallons Registry',
-                                style: AppTextStyles.cardTitle),
-                            Text(
-                                '${gallons.length} gallon${gallons.length == 1 ? "" : "s"}',
-                                style: TextStyle(
-                                    fontSize: 11, color: AppColors.muted)),
-                          ],
-                        ),
-                      ),
-                      Divider(color: AppColors.border, height: 1),
-                      if (gallons.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(40),
-                          child: Center(
-                            child: Column(children: [
-                              Icon(Icons.water_drop_outlined,
-                                  size: 40, color: AppColors.muted),
-                              const SizedBox(height: 8),
-                              Text('No gallons registered yet',
-                                  style: TextStyle(
-                                      fontSize: 13, color: AppColors.muted)),
-                              Text('Click Register Gallon to get started',
-                                  style: TextStyle(
-                                      fontSize: 11, color: AppColors.border)),
-                            ]),
-                          ),
-                        )
-                      else
-                        ListView.builder(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: gallons.length,
-                          itemBuilder: (ctx, index) {
-                          final isPhone =
-                              MediaQuery.sizeOf(ctx).width < 600;
-                          final g = gallons[index];
-                          if (isPhone) {
-                            return _gallonPhoneCard(ctx, g, index > 0);
-                          }
-                          return Column(children: [
-                            if (index > 0)
-                              Divider(color: AppColors.border, height: 1),
-                            ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 4),
-                              leading: CircleAvatar(
-                                backgroundColor:
-                                    AppColors.accent.withValues(alpha: 0.15),
-                                child: Icon(Icons.water_drop,
-                                    color: AppColors.accent, size: 18),
-                              ),
-                              title: Text(g.customerName,
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      color: AppColors.text,
-                                      fontWeight: FontWeight.w600)),
-                              subtitle: Text(
-                                  '${g.gallonCode}  •  Fills: ${g.fillCount}x',
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: AppColors.muted,
-                                      fontFamily: 'monospace')),
-                              trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _statusChip(g.status),
-                                    const SizedBox(width: 4),
-                                    if (g.printed)
-                                      Container(
-                                        margin: const EdgeInsets.only(right: 4),
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 6, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.accent2.withValues(alpha: 0.12),
-                                          border: Border.all(
-                                              color: AppColors.accent2.withValues(alpha: 0.4)),
-                                          borderRadius: BorderRadius.circular(4),
-                                        ),
-                                        child: Text('Printed',
-                                            style: TextStyle(
-                                                fontSize: 9,
-                                                color: AppColors.accent2,
-                                                fontWeight: FontWeight.w600)),
-                                      ),
-                                    IconButton(
-                                      onPressed: () async {
-                                        final messenger = ScaffoldMessenger.of(context);
-                                        await printGallonLabels([g]);
-                                        messenger.showSnackBar(SnackBar(
-                                            content: const Text('Label sent to printer'),
-                                            backgroundColor: AppColors.accent2));
-                                      },
-                                      icon: Icon(Icons.print_outlined,
-                                          size: 18, color: AppColors.accent),
-                                      tooltip: 'Print QR Label',
-                                    ),
-                                    IconButton(
-                                      onPressed: () =>
-                                          _showQrDialog(context, g),
-                                      icon: Icon(Icons.qr_code,
-                                          size: 22, color: AppColors.accent),
-                                      tooltip: 'View QR Code',
-                                    ),
-                                    IconButton(
-                                      onPressed: () =>
-                                          _confirmDeleteGallon(context, g),
-                                      icon: Icon(Icons.delete_outline,
-                                          size: 20, color: AppColors.danger),
-                                      tooltip: 'Delete gallon',
-                                    ),
-                                  ]),
-                            ),
-                          ]);
-                        }),
-                    ]),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+            sliver: SliverToBoxAdapter(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(
+                    top: BorderSide(color: AppColors.border),
+                    left: BorderSide(color: AppColors.border),
+                    right: BorderSide(color: AppColors.border),
+                    bottom: _gallons.isEmpty || _gallonsLoading
+                        ? BorderSide(color: AppColors.border)
+                        : BorderSide.none,
                   ),
-                );
-              },
+                  borderRadius: _gallons.isEmpty || _gallonsLoading
+                      ? BorderRadius.circular(10)
+                      : const BorderRadius.vertical(top: Radius.circular(10)),
+                ),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text('All Gallons Registry',
+                            style: AppTextStyles.cardTitle),
+                        Text(
+                            '${_gallons.length} gallon${_gallons.length == 1 ? "" : "s"}',
+                            style: TextStyle(
+                                fontSize: 11, color: AppColors.muted)),
+                      ],
+                    ),
+                  ),
+                  Divider(color: AppColors.border, height: 1),
+                  if (_gallonsLoading)
+                    Padding(
+                      padding: const EdgeInsets.all(40),
+                      child: Center(
+                          child: CircularProgressIndicator(
+                              color: AppColors.accent)),
+                    )
+                  else if (_gallons.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(40),
+                      child: Center(
+                        child: Column(children: [
+                          Icon(Icons.water_drop_outlined,
+                              size: 40, color: AppColors.muted),
+                          const SizedBox(height: 8),
+                          Text('No gallons registered yet',
+                              style: TextStyle(
+                                  fontSize: 13, color: AppColors.muted)),
+                          Text('Click Register Gallon to get started',
+                              style:
+                                  TextStyle(fontSize: 11, color: AppColors.border)),
+                        ]),
+                      ),
+                    ),
+                ]),
+              ),
             ),
           ),
+
+          // ── Gallon rows — lazy SliverList ──────────────────────────
+          if (!_gallonsLoading && _gallons.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (ctx, index) {
+                    final isPhone = MediaQuery.sizeOf(ctx).width < 600;
+                    final g = _gallons[index];
+                    final isLast = index == _gallons.length - 1;
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border(
+                          left: BorderSide(color: AppColors.border),
+                          right: BorderSide(color: AppColors.border),
+                          bottom: isLast
+                              ? BorderSide(color: AppColors.border)
+                              : BorderSide.none,
+                        ),
+                        borderRadius: isLast
+                            ? const BorderRadius.vertical(
+                                bottom: Radius.circular(10))
+                            : BorderRadius.zero,
+                      ),
+                      child: isPhone
+                          ? _gallonPhoneCard(ctx, g, index > 0)
+                          : Column(children: [
+                              if (index > 0)
+                                Divider(color: AppColors.border, height: 1),
+                              ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 4),
+                                leading: CircleAvatar(
+                                  backgroundColor:
+                                      AppColors.accent.withValues(alpha: 0.15),
+                                  child: Icon(Icons.water_drop,
+                                      color: AppColors.accent, size: 18),
+                                ),
+                                title: Text(g.customerName,
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppColors.text,
+                                        fontWeight: FontWeight.w600)),
+                                subtitle: Text(
+                                    '${g.gallonCode}  •  Fills: ${g.fillCount}x',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color: AppColors.muted,
+                                        fontFamily: 'monospace')),
+                                trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _statusChip(g.status),
+                                      const SizedBox(width: 4),
+                                      if (g.printed)
+                                        Container(
+                                          margin:
+                                              const EdgeInsets.only(right: 4),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.accent2
+                                                .withValues(alpha: 0.12),
+                                            border: Border.all(
+                                                color: AppColors.accent2
+                                                    .withValues(alpha: 0.4)),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                          child: Text('Printed',
+                                              style: TextStyle(
+                                                  fontSize: 9,
+                                                  color: AppColors.accent2,
+                                                  fontWeight: FontWeight.w600)),
+                                        ),
+                                      IconButton(
+                                        onPressed: () async {
+                                          final messenger =
+                                              ScaffoldMessenger.of(context);
+                                          await printGallonLabels([g]);
+                                          messenger.showSnackBar(SnackBar(
+                                              content: const Text(
+                                                  'Label sent to printer'),
+                                              backgroundColor:
+                                                  AppColors.accent2));
+                                        },
+                                        icon: Icon(Icons.print_outlined,
+                                            size: 18, color: AppColors.accent),
+                                        tooltip: 'Print QR Label',
+                                      ),
+                                      IconButton(
+                                        onPressed: () =>
+                                            _showQrDialog(context, g),
+                                        icon: Icon(Icons.qr_code,
+                                            size: 22, color: AppColors.accent),
+                                        tooltip: 'View QR Code',
+                                      ),
+                                      IconButton(
+                                        onPressed: () =>
+                                            _confirmDeleteGallon(context, g),
+                                        icon: Icon(Icons.delete_outline,
+                                            size: 20, color: AppColors.danger),
+                                        tooltip: 'Delete gallon',
+                                      ),
+                                    ]),
+                              ),
+                            ]),
+                    );
+                  },
+                  childCount: _gallons.length,
+                ),
+              ),
+            ),
+
+          if (_gallonsLoading || _gallons.isEmpty)
+            const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
         ],
       ),
     );

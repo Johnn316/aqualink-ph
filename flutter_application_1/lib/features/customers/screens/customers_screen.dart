@@ -426,115 +426,135 @@ class _CustomersScreenState extends State<CustomersScreen> {
     for (final c in displayed) {
       nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
     }
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // ── Stacked header ──────────────────────────────────────────
-        Text('Customer Management', style: AppTextStyles.pageTitle),
-        Text('View and manage registered customer accounts.',
-            style: TextStyle(fontSize: 12, color: AppColors.muted)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          if (widget.role == 'admin')
-            OutlinedButton.icon(
-              onPressed: _seederRunning ? null : () => _normalizePhones(context),
-              icon: _seederRunning
-                  ? const SizedBox(
-                      width: 14, height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.auto_fix_high, size: 16),
-              label: const Text('Migrate Phones'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.muted,
-                side: BorderSide(color: AppColors.border),
+    final showEmpty = all.isEmpty || displayed.isEmpty;
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // ── Stacked header ────────────────────────────────────────
+              Text('Customer Management', style: AppTextStyles.pageTitle),
+              Text('View and manage registered customer accounts.',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                if (widget.role == 'admin')
+                  OutlinedButton.icon(
+                    onPressed:
+                        _seederRunning ? null : () => _normalizePhones(context),
+                    icon: _seederRunning
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.auto_fix_high, size: 16),
+                    label: const Text('Migrate Phones'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                ElevatedButton.icon(
+                  onPressed: () => _showAddDialog(context),
+                  icon: const Icon(Icons.person_add, size: 16),
+                  label: const Text('Add Customer'),
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: AppColors.onAccent),
+                ),
+              ]),
+              const SizedBox(height: 16),
+
+              // ── 2-col KPI grid ────────────────────────────────────────
+              Row(children: [
+                Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
+                const SizedBox(width: 10),
+                Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
+              ]),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
+                const SizedBox(width: 10),
+                Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
+              ]),
+              const SizedBox(height: 16),
+
+              // ── Search bar ────────────────────────────────────────────
+              SizedBox(
+                height: 40,
+                child: TextField(
+                  controller: _searchCtrl,
+                  style: TextStyle(fontSize: 13, color: AppColors.text),
+                  decoration: InputDecoration(
+                    hintText: 'Search customers…',
+                    hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                    prefixIcon:
+                        Icon(Icons.search, size: 16, color: AppColors.muted),
+                    prefixIconConstraints:
+                        const BoxConstraints(minWidth: 40, minHeight: 40),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(Icons.close,
+                                size: 16, color: AppColors.muted),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: AppColors.surface2,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.border)),
+                    enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(color: AppColors.border)),
+                    focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide:
+                            BorderSide(color: AppColors.accent, width: 1.5)),
+                  ),
+                ),
               ),
-            ),
-          ElevatedButton.icon(
-            onPressed: () => _showAddDialog(context),
-            icon: const Icon(Icons.person_add, size: 16),
-            label: const Text('Add Customer'),
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: AppColors.onAccent),
-          ),
-        ]),
-        const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
-        // ── 2-col KPI grid ──────────────────────────────────────────
-        Row(children: [
-          Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
-          const SizedBox(width: 10),
-          Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
-          const SizedBox(width: 10),
-          Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
-        ]),
-        const SizedBox(height: 16),
-
-        // ── Search bar ──────────────────────────────────────────────
-        SizedBox(
-          height: 40,
-          child: TextField(
-            controller: _searchCtrl,
-            style: TextStyle(fontSize: 13, color: AppColors.text),
-            decoration: InputDecoration(
-              hintText: 'Search customers…',
-              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-              prefixIcon: Icon(Icons.search, size: 16, color: AppColors.muted),
-              prefixIconConstraints:
-                  const BoxConstraints(minWidth: 40, minHeight: 40),
-              suffixIcon: _searchQuery.isNotEmpty
-                  ? IconButton(
-                      icon: Icon(Icons.close, size: 16, color: AppColors.muted),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    )
-                  : null,
-              filled: true,
-              fillColor: AppColors.surface2,
-              isDense: true,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.border)),
-              enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.border)),
-              focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
-            ),
+              // ── Empty states ──────────────────────────────────────────
+              if (all.isEmpty)
+                _phoneEmptyState(Icons.people_outline, 'No customers yet',
+                    'Tap Add Customer to get started')
+              else if (displayed.isEmpty)
+                _phoneEmptyState(
+                    Icons.search_off,
+                    'No results for "${_searchQuery.trim()}"',
+                    'Try a different name, phone, or address'),
+            ]),
           ),
         ),
-        const SizedBox(height: 12),
 
-        // ── Card list ───────────────────────────────────────────────
-        if (all.isEmpty)
-          _phoneEmptyState(Icons.people_outline, 'No customers yet',
-              'Tap Add Customer to get started')
-        else if (displayed.isEmpty)
-          _phoneEmptyState(Icons.search_off,
-              'No results for "${_searchQuery.trim()}"',
-              'Try a different name, phone, or address')
-        else
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: displayed.length,
-            itemBuilder: (_, i) {
-              final c = displayed[i];
-              final showCode = (nameCounts[c.fullName] ?? 0) > 1;
-              final isExp = _expandedIds.contains(c.id);
-              return _phoneCard(context, c, isExp, showCode);
-            },
+        // ── Customer cards — lazy SliverList ──────────────────────────
+        if (!showEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            sliver: SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (_, i) {
+                  final c = displayed[i];
+                  final showCode = (nameCounts[c.fullName] ?? 0) > 1;
+                  final isExp = _expandedIds.contains(c.id);
+                  return _phoneCard(context, c, isExp, showCode);
+                },
+                childCount: displayed.length,
+              ),
+            ),
           ),
-      ]),
+
+        const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+      ],
     );
   }
 

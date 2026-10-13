@@ -139,6 +139,52 @@ class FirestoreService {
   static Stream<QuerySnapshot> streamLiveOrders() =>
       orders.where('isHistorical', isEqualTo: false).snapshots();
 
+  static const _activeStatusList = [
+    'Pending', 'Confirmed', 'On the Way to Pick Up',
+    'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
+  ];
+  static const _finishedStatusList = [
+    'Delivered', 'Picked Up', 'Completed', 'Cancelled',
+  ];
+
+  /// Streams only in-progress (non-finished) live orders.
+  /// Requires composite index: [isHistorical ASC, status ASC].
+  static Stream<QuerySnapshot> streamActiveOrders() =>
+      orders
+          .where('isHistorical', isEqualTo: false)
+          .where('status', whereIn: _activeStatusList)
+          .snapshots();
+
+  /// Streams finished orders created on or after [since].
+  /// Requires composite index: [isHistorical ASC, status ASC, createdAt DESC].
+  static Stream<QuerySnapshot> streamRecentFinishedOrders({
+    required DateTime since,
+  }) =>
+      orders
+          .where('isHistorical', isEqualTo: false)
+          .where('status', whereIn: _finishedStatusList)
+          .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(since))
+          .orderBy('createdAt', descending: true)
+          .snapshots();
+
+  /// One-shot fetch of finished orders older than [before], newest-first.
+  /// Requires same index as streamRecentFinishedOrders.
+  /// Pass [startAfter] for cursor-based paging.
+  static Future<QuerySnapshot> fetchOlderFinishedOrders({
+    required DateTime before,
+    DocumentSnapshot? startAfter,
+    int limit = 25,
+  }) {
+    Query<Map<String, dynamic>> q = (orders as CollectionReference<Map<String, dynamic>>)
+        .where('isHistorical', isEqualTo: false)
+        .where('status', whereIn: _finishedStatusList)
+        .where('createdAt', isLessThan: Timestamp.fromDate(before))
+        .orderBy('createdAt', descending: true)
+        .limit(limit);
+    if (startAfter != null) q = q.startAfterDocument(startAfter);
+    return q.get();
+  }
+
   /// Streams only historical (logbook) orders for the Digital Logbook screen.
   static Stream<QuerySnapshot> streamLogbookOrders() =>
       orders.where('isHistorical', isEqualTo: true).snapshots();

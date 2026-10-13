@@ -113,21 +113,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // Customer map — keyed by doc ID; used for verified/blocked badges with zero per-row reads.
   Map<String, dynamic> _customerMap = {};
   StreamSubscription<QuerySnapshot>?  _customerSub;
-  late final Stream<QuerySnapshot> _ordersStream;
+
+  // ── Split orders streams ───────────────────────────────────────────────────
+  StreamSubscription<QuerySnapshot>? _activeSub;
+  StreamSubscription<QuerySnapshot>? _finishedSub;
+  List<OrderModel> _activeOrders  = [];
+  List<OrderModel> _finishedOrders = [];
+  bool _loading = true;
+  bool _hasError = false;
+
+  // Older finished orders cursor-paging
+  DocumentSnapshot? _lastOlderDoc;
+  bool _noMoreOlder = false;
+  bool _olderLoading = false;
 
   // ── Memoized KPIs + filtered list ─────────────────────────────────────────
   String? _cacheKey;
   List<OrderModel> _filteredCache = [];
   int _kpiPending = 0, _kpiTransit = 0, _kpiDelivered = 0, _kpiUnpaid = 0;
   bool _hasMoreOlderFinished = false;
-  // Finished orders beyond last-7-days cutoff shown incrementally.
-  int _finishedVisible = 50;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    _ordersStream = FirestoreService.streamLiveOrders();
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
@@ -136,6 +145,72 @@ class _OrdersScreenState extends State<OrdersScreen> {
     });
     _listenSmsConfig();
     _listenCustomers();
+    _listenOrders();
+  }
+
+  void _listenOrders() {
+    final since = DateTime.now().subtract(const Duration(days: 7));
+    _activeSub = FirestoreService.streamActiveOrders().listen(
+      (snap) {
+        if (!mounted) return;
+        setState(() {
+          _activeOrders = snap.docs
+              .map((d) => OrderModel.fromMap(
+                  d.id, d.data() as Map<String, dynamic>))
+              .where((o) => !o.isHistorical)
+              .toList();
+          _loading = false;
+          _cacheKey = null;
+        });
+      },
+      onError: (_) {
+        if (mounted) setState(() { _loading = false; _hasError = true; });
+      },
+    );
+    _finishedSub = FirestoreService.streamRecentFinishedOrders(since: since).listen(
+      (snap) {
+        if (!mounted) return;
+        setState(() {
+          _finishedOrders = snap.docs
+              .map((d) => OrderModel.fromMap(
+                  d.id, d.data() as Map<String, dynamic>))
+              .where((o) => !o.isHistorical)
+              .toList();
+          _cacheKey = null;
+        });
+      },
+    );
+  }
+
+  Future<void> _loadOlderFinished() async {
+    if (_olderLoading || _noMoreOlder) return;
+    setState(() => _olderLoading = true);
+    const limit = 25;
+    final before = DateTime.now().subtract(const Duration(days: 7));
+    try {
+      final snap = await FirestoreService.fetchOlderFinishedOrders(
+        before: before,
+        startAfter: _lastOlderDoc,
+        limit: limit,
+      );
+      if (!mounted) return;
+      final newOrders = snap.docs
+          .map((d) => OrderModel.fromMap(
+              d.id, d.data() as Map<String, dynamic>))
+          .toList();
+      setState(() {
+        if (newOrders.isNotEmpty) {
+          _lastOlderDoc = snap.docs.last;
+          _finishedOrders = [..._finishedOrders, ...newOrders];
+        }
+        _noMoreOlder = newOrders.length < limit;
+        _hasMoreOlderFinished = !_noMoreOlder;
+        _olderLoading = false;
+        _cacheKey = null;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _olderLoading = false);
+    }
   }
 
   @override
@@ -145,6 +220,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _searchCtrl.dispose();
     _smsConfigSub?.cancel();
     _customerSub?.cancel();
+    _activeSub?.cancel();
+    _finishedSub?.cancel();
     super.dispose();
   }
 
@@ -273,97 +350,53 @@ class _OrdersScreenState extends State<OrdersScreen> {
       }).toList();
     }
 
-    // Step 3: for 'All' or a finished-status tab, show last-7-days + paginate older
+    // Firestore handles the 7-day cutoff; server-side pagination via _loadOlderFinished.
     if (_tab == 'All' || _finishedStatuses.contains(_tab)) {
-      final cutoff = DateTime.now().subtract(const Duration(days: 7));
-      final active = tabFiltered.where((o) => !_finishedStatuses.contains(o.status)).toList();
-      final recentFin = tabFiltered.where((o) =>
-          _finishedStatuses.contains(o.status) &&
-          (o.createdAt?.isAfter(cutoff) ?? false)).toList();
-      final olderFin = tabFiltered.where((o) =>
-          _finishedStatuses.contains(o.status) &&
-          !(o.createdAt?.isAfter(cutoff) ?? false)).toList();
-      _hasMoreOlderFinished = olderFin.length > _finishedVisible;
-      return [...active, ...recentFin, ...olderFin.take(_finishedVisible)];
+      _hasMoreOlderFinished = !_noMoreOlder;
+    } else {
+      _hasMoreOlderFinished = false;
     }
-    _hasMoreOlderFinished = false;
     return tabFiltered;
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_hasError) return _streamError();
+    final orders = [..._activeOrders, ..._finishedOrders]
+      ..sort((a, b) {
+        final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
+        final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
+        return tb.compareTo(ta);
+      });
+    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery';
+    if (cacheKey != _cacheKey) {
+      _cacheKey = cacheKey;
+      _kpiPending   = orders.where((o) => o.status == 'Pending').length;
+      _kpiTransit   = orders.where((o) => o.status == 'In Transit').length;
+      _kpiDelivered = orders.where((o) =>
+          o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed').length;
+      _kpiUnpaid    = orders.where((o) =>
+          o.paymentStatus == 'Unpaid' && o.status != 'Cancelled').length;
+      _filteredCache = _filter(orders);
+    }
+    final isPhone = MediaQuery.sizeOf(context).width < 600;
+    if (isPhone) return _buildPhonePage(context, orders);
+    final isTabletCompact = MediaQuery.sizeOf(context).width < 768;
+    if (isTabletCompact) return _buildTabletPage(context, orders);
+    return _buildDesktopPage(context, orders);
+  }
+
+  // ── Tablet card layout (600–768px): lazy CustomScrollView ────────────────
+
+  Widget _buildTabletPage(BuildContext context, List<OrderModel> orders) {
     return Container(
       color: AppColors.bg,
-      child: StreamBuilder<QuerySnapshot>(
-        stream: _ordersStream,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) return _streamError();
-          final orders = (snapshot.data?.docs ?? [])
-              .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-              .where((o) => !o.isHistorical)
-              .toList()
-            ..sort((a, b) {
-              final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
-              final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
-              return tb.compareTo(ta);
-            });
-
-          // Recompute KPIs and filtered list only when data/tab/search/pagination changes.
-          final cacheKey = '${snapshot.data?.docs.hashCode}|$_tab|$_searchQuery|$_finishedVisible';
-          if (cacheKey != _cacheKey) {
-            _cacheKey = cacheKey;
-            _kpiPending   = orders.where((o) => o.status == 'Pending').length;
-            _kpiTransit   = orders.where((o) => o.status == 'In Transit').length;
-            _kpiDelivered = orders.where((o) =>
-                o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed').length;
-            _kpiUnpaid    = orders.where((o) =>
-                o.paymentStatus == 'Unpaid' && o.status != 'Cancelled').length;
-            _filteredCache = _filter(orders);
-          }
-          final isPhone = MediaQuery.sizeOf(context).width < 600;
-          // Phone: lazy CustomScrollView with SliverList — truly deferred card rendering.
-          if (isPhone) return _buildPhonePage(context, orders, snapshot);
-
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // ── Header ───────────────────────────────────────────────────
-              if (isPhone) ...[
-                Text('Order Management', style: AppTextStyles.pageTitle),
-                Text('Create, track, and manage customer orders',
-                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                const SizedBox(height: 10),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  GestureDetector(
-                    onTap: () => _showQuickSaleDialog(context),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                          color: AppColors.accent2, borderRadius: BorderRadius.circular(6)),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        const Icon(Icons.point_of_sale_outlined, size: 16, color: Colors.white),
-                        const SizedBox(width: 6),
-                        const Text('Quick Sale', style: TextStyle(
-                            fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
-                      ]),
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: () => _showNewOrderDialog(context),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                          color: AppColors.accent, borderRadius: BorderRadius.circular(6)),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        const Icon(Icons.add, size: 16, color: Colors.white),
-                        const SizedBox(width: 6),
-                        const Text('New Order', style: TextStyle(
-                            fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
-                      ]),
-                    ),
-                  ),
-                ]),
-              ] else
+      child: CustomScrollView(
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('Order Management', style: AppTextStyles.pageTitle),
@@ -403,26 +436,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ),
                   ]),
                 ]),
-              const SizedBox(height: 16),
-
-              // ── KPI Row ──────────────────────────────────────────────────
-              if (isPhone) ...[
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: 3.0,
-                  children: [
-                    _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined),
-                    _kpi('Pending', '$_kpiPending', AppColors.warn, Icons.hourglass_empty_rounded),
-                    _kpi('In Transit', '$_kpiTransit', AppColors.accent, Icons.local_shipping_outlined),
-                    _kpi('Delivered', '$_kpiDelivered', AppColors.accent2, Icons.check_circle_outline),
-                    _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined),
-                  ],
-                ),
-              ] else
+                const SizedBox(height: 16),
                 Row(children: [
                   Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
                   const SizedBox(width: 10),
@@ -434,344 +448,536 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined)),
                 ]),
-              const SizedBox(height: 16),
-
-              // ── Table card ───────────────────────────────────────────────
-              Container(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  // Search bar
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                    child: SizedBox(
-                      height: 36,
-                      child: TextField(
-                        controller: _searchCtrl,
-                        style: TextStyle(fontSize: 13, color: AppColors.text),
-                        decoration: InputDecoration(
-                          hintText: 'Search by name, phone, or order ID…',
-                          hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                          prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
-                          prefixIconConstraints:
-                              const BoxConstraints(minWidth: 36, minHeight: 36),
-                          suffixIcon: _searchQuery.isNotEmpty
-                              ? IconButton(
-                                  icon: Icon(Icons.close, size: 15, color: AppColors.muted),
-                                  onPressed: () {
-                                    _searchCtrl.clear();
-                                    setState(() => _searchQuery = '');
-                                  },
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(28, 28),
-                                    fixedSize: const Size(28, 28),
-                                    padding: EdgeInsets.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  ),
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: AppColors.surface2,
-                          isDense: true,
-                          contentPadding:
-                              const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: AppColors.border)),
-                          enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: AppColors.border)),
-                          focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
-                        ),
-                      ),
-                    ),
+                const SizedBox(height: 16),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: _filteredCache.isEmpty
+                        ? BorderRadius.circular(10)
+                        : const BorderRadius.only(
+                            topLeft: Radius.circular(10),
+                            topRight: Radius.circular(10),
+                          ),
                   ),
-                  const SizedBox(height: 10),
-                  // Tabs
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: isPhone
-                      ? Stack(children: [
-                          SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(children: _tabs.map((t) {
-                              final count = t == 'All'
-                                  ? orders.length
-                                  : t == 'Active'
-                                      ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
-                                      : orders.where((o) => o.status == t).length;
-                              return GestureDetector(
-                                onTap: () => setState(() { _tab = t; _finishedVisible = 50; }),
-                                child: Container(
-                                  margin: const EdgeInsets.only(right: 6),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: _tab == t ? AppColors.accent : AppColors.surface2,
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                        color: _tab == t ? AppColors.accent : AppColors.border),
-                                  ),
-                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Text(t, style: TextStyle(fontSize: 12,
-                                        color: _tab == t ? Colors.white : AppColors.text2,
-                                        fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
-                                    if (count > 0) ...[
-                                      const SizedBox(width: 6),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                        decoration: BoxDecoration(
-                                          color: _tab == t
-                                              ? Colors.white.withValues(alpha: 0.25)
-                                              : AppColors.border,
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: Text('$count', style: TextStyle(
-                                            fontSize: 10,
-                                            color: _tab == t ? Colors.white : AppColors.muted,
-                                            fontWeight: FontWeight.w600)),
-                                      ),
-                                    ],
-                                  ]),
-                                ),
-                              );
-                            }).toList()),
-                          ),
-                          Positioned(
-                            right: 0,
-                            top: 0,
-                            bottom: 0,
-                            child: IgnorePointer(
-                              child: SizedBox(
-                                width: 32,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      begin: Alignment.centerLeft,
-                                      end: Alignment.centerRight,
-                                      colors: [
-                                        AppColors.surface.withValues(alpha: 0),
-                                        AppColors.surface,
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ])
-                      : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(children: _tabs.map((t) {
-                        final count = t == 'All'
-                            ? orders.length
-                            : t == 'Active'
-                                ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
-                                : orders.where((o) => o.status == t).length;
-                        return GestureDetector(
-                          onTap: () => setState(() { _tab = t; _finishedVisible = 50; }),
-                          child: Container(
-                            margin: const EdgeInsets.only(right: 6),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: _tab == t ? AppColors.accent : AppColors.surface2,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                  color: _tab == t ? AppColors.accent : AppColors.border),
-                            ),
-                            child: Row(mainAxisSize: MainAxisSize.min, children: [
-                              Text(t, style: TextStyle(fontSize: 12,
-                                  color: _tab == t ? Colors.white : AppColors.text2,
-                                  fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
-                              if (count > 0) ...[
-                                const SizedBox(width: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: _tab == t
-                                        ? Colors.white.withValues(alpha: 0.25)
-                                        : AppColors.border,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text('$count', style: TextStyle(
-                                      fontSize: 10,
-                                      color: _tab == t ? Colors.white : AppColors.muted,
-                                      fontWeight: FontWeight.w600)),
-                                ),
-                              ],
-                            ]),
-                          ),
-                        );
-                      }).toList()),
-                    ),
-                  ),
-                  Divider(color: AppColors.border, height: 1),
-
-                  if (snapshot.connectionState == ConnectionState.waiting)
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Padding(
-                      padding: const EdgeInsets.all(40),
-                      child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
-                    )
-                  else if (_filteredCache.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(48),
-                      child: Center(child: Column(children: [
-                        Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.muted),
-                        const SizedBox(height: 12),
-                        Text(
-                          _searchQuery.isNotEmpty
-                              ? 'No results for "${_searchQuery.trim()}"'
-                              : _tab == 'Active' ? 'No active orders' : 'No orders',
-                          style: TextStyle(fontSize: 14, color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _searchQuery.isNotEmpty
-                              ? 'Try a different name, phone, or order ID'
-                              : 'Tap "New Order" to get started',
-                          style: TextStyle(fontSize: 12, color: AppColors.border),
-                        ),
-                      ])),
-                    )
-                  else
-                    LayoutBuilder(builder: (_, c) => c.maxWidth < 768
-                      ? _buildMobileList(context, _filteredCache)
-                      : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minWidth: c.maxWidth),
-                        child: DataTable(
-                        headingRowColor: WidgetStateProperty.all(AppColors.surface2),
-                        dataRowColor: WidgetStateProperty.all(AppColors.surface),
-                        columnSpacing: 20,
-                        dataRowMinHeight: 52,
-                        dataRowMaxHeight: 64,
-                        columns: [
-                          DataColumn(label: Text('Order ID',  style: _colStyle())),
-                          DataColumn(label: Text('Customer',  style: _colStyle())),
-                          DataColumn(label: Text('Type',      style: _colStyle())),
-                          DataColumn(label: Text('Qty',       style: _colStyle())),
-                          DataColumn(label: Text('Amount',    style: _colStyle())),
-                          DataColumn(label: Text('Payment',   style: _colStyle())),
-                          DataColumn(label: Text('Status',    style: _colStyle())),
-                          DataColumn(label: Text('Time',      style: _colStyle())),
-                          DataColumn(label: Text('Actions',   style: _colStyle())),
-                        ],
-                        rows: _filteredCache.map((o) {
-                          final hasUnpaidWarning =
-                              o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
-                          return DataRow(
-                            color: hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
-                                ? WidgetStateProperty.all(
-                                    AppColors.danger.withValues(alpha: 0.04))
-                                : null,
-                            cells: [
-                              // Order ID
-                              DataCell(GestureDetector(
-                                onTap: () => _showOrderDetail(context, o),
-                                child: Text(o.displayId, style: TextStyle(
-                                    fontSize: 12, color: AppColors.accent,
-                                    fontFamily: 'monospace', fontWeight: FontWeight.w600)),
-                              )),
-                              // Customer
-                              DataCell(GestureDetector(
-                                onTap: () => _showOrderDetail(context, o),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(o.customerName, style: TextStyle(
-                                        fontSize: 12, color: AppColors.text,
-                                        fontWeight: FontWeight.w500)),
-                                    Text(CustomerModel.subLine(
-                                            o.customerId, o.customerContact),
-                                        style: TextStyle(
-                                            fontSize: 10, color: AppColors.text2)),
-                                    _customerStatusChip(o.customerId),
-                                  ],
-                                ),
-                              )),
-                              // Type
-                              DataCell(_typeBadge(o)),
-                              // Qty
-                              DataCell(Text('${o.quantity}×',
-                                  style: TextStyle(fontSize: 12, color: AppColors.text))),
-                              // Amount
-                              DataCell(Text('₱${o.amount.toStringAsFixed(0)}',
-                                  style: TextStyle(fontSize: 12, color: AppColors.accent2,
-                                      fontWeight: FontWeight.w600))),
-                              // Payment — always visible including for delivered
-                              DataCell(_paymentCell(o)),
-                              // Status
-                              DataCell(_statusBadge(o.status)),
-                              // Time placed
-                              DataCell(Text(
-                                _relTime(o.createdAt),
-                                style: TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.muted,
-                                    fontFamily: 'monospace'),
-                              )),
-                              // Actions
-                              DataCell(_actionButtons(context, o)),
-                            ],
-                          );
-                        }).toList(),
-                        ),
-                      ),
-                    )),
-                  if (_hasMoreOlderFinished) ...[
-                    Divider(color: AppColors.border, height: 1),
-                    Padding(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
                       child: SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: () => setState(() => _finishedVisible += 25),
-                          icon: Icon(Icons.expand_more, size: 14, color: AppColors.muted),
-                          label: const Text('Load older finished orders'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.muted,
-                            side: BorderSide(color: AppColors.border),
+                        height: 36,
+                        child: TextField(
+                          controller: _searchCtrl,
+                          style: TextStyle(fontSize: 13, color: AppColors.text),
+                          decoration: InputDecoration(
+                            hintText: 'Search by name, phone, or order ID…',
+                            hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                            prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
+                            prefixIconConstraints:
+                                const BoxConstraints(minWidth: 36, minHeight: 36),
+                            suffixIcon: _searchQuery.isNotEmpty
+                                ? IconButton(
+                                    icon: Icon(Icons.close, size: 15, color: AppColors.muted),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() => _searchQuery = '');
+                                    },
+                                    style: IconButton.styleFrom(
+                                      minimumSize: const Size(28, 28),
+                                      fixedSize: const Size(28, 28),
+                                      padding: EdgeInsets.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                  )
+                                : null,
+                            filled: true,
+                            fillColor: AppColors.surface2,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: AppColors.border)),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: AppColors.border)),
+                            focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
                           ),
                         ),
                       ),
                     ),
-                  ],
-                ]),
+                    const SizedBox(height: 10),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(children: _tabs.map((t) {
+                          final count = t == 'All'
+                              ? orders.length
+                              : t == 'Active'
+                                  ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
+                                  : orders.where((o) => o.status == t).length;
+                          return GestureDetector(
+                            onTap: () => setState(() {
+                              _tab = t;
+                              _noMoreOlder = false;
+                              _lastOlderDoc = null;
+                              _cacheKey = null;
+                            }),
+                            child: Container(
+                              margin: const EdgeInsets.only(right: 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: _tab == t ? AppColors.accent : AppColors.surface2,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                    color: _tab == t ? AppColors.accent : AppColors.border),
+                              ),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text(t, style: TextStyle(fontSize: 12,
+                                    color: _tab == t ? Colors.white : AppColors.text2,
+                                    fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
+                                if (count > 0) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                    decoration: BoxDecoration(
+                                      color: _tab == t
+                                          ? Colors.white.withValues(alpha: 0.25)
+                                          : AppColors.border,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text('$count', style: TextStyle(
+                                        fontSize: 10,
+                                        color: _tab == t ? Colors.white : AppColors.muted,
+                                        fontWeight: FontWeight.w600)),
+                                  ),
+                                ],
+                              ]),
+                            ),
+                          );
+                        }).toList()),
+                      ),
+                    ),
+                    Divider(color: AppColors.border, height: 1),
+                    if (_loading)
+                      Padding(
+                        padding: const EdgeInsets.all(40),
+                        child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+                      )
+                    else if (_filteredCache.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(48),
+                        child: Center(child: Column(children: [
+                          Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.muted),
+                          const SizedBox(height: 12),
+                          Text(
+                            _searchQuery.isNotEmpty
+                                ? 'No results for "${_searchQuery.trim()}"'
+                                : _tab == 'Active' ? 'No active orders' : 'No orders',
+                            style: TextStyle(fontSize: 14, color: AppColors.muted),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _searchQuery.isNotEmpty
+                                ? 'Try a different name, phone, or order ID'
+                                : 'Tap "New Order" to get started',
+                            style: TextStyle(fontSize: 12, color: AppColors.border),
+                          ),
+                        ])),
+                      ),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+          if (!_loading && _filteredCache.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (_, i) {
+                    final isLast = i == _filteredCache.length - 1 && !_hasMoreOlderFinished;
+                    return Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border(
+                          left: BorderSide(color: AppColors.border),
+                          right: BorderSide(color: AppColors.border),
+                          bottom: BorderSide(color: AppColors.border),
+                        ),
+                        borderRadius: isLast
+                            ? const BorderRadius.only(
+                                bottomLeft: Radius.circular(10),
+                                bottomRight: Radius.circular(10),
+                              )
+                            : null,
+                      ),
+                      child: _mobileOrderCard(context, _filteredCache[i]),
+                    );
+                  },
+                  childCount: _filteredCache.length,
+                ),
               ),
-
-            ]),
-          );
-        },
+            ),
+          if (!_loading && _filteredCache.isNotEmpty && _hasMoreOlderFinished)
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              sliver: SliverToBoxAdapter(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border(
+                      left: BorderSide(color: AppColors.border),
+                      right: BorderSide(color: AppColors.border),
+                      bottom: BorderSide(color: AppColors.border),
+                    ),
+                    borderRadius: const BorderRadius.only(
+                      bottomLeft: Radius.circular(10),
+                      bottomRight: Radius.circular(10),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _olderLoading ? null : _loadOlderFinished,
+                        icon: Icon(Icons.expand_more, size: 14, color: AppColors.muted),
+                        label: const Text('Load older finished orders'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.muted,
+                          side: BorderSide(color: AppColors.border),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
+        ],
       ),
     );
   }
 
-  // ── Mobile card layout (<768px, used for tablet 600–768px) ───────────────
+  // ── Desktop table layout (>768px) ─────────────────────────────────────────
 
-  Widget _buildMobileList(BuildContext context, List<OrderModel> orders) {
-    return ListView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: orders.length,
-      itemBuilder: (_, i) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: _mobileOrderCard(context, orders[i]),
+  Widget _buildDesktopPage(BuildContext context, List<OrderModel> orders) {
+    return Container(
+      color: AppColors.bg,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // ── Header ───────────────────────────────────────────────────
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Order Management', style: AppTextStyles.pageTitle),
+              Text('Create, track, and manage customer orders',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            ])),
+            const SizedBox(width: 8),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              GestureDetector(
+                onTap: () => _showQuickSaleDialog(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                      color: AppColors.accent2, borderRadius: BorderRadius.circular(6)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.point_of_sale_outlined, size: 16, color: Colors.white),
+                    const SizedBox(width: 6),
+                    const Text('Quick Sale', style: TextStyle(
+                        fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: () => _showNewOrderDialog(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                      color: AppColors.accent, borderRadius: BorderRadius.circular(6)),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.add, size: 16, color: Colors.white),
+                    const SizedBox(width: 6),
+                    const Text('New Order', style: TextStyle(
+                        fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
+            ]),
+          ]),
+          const SizedBox(height: 16),
+
+          // ── KPI Row ──────────────────────────────────────────────────
+          Row(children: [
+            Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
+            const SizedBox(width: 10),
+            Expanded(child: _kpi('Pending', '$_kpiPending', AppColors.warn, Icons.hourglass_empty_rounded)),
+            const SizedBox(width: 10),
+            Expanded(child: _kpi('In Transit', '$_kpiTransit', AppColors.accent, Icons.local_shipping_outlined)),
+            const SizedBox(width: 10),
+            Expanded(child: _kpi('Delivered', '$_kpiDelivered', AppColors.accent2, Icons.check_circle_outline)),
+            const SizedBox(width: 10),
+            Expanded(child: _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined)),
+          ]),
+          const SizedBox(height: 16),
+
+          // ── Table card ───────────────────────────────────────────────
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              // Search bar
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: SizedBox(
+                  height: 36,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    style: TextStyle(fontSize: 13, color: AppColors.text),
+                    decoration: InputDecoration(
+                      hintText: 'Search by name, phone, or order ID…',
+                      hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                      prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
+                      prefixIconConstraints:
+                          const BoxConstraints(minWidth: 36, minHeight: 36),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: Icon(Icons.close, size: 15, color: AppColors.muted),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size(28, 28),
+                                fixedSize: const Size(28, 28),
+                                padding: EdgeInsets.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: AppColors.surface2,
+                      isDense: true,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              // Tabs
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: _tabs.map((t) {
+                    final count = t == 'All'
+                        ? orders.length
+                        : t == 'Active'
+                            ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
+                            : orders.where((o) => o.status == t).length;
+                    return GestureDetector(
+                      onTap: () => setState(() {
+                        _tab = t;
+                        _noMoreOlder = false;
+                        _lastOlderDoc = null;
+                        _cacheKey = null;
+                      }),
+                      child: Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _tab == t ? AppColors.accent : AppColors.surface2,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: _tab == t ? AppColors.accent : AppColors.border),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(t, style: TextStyle(fontSize: 12,
+                              color: _tab == t ? Colors.white : AppColors.text2,
+                              fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
+                          if (count > 0) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: _tab == t
+                                    ? Colors.white.withValues(alpha: 0.25)
+                                    : AppColors.border,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text('$count', style: TextStyle(
+                                  fontSize: 10,
+                                  color: _tab == t ? Colors.white : AppColors.muted,
+                                  fontWeight: FontWeight.w600)),
+                            ),
+                          ],
+                        ]),
+                      ),
+                    );
+                  }).toList()),
+                ),
+              ),
+              Divider(color: AppColors.border, height: 1),
+
+              if (_loading)
+                Padding(
+                  padding: const EdgeInsets.all(40),
+                  child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
+                )
+              else if (_filteredCache.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(48),
+                  child: Center(child: Column(children: [
+                    Icon(Icons.receipt_long_outlined, size: 48, color: AppColors.muted),
+                    const SizedBox(height: 12),
+                    Text(
+                      _searchQuery.isNotEmpty
+                          ? 'No results for "${_searchQuery.trim()}"'
+                          : _tab == 'Active' ? 'No active orders' : 'No orders',
+                      style: TextStyle(fontSize: 14, color: AppColors.muted),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _searchQuery.isNotEmpty
+                          ? 'Try a different name, phone, or order ID'
+                          : 'Tap "New Order" to get started',
+                      style: TextStyle(fontSize: 12, color: AppColors.border),
+                    ),
+                  ])),
+                )
+              else
+                LayoutBuilder(builder: (_, c) => SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minWidth: c.maxWidth),
+                    child: DataTable(
+                    headingRowColor: WidgetStateProperty.all(AppColors.surface2),
+                    dataRowColor: WidgetStateProperty.all(AppColors.surface),
+                    columnSpacing: 20,
+                    dataRowMinHeight: 52,
+                    dataRowMaxHeight: 64,
+                    columns: [
+                      DataColumn(label: Text('Order ID',  style: _colStyle())),
+                      DataColumn(label: Text('Customer',  style: _colStyle())),
+                      DataColumn(label: Text('Type',      style: _colStyle())),
+                      DataColumn(label: Text('Qty',       style: _colStyle())),
+                      DataColumn(label: Text('Amount',    style: _colStyle())),
+                      DataColumn(label: Text('Payment',   style: _colStyle())),
+                      DataColumn(label: Text('Status',    style: _colStyle())),
+                      DataColumn(label: Text('Time',      style: _colStyle())),
+                      DataColumn(label: Text('Actions',   style: _colStyle())),
+                    ],
+                    rows: _filteredCache.map((o) {
+                      final hasUnpaidWarning =
+                          o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+                      return DataRow(
+                        color: hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
+                            ? WidgetStateProperty.all(
+                                AppColors.danger.withValues(alpha: 0.04))
+                            : null,
+                        cells: [
+                          // Order ID
+                          DataCell(GestureDetector(
+                            onTap: () => _showOrderDetail(context, o),
+                            child: Text(o.displayId, style: TextStyle(
+                                fontSize: 12, color: AppColors.accent,
+                                fontFamily: 'monospace', fontWeight: FontWeight.w600)),
+                          )),
+                          // Customer
+                          DataCell(GestureDetector(
+                            onTap: () => _showOrderDetail(context, o),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(o.customerName, style: TextStyle(
+                                    fontSize: 12, color: AppColors.text,
+                                    fontWeight: FontWeight.w500)),
+                                Text(CustomerModel.subLine(
+                                        o.customerId, o.customerContact),
+                                    style: TextStyle(
+                                        fontSize: 10, color: AppColors.text2)),
+                                _customerStatusChip(o.customerId),
+                              ],
+                            ),
+                          )),
+                          // Type
+                          DataCell(_typeBadge(o)),
+                          // Qty
+                          DataCell(Text('${o.quantity}×',
+                              style: TextStyle(fontSize: 12, color: AppColors.text))),
+                          // Amount
+                          DataCell(Text('₱${o.amount.toStringAsFixed(0)}',
+                              style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                                  fontWeight: FontWeight.w600))),
+                          // Payment — always visible including for delivered
+                          DataCell(_paymentCell(o)),
+                          // Status
+                          DataCell(_statusBadge(o.status)),
+                          // Time placed
+                          DataCell(Text(
+                            _relTime(o.createdAt),
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: AppColors.muted,
+                                fontFamily: 'monospace'),
+                          )),
+                          // Actions
+                          DataCell(_actionButtons(context, o)),
+                        ],
+                      );
+                    }).toList(),
+                    ),
+                  ),
+                )),
+              if (_hasMoreOlderFinished) ...[
+                Divider(color: AppColors.border, height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _olderLoading ? null : _loadOlderFinished,
+                      icon: Icon(Icons.expand_more, size: 14, color: AppColors.muted),
+                      label: const Text('Load older finished orders'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ]),
+          ),
+
+        ]),
       ),
     );
   }
 
   // ── Phone page: CustomScrollView with lazy SliverList ──────────────────
 
-  Widget _buildPhonePage(BuildContext context, List<OrderModel> orders,
-      AsyncSnapshot<QuerySnapshot> snapshot) {
-    final loading = snapshot.connectionState == ConnectionState.waiting;
+  Widget _buildPhonePage(BuildContext context, List<OrderModel> orders) {
+    final loading = _loading;
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -898,7 +1104,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
                                   : orders.where((o) => o.status == t).length;
                           return GestureDetector(
-                            onTap: () => setState(() { _tab = t; _finishedVisible = 50; }),
+                            onTap: () => setState(() {
+                              _tab = t;
+                              _noMoreOlder = false;
+                              _lastOlderDoc = null;
+                              _cacheKey = null;
+                            }),
                             child: Container(
                               margin: const EdgeInsets.only(right: 6),
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
@@ -1012,7 +1223,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: OutlinedButton.icon(
-                  onPressed: () => setState(() => _finishedVisible += 25),
+                  onPressed: _olderLoading ? null : _loadOlderFinished,
                   icon: Icon(Icons.expand_more, size: 16, color: AppColors.muted),
                   label: const Text('Load older finished orders'),
                   style: OutlinedButton.styleFrom(
