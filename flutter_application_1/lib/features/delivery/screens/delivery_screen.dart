@@ -229,6 +229,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // ── Delivery card — simplified, big-button design for staff ───────────────
 
   Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o) {
+    final isPhone     = MediaQuery.sizeOf(context).width < 600;
     final isRefill    = o.isRefill;
     final isInTransit = o.status == 'In Transit';
     final isPaid      = o.paymentStatus == 'Paid';
@@ -278,9 +279,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               Text(o.customerName,
                   style: TextStyle(fontSize: 15, color: AppColors.text,
                       fontWeight: FontWeight.bold)),
-              Text(CustomerModel.subLine(o.customerId, o.customerContact),
-                  style: AppTextStyles.labelMd.copyWith(
-                      color: AppColors.text2)),
+              if (!isPhone)
+                Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                    style: AppTextStyles.labelMd.copyWith(
+                        color: AppColors.text2)),
               Text('Placed ${_relTime(o.createdAt)}',
                   style: TextStyle(
                       fontSize: 11,
@@ -316,15 +318,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             ]),
             const SizedBox(height: 8),
             // Order details row
-            Row(children: [
+            Wrap(spacing: 8, runSpacing: 6, children: [
               _infoPill(Icons.water_drop_outlined,
                   '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
                   AppColors.accent),
-              const SizedBox(width: 8),
               _infoPill(Icons.payments_outlined,
                   '₱${o.amount.toStringAsFixed(0)}',
                   AppColors.accent2),
-              const SizedBox(width: 8),
               _infoPill(
                   isPaid ? Icons.check_circle_outline : Icons.pending_outlined,
                   isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',

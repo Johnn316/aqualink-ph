@@ -68,14 +68,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
               // ── Header ───────────────────────────────────────────────────
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Inventory Management', style: AppTextStyles.pageTitle),
-                  Text('Monitor gallon stock, supplies, and container status',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                ])),
-                const SizedBox(width: 8),
-                Wrap(spacing: 8, runSpacing: 8, children: [
+              Builder(builder: (context) {
+                final isPhone = MediaQuery.sizeOf(context).width < 600;
+                final actionButtons = Wrap(spacing: 8, runSpacing: 8, children: [
                   GestureDetector(
                     onTap: () => _seedDefaults(context),
                     child: Container(
@@ -102,8 +97,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       ]),
                     ),
                   ),
-                ]),
-              ]),
+                ]);
+                if (isPhone) {
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Inventory Management', style: AppTextStyles.pageTitle),
+                    Text('Monitor gallon stock, supplies, and container status',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                    const SizedBox(height: 10),
+                    actionButtons,
+                  ]);
+                }
+                return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Inventory Management', style: AppTextStyles.pageTitle),
+                    Text('Monitor gallon stock, supplies, and container status',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ])),
+                  const SizedBox(width: 8),
+                  actionButtons,
+                ]);
+              }),
               const SizedBox(height: 16),
 
               // ── Loading ───────────────────────────────────────────────────
@@ -217,7 +230,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               ]),
                             ),
                             Divider(color: AppColors.border, height: 1),
-                            LayoutBuilder(builder: (_, c) => SingleChildScrollView(
+                            LayoutBuilder(builder: (_, c) {
+                              if (c.maxWidth < 640) {
+                                // Phone: card list
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: items.map((item) => _inventoryPhoneCard(context, item)).toList(),
+                                );
+                              }
+                              return SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(minWidth: c.maxWidth),
@@ -270,7 +291,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                 ])).toList(),
                                 ),
                               ),
-                            )),
+                            );}),
                           ]),
                         );
 
@@ -393,6 +414,63 @@ class _InventoryScreenState extends State<InventoryScreen> {
       child: Text(status, style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600)),
     );
   }
+
+  Widget _inventoryPhoneCard(BuildContext context, InventoryModel item) {
+    final statusColor = item.status == 'OK'
+        ? AppColors.accent2
+        : item.status == 'Low'
+            ? AppColors.warn
+            : AppColors.danger;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 8, height: 8,
+            decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(item.name,
+              style: TextStyle(fontSize: 13, color: AppColors.text,
+                  fontWeight: FontWeight.w600),
+              overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: 8),
+          _categoryChip(item.category),
+          const SizedBox(width: 6),
+          _statusBadge(item.status),
+        ]),
+        const SizedBox(height: 8),
+        Wrap(spacing: 16, runSpacing: 4, children: [
+          _statPill('Available', '${item.available} ${item.unit}',
+              item.isLowOrOut ? AppColors.danger : AppColors.accent2),
+          _statPill('Out/In Use', '${item.outInUse} ${item.unit}', AppColors.text2),
+          _statPill('Damaged', '${item.damaged} ${item.unit}',
+              item.damaged > 0 ? AppColors.danger : AppColors.muted),
+          _statPill('Total', '${item.total} ${item.unit}', AppColors.text),
+          _statPill('Reorder', '${item.reorderLevel} ${item.unit}', AppColors.muted),
+        ]),
+        const SizedBox(height: 8),
+        _actionRow(context, item),
+      ]),
+    );
+  }
+
+  Widget _statPill(String label, String value, Color valueColor) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label.toUpperCase(),
+          style: TextStyle(fontSize: 9, color: AppColors.muted,
+              fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+      Text(value, style: TextStyle(fontSize: 12, color: valueColor,
+          fontWeight: FontWeight.w600)),
+    ],
+  );
 
   Widget _actionRow(BuildContext context, InventoryModel item) => Row(
     mainAxisSize: MainAxisSize.min,

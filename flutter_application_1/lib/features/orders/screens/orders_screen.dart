@@ -279,23 +279,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
           final unpaid    = orders.where((o) =>
               o.paymentStatus == 'Unpaid' && o.status != 'Cancelled').length;
           final filtered  = _filter(orders);
+          final isPhone = MediaQuery.sizeOf(context).width < 600;
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               // ── Header ───────────────────────────────────────────────────
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Order Management', style: AppTextStyles.pageTitle),
-                  Text('Create, track, and manage customer orders',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                ])),
-                const SizedBox(width: 8),
-                Row(mainAxisSize: MainAxisSize.min, children: [
+              if (isPhone) ...[
+                Text('Order Management', style: AppTextStyles.pageTitle),
+                Text('Create, track, and manage customer orders',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
                   GestureDetector(
                     onTap: () => _showQuickSaleDialog(context),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
                           color: AppColors.accent2, borderRadius: BorderRadius.circular(6)),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -306,11 +305,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ]),
                     ),
                   ),
-                  const SizedBox(width: 8),
                   GestureDetector(
                     onTap: () => _showNewOrderDialog(context),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
                           color: AppColors.accent, borderRadius: BorderRadius.circular(6)),
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -322,21 +320,77 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ),
                   ),
                 ]),
-              ]),
+              ] else
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Order Management', style: AppTextStyles.pageTitle),
+                    Text('Create, track, and manage customer orders',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ])),
+                  const SizedBox(width: 8),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    GestureDetector(
+                      onTap: () => _showQuickSaleDialog(context),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                            color: AppColors.accent2, borderRadius: BorderRadius.circular(6)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.point_of_sale_outlined, size: 16, color: Colors.white),
+                          const SizedBox(width: 6),
+                          const Text('Quick Sale', style: TextStyle(
+                              fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () => _showNewOrderDialog(context),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                            color: AppColors.accent, borderRadius: BorderRadius.circular(6)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.add, size: 16, color: Colors.white),
+                          const SizedBox(width: 6),
+                          const Text('New Order', style: TextStyle(
+                              fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                  ]),
+                ]),
               const SizedBox(height: 16),
 
               // ── KPI Row ──────────────────────────────────────────────────
-              Row(children: [
-                Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
-                const SizedBox(width: 10),
-                Expanded(child: _kpi('Pending', '$pending', AppColors.warn, Icons.hourglass_empty_rounded)),
-                const SizedBox(width: 10),
-                Expanded(child: _kpi('In Transit', '$transit', AppColors.accent, Icons.local_shipping_outlined)),
-                const SizedBox(width: 10),
-                Expanded(child: _kpi('Delivered', '$delivered', AppColors.accent2, Icons.check_circle_outline)),
-                const SizedBox(width: 10),
-                Expanded(child: _kpi('Unpaid', '$unpaid', AppColors.danger, Icons.payments_outlined)),
-              ]),
+              if (isPhone) ...[
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 10,
+                  crossAxisSpacing: 10,
+                  childAspectRatio: 3.0,
+                  children: [
+                    _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined),
+                    _kpi('Pending', '$pending', AppColors.warn, Icons.hourglass_empty_rounded),
+                    _kpi('In Transit', '$transit', AppColors.accent, Icons.local_shipping_outlined),
+                    _kpi('Delivered', '$delivered', AppColors.accent2, Icons.check_circle_outline),
+                    _kpi('Unpaid', '$unpaid', AppColors.danger, Icons.payments_outlined),
+                  ],
+                ),
+              ] else
+                Row(children: [
+                  Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _kpi('Pending', '$pending', AppColors.warn, Icons.hourglass_empty_rounded)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _kpi('In Transit', '$transit', AppColors.accent, Icons.local_shipping_outlined)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _kpi('Delivered', '$delivered', AppColors.accent2, Icons.check_circle_outline)),
+                  const SizedBox(width: 10),
+                  Expanded(child: _kpi('Unpaid', '$unpaid', AppColors.danger, Icons.payments_outlined)),
+                ]),
               const SizedBox(height: 16),
 
               // ── Table card ───────────────────────────────────────────────
@@ -398,7 +452,74 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   // Tabs
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: SingleChildScrollView(
+                    child: isPhone
+                      ? Stack(children: [
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(children: _tabs.map((t) {
+                              final count = t == 'All'
+                                  ? orders.length
+                                  : orders.where((o) => o.status == t).length;
+                              return GestureDetector(
+                                onTap: () => setState(() => _tab = t),
+                                child: Container(
+                                  margin: const EdgeInsets.only(right: 6),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: _tab == t ? AppColors.accent : AppColors.surface2,
+                                    borderRadius: BorderRadius.circular(6),
+                                    border: Border.all(
+                                        color: _tab == t ? AppColors.accent : AppColors.border),
+                                  ),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Text(t, style: TextStyle(fontSize: 12,
+                                        color: _tab == t ? Colors.white : AppColors.text2,
+                                        fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
+                                    if (count > 0) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: _tab == t
+                                              ? Colors.white.withValues(alpha: 0.25)
+                                              : AppColors.border,
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        child: Text('$count', style: TextStyle(
+                                            fontSize: 10,
+                                            color: _tab == t ? Colors.white : AppColors.muted,
+                                            fontWeight: FontWeight.w600)),
+                                      ),
+                                    ],
+                                  ]),
+                                ),
+                              );
+                            }).toList()),
+                          ),
+                          Positioned(
+                            right: 0,
+                            top: 0,
+                            bottom: 0,
+                            child: IgnorePointer(
+                              child: SizedBox(
+                                width: 32,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.centerLeft,
+                                      end: Alignment.centerRight,
+                                      colors: [
+                                        AppColors.surface.withValues(alpha: 0),
+                                        AppColors.surface,
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ])
+                      : SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(children: _tabs.map((t) {
                         final count = t == 'All'
@@ -583,6 +704,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Widget _mobileOrderCard(BuildContext context, OrderModel o) {
+    final isPhone    = MediaQuery.sizeOf(context).width < 600;
     final nextStatus = _orderNextStatus(o);
     final nextLabel  = _orderNextLabel(o, nextStatus);
     final nextColor  = _orderNextColor(o.status);
@@ -637,9 +759,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         fontSize: 15,
                         color: AppColors.text,
                         fontWeight: FontWeight.bold)),
-                Text(CustomerModel.subLine(o.customerId, o.customerContact),
-                    style: AppTextStyles.labelMd.copyWith(
-                        color: AppColors.text2)),
+                if (!isPhone)
+                  Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                      style: AppTextStyles.labelMd.copyWith(
+                          color: AppColors.text2)),
                 _customerStatusChip(o.customerId),
                 const SizedBox(height: 2),
                 Text(o.displayId,

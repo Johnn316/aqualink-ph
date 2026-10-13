@@ -560,7 +560,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                 active ? AppColors.accent2 : AppColors.muted),
           ]),
           const SizedBox(height: 8),
-          Row(mainAxisSize: MainAxisSize.min, children: [
+          Wrap(spacing: 6, runSpacing: 4, children: [
             _actionBtn(
               label: role == 'admin' ? '→ Staff' : '→ Admin',
               color: AppColors.warn,
@@ -568,7 +568,6 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
               tooltip: demoteTooltip,
               onTap: () => _changeRole(uid, role),
             ),
-            const SizedBox(width: 6),
             _actionBtn(
               label: active ? 'Deactivate' : 'Reactivate',
               color: active ? AppColors.danger : AppColors.accent2,

@@ -606,7 +606,9 @@ class _LogbookScreenState extends State<LogbookScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
               child: Row(children: [
-                Text('Historical Records', style: AppTextStyles.cardTitle),
+                Flexible(child: Text('Historical Records',
+                    style: AppTextStyles.cardTitle,
+                    overflow: TextOverflow.ellipsis)),
                 const Spacer(),
                 // Month nav strip
                 _NavArrow(
@@ -677,8 +679,51 @@ class _LogbookScreenState extends State<LogbookScreen> {
                 ])),
               )
             else
-              LayoutBuilder(builder: (_, tableConstraints) =>
-                SingleChildScrollView(
+              LayoutBuilder(builder: (_, tableConstraints) {
+                if (tableConstraints.maxWidth < 640) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: orders.map((o) => Container(
+                      margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Text(o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
+                              style: TextStyle(fontSize: 11, color: AppColors.muted,
+                                  fontFamily: 'monospace')),
+                          const Spacer(),
+                          _payStatusChip(o.paymentStatus),
+                        ]),
+                        const SizedBox(height: 4),
+                        Text(o.customerName,
+                            style: TextStyle(fontSize: 13, color: AppColors.text,
+                                fontWeight: FontWeight.w600),
+                            overflow: TextOverflow.ellipsis),
+                        const SizedBox(height: 4),
+                        Wrap(spacing: 6, runSpacing: 4, children: [
+                          _logChip(o.type),
+                          _logChip(o.orderCategory),
+                          _logChip(o.paymentMethod),
+                        ]),
+                        const SizedBox(height: 6),
+                        Row(children: [
+                          Text('₱${o.amount.toStringAsFixed(0)}',
+                              style: TextStyle(fontSize: 13, color: AppColors.accent2,
+                                  fontWeight: FontWeight.w600, fontFamily: 'monospace')),
+                          const SizedBox(width: 12),
+                          Text('${o.quantity} gal',
+                              style: TextStyle(fontSize: 12, color: AppColors.text2)),
+                        ]),
+                      ]),
+                    )).toList(),
+                  );
+                }
+                return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(minWidth: tableConstraints.maxWidth),
@@ -724,8 +769,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
                       ])).toList(),
                     ),
                   ),
-                ),
-              ),
+                );
+              }),
           ]),
         );
       },
@@ -786,6 +831,16 @@ class _LogbookScreenState extends State<LogbookScreen> {
   TextStyle _colStyle() => TextStyle(
       fontSize: 10, color: AppColors.muted,
       fontWeight: FontWeight.w600, letterSpacing: 0.5);
+
+  Widget _logChip(String label) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.surface2,
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(label, style: TextStyle(fontSize: 10, color: AppColors.text2)),
+  );
 
   Widget _payStatusChip(String status) {
     final color = status == 'Paid' ? AppColors.accent2 : AppColors.warn;

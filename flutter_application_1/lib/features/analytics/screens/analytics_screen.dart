@@ -533,49 +533,62 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
         return LayoutBuilder(builder: (context, constraints) {
           final isNarrow = constraints.maxWidth < 700;
+          final isPhone  = constraints.maxWidth < 600;
 
           // ── Shared widgets ────────────────────────────────────────────────
-          final headerRow = Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          final exportBtn = GestureDetector(
+            onTap: isLoading
+                ? null
+                : () => _exportCsv(
+                    periodOrders: thisPeriod,
+                    monthly: monthly,
+                    grossRevenue: grossRevenue,
+                    expenses: periodExpenses,
+                    netProfit: netProfit,
+                    transactions: transactions,
+                    periodLabel: periodLabel,
+                  ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(6)),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
+                const SizedBox(width: 4),
+                Text('Export CSV',
+                    style: TextStyle(fontSize: 12, color: AppColors.text2)),
+              ]),
+            ),
+          );
+          final headerRow = isPhone
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
                 Text('Revenue tracking, forecasts, and business insights',
                     style: TextStyle(fontSize: 12, color: AppColors.muted)),
-              ]),
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                _periodToggle(),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  onTap: isLoading
-                      ? null
-                      : () => _exportCsv(
-                          periodOrders: thisPeriod,
-                          monthly: monthly,
-                          grossRevenue: grossRevenue,
-                          expenses: periodExpenses,
-                          netProfit: netProfit,
-                          transactions: transactions,
-                          periodLabel: periodLabel,
-                        ),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                        color: AppColors.surface2,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(6)),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Icon(Icons.download_outlined, size: 13, color: AppColors.muted),
-                      const SizedBox(width: 4),
-                      Text('Export CSV',
-                          style: TextStyle(fontSize: 12, color: AppColors.text2)),
-                    ]),
-                  ),
-                ),
-              ]),
-            ],
-          );
+                const SizedBox(height: 10),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  _periodToggle(),
+                  exportBtn,
+                ]),
+              ])
+            : Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Sales Analytics & Profit Reports', style: AppTextStyles.pageTitle),
+                    Text('Revenue tracking, forecasts, and business insights',
+                        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  ]),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    _periodToggle(),
+                    const SizedBox(width: 10),
+                    exportBtn,
+                  ]),
+                ],
+              );
 
           final kpiSection = LayoutBuilder(builder: (_, c) {
             final kpiNarrow = c.maxWidth < 600;

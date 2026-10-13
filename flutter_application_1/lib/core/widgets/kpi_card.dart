@@ -66,14 +66,16 @@ class KpiCard extends StatelessWidget {
             child: Icon(iconData, color: effectiveAccent, size: 18),
           ),
           const SizedBox(width: kSpace3),
-          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(label.toUpperCase(),
-                style: AppTextStyles.label),
+                style: AppTextStyles.label,
+                overflow: TextOverflow.visible,
+                softWrap: true),
             const SizedBox(height: 2),
             Text(value,
                 style: AppTextStyles.kpiValue.copyWith(
                     color: effectiveAccent, fontSize: 22)),
-          ]),
+          ])),
         ]),
       );
     }

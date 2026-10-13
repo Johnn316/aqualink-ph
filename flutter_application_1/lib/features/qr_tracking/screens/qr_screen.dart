@@ -224,42 +224,58 @@ class _QrScreenState extends State<QrScreen> {
               delegate: SliverChildListDelegate([
 
                 // ── Header ────────────────────────────────────────────
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Builder(builder: (ctx) {
+                  final isPhone = MediaQuery.sizeOf(ctx).width < 600;
+                  final buttons = Wrap(spacing: 8, runSpacing: 8, children: [
+                    ElevatedButton.icon(
+                      onPressed: _openScanner,
+                      icon: const Icon(Icons.qr_code_scanner, size: 16),
+                      label: const Text('Scan QR'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                      ),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: () => _showRegisterDialog(context),
+                      icon: const Icon(Icons.add, size: 16),
+                      label: const Text('Register Gallon'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                      ),
+                    ),
+                  ]);
+                  if (isPhone) {
+                    return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
                       Text('QR Gallon Tracking', style: AppTextStyles.pageTitle),
                       Text('Register and track gallon containers',
                           style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                    ])),
-                    const SizedBox(width: 8),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      // ── SCAN QR BUTTON ─────────────────────────────
-                      ElevatedButton.icon(
-                        onPressed: _openScanner,
-                        icon: const Icon(Icons.qr_code_scanner, size: 16),
-                        label: const Text('Scan QR'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent2,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () => _showRegisterDialog(context),
-                        icon: const Icon(Icons.add, size: 16),
-                        label: const Text('Register Gallon'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 12),
-                        ),
-                      ),
-                    ]),
-                  ],
-                ),
+                      const SizedBox(height: 10),
+                      buttons,
+                    ]);
+                  }
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('QR Gallon Tracking', style: AppTextStyles.pageTitle),
+                        Text('Register and track gallon containers',
+                            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                      ])),
+                      const SizedBox(width: 8),
+                      buttons,
+                    ],
+                  );
+                }),
                 const SizedBox(height: 20),
 
                 // ── Scan prompt banner ────────────────────────────────
@@ -476,7 +492,12 @@ class _QrScreenState extends State<QrScreen> {
                         )
                       else
                         ...gallons.asMap().entries.map((entry) {
+                          final isPhone =
+                              MediaQuery.sizeOf(context).width < 600;
                           final g = entry.value;
+                          if (isPhone) {
+                            return _gallonPhoneCard(context, g, entry.key > 0);
+                          }
                           return Column(children: [
                             if (entry.key > 0)
                               Divider(color: AppColors.border, height: 1),
@@ -594,6 +615,94 @@ class _QrScreenState extends State<QrScreen> {
         ],
       ),
     );
+  }
+
+  // ── Phone gallon card (replaces ListTile on <600px to avoid trailing overflow) ─
+
+  Widget _gallonPhoneCard(BuildContext context, GallonModel g, bool showDivider) {
+    return Column(children: [
+      if (showDivider) Divider(color: AppColors.border, height: 1),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            CircleAvatar(
+              radius: 16,
+              backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+              child: Icon(Icons.water_drop, color: AppColors.accent, size: 16),
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(g.customerName,
+                  style: TextStyle(fontSize: 13, color: AppColors.text,
+                      fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis),
+              Text('${g.gallonCode}  •  Fills: ${g.fillCount}×',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted,
+                      fontFamily: 'monospace')),
+            ])),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            _statusChip(g.status),
+            const SizedBox(width: 6),
+            if (g.printed)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.accent2.withValues(alpha: 0.12),
+                  border: Border.all(color: AppColors.accent2.withValues(alpha: 0.4)),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text('Printed',
+                    style: TextStyle(fontSize: 9, color: AppColors.accent2,
+                        fontWeight: FontWeight.w600)),
+              ),
+            const Spacer(),
+            IconButton(
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(context);
+                await printGallonLabels([g]);
+                messenger.showSnackBar(SnackBar(
+                    content: const Text('Label sent to printer'),
+                    backgroundColor: AppColors.accent2));
+              },
+              icon: Icon(Icons.print_outlined, size: 18, color: AppColors.accent),
+              tooltip: 'Print QR Label',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+            ),
+            IconButton(
+              onPressed: () => _showQrDialog(context, g),
+              icon: Icon(Icons.qr_code, size: 20, color: AppColors.accent),
+              tooltip: 'View QR Code',
+              padding: EdgeInsets.zero,
+              visualDensity: VisualDensity.compact,
+            ),
+            PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'delete') _confirmDeleteGallon(context, g);
+              },
+              color: AppColors.surface,
+              tooltip: 'More',
+              icon: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(children: [
+                    Icon(Icons.delete_outline, color: AppColors.danger, size: 16),
+                    const SizedBox(width: 8),
+                    Text('Delete gallon',
+                        style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                  ]),
+                ),
+              ],
+            ),
+          ]),
+        ]),
+      ),
+    ]);
   }
 
   // ── Gallon detail card (shown after scan/lookup) ──────────────────────────

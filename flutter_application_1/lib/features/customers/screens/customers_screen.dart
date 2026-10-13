@@ -26,6 +26,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
   late final Stream<QuerySnapshot> _customersStream;
   bool _seederRunning = false;
 
+  // ── Phone card expansion ──────────────────────────────────────────────────
+  final Set<String> _expandedIds = {};
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +103,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
               return a.firstName.toLowerCase()
                   .compareTo(b.firstName.toLowerCase());
             });
+
+          final isPhone = MediaQuery.sizeOf(context).width < 600;
+          if (isPhone) {
+            return _buildPhoneLayout(
+                context, customers, displayedCustomers,
+                total, regular, newCount, verified);
+          }
 
           return SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -403,6 +413,310 @@ class _CustomersScreenState extends State<CustomersScreen> {
       ),
     );
   }
+
+  // ── Phone layout ─────────────────────────────────────────────────────────
+
+  Widget _buildPhoneLayout(
+    BuildContext context,
+    List<CustomerModel> all,
+    List<CustomerModel> displayed,
+    int total, int regular, int newCount, int verified,
+  ) {
+    final nameCounts = <String, int>{};
+    for (final c in displayed) {
+      nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // ── Stacked header ──────────────────────────────────────────
+        Text('Customer Management', style: AppTextStyles.pageTitle),
+        Text('View and manage registered customer accounts.',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+        const SizedBox(height: 10),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          if (widget.role == 'admin')
+            OutlinedButton.icon(
+              onPressed: _seederRunning ? null : () => _normalizePhones(context),
+              icon: _seederRunning
+                  ? const SizedBox(
+                      width: 14, height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.auto_fix_high, size: 16),
+              label: const Text('Migrate Phones'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.muted,
+                side: BorderSide(color: AppColors.border),
+              ),
+            ),
+          ElevatedButton.icon(
+            onPressed: () => _showAddDialog(context),
+            icon: const Icon(Icons.person_add, size: 16),
+            label: const Text('Add Customer'),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: AppColors.onAccent),
+          ),
+        ]),
+        const SizedBox(height: 16),
+
+        // ── 2-col KPI grid ──────────────────────────────────────────
+        Row(children: [
+          Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
+          const SizedBox(width: 10),
+          Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
+          const SizedBox(width: 10),
+          Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
+        ]),
+        const SizedBox(height: 16),
+
+        // ── Search bar ──────────────────────────────────────────────
+        SizedBox(
+          height: 40,
+          child: TextField(
+            controller: _searchCtrl,
+            style: TextStyle(fontSize: 13, color: AppColors.text),
+            decoration: InputDecoration(
+              hintText: 'Search customers…',
+              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+              prefixIcon: Icon(Icons.search, size: 16, color: AppColors.muted),
+              prefixIconConstraints:
+                  const BoxConstraints(minWidth: 40, minHeight: 40),
+              suffixIcon: _searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: Icon(Icons.close, size: 16, color: AppColors.muted),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _searchQuery = '');
+                      },
+                    )
+                  : null,
+              filled: true,
+              fillColor: AppColors.surface2,
+              isDense: true,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.border)),
+              focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                  borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // ── Card list ───────────────────────────────────────────────
+        if (all.isEmpty)
+          _phoneEmptyState(Icons.people_outline, 'No customers yet',
+              'Tap Add Customer to get started')
+        else if (displayed.isEmpty)
+          _phoneEmptyState(Icons.search_off,
+              'No results for "${_searchQuery.trim()}"',
+              'Try a different name, phone, or address')
+        else
+          ...displayed.map((c) {
+            final showCode = (nameCounts[c.fullName] ?? 0) > 1;
+            final isExp = _expandedIds.contains(c.id);
+            return _phoneCard(context, c, isExp, showCode);
+          }),
+      ]),
+    );
+  }
+
+  Widget _phoneEmptyState(IconData icon, String title, String sub) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48),
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 44, color: AppColors.muted.withValues(alpha: 0.5)),
+            const SizedBox(height: 10),
+            Text(title, style: TextStyle(fontSize: 14, color: AppColors.muted)),
+            const SizedBox(height: 4),
+            Text(sub, style: TextStyle(fontSize: 12, color: AppColors.border),
+                textAlign: TextAlign.center),
+          ]),
+        ),
+      );
+
+  Widget _phoneCard(BuildContext context, CustomerModel c,
+      bool isExp, bool showCode) {
+    return GestureDetector(
+      onTap: () => setState(() {
+        if (isExp) { _expandedIds.remove(c.id); }
+        else if (c.id != null) { _expandedIds.add(c.id!); }
+      }),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          border: Border.all(color: AppColors.border),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // ── Collapsed row ────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(children: [
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+                child: Text(
+                  c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
+                  style: TextStyle(color: AppColors.accent, fontSize: 14,
+                      fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(c.fullName,
+                    style: TextStyle(color: AppColors.text, fontSize: 14,
+                        fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis),
+                if (showCode)
+                  Text(CustomerModel.codeFromId(c.id),
+                      style: TextStyle(color: AppColors.muted, fontSize: 11)),
+              ])),
+              const SizedBox(width: 8),
+              // Verified badge
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: c.verified
+                      ? AppColors.accent2.withValues(alpha: 0.12)
+                      : AppColors.surface2,
+                  border: Border.all(
+                      color: c.verified
+                          ? AppColors.accent2.withValues(alpha: 0.4)
+                          : AppColors.border),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  c.verified ? 'Verified' : 'Unverified',
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: c.verified ? AppColors.accent2 : AppColors.muted,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Icon(isExp ? Icons.expand_less : Icons.expand_more,
+                  color: AppColors.muted, size: 18),
+            ]),
+          ),
+
+          // ── Expanded content ─────────────────────────────────────
+          if (isExp) ...[
+            Divider(color: AppColors.border, height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                _phoneDetailRow(Icons.qr_code, 'Code',
+                    CustomerModel.codeFromId(c.id)),
+                _phoneDetailRow(Icons.phone, 'Phone',
+                    formatPHPhone(c.contact)),
+                _phoneDetailRow(Icons.location_on_outlined, 'Address',
+                    c.address),
+                _phoneDetailRow(Icons.category_outlined, 'Type', c.type),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  _phoneActionBtn(
+                    Icons.water_drop_outlined, 'Gallons', AppColors.accent,
+                    () => _showGallonsDialog(context, c),
+                  ),
+                  _phoneActionBtn(
+                    c.verified
+                        ? Icons.radio_button_unchecked
+                        : Icons.verified_user,
+                    c.verified ? 'Unverify' : 'Verify',
+                    c.verified ? AppColors.muted : AppColors.accent2,
+                    () => _toggleVerify(context, c),
+                  ),
+                  _phoneActionBtn(Icons.edit, 'Edit', AppColors.muted,
+                      () => _showEditDialog(context, c)),
+                  PopupMenuButton<String>(
+                    onSelected: (v) {
+                      if (v == 'delete') _confirmDelete(context, c);
+                    },
+                    color: AppColors.surface,
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Row(children: [
+                          Icon(Icons.delete_outline,
+                              color: AppColors.danger, size: 16),
+                          const SizedBox(width: 8),
+                          Text('Delete',
+                              style: TextStyle(
+                                  color: AppColors.danger, fontSize: 13)),
+                        ]),
+                      ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface2,
+                        border: Border.all(color: AppColors.border),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(Icons.more_vert,
+                          size: 16, color: AppColors.muted),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _phoneDetailRow(IconData icon, String label, String value) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Icon(icon, size: 13, color: AppColors.muted),
+      const SizedBox(width: 8),
+      Text('$label: ', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      Expanded(
+        child: Text(value,
+            style: TextStyle(fontSize: 12, color: AppColors.text2)),
+      ),
+    ]),
+  );
+
+  Widget _phoneActionBtn(IconData icon, String label, Color color,
+      VoidCallback onTap) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.3)),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 13, color: color),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(
+                fontSize: 12, color: color, fontWeight: FontWeight.w500)),
+          ]),
+        ),
+      );
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
