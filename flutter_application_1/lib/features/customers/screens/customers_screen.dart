@@ -26,9 +26,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
   late final Stream<QuerySnapshot> _customersStream;
   bool _seederRunning = false;
 
-  // ── Phone card expansion ──────────────────────────────────────────────────
-  final Set<String> _expandedIds = {};
-
   @override
   void initState() {
     super.initState();
@@ -78,7 +75,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               .map((d) => CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
               .toList();
           final total    = customers.length;
-          final regular  = customers.where((c) => c.type == 'Regular').length;
+          final regular  = customers.where((c) => c.type == 'Regular' || c.type == 'Subscribed').length;
           final newCount = customers.where((c) => c.type == 'New').length;
           final verified = customers.where((c) => c.verified).length;
 
@@ -104,11 +101,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   .compareTo(b.firstName.toLowerCase());
             });
 
-          final isPhone = MediaQuery.sizeOf(context).width < 600;
-          if (isPhone) {
-            return _buildPhoneLayout(
+          final screenWidth = MediaQuery.sizeOf(context).width;
+          final isNarrow = screenWidth < 1024;
+          final isPhone  = screenWidth < 600;
+          if (isNarrow) {
+            return _buildListLayout(
                 context, customers, displayedCustomers,
-                total, regular, newCount, verified);
+                total, regular, newCount, verified,
+                isPhone: isPhone);
           }
 
           return SingleChildScrollView(
@@ -414,26 +414,28 @@ class _CustomersScreenState extends State<CustomersScreen> {
     );
   }
 
-  // ── Phone layout ─────────────────────────────────────────────────────────
+  // ── Narrow layout (phone < 600 and tablet 600–1023) ──────────────────────
 
-  Widget _buildPhoneLayout(
+  Widget _buildListLayout(
     BuildContext context,
     List<CustomerModel> all,
     List<CustomerModel> displayed,
-    int total, int regular, int newCount, int verified,
-  ) {
+    int total, int regular, int newCount, int verified, {
+    required bool isPhone,
+  }) {
     final nameCounts = <String, int>{};
     for (final c in displayed) {
       nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
     }
     final showEmpty = all.isEmpty || displayed.isEmpty;
+
     return CustomScrollView(
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           sliver: SliverToBoxAdapter(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // ── Stacked header ────────────────────────────────────────
+              // ── Page header ────────────────────────────────────────────
               Text('Customer Management', style: AppTextStyles.pageTitle),
               Text('View and manage registered customer accounts.',
                   style: TextStyle(fontSize: 12, color: AppColors.muted)),
@@ -441,12 +443,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Wrap(spacing: 8, runSpacing: 8, children: [
                 if (widget.role == 'admin')
                   OutlinedButton.icon(
-                    onPressed:
-                        _seederRunning ? null : () => _normalizePhones(context),
+                    onPressed: _seederRunning ? null : () => _normalizePhones(context),
                     icon: _seederRunning
                         ? const SizedBox(
-                            width: 14,
-                            height: 14,
+                            width: 14, height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.auto_fix_high, size: 16),
                     label: const Text('Migrate Phones'),
@@ -466,21 +466,54 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ]),
               const SizedBox(height: 16),
 
-              // ── 2-col KPI grid ────────────────────────────────────────
-              Row(children: [
-                Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
-                const SizedBox(width: 10),
-                Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
-              ]),
-              const SizedBox(height: 10),
-              Row(children: [
-                Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
-                const SizedBox(width: 10),
-                Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
-              ]),
+              // ── KPI grid — 2-col on phone, 4-col on tablet ─────────────
+              if (isPhone) ...[
+                Row(children: [
+                  Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
+                  const SizedBox(width: 10),
+                  Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
+                  const SizedBox(width: 10),
+                  Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
+                ]),
+              ] else
+                Row(children: [
+                  Expanded(child: KpiCard(label: 'Total',    value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people,        horizontal: true)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(label: 'Regular',  value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person,        horizontal: true)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add,    horizontal: true)),
+                  const SizedBox(width: 12),
+                  Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user, horizontal: true)),
+                ]),
               const SizedBox(height: 16),
 
-              // ── Search bar ────────────────────────────────────────────
+              // ── Subscribed-type migration reminder ──────────────────────
+              if (all.any((c) => c.type == 'Subscribed')) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn.withValues(alpha: 0.08),
+                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.info_outline, size: 13, color: AppColors.warn),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Some customers still have type "Subscribed". '
+                      'Run the seeder\'s Subscribed→Regular migration to fix this.',
+                      style: TextStyle(fontSize: 11, color: AppColors.warn),
+                    )),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // ── Search bar ──────────────────────────────────────────────
               SizedBox(
                 height: 40,
                 child: TextField(
@@ -489,14 +522,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   decoration: InputDecoration(
                     hintText: 'Search customers…',
                     hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                    prefixIcon:
-                        Icon(Icons.search, size: 16, color: AppColors.muted),
+                    prefixIcon: Icon(Icons.search, size: 16, color: AppColors.muted),
                     prefixIconConstraints:
                         const BoxConstraints(minWidth: 40, minHeight: 40),
                     suffixIcon: _searchQuery.isNotEmpty
                         ? IconButton(
-                            icon: Icon(Icons.close,
-                                size: 16, color: AppColors.muted),
+                            icon: Icon(Icons.close, size: 16, color: AppColors.muted),
                             onPressed: () {
                               _searchCtrl.clear();
                               setState(() => _searchQuery = '');
@@ -516,19 +547,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                         borderSide: BorderSide(color: AppColors.border)),
                     focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(8),
-                        borderSide:
-                            BorderSide(color: AppColors.accent, width: 1.5)),
+                        borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
 
-              // ── Empty states ──────────────────────────────────────────
+              // ── Empty states ────────────────────────────────────────────
               if (all.isEmpty)
-                _phoneEmptyState(Icons.people_outline, 'No customers yet',
+                _narrowEmptyState(Icons.people_outline, 'No customers yet',
                     'Tap Add Customer to get started')
               else if (displayed.isEmpty)
-                _phoneEmptyState(
+                _narrowEmptyState(
                     Icons.search_off,
                     'No results for "${_searchQuery.trim()}"',
                     'Try a different name, phone, or address'),
@@ -536,7 +566,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           ),
         ),
 
-        // ── Customer cards — lazy SliverList ──────────────────────────
+        // ── Customer list — lazy SliverList ───────────────────────────
         if (!showEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
@@ -545,20 +575,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 (_, i) {
                   final c = displayed[i];
                   final showCode = (nameCounts[c.fullName] ?? 0) > 1;
-                  final isExp = _expandedIds.contains(c.id);
-                  return _phoneCard(context, c, isExp, showCode);
+                  return _listRow(context, c, showCode, isPhone);
                 },
                 childCount: displayed.length,
               ),
             ),
           ),
 
-        const SliverPadding(padding: EdgeInsets.only(bottom: 16)),
+        const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
       ],
     );
   }
 
-  Widget _phoneEmptyState(IconData icon, String title, String sub) =>
+  Widget _narrowEmptyState(IconData icon, String title, String sub) =>
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 48),
         child: Center(
@@ -573,176 +602,202 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
       );
 
-  Widget _phoneCard(BuildContext context, CustomerModel c,
-      bool isExp, bool showCode) {
-    return GestureDetector(
-      onTap: () => setState(() {
-        if (isExp) { _expandedIds.remove(c.id); }
-        else if (c.id != null) { _expandedIds.add(c.id!); }
-      }),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          border: Border.all(color: AppColors.border),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          // ── Collapsed row ────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: AppColors.accent.withValues(alpha: 0.15),
-                child: Text(
-                  c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
-                  style: TextStyle(color: AppColors.accent, fontSize: 14,
-                      fontWeight: FontWeight.bold),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(c.fullName,
-                    style: TextStyle(color: AppColors.text, fontSize: 14,
-                        fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis),
-                if (showCode)
-                  Text(CustomerModel.codeFromId(c.id),
-                      style: TextStyle(color: AppColors.muted, fontSize: 11)),
-              ])),
-              const SizedBox(width: 8),
-              // Verified badge
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: c.verified
-                      ? AppColors.accent2.withValues(alpha: 0.12)
-                      : AppColors.surface2,
-                  border: Border.all(
-                      color: c.verified
-                          ? AppColors.accent2.withValues(alpha: 0.4)
-                          : AppColors.border),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  c.verified ? 'Verified' : 'Unverified',
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: c.verified ? AppColors.accent2 : AppColors.muted,
-                      fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Icon(isExp ? Icons.expand_less : Icons.expand_more,
-                  color: AppColors.muted, size: 18),
-            ]),
+  Widget _listRow(BuildContext context, CustomerModel c,
+      bool showCode, bool isPhone) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: () => _showDetailCard(context, c, isPhone),
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(10),
           ),
-
-          // ── Expanded content ─────────────────────────────────────
-          if (isExp) ...[
-            Divider(color: AppColors.border, height: 1),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                _phoneDetailRow(Icons.qr_code, 'Code',
-                    CustomerModel.codeFromId(c.id)),
-                _phoneDetailRow(Icons.phone, 'Phone',
-                    formatPHPhone(c.contact)),
-                _phoneDetailRow(Icons.location_on_outlined, 'Address',
-                    c.address),
-                _phoneDetailRow(Icons.category_outlined, 'Type', c.type),
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  _phoneActionBtn(
-                    Icons.water_drop_outlined, 'Gallons', AppColors.accent,
-                    () => _showGallonsDialog(context, c),
-                  ),
-                  _phoneActionBtn(
-                    c.verified
-                        ? Icons.radio_button_unchecked
-                        : Icons.verified_user,
-                    c.verified ? 'Unverify' : 'Verify',
-                    c.verified ? AppColors.muted : AppColors.accent2,
-                    () => _toggleVerify(context, c),
-                  ),
-                  _phoneActionBtn(Icons.edit, 'Edit', AppColors.muted,
-                      () => _showEditDialog(context, c)),
-                  PopupMenuButton<String>(
-                    onSelected: (v) {
-                      if (v == 'delete') _confirmDelete(context, c);
-                    },
-                    color: AppColors.surface,
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Row(children: [
-                          Icon(Icons.delete_outline,
-                              color: AppColors.danger, size: 16),
-                          const SizedBox(width: 8),
-                          Text('Delete',
-                              style: TextStyle(
-                                  color: AppColors.danger, fontSize: 13)),
-                        ]),
-                      ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface2,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Icon(Icons.more_vert,
-                          size: 16, color: AppColors.muted),
-                    ),
-                  ),
-                ]),
-              ]),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(children: [
+            CircleAvatar(
+              radius: 20,
+              backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+              child: Text(
+                c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
+                style: TextStyle(color: AppColors.accent, fontSize: 15,
+                    fontWeight: FontWeight.bold),
+              ),
             ),
-          ],
-        ]),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(c.fullName,
+                      style: TextStyle(color: AppColors.text, fontSize: 14,
+                          fontWeight: FontWeight.w600),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1),
+                  if (showCode)
+                    Text(CustomerModel.codeFromId(c.id),
+                        style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            _verifiedBadge(c.verified),
+            const SizedBox(width: 6),
+            Icon(Icons.chevron_right, color: AppColors.muted, size: 20),
+          ]),
+        ),
       ),
     );
   }
 
-  Widget _phoneDetailRow(IconData icon, String label, String value) => Padding(
-    padding: const EdgeInsets.only(bottom: 6),
-    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Icon(icon, size: 13, color: AppColors.muted),
-      const SizedBox(width: 8),
-      Text('$label: ', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-      Expanded(
-        child: Text(value,
-            style: TextStyle(fontSize: 12, color: AppColors.text2)),
-      ),
-    ]),
+  Widget _verifiedBadge(bool verified) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+      color: verified
+          ? AppColors.accent2.withValues(alpha: 0.12)
+          : AppColors.surface2,
+      border: Border.all(
+          color: verified
+              ? AppColors.accent2.withValues(alpha: 0.4)
+              : AppColors.border),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      verified ? 'Verified' : 'Unverified',
+      style: TextStyle(
+          fontSize: 10,
+          color: verified ? AppColors.accent2 : AppColors.muted,
+          fontWeight: FontWeight.w600),
+    ),
   );
 
-  Widget _phoneActionBtn(IconData icon, String label, Color color,
-      VoidCallback onTap) =>
-      GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.08),
-            border: Border.all(color: color.withValues(alpha: 0.3)),
-            borderRadius: BorderRadius.circular(6),
+  void _showDetailCard(BuildContext context, CustomerModel c, bool isPhone) {
+    if (isPhone) {
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (sheetCtx) => DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.5,
+          maxChildSize: 0.95,
+          expand: false,
+          builder: (_, scrollCtrl) => Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+            ),
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 4),
+                child: Container(
+                  width: 40, height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _CustomerDetailContent(
+                  customer: c,
+                  role: widget.role,
+                  scrollController: scrollCtrl,
+                  onGallons: () => _showGallonsDialog(context, c),
+                  onEdit: () => _showEditDialog(context, c),
+                  onToggleVerify: () => _toggleVerify(context, c),
+                  onToggleBlock: () => _toggleBlock(context, c),
+                  onDelete: () {
+                    Navigator.pop(sheetCtx);
+                    _confirmDelete(context, c);
+                  },
+                  onClose: () => Navigator.pop(sheetCtx),
+                ),
+              ),
+            ]),
           ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 13, color: color),
-            const SizedBox(width: 5),
-            Text(label, style: TextStyle(
-                fontSize: 12, color: color, fontWeight: FontWeight.w500)),
-          ]),
         ),
       );
+    } else {
+      showDialog(
+        context: context,
+        builder: (dlgCtx) => Dialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                child: _CustomerDetailContent(
+                  customer: c,
+                  role: widget.role,
+                  onGallons: () => _showGallonsDialog(context, c),
+                  onEdit: () => _showEditDialog(context, c),
+                  onToggleVerify: () => _toggleVerify(context, c),
+                  onToggleBlock: () => _toggleBlock(context, c),
+                  onDelete: () {
+                    Navigator.pop(dlgCtx);
+                    _confirmDelete(context, c);
+                  },
+                  onClose: () => Navigator.pop(dlgCtx),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+    }
+  }
+
+  void _toggleBlock(BuildContext context, CustomerModel c) {
+    final willBlock = !c.blocked;
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text(
+          willBlock ? 'Block Customer?' : 'Unblock Customer?',
+          style: TextStyle(color: AppColors.text, fontSize: 16,
+              fontWeight: FontWeight.bold),
+        ),
+        content: Text(
+          willBlock
+              ? 'Block ${c.fullName} from placing new orders?'
+              : 'Allow ${c.fullName} to place orders again?',
+          style: TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: willBlock ? AppColors.danger : AppColors.accent2,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              if (willBlock) {
+                await FirestoreService.blockCustomer(c.id!);
+              } else {
+                await FirestoreService.unblockCustomer(c.id!);
+              }
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: Text(willBlock ? 'Block' : 'Unblock'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _displayType(String type) =>
+      type == 'Subscribed' ? 'Regular' : type;
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
@@ -751,8 +806,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
       fontWeight: FontWeight.w600, letterSpacing: 0.5);
 
   Widget _typeChip(String type) {
-    final color = type == 'Regular' ? AppColors.accent2
-        : type == 'New' ? AppColors.warn
+    final display = _displayType(type);
+    final color = display == 'Regular' ? AppColors.accent2
+        : display == 'New' ? AppColors.warn
         : AppColors.muted;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -761,7 +817,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
         border: Border.all(color: color.withValues(alpha: 0.4)),
         borderRadius: BorderRadius.circular(4),
       ),
-      child: Text(type, style: TextStyle(fontSize: 11, color: color,
+      child: Text(display, style: TextStyle(fontSize: 11, color: color,
           fontWeight: FontWeight.w500)),
     );
   }
@@ -1537,4 +1593,261 @@ class _GallonsDialogState extends State<_GallonsDialog> {
       ),
     );
   }
+}
+
+// ── Customer detail card content ─────────────────────────────────────────────
+
+class _CustomerDetailContent extends StatelessWidget {
+  final CustomerModel customer;
+  final String role;
+  final ScrollController? scrollController;
+  final VoidCallback onGallons;
+  final VoidCallback onEdit;
+  final VoidCallback onToggleVerify;
+  final VoidCallback onToggleBlock;
+  final VoidCallback onDelete;
+  final VoidCallback onClose;
+
+  const _CustomerDetailContent({
+    required this.customer,
+    required this.role,
+    this.scrollController,
+    required this.onGallons,
+    required this.onEdit,
+    required this.onToggleVerify,
+    required this.onToggleBlock,
+    required this.onDelete,
+    required this.onClose,
+  });
+
+  String _maskPhone(String contact) {
+    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.length >= 4) {
+      return '•••• ${digits.substring(digits.length - 4)}';
+    }
+    return contact.isNotEmpty ? contact : '—';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = customer;
+    final aqCode = CustomerModel.codeFromId(c.id);
+    final displayType = _CustomersScreenState._displayType(c.type);
+    final typeColor = displayType == 'Regular'
+        ? AppColors.accent2
+        : displayType == 'New'
+            ? AppColors.warn
+            : AppColors.muted;
+
+    return ListView(
+      controller: scrollController,
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+      shrinkWrap: scrollController == null,
+      children: [
+        // ── Header ──────────────────────────────────────────────────────
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          CircleAvatar(
+            radius: 26,
+            backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+            child: Text(
+              c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
+              style: TextStyle(color: AppColors.accent, fontSize: 20,
+                  fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.fullName,
+                  style: TextStyle(color: AppColors.text, fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 2),
+              Text(aqCode,
+                  style: TextStyle(color: AppColors.muted, fontSize: 12)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                _badge(
+                  label: c.verified ? 'Verified' : 'Unverified',
+                  color: c.verified ? AppColors.accent2 : AppColors.muted,
+                  icon: c.verified
+                      ? Icons.verified_user
+                      : Icons.radio_button_unchecked,
+                ),
+                _badge(label: displayType, color: typeColor),
+                if (c.blocked)
+                  _badge(label: 'Blocked', color: AppColors.danger),
+              ]),
+            ]),
+          ),
+          IconButton(
+            icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+            onPressed: onClose,
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+          ),
+        ]),
+
+        const SizedBox(height: 16),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 14),
+
+        // ── Info ─────────────────────────────────────────────────────────
+        _infoRow(Icons.phone_outlined, 'Phone', _maskPhone(c.contact)),
+        const SizedBox(height: 8),
+        _infoRow(Icons.location_on_outlined, 'Address',
+            c.address.isNotEmpty ? c.address : '—'),
+
+        const SizedBox(height: 16),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 14),
+
+        // ── Gallons row ──────────────────────────────────────────────────
+        InkWell(
+          onTap: onGallons,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(children: [
+              Container(
+                width: 32, height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.water_drop_outlined,
+                    color: AppColors.accent, size: 16),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text('Gallons',
+                  style: TextStyle(color: AppColors.text, fontSize: 13,
+                      fontWeight: FontWeight.w500))),
+              Icon(Icons.chevron_right, color: AppColors.muted, size: 18),
+            ]),
+          ),
+        ),
+
+        const SizedBox(height: 14),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 16),
+
+        // ── Action buttons ───────────────────────────────────────────────
+        Row(children: [
+          Expanded(child: _actionBtn(
+            icon: c.verified ? Icons.radio_button_unchecked : Icons.verified_user,
+            label: c.verified ? 'Unverify' : 'Verify',
+            color: c.verified ? AppColors.muted : AppColors.accent2,
+            onTap: onToggleVerify,
+          )),
+          const SizedBox(width: 10),
+          Expanded(child: _actionBtn(
+            icon: c.blocked ? Icons.lock_open_outlined : Icons.block,
+            label: c.blocked ? 'Unblock' : 'Block',
+            color: c.blocked ? AppColors.accent2 : AppColors.warn,
+            onTap: onToggleBlock,
+          )),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: _actionBtn(
+            icon: Icons.edit_outlined,
+            label: 'Edit',
+            color: AppColors.muted,
+            onTap: onEdit,
+          )),
+          const SizedBox(width: 10),
+          // Destructive actions in ⋮ overflow
+          SizedBox(
+            height: 44,
+            child: PopupMenuButton<String>(
+              onSelected: (v) {
+                if (v == 'delete') onDelete();
+              },
+              color: AppColors.surface,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'delete',
+                  child: Row(children: [
+                    Icon(Icons.delete_outline, color: AppColors.danger, size: 16),
+                    const SizedBox(width: 8),
+                    Text('Delete',
+                        style: TextStyle(color: AppColors.danger, fontSize: 13)),
+                  ]),
+                ),
+              ],
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Center(
+                  child: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
+                ),
+              ),
+            ),
+          ),
+        ]),
+      ],
+    );
+  }
+
+  Widget _badge({required String label, required Color color, IconData? icon}) =>
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 10, color: color),
+            const SizedBox(width: 3),
+          ],
+          Text(label,
+              style: TextStyle(fontSize: 10, color: color,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  Widget _infoRow(IconData icon, String label, String value) =>
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, size: 14, color: AppColors.muted),
+        const SizedBox(width: 10),
+        SizedBox(
+          width: 52,
+          child: Text(label,
+              style: TextStyle(fontSize: 12, color: AppColors.muted,
+                  fontWeight: FontWeight.w500)),
+        ),
+        Expanded(child: Text(value,
+            style: TextStyle(fontSize: 12, color: AppColors.text2))),
+      ]);
+
+  Widget _actionBtn({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) =>
+      GestureDetector(
+        onTap: onTap,
+        child: Container(
+          height: 44,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            border: Border.all(color: color.withValues(alpha: 0.3)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(icon, size: 14, color: color),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(fontSize: 12, color: color,
+                    fontWeight: FontWeight.w500)),
+          ]),
+        ),
+      );
 }

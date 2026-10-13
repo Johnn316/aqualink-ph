@@ -7,6 +7,7 @@ class CustomerModel {
   final String address;
   final String type;
   final bool verified;
+  final bool blocked;
   final DateTime? createdAt;
 
   String get customerCode => codeFromId(id);
@@ -53,6 +54,7 @@ class CustomerModel {
     required this.address,
     this.type = 'Regular',
     this.verified = false,
+    this.blocked  = false,
     this.createdAt,
   });
 
@@ -64,6 +66,7 @@ class CustomerModel {
     'address':   address,
     'type':      type,
     'verified':  verified,
+    'blocked':   blocked,
   };
 
   factory CustomerModel.fromMap(String id, Map<String, dynamic> map) {
@@ -88,6 +91,7 @@ class CustomerModel {
       address:   (map['address']  ?? '') as String,
       type:      (map['type']     ?? 'Regular') as String,
       verified:  map['verified']  as bool? ?? false,
+      blocked:   map['blocked']   as bool? ?? false,
     );
   }
 }
