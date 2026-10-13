@@ -1,3 +1,6 @@
+import 'dart:async' show unawaited;
+import 'dart:js_interop';
+
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -40,10 +43,12 @@ void main() async {
     ),
   );
   runApp(AquaLinkApp(portal: _getPortal()));
-  // Remove the HTML splash the moment Flutter's first frame is painted,
-  // giving a seamless handoff with no blank-page gap.
+  // Remove the HTML splash only after BOTH Flutter's first frame AND the
+  // bundled fonts are ready, so the handoff is always seamless.
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    web.document.getElementById('_al_splash')?.remove();
+    unawaited(web.document.fonts.ready.toDart.whenComplete(() {
+      web.document.getElementById('_al_splash')?.remove();
+    }));
   });
 }
 
@@ -85,11 +90,13 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
       theme: ThemeData(
         brightness: Brightness.light,
         scaffoldBackgroundColor: AppColors.bg,
+        fontFamily: 'Inter',
         useMaterial3: false,
       ),
       darkTheme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.bg,
+        fontFamily: 'Inter',
         useMaterial3: false,
       ),
       // No named routes — _AuthGate's StreamBuilder handles all routing.

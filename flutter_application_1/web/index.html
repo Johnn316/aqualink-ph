@@ -25,7 +25,49 @@
   <link rel="icon" type="image/png" href="favicon.png"/>
   <title>AquaLink PH</title>
   <link rel="manifest" href="manifest.json">
+  <!--
+    Preload Inter-Medium (weight 500) — used for the splash subtitle.
+    crossorigin is required by browsers for all font preloads.
+    The file lives at assets/fonts/ in the Flutter web build output.
+  -->
+  <link rel="preload" href="assets/fonts/Inter-Medium.ttf" as="font" type="font/ttf" crossorigin>
   <style>
+    /*
+     * Bundle Inter as @font-face so the HTML splash and Flutter use the
+     * same physical font files.  font-display:block on the 500-weight face
+     * (used in the splash subtitle) ensures the browser never shows a
+     * fallback during the splash; all other weights use swap so body text
+     * does not block rendering.
+     */
+    @font-face {
+      font-family: 'Inter';
+      src: url('assets/fonts/Inter-Medium.ttf') format('truetype');
+      font-weight: 500;
+      font-style: normal;
+      font-display: block;
+    }
+    @font-face {
+      font-family: 'Inter';
+      src: url('assets/fonts/Inter-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Inter';
+      src: url('assets/fonts/Inter-SemiBold.ttf') format('truetype');
+      font-weight: 600;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: 'Inter';
+      src: url('assets/fonts/Inter-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
     /* ── HTML splash — visible from first byte, removed after Flutter's first frame ── */
     /* Default palette: dark (app default; data-aql-theme="dark" is also set explicitly). */
     #_al_splash {
@@ -47,7 +89,8 @@
       margin-bottom: 20px;
     }
     #_al_splash .al-title {
-      font-family: Consolas, 'Courier New', monospace;
+      /* 'Courier New', monospace matches Flutter's fontFamily:'monospace' resolution */
+      font-family: 'Courier New', monospace;
       font-size: 20px;
       font-weight: bold;
       color: #E0F0FF;
@@ -55,11 +98,14 @@
       -webkit-font-smoothing: antialiased;
     }
     #_al_splash .al-sub {
+      /* Inter-Medium matches Flutter's _splashScaffold subtitle (fontWeight: w500,
+         fontFamily: 'Inter' inherited from ThemeData) */
+      font-family: 'Inter', system-ui, sans-serif;
       font-size: 12px;
       font-weight: 500;
       color: #00C49A;
       margin: 0 0 28px;
-      font-family: system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
     #_al_splash .al-ring {
       width: 24px; height: 24px;
