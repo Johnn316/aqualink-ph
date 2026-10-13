@@ -765,42 +765,55 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final willBlock = !c.blocked;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text(
-          willBlock ? 'Block Customer?' : 'Unblock Customer?',
-          style: TextStyle(color: AppColors.text, fontSize: 16,
-              fontWeight: FontWeight.bold),
-        ),
-        content: Text(
-          willBlock
-              ? 'Block ${c.fullName} from placing new orders?'
-              : 'Allow ${c.fullName} to place orders again?',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: willBlock ? AppColors.danger : AppColors.accent2,
-              foregroundColor: Colors.white,
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Text(
+              willBlock ? 'Block Customer?' : 'Unblock Customer?',
+              style: TextStyle(color: AppColors.text, fontSize: 16,
+                  fontWeight: FontWeight.bold),
             ),
-            onPressed: () async {
-              if (willBlock) {
-                await FirestoreService.blockCustomer(c.id!);
-              } else {
-                await FirestoreService.unblockCustomer(c.id!);
-              }
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: Text(willBlock ? 'Block' : 'Unblock'),
+            content: Text(
+              willBlock
+                  ? 'Block ${c.fullName} from placing new orders?'
+                  : 'Allow ${c.fullName} to place orders again?',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: willBlock ? AppColors.danger : AppColors.accent2,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    if (willBlock) {
+                      await FirestoreService.blockCustomer(c.id!);
+                    } else {
+                      await FirestoreService.unblockCustomer(c.id!);
+                    }
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : Text(willBlock ? 'Block' : 'Unblock'),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -880,38 +893,51 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final willVerify = !c.verified;
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text(willVerify ? 'Mark as Verified?' : 'Remove Verification?',
-            style: TextStyle(color: AppColors.text, fontSize: 16,
-                fontWeight: FontWeight.bold)),
-        content: Text(
-          willVerify
-              ? 'Mark ${c.fullName} as a verified customer?'
-              : 'Remove verified status from ${c.fullName}?',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: willVerify
-                  ? AppColors.accent2
-                  : AppColors.warn,
-              foregroundColor: willVerify ? AppColors.onAccent2 : AppColors.onWarn,
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Text(willVerify ? 'Mark as Verified?' : 'Remove Verification?',
+                style: TextStyle(color: AppColors.text, fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+            content: Text(
+              willVerify
+                  ? 'Mark ${c.fullName} as a verified customer?'
+                  : 'Remove verified status from ${c.fullName}?',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
             ),
-            onPressed: () async {
-              await FirestoreService.verifyCustomer(c.id!, verified: willVerify);
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: Text(willVerify ? 'Mark Verified' : 'Remove'),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: willVerify
+                      ? AppColors.accent2
+                      : AppColors.warn,
+                  foregroundColor: willVerify ? AppColors.onAccent2 : AppColors.onWarn,
+                ),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await FirestoreService.verifyCustomer(c.id!, verified: willVerify);
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : Text(willVerify ? 'Mark Verified' : 'Remove'),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1289,6 +1315,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   void _showAddGallonDialog(BuildContext context, CustomerModel c) {
     int qty = 1;
+    bool working = false;
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1330,7 +1357,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 const SizedBox(height: 20),
                 Row(children: [
                   Expanded(child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx),
+                    onPressed: working ? null : () => Navigator.pop(ctx),
                     style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.muted,
                         side: BorderSide(color: AppColors.border)),
@@ -1341,15 +1368,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.accent,
                         foregroundColor: Colors.white),
-                    icon: const Icon(Icons.qr_code, size: 16),
+                    icon: working
+                        ? const SizedBox(width: 16, height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2,
+                                color: Colors.white))
+                        : const Icon(Icons.qr_code, size: 16),
                     label: const Text('Register'),
-                    onPressed: () async {
-                      await FirestoreService.addGallonsForCustomer(
-                        customerId: c.id!,
-                        customerName: c.fullName,
-                        quantity: qty,
-                      );
-                      if (ctx.mounted) Navigator.pop(ctx);
+                    onPressed: working ? null : () async {
+                      setS(() => working = true);
+                      try {
+                        await FirestoreService.addGallonsForCustomer(
+                          customerId: c.id!,
+                          customerName: c.fullName,
+                          quantity: qty,
+                        );
+                      } finally {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
                     },
                   )),
                 ]),

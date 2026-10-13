@@ -100,20 +100,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           .orderBy('createdAt', descending: false)
           .limit(1)
           .get();
-      debugPrint('[analytics] _initEarliestMonth: got ${snap.docs.length} docs');
-      if (snap.docs.isEmpty) {
-        debugPrint('[analytics] _initEarliestMonth: no historical orders found');
-        return;
-      }
+      if (snap.docs.isEmpty) return;
       if (!mounted) return;
       final data = snap.docs.first.data() as Map<String, dynamic>;
-      debugPrint('[analytics] _initEarliestMonth: first doc data keys=${data.keys.toList()}, createdAt=${data['createdAt']} (${data['createdAt'].runtimeType})');
       final ts = data['createdAt'] as Timestamp;
       final d  = ts.toDate();
       setState(() => _earliestMonth = DateTime(d.year, d.month));
-      debugPrint('[analytics] _initEarliestMonth: resolved to $_earliestMonth');
-    } catch (e, st) {
-      debugPrint('[analytics] _initEarliestMonth FAILED: $e\n$st');
+    } catch (_) {
     }
   }
 

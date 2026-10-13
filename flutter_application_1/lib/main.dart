@@ -28,7 +28,9 @@ String _getPortal() {
 // Injected at build time via --dart-define=BUILD_TIME=<timestamp>.
 // Printed to the browser console on every app start so deployed builds
 // can be identified without opening the source.
-const _kBuildTime = String.fromEnvironment('BUILD_TIME', defaultValue: 'dev');
+const _kBuildTime     = String.fromEnvironment('BUILD_TIME',  defaultValue: 'dev');
+// Pass --dart-define=SHOW_BUILD=true to enable auth-gate diagnostic logs.
+const _kShowBuildLogs = bool.fromEnvironment('SHOW_BUILD');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -154,9 +156,9 @@ class _AuthGateState extends State<_AuthGate> {
         _cachedUid           = cu.uid;
         _roleFuture          = AuthService.getRole();
       }
-      debugPrint('[_AuthGate] registering→false uid=${cu?.uid ?? "null"} — role cache cleared');
+      if (_kShowBuildLogs) debugPrint('[_AuthGate] registering→false uid=${cu?.uid ?? "null"} — role cache cleared');
     } else {
-      debugPrint('[_AuthGate] registering→true uid=${AuthService.currentUser?.uid ?? "null"}');
+      if (_kShowBuildLogs) debugPrint('[_AuthGate] registering→true uid=${AuthService.currentUser?.uid ?? "null"}');
     }
     if (mounted) setState(() {});
   }
@@ -233,10 +235,12 @@ class _AuthGateState extends State<_AuthGate> {
         // so this value is always current when the builder runs.
         final isRegistering = AuthService.registering.value;
 
-        debugPrint('[_AuthGate] build: uid=${snapshot.data?.uid ?? "null"} '
-            'state=${snapshot.connectionState.name} '
-            'registering=$isRegistering portal=${widget.portal} '
-            'regSplash=$_registrationSplash');
+        if (_kShowBuildLogs) {
+          debugPrint('[_AuthGate] build: uid=${snapshot.data?.uid ?? "null"} '
+              'state=${snapshot.connectionState.name} '
+              'registering=$isRegistering portal=${widget.portal} '
+              'regSplash=$_registrationSplash');
+        }
 
         // During registration the user has already seen the real screen once,
         // so the HTML splash is long gone.  Use the Flutter splash to bridge
@@ -284,7 +288,9 @@ class _AuthGateState extends State<_AuthGate> {
         final uid = user.uid;
         if (_roleFuture == null || _cachedUid != uid) {
           _cachedUid  = uid;
-          debugPrint('[_AuthGate] getRole() uid=$uid portal=${widget.portal}');
+          if (_kShowBuildLogs) {
+            debugPrint('[_AuthGate] getRole() uid=$uid portal=${widget.portal}');
+          }
           _roleFuture = AuthService.getRole();
         }
 
@@ -297,8 +303,10 @@ class _AuthGateState extends State<_AuthGate> {
                   : _emptyScreen();
             }
             final role = roleSnap.data ?? '';
-            debugPrint('[_AuthGate] role="$role" uid=${user.uid} '
-                'portal=${widget.portal}');
+            if (_kShowBuildLogs) {
+              debugPrint('[_AuthGate] role="$role" uid=${user.uid} '
+                  'portal=${widget.portal}');
+            }
 
             if (widget.portal == 'admin' && role != 'admin') {
               AuthService.signOut();

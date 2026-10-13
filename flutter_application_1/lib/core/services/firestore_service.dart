@@ -563,6 +563,43 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
+  /// Cancels an order and atomically restores inventory in one transaction.
+  /// Pass [inventoryItemName] for new-gallon orders that deducted stock;
+  /// omit it (null) for refill orders that did not touch inventory.
+  static Future<void> cancelOrderAndRestoreInventory(
+    String orderId, {
+    String? inventoryItemName,
+    int qty = 1,
+  }) async {
+    if (inventoryItemName == null) {
+      await cancelOrder(orderId);
+      return;
+    }
+    final invSnap = await inventory
+        .where('name', isEqualTo: inventoryItemName)
+        .limit(1)
+        .get();
+    await _db.runTransaction((tx) async {
+      final orderRef = orders.doc(orderId);
+      tx.update(orderRef, {
+        'status': 'Cancelled',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (invSnap.docs.isNotEmpty) {
+        final invRef  = invSnap.docs.first.reference;
+        final invData = await tx.get(invRef);
+        final data       = invData.data() as Map<String, dynamic>;
+        final available  = (data['available'] as int? ?? 0) + qty;
+        final outInUse   = ((data['outInUse']  as int? ?? 0) - qty).clamp(0, 99999);
+        tx.update(invRef, {
+          'available': available,
+          'outInUse':  outInUse,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+  }
+
   // ── Inventory ─────────────────────────────────────────────────────────────
   static CollectionReference get inventory => _db.collection('inventory');
 

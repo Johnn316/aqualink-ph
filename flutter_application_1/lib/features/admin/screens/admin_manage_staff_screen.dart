@@ -35,6 +35,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   bool    _obscurePass = true;
   bool    _creating    = false;
   String? _createError;
+  final Set<String> _busyUids = {};
 
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _stream;
 
@@ -145,6 +146,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       _snack('You cannot change your own role.', AppColors.warn);
       return;
     }
+    if (_busyUids.contains(uid)) return;
     final next = currentRole == 'admin' ? 'staff' : 'admin';
     final ok = await _confirm(
       title:  'Change Role',
@@ -154,16 +156,24 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       color:  AppColors.warn,
     );
     if (!ok) return;
+    setState(() => _busyUids.add(uid));
     try {
       await FirebaseFirestore.instance
           .collection('users').doc(uid)
           .update({'role': next});
     } catch (e) {
       _snack('Failed to change role: $e', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
     }
   }
 
   Future<void> _setActive(String uid, String name, bool makeActive) async {
+    if (!makeActive &&
+        uid == FirebaseAuth.instance.currentUser?.uid) {
+      _snack('You cannot deactivate your own account.', AppColors.warn);
+      return;
+    }
     final ok = await _confirm(
       title:  makeActive ? 'Reactivate Account' : 'Deactivate Account',
       body:   makeActive
@@ -174,12 +184,16 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       color:  makeActive ? AppColors.accent2 : AppColors.danger,
     );
     if (!ok) return;
+    if (_busyUids.contains(uid)) return;
+    setState(() => _busyUids.add(uid));
     try {
       await FirebaseFirestore.instance
           .collection('users').doc(uid)
           .update({'active': makeActive});
     } catch (e) {
       _snack('Failed to update account: $e', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
     }
   }
 
@@ -480,11 +494,12 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     final isOnlyActiveAdmin =
         role == 'admin' && active && activeAdminCount <= 1;
 
-    final canDemote = !isSelf && !isOnlyActiveAdmin;
+    final isBusy = _busyUids.contains(uid);
+    final canDemote = !isSelf && !isOnlyActiveAdmin && !isBusy;
     // Deactivating: blocked if self or last active admin.
     // Reactivating (active == false): no restrictions.
     final canToggleActive =
-        active ? (!isSelf && !isOnlyActiveAdmin) : true;
+        (active ? (!isSelf && !isOnlyActiveAdmin) : true) && !isBusy;
 
     final demoteTooltip = isSelf
         ? 'You cannot change your own role.'

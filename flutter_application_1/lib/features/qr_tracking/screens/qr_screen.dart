@@ -31,6 +31,7 @@ class _QrScreenState extends State<QrScreen> {
   String _scannedAddress       = '';
   String _scannedPaymentStatus = '';
   bool   _detailsLoading       = false;
+  final Set<String> _busyPrintIds = {};
 
   @override
   void initState() {
@@ -583,17 +584,31 @@ class _QrScreenState extends State<QrScreen> {
                                                   fontWeight: FontWeight.w600)),
                                         ),
                                       IconButton(
-                                        onPressed: () async {
-                                          final messenger =
-                                              ScaffoldMessenger.of(context);
-                                          await printGallonLabels([g]);
-                                          messenger.showSnackBar(SnackBar(
-                                              content: const Text(
-                                                  'Label sent to printer'),
-                                              backgroundColor:
-                                                  AppColors.accent2));
+                                        onPressed: _busyPrintIds.contains(g.id)
+                                            ? null
+                                            : () async {
+                                          setState(() => _busyPrintIds.add(g.id!));
+                                          try {
+                                            final messenger =
+                                                ScaffoldMessenger.of(context);
+                                            await printGallonLabels([g]);
+                                            if (mounted) {
+                                              messenger.showSnackBar(SnackBar(
+                                                  content: const Text(
+                                                      'Label sent to printer'),
+                                                  backgroundColor:
+                                                      AppColors.accent2));
+                                            }
+                                          } finally {
+                                            if (mounted) setState(() => _busyPrintIds.remove(g.id!));
+                                          }
                                         },
-                                        icon: Icon(Icons.print_outlined,
+                                        icon: _busyPrintIds.contains(g.id)
+                                            ? SizedBox(width: 18, height: 18,
+                                                child: CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    color: AppColors.accent))
+                                            : Icon(Icons.print_outlined,
                                             size: 18, color: AppColors.accent),
                                         tooltip: 'Print QR Label',
                                       ),
@@ -631,33 +646,46 @@ class _QrScreenState extends State<QrScreen> {
   void _confirmDeleteGallon(BuildContext context, GallonModel g) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text('Delete Gallon?',
-            style: TextStyle(color: AppColors.text, fontSize: 16,
-                fontWeight: FontWeight.bold)),
-        content: Text(
-          'Permanently delete ${g.gallonCode} assigned to ${g.customerName}?\n'
-          'This cannot be undone.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Text('Delete Gallon?',
+                style: TextStyle(color: AppColors.text, fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+            content: Text(
+              'Permanently delete ${g.gallonCode} assigned to ${g.customerName}?\n'
+              'This cannot be undone.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await FirestoreService.gallons.doc(g.id).delete();
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : const Text('Delete'),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger, foregroundColor: Colors.white),
-            onPressed: () async {
-              await FirestoreService.gallons.doc(g.id).delete();
-              if (context.mounted) Navigator.pop(context);
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -705,14 +733,27 @@ class _QrScreenState extends State<QrScreen> {
               ),
             const Spacer(),
             IconButton(
-              onPressed: () async {
-                final messenger = ScaffoldMessenger.of(context);
-                await printGallonLabels([g]);
-                messenger.showSnackBar(SnackBar(
-                    content: const Text('Label sent to printer'),
-                    backgroundColor: AppColors.accent2));
+              onPressed: _busyPrintIds.contains(g.id)
+                  ? null
+                  : () async {
+                setState(() => _busyPrintIds.add(g.id!));
+                try {
+                  final messenger = ScaffoldMessenger.of(context);
+                  await printGallonLabels([g]);
+                  if (mounted) {
+                    messenger.showSnackBar(SnackBar(
+                        content: const Text('Label sent to printer'),
+                        backgroundColor: AppColors.accent2));
+                  }
+                } finally {
+                  if (mounted) setState(() => _busyPrintIds.remove(g.id!));
+                }
               },
-              icon: Icon(Icons.print_outlined, size: 18, color: AppColors.accent),
+              icon: _busyPrintIds.contains(g.id)
+                  ? SizedBox(width: 18, height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: AppColors.accent))
+                  : Icon(Icons.print_outlined, size: 18, color: AppColors.accent),
               tooltip: 'Print QR Label',
               padding: EdgeInsets.zero,
               visualDensity: VisualDensity.compact,
@@ -842,12 +883,20 @@ class _QrScreenState extends State<QrScreen> {
               AppColors.warn, () => _updateStatus(g.id!, 'In Use')),
           _actionBtn('Mark In Transit',
               AppColors.accent, () => _updateStatus(g.id!, 'In Transit')),
-          _actionBtn('Print Label', AppColors.accent, () {
-            final messenger = ScaffoldMessenger.of(context);
-            printGallonLabels([g]).then((_) => messenger.showSnackBar(
-                SnackBar(
+          _actionBtn('Print Label', AppColors.accent, () async {
+            if (_busyPrintIds.contains(g.id)) return;
+            setState(() => _busyPrintIds.add(g.id!));
+            try {
+              final messenger = ScaffoldMessenger.of(context);
+              await printGallonLabels([g]);
+              if (mounted) {
+                messenger.showSnackBar(SnackBar(
                     content: const Text('Label sent to printer'),
-                    backgroundColor: AppColors.accent2)));
+                    backgroundColor: AppColors.accent2));
+              }
+            } finally {
+              if (mounted) setState(() => _busyPrintIds.remove(g.id!));
+            }
           }),
         ]),
       ]),
@@ -939,66 +988,83 @@ class _QrScreenState extends State<QrScreen> {
   void _showQrDialog(BuildContext context, GallonModel g) {
     showDialog(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(g.gallonCode,
-                style: TextStyle(color: AppColors.text,
-                    fontWeight: FontWeight.bold, fontSize: 18)),
-            const SizedBox(height: 4),
-            Text(g.customerName,
-                style: TextStyle(fontSize: 13, color: AppColors.muted)),
-            const SizedBox(height: 16),
-            Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(12),
-              child: QrImageView(
-                  data: g.qrCode, version: QrVersions.auto, size: 200),
+      builder: (ctx) {
+        var printing = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(g.gallonCode,
+                    style: TextStyle(color: AppColors.text,
+                        fontWeight: FontWeight.bold, fontSize: 18)),
+                const SizedBox(height: 4),
+                Text(g.customerName,
+                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                const SizedBox(height: 16),
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.all(12),
+                  child: QrImageView(
+                      data: g.qrCode, version: QrVersions.auto, size: 200),
+                ),
+                const SizedBox(height: 12),
+                _statusChip(g.status),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: printing ? null : () async {
+                      setS(() => printing = true);
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await printGallonLabels([g]);
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                          messenger.showSnackBar(SnackBar(
+                              content: const Text('Label sent to printer'),
+                              backgroundColor: AppColors.accent2));
+                        }
+                      } catch (_) {
+                        if (ctx.mounted) setS(() => printing = false);
+                      }
+                    },
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white),
+                    icon: printing
+                        ? const SizedBox(width: 16, height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2,
+                                color: Colors.white))
+                        : const Icon(Icons.print_outlined, size: 16),
+                    label: const Text('Print QR Label'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: printing ? null : () => Navigator.pop(ctx),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white),
+                    child: const Text('Close'),
+                  ),
+                ),
+              ]),
             ),
-            const SizedBox(height: 12),
-            _statusChip(g.status),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  Navigator.pop(context);
-                  await printGallonLabels([g]);
-                  messenger.showSnackBar(SnackBar(
-                      content: const Text('Label sent to printer'),
-                      backgroundColor: AppColors.accent2));
-                },
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent2,
-                    foregroundColor: Colors.white),
-                icon: const Icon(Icons.print_outlined, size: 16),
-                label: const Text('Print QR Label'),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.accent,
-                    foregroundColor: Colors.white),
-                child: const Text('Close'),
-              ),
-            ),
-          ]),
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
   void _showRegisterDialog(BuildContext context) {
     final codeCtrl = TextEditingController();
     String? selId, selName;
+    bool working = false;
     showDialog(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -1078,7 +1144,7 @@ class _QrScreenState extends State<QrScreen> {
                 Row(children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx),
+                      onPressed: working ? null : () => Navigator.pop(ctx),
                       style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.muted,
                           side: BorderSide(color: AppColors.border)),
@@ -1091,7 +1157,7 @@ class _QrScreenState extends State<QrScreen> {
                       style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.accent,
                           foregroundColor: Colors.white),
-                      onPressed: () async {
+                      onPressed: working ? null : () async {
                         if (codeCtrl.text.isEmpty || selId == null) {
                           ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
                               content:
@@ -1099,26 +1165,35 @@ class _QrScreenState extends State<QrScreen> {
                               backgroundColor: AppColors.danger));
                           return;
                         }
-                        final code =
-                            codeCtrl.text.trim().toUpperCase();
-                        await FirestoreService.addGallon(GallonModel(
-                          gallonCode: code,
-                          qrCode: 'AQUALINK:$code:$selId',
-                          customerId: selId!,
-                          customerName: selName!,
-                        ).toMap());
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(
-                                  content:
-                                      const Text('Gallon registered!'),
-                                  backgroundColor:
-                                      AppColors.accent2));
-                          await _loadCustomers();
+                        setS(() => working = true);
+                        try {
+                          final code =
+                              codeCtrl.text.trim().toUpperCase();
+                          await FirestoreService.addGallon(GallonModel(
+                            gallonCode: code,
+                            qrCode: 'AQUALINK:$code:$selId',
+                            customerId: selId!,
+                            customerName: selName!,
+                          ).toMap());
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            ScaffoldMessenger.of(context)
+                                .showSnackBar(SnackBar(
+                                    content:
+                                        const Text('Gallon registered!'),
+                                    backgroundColor:
+                                        AppColors.accent2));
+                            await _loadCustomers();
+                          }
+                        } catch (_) {
+                          if (ctx.mounted) setS(() => working = false);
                         }
                       },
-                      child: const Text('Register'),
+                      child: working
+                          ? const SizedBox(width: 16, height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2,
+                                  color: Colors.white))
+                          : const Text('Register'),
                     ),
                   ),
                 ]),

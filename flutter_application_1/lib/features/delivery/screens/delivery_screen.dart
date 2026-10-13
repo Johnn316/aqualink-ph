@@ -20,6 +20,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   Map<String, dynamic> _customerMap = {};
   StreamSubscription<QuerySnapshot>? _customerSub;
   late final Stream<QuerySnapshot> _ordersStream;
+  final Set<String> _busyMarkPaid = {};
 
   @override
   void initState() {
@@ -573,10 +574,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
                   color: AppColors.warn,
+                  busy: _busyMarkPaid.contains(o.id),
                   onTap: () async {
                     final ok = await confirmPaymentToggle(context, o, 'Paid');
-                    if (ok == true) {
-                      await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                    if (ok == true && mounted) {
+                      setState(() => _busyMarkPaid.add(o.id!));
+                      try {
+                        await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                      } finally {
+                        if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
+                      }
                     }
                   },
                 )),
@@ -604,108 +611,125 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.check_circle_outline, color: AppColors.accent2, size: 40),
-            const SizedBox(height: 12),
-            Text('Order Delivered?', style: TextStyle(
-                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text('Confirm delivery to ${o.customerName}.',
-                style: TextStyle(color: AppColors.muted, fontSize: 13),
-                textAlign: TextAlign.center),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.warn.withValues(alpha: 0.08),
-                border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(children: [
-                Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                const SizedBox(width: 8),
-                Expanded(child: Text(
-                  'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
-                  'Choose how to proceed:',
-                  style: TextStyle(fontSize: 12, color: AppColors.warn,
-                      fontWeight: FontWeight.w500),
-                )),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.check_circle_outline, color: AppColors.accent2, size: 40),
+                const SizedBox(height: 12),
+                Text('Order Delivered?', style: TextStyle(
+                    color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text('Confirm delivery to ${o.customerName}.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 13),
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn.withValues(alpha: 0.08),
+                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
+                      'Choose how to proceed:',
+                      style: TextStyle(fontSize: 12, color: AppColors.warn,
+                          fontWeight: FontWeight.w500),
+                    )),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent2,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: working
+                        ? const SizedBox(width: 15, height: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2,
+                                color: Colors.white))
+                        : const Icon(Icons.check_circle_outline, size: 15),
+                    label: const Text('Payment Received — Paid + Delivered',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    onPressed: working ? null : () async {
+                      setS(() => working = true);
+                      try {
+                        await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
+                        await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                        if (o.isRefill) {
+                          await FirestoreService.refillGallons(o.gallonIds);
+                        } else {
+                          await FirestoreService.autoRegisterGallons(
+                            orderId: o.id!, customerId: o.customerId,
+                            customerName: o.customerName, quantity: o.quantity,
+                          );
+                        }
+                      } finally {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.warn,
+                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.pending_outlined, size: 15),
+                    label: const Text('Delivered — Keep Payment Pending',
+                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    onPressed: working ? null : () async {
+                      setS(() => working = true);
+                      try {
+                        await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
+                        await FirestoreService.logPendingDelivery(o.id!);
+                        if (o.isRefill) {
+                          await FirestoreService.refillGallons(o.gallonIds);
+                        } else {
+                          await FirestoreService.autoRegisterGallons(
+                            orderId: o.id!, customerId: o.customerId,
+                            customerName: o.customerName, quantity: o.quantity,
+                          );
+                        }
+                      } finally {
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      }
+                    },
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border),
+                    ),
+                    onPressed: working ? null : () => Navigator.pop(ctx),
+                    child: const Text('Back'),
+                  ),
+                ),
               ]),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent2,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: const Icon(Icons.check_circle_outline, size: 15),
-                label: const Text('Payment Received — Paid + Delivered',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                  await FirestoreService.updateOrderPayment(o.id!, 'Paid');
-                  if (o.isRefill) {
-                    await FirestoreService.refillGallons(o.gallonIds);
-                  } else {
-                    await FirestoreService.autoRegisterGallons(
-                      orderId: o.id!, customerId: o.customerId,
-                      customerName: o.customerName, quantity: o.quantity,
-                    );
-                  }
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.warn,
-                  side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: const Icon(Icons.pending_outlined, size: 15),
-                label: const Text('Delivered — Keep Payment Pending',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                onPressed: () async {
-                  Navigator.pop(context);
-                  await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                  await FirestoreService.logPendingDelivery(o.id!);
-                  if (o.isRefill) {
-                    await FirestoreService.refillGallons(o.gallonIds);
-                  } else {
-                    await FirestoreService.autoRegisterGallons(
-                      orderId: o.id!, customerId: o.customerId,
-                      customerName: o.customerName, quantity: o.quantity,
-                    );
-                  }
-                },
-              ),
-            ),
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.muted,
-                  side: BorderSide(color: AppColors.border),
-                ),
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Back'),
-              ),
-            ),
-          ]),
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
@@ -762,23 +786,32 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     required String label,
     required IconData icon,
     required Color color,
-    required VoidCallback onTap,
+    VoidCallback? onTap,
+    bool busy = false,
   }) =>
       GestureDetector(
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 13),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.08),
-            border: Border.all(color: color.withValues(alpha: 0.4)),
-            borderRadius: BorderRadius.circular(7),
+        onTap: busy ? null : onTap,
+        child: Opacity(
+          opacity: busy ? 0.6 : 1.0,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 13),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.08),
+              border: Border.all(color: color.withValues(alpha: 0.4)),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (busy)
+                SizedBox(width: 14, height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2,
+                        color: color))
+              else
+                Icon(icon, size: 14, color: color),
+              const SizedBox(width: 6),
+              Text(label, style: TextStyle(fontSize: 12, color: color,
+                  fontWeight: FontWeight.w600)),
+            ]),
           ),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: 6),
-            Text(label, style: TextStyle(fontSize: 12, color: color,
-                fontWeight: FontWeight.w600)),
-          ]),
         ),
       );
 
@@ -809,75 +842,101 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void _confirmVerify(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text('Verify Customer?',
-            style: TextStyle(color: AppColors.text, fontSize: 16,
-                fontWeight: FontWeight.bold)),
-        content: Text(
-          'Mark ${o.customerName} as a verified customer?\n\n'
-          'This confirms their identity was checked in person at delivery.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Text('Verify Customer?',
+                style: TextStyle(color: AppColors.text, fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+            content: Text(
+              'Mark ${o.customerName} as a verified customer?\n\n'
+              'This confirms their identity was checked in person at delivery.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent2,
+                    foregroundColor: Colors.white),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await FirestoreService.verifyCustomer(
+                        o.customerId, verified: true);
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : const Text('Verify Customer',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent2,
-                foregroundColor: Colors.white),
-            onPressed: () async {
-              Navigator.pop(context);
-              await FirestoreService.verifyCustomer(
-                  o.customerId, verified: true);
-            },
-            child: const Text('Verify Customer',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
   void _confirmUnblock(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Row(children: [
-          Icon(Icons.lock_open_outlined, color: AppColors.warn, size: 18),
-          const SizedBox(width: 8),
-          Text('Unblock Account?',
-              style: TextStyle(color: AppColors.text, fontSize: 16,
-                  fontWeight: FontWeight.bold)),
-        ]),
-        content: Text(
-          'Remove the fake/blocked flag from ${o.customerName}\'s account?\n\n'
-          'The red badge will stop appearing on their future orders.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Row(children: [
+              Icon(Icons.lock_open_outlined, color: AppColors.warn, size: 18),
+              const SizedBox(width: 8),
+              Text('Unblock Account?',
+                  style: TextStyle(color: AppColors.text, fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+            ]),
+            content: Text(
+              'Remove the fake/blocked flag from ${o.customerName}\'s account?\n\n'
+              'The red badge will stop appearing on their future orders.',
+              style: TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.warn,
+                    foregroundColor: Colors.white),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await FirestoreService.unblockCustomer(o.customerId);
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : const Text('Unblock Account',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.warn,
-                foregroundColor: Colors.white),
-            onPressed: () async {
-              Navigator.pop(context);
-              await FirestoreService.unblockCustomer(o.customerId);
-            },
-            child: const Text('Unblock Account',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -885,56 +944,69 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Row(children: [
-          Icon(Icons.flag_rounded, color: AppColors.danger, size: 18),
-          const SizedBox(width: 8),
-          Text('Flag as Fake?',
-              style: TextStyle(color: AppColors.text, fontSize: 16,
-                  fontWeight: FontWeight.bold)),
-        ]),
-        content: Column(mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Flag ${o.customerName}\'s account as fake?',
-              style: TextStyle(color: AppColors.text, fontSize: 13,
-                  fontWeight: FontWeight.w600)),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.danger.withValues(alpha: 0.07),
-              border: Border.all(
-                  color: AppColors.danger.withValues(alpha: 0.35)),
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Text(
-              'The account will be marked Blocked. A red badge will '
-              'appear on all future orders from this customer, alerting '
-              'staff immediately.',
-              style: TextStyle(fontSize: 12, color: AppColors.danger),
-            ),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Row(children: [
+              Icon(Icons.flag_rounded, color: AppColors.danger, size: 18),
+              const SizedBox(width: 8),
+              Text('Flag as Fake?',
+                  style: TextStyle(color: AppColors.text, fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+            ]),
+            content: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Flag ${o.customerName}\'s account as fake?',
+                  style: TextStyle(color: AppColors.text, fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.07),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.35)),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Text(
+                  'The account will be marked Blocked. A red badge will '
+                  'appear on all future orders from this customer, alerting '
+                  'staff immediately.',
+                  style: TextStyle(fontSize: 12, color: AppColors.danger),
+                ),
+              ),
+            ]),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await FirestoreService.blockCustomer(o.customerId);
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : const Text('Flag as Fake — Block Account',
+                        style: TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
           ),
-        ]),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white),
-            onPressed: () async {
-              Navigator.pop(context);
-              await FirestoreService.blockCustomer(o.customerId);
-            },
-            child: const Text('Flag as Fake — Block Account',
-                style: TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -949,31 +1021,44 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   }) {
     showDialog(
       context: context,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text(title,
-            style: TextStyle(color: AppColors.text, fontSize: 16,
-                fontWeight: FontWeight.bold)),
-        content: Text(message,
-            style: TextStyle(color: AppColors.muted, fontSize: 13)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            title: Text(title,
+                style: TextStyle(color: AppColors.text, fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+            content: Text(message,
+                style: TextStyle(color: AppColors.muted, fontSize: 13)),
+            actions: [
+              TextButton(
+                onPressed: working ? null : () => Navigator.pop(ctx),
+                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: confirmColor, foregroundColor: Colors.white),
+                onPressed: working ? null : () async {
+                  setS(() => working = true);
+                  try {
+                    await onConfirm();
+                  } finally {
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: working
+                    ? const SizedBox(width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2,
+                            color: Colors.white))
+                    : Text(confirmLabel,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: confirmColor, foregroundColor: Colors.white),
-            onPressed: () async {
-              Navigator.pop(context);
-              await onConfirm();
-            },
-            child: Text(confirmLabel,
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

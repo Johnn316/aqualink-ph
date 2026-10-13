@@ -2081,102 +2081,130 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _confirmDelete(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.delete_forever, color: AppColors.danger, size: 40),
-            const SizedBox(height: 12),
-            Text('Delete Order?', style: TextStyle(
-                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text(
-              'Permanently delete ${o.displayId}?\n'
-              'This removes it from all records and cannot be undone.',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
-              textAlign: TextAlign.center,
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.delete_forever, color: AppColors.danger, size: 40),
+                const SizedBox(height: 12),
+                Text('Delete Order?', style: TextStyle(
+                    color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text(
+                  'Permanently delete ${o.displayId}?\n'
+                  'This removes it from all records and cannot be undone.',
+                  style: TextStyle(color: AppColors.muted, fontSize: 13),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: working ? null : () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border)),
+                    child: const Text('Back'),
+                  )),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                    onPressed: working ? null : () async {
+                      setS(() => working = true);
+                      try {
+                        await FirestoreService.orders.doc(o.id!).delete();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                            content: Text('Delete failed: ${friendlyError(e)}'),
+                            backgroundColor: AppColors.danger,
+                          ));
+                        }
+                      }
+                    },
+                    child: working
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2,
+                                color: Colors.white))
+                        : const Text('Delete'),
+                  )),
+                ]),
+              ]),
             ),
-            const SizedBox(height: 20),
-            Row(children: [
-              Expanded(child: OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
-                    side: BorderSide(color: AppColors.border)),
-                child: const Text('Back'),
-              )),
-              const SizedBox(width: 12),
-              Expanded(child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger, foregroundColor: Colors.white),
-                onPressed: () async {
-                  final nav = Navigator.of(context);
-                  try {
-                    await FirestoreService.orders.doc(o.id!).delete();
-                    nav.pop();
-                  } catch (e) {
-                    nav.pop();
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text('Delete failed: $e'),
-                        backgroundColor: AppColors.danger,
-                      ));
-                    }
-                  }
-                },
-                child: const Text('Delete'),
-              )),
-            ]),
-          ]),
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 
   void _confirmCancel(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
-            const SizedBox(height: 12),
-            Text('Cancel Order?', style: TextStyle(
-                color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            Text('Cancel ${o.displayId} for ${o.customerName}?\nThis cannot be undone.',
-                style: TextStyle(color: AppColors.muted, fontSize: 13),
-                textAlign: TextAlign.center),
-            const SizedBox(height: 20),
-            Row(children: [
-              Expanded(child: OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
-                    side: BorderSide(color: AppColors.border)),
-                child: const Text('Back'),
-              )),
-              const SizedBox(width: 12),
-              Expanded(child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger, foregroundColor: Colors.white),
-                onPressed: () async {
-                  await FirestoreService.cancelOrder(o.id!);
-                  if (!o.isRefill) {
-                    final itemName = o.inventoryItemName ?? '5-Gallon Container';
-                    await FirestoreService.restoreInventoryByName(itemName, o.quantity);
-                  }
-                  if (context.mounted) Navigator.pop(context);
-                },
-                child: const Text('Cancel Order'),
-              )),
-            ]),
-          ]),
-        ),
-      ),
+      builder: (ctx) {
+        var working = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
+                const SizedBox(height: 12),
+                Text('Cancel Order?', style: TextStyle(
+                    color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Text('Cancel ${o.displayId} for ${o.customerName}?\nThis cannot be undone.',
+                    style: TextStyle(color: AppColors.muted, fontSize: 13),
+                    textAlign: TextAlign.center),
+                const SizedBox(height: 20),
+                Row(children: [
+                  Expanded(child: OutlinedButton(
+                    onPressed: working ? null : () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border)),
+                    child: const Text('Back'),
+                  )),
+                  const SizedBox(width: 12),
+                  Expanded(child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                    onPressed: working ? null : () async {
+                      setS(() => working = true);
+                      try {
+                        final itemName = o.isRefill ? null
+                            : (o.inventoryItemName ?? '5-Gallon Container');
+                        await FirestoreService.cancelOrderAndRestoreInventory(
+                          o.id!, inventoryItemName: itemName, qty: o.quantity);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                            content: Text('Cancel failed: ${friendlyError(e)}'),
+                            backgroundColor: AppColors.danger,
+                          ));
+                        }
+                      }
+                    },
+                    child: working
+                        ? const SizedBox(width: 18, height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2,
+                                color: Colors.white))
+                        : const Text('Cancel Order'),
+                  )),
+                ]),
+              ]),
+            ),
+          ),
+        );
+      },
     );
   }
 
