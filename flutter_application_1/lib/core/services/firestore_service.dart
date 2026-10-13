@@ -185,6 +185,25 @@ class FirestoreService {
     return q.get();
   }
 
+  /// Aggregate counts for the Orders KPI row.
+  /// Each count() costs 1 read per 1000 matching docs — cheap at any scale.
+  /// Returns [total, pending, inTransit, delivered, unpaid].
+  /// Index needed: [isHistorical ASC, paymentStatus ASC] (see firestore.indexes.json).
+  static Future<List<int>> fetchOrderKpis() async {
+    final snaps = await Future.wait([
+      orders.where('isHistorical', isEqualTo: false).count().get(),
+      orders.where('isHistorical', isEqualTo: false)
+          .where('status', isEqualTo: 'Pending').count().get(),
+      orders.where('isHistorical', isEqualTo: false)
+          .where('status', isEqualTo: 'In Transit').count().get(),
+      orders.where('isHistorical', isEqualTo: false)
+          .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed']).count().get(),
+      orders.where('isHistorical', isEqualTo: false)
+          .where('paymentStatus', isEqualTo: 'Unpaid').count().get(),
+    ]);
+    return snaps.map((s) => s.count ?? 0).toList();
+  }
+
   /// Streams only historical (logbook) orders for the Digital Logbook screen.
   static Stream<QuerySnapshot> streamLogbookOrders() =>
       orders.where('isHistorical', isEqualTo: true).snapshots();

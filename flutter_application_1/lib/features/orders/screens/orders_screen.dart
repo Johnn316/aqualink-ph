@@ -130,7 +130,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ── Memoized KPIs + filtered list ─────────────────────────────────────────
   String? _cacheKey;
   List<OrderModel> _filteredCache = [];
-  int _kpiPending = 0, _kpiTransit = 0, _kpiDelivered = 0, _kpiUnpaid = 0;
+  int _trueTotal = 0, _truePending = 0, _trueTransit = 0, _trueDelivered = 0, _trueUnpaid = 0;
   bool _hasMoreOlderFinished = false;
 
   @override
@@ -146,6 +146,21 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _listenSmsConfig();
     _listenCustomers();
     _listenOrders();
+    _refreshKpis();
+  }
+
+  Future<void> _refreshKpis() async {
+    try {
+      final counts = await FirestoreService.fetchOrderKpis();
+      if (!mounted) return;
+      setState(() {
+        _trueTotal     = counts[0];
+        _truePending   = counts[1];
+        _trueTransit   = counts[2];
+        _trueDelivered = counts[3];
+        _trueUnpaid    = counts[4];
+      });
+    } catch (_) {}
   }
 
   void _listenOrders() {
@@ -162,6 +177,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           _loading = false;
           _cacheKey = null;
         });
+        _refreshKpis();
       },
       onError: (_) {
         if (mounted) setState(() { _loading = false; _hasError = true; });
@@ -178,6 +194,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               .toList();
           _cacheKey = null;
         });
+        _refreshKpis();
       },
     );
   }
@@ -371,12 +388,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery';
     if (cacheKey != _cacheKey) {
       _cacheKey = cacheKey;
-      _kpiPending   = orders.where((o) => o.status == 'Pending').length;
-      _kpiTransit   = orders.where((o) => o.status == 'In Transit').length;
-      _kpiDelivered = orders.where((o) =>
-          o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Completed').length;
-      _kpiUnpaid    = orders.where((o) =>
-          o.paymentStatus == 'Unpaid' && o.status != 'Cancelled').length;
       _filteredCache = _filter(orders);
     }
     final isPhone = MediaQuery.sizeOf(context).width < 600;
@@ -438,15 +449,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 ]),
                 const SizedBox(height: 16),
                 Row(children: [
-                  Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
+                  Expanded(child: _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('Pending', '$_kpiPending', AppColors.warn, Icons.hourglass_empty_rounded)),
+                  Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('In Transit', '$_kpiTransit', AppColors.accent, Icons.local_shipping_outlined)),
+                  Expanded(child: _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('Delivered', '$_kpiDelivered', AppColors.accent2, Icons.check_circle_outline)),
+                  Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined)),
+                  Expanded(child: _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined)),
                 ]),
                 const SizedBox(height: 16),
                 Container(
@@ -714,15 +725,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
           // ── KPI Row ──────────────────────────────────────────────────
           Row(children: [
-            Expanded(child: _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined)),
+            Expanded(child: _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('Pending', '$_kpiPending', AppColors.warn, Icons.hourglass_empty_rounded)),
+            Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('In Transit', '$_kpiTransit', AppColors.accent, Icons.local_shipping_outlined)),
+            Expanded(child: _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('Delivered', '$_kpiDelivered', AppColors.accent2, Icons.check_circle_outline)),
+            Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined)),
+            Expanded(child: _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined)),
           ]),
           const SizedBox(height: 16),
 
@@ -1027,11 +1038,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 crossAxisSpacing: 10,
                 childAspectRatio: 3.0,
                 children: [
-                  _kpi('Total', '${orders.length}', AppColors.text, Icons.receipt_long_outlined),
-                  _kpi('Pending', '$_kpiPending', AppColors.warn, Icons.hourglass_empty_rounded),
-                  _kpi('In Transit', '$_kpiTransit', AppColors.accent, Icons.local_shipping_outlined),
-                  _kpi('Delivered', '$_kpiDelivered', AppColors.accent2, Icons.check_circle_outline),
-                  _kpi('Unpaid', '$_kpiUnpaid', AppColors.danger, Icons.payments_outlined),
+                  _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined),
+                  _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded),
+                  _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined),
+                  _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline),
+                  _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined),
                 ],
               ),
               const SizedBox(height: 16),
