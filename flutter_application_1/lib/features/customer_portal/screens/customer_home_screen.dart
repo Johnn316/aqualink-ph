@@ -5,17 +5,21 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onPlaceOrder;
   final VoidCallback? onTrackOrder;
   final VoidCallback? onRewards;
+  final VoidCallback? onMessage;
 
   const CustomerHomeScreen({
     super.key,
     this.onPlaceOrder,
     this.onTrackOrder,
     this.onRewards,
+    this.onMessage,
   });
 
   @override
@@ -28,6 +32,192 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   StreamSubscription<DocumentSnapshot>? _nameSub;
   StreamSubscription<DocumentSnapshot>? _customerSub;
   Stream<QuerySnapshot>? _ordersStream;
+  final Set<String> _cancellingIds = {};
+
+  static const _cancelReasons = [
+    'Changed my mind',
+    'Ordered by mistake',
+    'Wrong address or details',
+    'Other',
+  ];
+
+  Future<String?> _showCancelDialog() {
+    String? reason;
+    final otherCtrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final isOther = reason == 'Other';
+          final ok = reason != null &&
+              (!isOther || otherCtrl.text.trim().isNotEmpty);
+          return Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: AppColors.danger.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(Icons.cancel_outlined,
+                          size: 16, color: AppColors.danger),
+                    ),
+                    const SizedBox(width: 10),
+                    Text('Cancel Order',
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.text)),
+                    const Spacer(),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: Icon(Icons.close,
+                          size: 18, color: AppColors.muted),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                    ),
+                  ]),
+                  const SizedBox(height: 4),
+                  Text('Why are you cancelling this order?',
+                      style: AppTextStyles.bodySmall),
+                  const SizedBox(height: 8),
+                  ..._cancelReasons.map((r) {
+                    final selected = reason == r;
+                    return InkWell(
+                      onTap: () => setS(() => reason = r),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(children: [
+                          Container(
+                            width: 18, height: 18,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: selected
+                                    ? AppColors.danger
+                                    : AppColors.border,
+                                width: selected ? 5 : 2,
+                              ),
+                              color: AppColors.surface,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(r,
+                                style: TextStyle(
+                                    fontSize: 13, color: AppColors.text)),
+                          ),
+                        ]),
+                      ),
+                    );
+                  }),
+                  if (isOther) ...[
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: otherCtrl,
+                      onChanged: (_) => setS(() {}),
+                      maxLines: 2,
+                      maxLength: 200,
+                      decoration: InputDecoration(
+                        hintText: 'Describe your reason…',
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.danger),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Row(children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.muted,
+                          side: BorderSide(color: AppColors.border),
+                        ),
+                        child: const Text('Go Back'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: ok
+                            ? () {
+                                final r = isOther
+                                    ? otherCtrl.text.trim()
+                                    : reason!;
+                                Navigator.pop(ctx, r);
+                              }
+                            : null,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor:
+                              AppColors.danger.withValues(alpha: 0.4),
+                          disabledForegroundColor: Colors.white60,
+                        ),
+                        child: const Text('Cancel Order',
+                            style:
+                                TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _doCancel(Map<String, dynamic> data, String id) async {
+    final reason = await _showCancelDialog();
+    if (reason == null || !mounted) return;
+    setState(() => _cancellingIds.add(id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final isRefill =
+          (data['orderCategory'] as String?) == 'Refill';
+      final qty = data['quantity'] as int? ?? 1;
+      await FirestoreService.cancelOrderByCustomer(
+        id,
+        reason,
+        inventoryItemName: isRefill
+            ? null
+            : (data['inventoryItemName'] as String? ??
+                '5-Gallon Container'),
+        qty: qty,
+      );
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(
+          content: Text(friendlyError(e)),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _cancellingIds.remove(id));
+    }
+  }
 
   @override
   void initState() {
@@ -528,6 +718,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final amount = (order['amount'] as num? ?? 0).toDouble();
     final type = order['type'] as String? ?? 'Delivery';
     final shortCode = 'ORD-${orderId.substring(0, 6).toUpperCase()}';
+    final isCancelling = _cancellingIds.contains(orderId);
 
     final Color statusColor = switch (status) {
       'Confirmed'             => AppColors.accent,
@@ -642,6 +833,49 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             ]),
           ),
         ),
+        const SizedBox(height: 8),
+        // Cancel (Pending only) / Message station (post-Pending)
+        if (status == 'Pending')
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed:
+                  isCancelling ? null : () => _doCancel(order, orderId),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.danger,
+                side: BorderSide(
+                    color: AppColors.danger.withValues(alpha: 0.4)),
+                padding: const EdgeInsets.symmetric(vertical: 9),
+              ),
+              icon: isCancelling
+                  ? SizedBox(
+                      width: 13, height: 13,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: AppColors.danger))
+                  : const Icon(Icons.cancel_outlined, size: 15),
+              label: Text(
+                  isCancelling ? 'Cancelling…' : 'Cancel Order',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, fontSize: 13)),
+            ),
+          )
+        else
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.chat_bubble_outline_rounded,
+                size: 13, color: AppColors.muted),
+            const SizedBox(width: 6),
+            Text('Need to change this order? ',
+                style: AppTextStyles.bodySmall),
+            GestureDetector(
+              onTap: widget.onMessage,
+              child: Text('Message the station',
+                  style: AppTextStyles.bodySmall.copyWith(
+                      color: AppColors.accent,
+                      fontWeight: FontWeight.w600,
+                      decoration: TextDecoration.underline,
+                      decorationColor: AppColors.accent)),
+            ),
+          ]),
       ]),
     );
   }

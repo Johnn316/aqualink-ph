@@ -18,6 +18,16 @@ service cloud.firestore {
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
+    // Verifies (via getAfter) that the inventory restore in a customer cancel
+    // transaction is paired with a genuine same-transaction order cancellation.
+    function canCustomerRestoreInventory(orderId, restoreQty) {
+      let o = getAfter(/databases/$(database)/documents/orders/$(orderId));
+      return o.data.status == 'Cancelled' &&
+             o.data.cancelledByRole == 'customer' &&
+             o.data.cancelledBy == request.auth.uid &&
+             o.data.quantity == restoreQty;
+    }
+
     // ── Users ─────────────────────────────────────────────────────────────────
     // Each user can read their own doc. Admin can read all.
     //
@@ -116,7 +126,18 @@ service cloud.firestore {
           (request.resource.data.gcashRefNumber is string &&
            request.resource.data.gcashRefNumber.size() > 0)))
       );
-      allow update: if isAdminOrStaff();
+      allow update: if isAdminOrStaff() ||
+        // Customer may cancel their own order while it is still Pending.
+        // Only the cancel fields may change; no other fields are touched.
+        (isCustomer() &&
+         resource.data.customerId == request.auth.uid &&
+         resource.data.status == 'Pending' &&
+         request.resource.data.status == 'Cancelled' &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['status', 'cancelledBy', 'cancelledByRole',
+                     'cancelReason', 'cancelledAt', 'updatedAt']) &&
+         request.resource.data.cancelledBy == request.auth.uid &&
+         request.resource.data.cancelledByRole == 'customer');
       allow delete: if isAdmin();
 
       // ── Payment log — append-only audit trail ───────────────────────────
@@ -147,13 +168,27 @@ service cloud.firestore {
       allow read:   if isSignedIn();
       allow create: if isAdminOrStaff();
       allow update: if isAdminOrStaff() ||
+        // Place-order deduct: available decreases, outInUse increases (zero-sum).
         (isCustomer() &&
          request.resource.data.diff(resource.data)
            .affectedKeys().hasOnly(['available', 'outInUse', 'updatedAt']) &&
          request.resource.data.available < resource.data.available &&
          request.resource.data.available >= 0 &&
          (resource.data.available - request.resource.data.available) ==
-           (request.resource.data.outInUse - resource.data.outInUse));
+           (request.resource.data.outInUse - resource.data.outInUse)) ||
+        // Cancel-order restore: available increases, outInUse decreases (zero-sum).
+        // cancelOrderId links to the order being cancelled in the same transaction;
+        // getAfter confirms it is genuinely a customer-initiated cancel.
+        (isCustomer() &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['available', 'outInUse', 'updatedAt', 'cancelOrderId']) &&
+         request.resource.data.available > resource.data.available &&
+         request.resource.data.outInUse >= 0 &&
+         (request.resource.data.available - resource.data.available) ==
+           (resource.data.outInUse - request.resource.data.outInUse) &&
+         canCustomerRestoreInventory(
+           request.resource.data.cancelOrderId,
+           request.resource.data.available - resource.data.available));
       allow delete: if isAdminOrStaff();
     }
 

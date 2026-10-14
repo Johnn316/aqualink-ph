@@ -1324,7 +1324,32 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     style: TextStyle(fontSize: 10, color: AppColors.muted)),
               ]),
             ),
-            _statusBadge(o.status),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _statusBadge(o.status),
+                if (o.status == 'Cancelled' &&
+                    o.cancelledByRole == 'customer') ...[
+                  const SizedBox(height: 3),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                          color: AppColors.danger.withValues(alpha: 0.25)),
+                    ),
+                    child: Text('by customer',
+                        style: TextStyle(
+                            fontSize: 9,
+                            color: AppColors.danger,
+                            fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ],
+            ),
           ]),
         ),
 
@@ -2777,12 +2802,39 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                       color: AppColors.danger.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(Icons.cancel_outlined, size: 14, color: AppColors.danger),
-                      const SizedBox(width: 6),
-                      Text('This order has been cancelled',
-                          style: TextStyle(fontSize: 12, color: AppColors.danger)),
-                    ]),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(children: [
+                          Icon(Icons.cancel_outlined,
+                              size: 14, color: AppColors.danger),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              o.cancelledByRole == 'customer'
+                                  ? 'Cancelled by customer'
+                                  : 'This order has been cancelled',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: AppColors.danger,
+                                  fontWeight: FontWeight.w600)),
+                          ),
+                        ]),
+                        if (o.cancelReason != null &&
+                            o.cancelReason!.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 20),
+                            child: Text(
+                              'Reason: ${o.cancelReason}',
+                              style: TextStyle(
+                                  fontSize: 11, color: AppColors.danger),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
 
                 if (isDelivered && isPaid) ...[

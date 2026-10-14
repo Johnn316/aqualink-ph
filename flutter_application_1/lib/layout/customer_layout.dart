@@ -46,6 +46,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         onPlaceOrder: () => setState(() => _selectedIndex = 1),
         onTrackOrder: () => setState(() => _selectedIndex = 4),
         onRewards:    () => setState(() => _selectedIndex = 5),
+        onMessage:    () => setState(() => _selectedIndex = 6),
       ),
       CustomerOrderScreen(
         onTrackOrder: () => setState(() => _selectedIndex = 4),
@@ -55,7 +56,9 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       CustomerHistoryScreen(
         onTrackOrder: () => setState(() => _selectedIndex = 4),
       ),
-      const CustomerTrackScreen(),
+      CustomerTrackScreen(
+        onMessage: () => setState(() => _selectedIndex = 6),
+      ),
       const CustomerRewardsScreen(),
       const CustomerMessagesScreen(),
       const CustomerProfileScreen(),

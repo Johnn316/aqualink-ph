@@ -563,6 +563,76 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
+  /// Cancels a customer's own order when it is still Pending, atomically.
+  ///
+  /// The transaction reads the current status first — if staff confirmed the
+  /// order just before this call, it throws a friendly concurrency message
+  /// instead of silently overwriting. For New Gallon orders, inventory is
+  /// restored in the same transaction; [cancelOrderId] is written to the
+  /// inventory doc so the Firestore rule can validate via getAfter.
+  static Future<void> cancelOrderByCustomer(
+    String orderId,
+    String cancelReason, {
+    String? inventoryItemName,
+    int qty = 1,
+  }) async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final cancelFields = {
+      'status':          'Cancelled',
+      'cancelledBy':     uid,
+      'cancelledByRole': 'customer',
+      'cancelReason':    cancelReason,
+      'cancelledAt':     FieldValue.serverTimestamp(),
+      'updatedAt':       FieldValue.serverTimestamp(),
+    };
+
+    if (inventoryItemName == null) {
+      await _db.runTransaction((tx) async {
+        final orderRef  = orders.doc(orderId);
+        final orderSnap = await tx.get(orderRef);
+        final data      = orderSnap.data() as Map<String, dynamic>? ?? {};
+        if ((data['status'] as String? ?? '') != 'Pending') {
+          throw Exception(
+              'This order was just confirmed by the station — '
+              'message them to change it.');
+        }
+        tx.update(orderRef, cancelFields);
+      });
+      return;
+    }
+
+    // Query outside the transaction; document reads/writes run inside.
+    final invSnap = await inventory
+        .where('name', isEqualTo: inventoryItemName)
+        .limit(1)
+        .get();
+
+    await _db.runTransaction((tx) async {
+      final orderRef  = orders.doc(orderId);
+      final orderSnap = await tx.get(orderRef);
+      final data      = orderSnap.data() as Map<String, dynamic>? ?? {};
+      if ((data['status'] as String? ?? '') != 'Pending') {
+        throw Exception(
+            'This order was just confirmed by the station — '
+            'message them to change it.');
+      }
+      tx.update(orderRef, cancelFields);
+      if (invSnap.docs.isNotEmpty) {
+        final invRef  = invSnap.docs.first.reference;
+        final invData = await tx.get(invRef);
+        final iData     = invData.data() as Map<String, dynamic>;
+        final available = (iData['available'] as int? ?? 0) + qty;
+        final outInUse  = ((iData['outInUse']  as int? ?? 0) - qty).clamp(0, 99999);
+        tx.update(invRef, {
+          'available':     available,
+          'outInUse':      outInUse,
+          'cancelOrderId': orderId,   // referenced by getAfter in firestore.rules
+          'updatedAt':     FieldValue.serverTimestamp(),
+        });
+      }
+    });
+  }
+
   /// Cancels an order and atomically restores inventory in one transaction.
   /// Pass [inventoryItemName] for new-gallon orders that deducted stock;
   /// omit it (null) for refill orders that did not touch inventory.

@@ -24,6 +24,9 @@ class OrderModel {
   final bool isRewardRedemption;
   final String? rewardItem;
   final int? pointsCost;
+  final String? cancelledByRole;  // 'customer' | 'staff' | null
+  final String? cancelReason;
+  final String? cancelledBy;      // uid of who cancelled
 
   const OrderModel({
     this.id,
@@ -49,6 +52,9 @@ class OrderModel {
     this.isRewardRedemption = false,
     this.rewardItem,
     this.pointsCost,
+    this.cancelledByRole,
+    this.cancelReason,
+    this.cancelledBy,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -75,6 +81,9 @@ class OrderModel {
     isRewardRedemption:  d['isRewardRedemption']  as bool?   ?? false,
     rewardItem:          d['rewardItem']           as String?,
     pointsCost:          d['pointsCost']           as int?,
+    cancelledByRole:     d['cancelledByRole']     as String?,
+    cancelReason:        d['cancelReason']        as String?,
+    cancelledBy:         d['cancelledBy']         as String?,
   );
 
   Map<String, dynamic> toMap() => {
@@ -98,8 +107,11 @@ class OrderModel {
     if (isHistorical)        'isHistorical':       true,
     if (inventoryItemName != null) 'inventoryItemName': inventoryItemName,
     if (isRewardRedemption) 'isRewardRedemption': true,
-    if (rewardItem != null) 'rewardItem':         rewardItem,
-    if (pointsCost != null) 'pointsCost':         pointsCost,
+    if (rewardItem      != null) 'rewardItem':      rewardItem,
+    if (pointsCost      != null) 'pointsCost':      pointsCost,
+    if (cancelledByRole != null) 'cancelledByRole': cancelledByRole,
+    if (cancelReason    != null) 'cancelReason':    cancelReason,
+    if (cancelledBy     != null) 'cancelledBy':     cancelledBy,
   };
 
   bool get isRefill => orderCategory == 'Refill';
