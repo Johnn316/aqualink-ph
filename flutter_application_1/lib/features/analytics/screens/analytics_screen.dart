@@ -26,6 +26,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   // _defaultApplied: once true, auto-default never overrides manual navigation.
   late DateTime _viewMonth;
   late DateTime _viewWeekStart;
+  int _viewYear = DateTime.now().year;
   bool _defaultApplied = false;
   DateTime? _earliestMonth; // null until loaded; ← disabled while null
 
@@ -70,26 +71,59 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   void _applyDefault(List<OrderModel> orders) {
     if (_defaultApplied) return;
     _defaultApplied = true;
-    // Only historical orders are used to find the latest data month.
-    // Live orders are sparse/recent and would skew the default to the
-    // current empty month instead of the bulk historical data month.
-    DateTime? latest;
-    for (final o in orders) {
-      if (!o.isHistorical) continue;
-      if (o.createdAt == null) continue;
-      if (latest == null || o.createdAt!.isAfter(latest)) latest = o.createdAt;
+    final historical = orders
+        .where((o) => o.isHistorical && o.createdAt != null)
+        .toList();
+    if (historical.isEmpty) return;
+
+    final now          = DateTime.now();
+    final currentKey   = _ym(now.year, now.month);
+
+    // Count orders per month (exclude current month — it's still accumulating)
+    final monthCounts = <String, int>{};
+    for (final o in historical) {
+      final key = _ym(o.createdAt!.year, o.createdAt!.month);
+      if (key == currentKey) continue;
+      monthCounts[key] = (monthCounts[key] ?? 0) + 1;
     }
-    if (latest == null) return;
-    final now = DateTime.now();
-    // Clamp to current month — never navigate into the future
-    final candidateMonth = DateTime(latest.year, latest.month);
-    final currentMonth   = DateTime(now.year, now.month);
-    _viewMonth = candidateMonth.isBefore(currentMonth) ? candidateMonth : currentMonth;
+
+    DateTime? candidate;
+    if (monthCounts.isNotEmpty) {
+      final avg       = monthCounts.values.fold(0, (s, v) => s + v) /
+                        monthCounts.length;
+      final threshold = avg * 0.5;
+      final qualifying = monthCounts.entries
+          .where((e) => e.value >= threshold)
+          .toList()
+        ..sort((a, b) => b.key.compareTo(a.key));
+      if (qualifying.isNotEmpty) {
+        final parts = qualifying.first.key.split('-');
+        candidate = DateTime(int.parse(parts[0]), int.parse(parts[1]));
+      }
+    }
+
+    // Fallback: latest historical order's month
+    if (candidate == null) {
+      DateTime? latest;
+      for (final o in historical) {
+        if (latest == null || o.createdAt!.isAfter(latest)) latest = o.createdAt;
+      }
+      if (latest != null) candidate = DateTime(latest.year, latest.month);
+    }
+
+    if (candidate == null) return;
+    final currentMonth = DateTime(now.year, now.month);
+    _viewMonth = candidate.isBefore(currentMonth) ? candidate : currentMonth;
+    _viewYear  = _viewMonth.year;
+
     // Clamp week window — end day cannot exceed today
-    final latestDay = DateTime(latest.year, latest.month, latest.day);
-    final today     = _todayOnly();
-    final weekEnd   = latestDay.isBefore(today) ? latestDay : today;
-    _viewWeekStart  = weekEnd.subtract(const Duration(days: 6));
+    final today   = _todayOnly();
+    final weekEnd = candidate.isBefore(today)
+        ? DateTime(candidate.year, candidate.month,
+            DateTime(candidate.year, candidate.month + 1, 0).day)
+        : today;
+    final clampedWeekEnd = weekEnd.isBefore(today) ? weekEnd : today;
+    _viewWeekStart = clampedWeekEnd.subtract(const Duration(days: 6));
   }
 
   // ── Month-mode navigation ─────────────────────────────────────────────────
@@ -233,6 +267,83 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     setState(() => _viewWeekStart = candidate.isBefore(maxStart) ? candidate : maxStart);
   }
 
+  // ── Year-mode navigation ──────────────────────────────────────────────────
+  bool get _atCurrentYear => _viewYear == DateTime.now().year;
+  void _prevYear() => setState(() => _viewYear--);
+  void _nextYear() {
+    if (_atCurrentYear) return;
+    setState(() => _viewYear++);
+  }
+
+  void _showYearPicker(BuildContext ctx) {
+    final now      = DateTime.now();
+    final earliest = _earliestMonth?.year ?? (now.year - 5);
+    showDialog(
+      context: ctx,
+      builder: (_) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 240),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                Text('Select Year', style: TextStyle(
+                    fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+                IconButton(
+                  icon: Icon(Icons.close, size: 16, color: AppColors.muted),
+                  onPressed: () => Navigator.pop(ctx),
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size(28, 28),
+                    fixedSize: const Size(28, 28),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              Wrap(spacing: 8, runSpacing: 8, children: List.generate(
+                now.year - earliest + 1, (i) {
+                  final yr  = earliest + i;
+                  final sel = yr == _viewYear;
+                  return GestureDetector(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      setState(() => _viewYear = yr);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: sel ? AppColors.accent2 : AppColors.surface2,
+                        border: Border.all(
+                            color: sel ? AppColors.accent2 : AppColors.border),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text('$yr', style: TextStyle(
+                          fontSize: 13,
+                          color: sel ? AppColors.onAccent2 : AppColors.text2,
+                          fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
+                    ),
+                  );
+                },
+              )),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text('Cancel',
+                      style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _streamError() => Container(
     color: AppColors.bg,
     child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -256,19 +367,32 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final end = _viewWeekStart.add(const Duration(days: 7));
         return !dt.isBefore(_viewWeekStart) && dt.isBefore(end);
       case 'year':
-        return dt.year == DateTime.now().year;
+        return dt.year == _viewYear;
       default:
         return dt.year == _viewMonth.year && dt.month == _viewMonth.month;
     }
   }
 
+  bool _isPrevPeriod(DateTime? dt) {
+    if (dt == null) return false;
+    switch (_selectedPeriod) {
+      case 'week':
+        final prevStart = _viewWeekStart.subtract(const Duration(days: 7));
+        return !dt.isBefore(prevStart) && dt.isBefore(_viewWeekStart);
+      case 'year':
+        return dt.year == _viewYear - 1;
+      default:
+        final prevMonth = DateTime(_viewMonth.year, _viewMonth.month - 1);
+        return dt.year == prevMonth.year && dt.month == prevMonth.month;
+    }
+  }
+
   // Current-year 12-slot array — used only for the year-mode bar chart display.
   List<double> _monthlyRevenue(List<OrderModel> orders) {
-    final now = DateTime.now();
     final totals = List<double>.filled(12, 0);
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.createdAt!.year != now.year) continue;
+      if (o.createdAt!.year != _viewYear) continue;
       if (o.status == 'Cancelled') continue;
       if (o.paymentStatus != 'Paid') continue;
       totals[o.createdAt!.month - 1] += o.amount;
@@ -348,7 +472,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final daysInMonth = DateTime(_viewMonth.year, _viewMonth.month + 1, 0).day;
         return List.generate(daysInMonth, (i) {
           final day = i + 1;
-          if (day == 1 || day % 7 == 0 || day == daysInMonth) return '$day';
+          if (day == 1 || day == 8 || day == 15 || day == 22 || day == 29 || day == daysInMonth) return '$day';
           return '';
         });
       default:
@@ -384,7 +508,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       case 'month':
         return 'Daily Revenue — ${months[_viewMonth.month - 1]} ${_viewMonth.year}';
       default:
-        return 'Monthly Revenue — ${DateTime.now().year}';
+        return 'Monthly Revenue — $_viewYear';
     }
   }
 
@@ -405,6 +529,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       onPrev      = _prevWeek;
       onNext      = _atCurrentWeek ? null : _nextWeek;
       canPick     = false;
+    } else if (_selectedPeriod == 'year') {
+      label        = '$_viewYear';
+      prevDisabled = false;
+      onPrev       = _prevYear;
+      onNext       = _atCurrentYear ? null : _nextYear;
+      canPick      = true;
     } else {
       label       = '${months[_viewMonth.month - 1]} ${_viewMonth.year}';
       prevDisabled = _atOldestMonth;
@@ -422,7 +552,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       MouseRegion(
         cursor: canPick ? SystemMouseCursors.click : MouseCursor.defer,
         child: GestureDetector(
-          onTap: canPick ? () => _showMonthPicker(ctx) : null,
+          onTap: canPick
+              ? () => _selectedPeriod == 'year'
+                  ? _showYearPicker(ctx)
+                  : _showMonthPicker(ctx)
+              : null,
           child: Container(
             height: 40,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -503,12 +637,34 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             .length;
         final netProfit = grossRevenue - periodExpenses;
 
-        final active = orders.where((o) => o.status != 'Cancelled').toList();
-        final walkinCount   = active.where((o) => o.type == 'Walk-in').length;
-        final deliveryCount = active.where((o) => o.type == 'Delivery').length;
+        // Breakdown uses current period (not all-time active)
+        final periodActive = thisPeriod.where((o) => o.status != 'Cancelled').toList();
+        final walkinCount   = periodActive.where((o) => o.type == 'Walk-in').length;
+        final deliveryCount = periodActive.where((o) => o.type == 'Delivery').length;
         final total = walkinCount + deliveryCount;
         final walkinPct   = total > 0 ? (walkinCount   / total * 100).round() : 0;
         final deliveryPct = total > 0 ? (deliveryCount / total * 100).round() : 0;
+
+        // Average order value (KPI 4)
+        final avgOrderValue = transactions > 0 ? grossRevenue / transactions : 0.0;
+
+        // Previous period for delta chips
+        final prevPeriodExpenses = _expenseDocs.fold(0.0, (s, d) {
+          final ts = d['date'] as Timestamp?;
+          if (ts == null) return s;
+          return _isPrevPeriod(ts.toDate())
+              ? s + ((d['amount'] as num?) ?? 0).toDouble()
+              : s;
+        });
+        final prevPeriod = orders.where((o) => _isPrevPeriod(o.createdAt)).toList();
+        final prevGrossRevenue = prevPeriod
+            .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
+            .fold(0.0, (s, o) => s + o.amount);
+        final prevTransactions = prevPeriod.where((o) => o.status != 'Cancelled').length;
+        final prevNetProfit = prevGrossRevenue - prevPeriodExpenses;
+        final prevAvgOrderValue = prevTransactions > 0
+            ? prevGrossRevenue / prevTransactions
+            : 0.0;
 
         final monthly     = _monthlyRevenue(orders);   // current-year array for bar chart
         final revenueMap  = _buildRevenueMap(orders);  // cross-year map for forecast
@@ -587,15 +743,21 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             final kpiNarrow = c.maxWidth < 600;
             final kpis = [
               _kpi('Gross Revenue', '₱${_fmt(grossRevenue)}', AppColors.accent2,
-                  'Paid orders — $periodLabel'),
+                  'Paid orders — $periodLabel',
+                  delta: _deltaChip(grossRevenue, prevGrossRevenue)),
               _kpi('Net Profit',
                   netProfit >= 0 ? '₱${_fmt(netProfit)}' : '−₱${_fmt(netProfit.abs())}',
                   netProfit >= 0 ? AppColors.accent : AppColors.danger,
-                  'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}'),
+                  'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}',
+                  delta: _deltaChip(netProfit, prevNetProfit)),
               _kpi('Transactions', '$transactions', AppColors.text,
-                  '$periodLabel (non-cancelled)'),
-              _kpi('Total Orders (All)', '${active.length}', AppColors.warn,
-                  '${orders.where((o) => o.status == "Cancelled").length} cancelled'),
+                  '$periodLabel (non-cancelled)',
+                  delta: _deltaChip(transactions.toDouble(), prevTransactions.toDouble())),
+              _kpi('Avg Order Value',
+                  avgOrderValue > 0 ? '₱${_fmt(avgOrderValue)}' : '—',
+                  AppColors.warn,
+                  '$periodLabel (paid only)',
+                  delta: _deltaChip(avgOrderValue, prevAvgOrderValue)),
             ];
             if (kpiNarrow) {
               return Column(children: [
@@ -623,7 +785,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             child: Center(child: CircularProgressIndicator(color: AppColors.accent)),
           );
 
-          final showNav = _selectedPeriod != 'year';
+          // "Compared with" label for nav strip
+          final comparedLabel = _buildComparedLabel();
 
           // ── NARROW branch: existing stacked layout, unchanged bar height ─
           if (isNarrow) {
@@ -633,10 +796,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 padding: const EdgeInsets.all(20),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   headerRow,
-                  if (showNav) ...[
-                    const SizedBox(height: 12),
-                    _navStrip(context),
-                  ],
+                  const SizedBox(height: 12),
+                  _navStrip(context),
+                  const SizedBox(height: 4),
+                  Center(
+                    child: Text(comparedLabel,
+                        style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                  ),
                   const SizedBox(height: 16),
                   if (isLoading)
                     loadingSpinner
@@ -647,10 +813,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     const SizedBox(height: 12),
                     _breakdownCard(walkinPct, deliveryPct, grossRevenue,
                         transactions, periodExpenses),
-                    if (_selectedPeriod == 'year') ...[
-                      const SizedBox(height: 16),
-                      _forecastSection(forecast, projectedGallons, grossRevenue),
-                    ],
+                    const SizedBox(height: 12),
+                    _forecastSection(forecast, projectedGallons, grossRevenue),
                     const SizedBox(height: 16),
                     _insightRow(orders, thisPeriod),
                   ],
@@ -666,10 +830,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               padding: const EdgeInsets.all(20),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 headerRow,
-                if (showNav) ...[
-                  const SizedBox(height: 12),
-                  _navStrip(context),
-                ],
+                const SizedBox(height: 12),
+                _navStrip(context),
+                const SizedBox(height: 4),
+                Center(
+                  child: Text(comparedLabel,
+                      style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                ),
                 const SizedBox(height: 16),
                 if (isLoading)
                   loadingSpinner
@@ -710,6 +877,24 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Layout helpers ────────────────────────────────────────────────────────
 
+  String _buildComparedLabel() {
+    const months = ['January','February','March','April','May','June',
+                    'July','August','September','October','November','December'];
+    const abbr   = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    switch (_selectedPeriod) {
+      case 'week':
+        final ps = _viewWeekStart.subtract(const Duration(days: 7));
+        final pe = _viewWeekStart.subtract(const Duration(days: 1));
+        return 'Compared with ${abbr[ps.month - 1]} ${ps.day}–${pe.day}';
+      case 'year':
+        return 'Compared with ${_viewYear - 1}';
+      default:
+        final pm = DateTime(_viewMonth.year, _viewMonth.month - 1);
+        return 'Compared with ${months[pm.month - 1]} ${pm.year}';
+    }
+  }
+
   /// Right panel (wide layout only): breakdown + profit summary + forecast.
   Widget _rightPanel(int walkinPct, int deliveryPct, double revenue,
       int transactions, double expenses, double forecast, int projectedGallons) {
@@ -718,10 +903,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses),
-        if (_selectedPeriod == 'year') ...[
-          const SizedBox(height: 12),
-          _forecastSection(forecast, projectedGallons, revenue),
-        ],
+        const SizedBox(height: 12),
+        _forecastSection(forecast, projectedGallons, revenue),
       ],
     );
   }
@@ -1020,23 +1203,54 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   String _csvPad(int n) => n.toString().padLeft(2, '0');
 
-  Widget _kpi(String label, String value, Color color, String sub) => Container(
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(10)),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label.toUpperCase(),
-          style: TextStyle(fontSize: 10, color: AppColors.muted, letterSpacing: 0.5)),
-      const SizedBox(height: 4),
-      Text(value,
-          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700,
-              color: color, fontFeatures: const [FontFeature('tnum')])),
-      const SizedBox(height: 2),
-      Text(sub, style: TextStyle(fontSize: 10, color: AppColors.muted)),
-    ]),
-  );
+  Widget _kpi(String label, String value, Color color, String sub,
+      {Widget? delta}) =>
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+            color: AppColors.surface,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: Text(label.toUpperCase(),
+                  style: TextStyle(
+                      fontSize: 10, color: AppColors.muted, letterSpacing: 0.5)),
+            ),
+            ?delta,
+          ]),
+          const SizedBox(height: 4),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: color,
+                  fontFeatures: const [FontFeature('tnum')])),
+          const SizedBox(height: 2),
+          Text(sub, style: TextStyle(fontSize: 10, color: AppColors.muted)),
+        ]),
+      );
+
+  Widget? _deltaChip(double current, double previous) {
+    if (previous == 0) return null;
+    final delta = (current - previous) / previous * 100;
+    final isUp  = delta >= 0;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: (isUp ? AppColors.accent : AppColors.danger).withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        '${isUp ? '↑' : '↓'} ${delta.abs().toStringAsFixed(0)}%',
+        style: TextStyle(
+            fontSize: 9,
+            color: isUp ? AppColors.accent : AppColors.danger,
+            fontWeight: FontWeight.w600),
+      ),
+    );
+  }
 
   String _fmt(double v) {
     final s = v.toStringAsFixed(0);
