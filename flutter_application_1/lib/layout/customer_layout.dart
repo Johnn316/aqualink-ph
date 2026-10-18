@@ -111,11 +111,11 @@ class _CustomerLayoutState extends State<CustomerLayout> {
 
   Widget _buildDesktopTopNav() {
     return Container(
-      height: 60,
+      height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 28),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+        border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(children: [
         // Logo
@@ -213,11 +213,11 @@ class _CustomerLayoutState extends State<CustomerLayout> {
 
   Widget _buildMobileTopBar() {
     return Container(
-      height: 56,
+      height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+        border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(children: [
         // Logo

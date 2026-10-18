@@ -681,7 +681,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                   child: GestureDetector(
                     onTap: () => _showMonthPicker(context),
                     child: Container(
-                      height: 40,
+                      height: 44,
                       padding: const EdgeInsets.symmetric(horizontal: 14),
                       decoration: BoxDecoration(
                         color: AppColors.surface2,
@@ -1127,8 +1127,8 @@ class _NavArrow extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          width: 40,
-          height: 40,
+          width: 44,
+          height: 44,
           decoration: BoxDecoration(
             color: AppColors.surface2,
             border: Border.all(

@@ -187,7 +187,7 @@ class _MainLayoutState extends State<MainLayout> {
 
   Widget _buildTopBar(bool isMobile) {
     return Container(
-      height: 56,
+      height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -277,7 +277,9 @@ class _MainLayoutState extends State<MainLayout> {
       color: AppColors.surface,
       child: Column(children: [
         Container(
-          padding: const EdgeInsets.all(16),
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.centerLeft,
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),
@@ -402,7 +404,9 @@ class _MainLayoutState extends State<MainLayout> {
       backgroundColor: AppColors.surface,
       child: SafeArea(child: Column(children: [
         Container(
-          padding: const EdgeInsets.all(16),
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          alignment: Alignment.centerLeft,
           decoration: BoxDecoration(
             border: Border(bottom: BorderSide(color: AppColors.border)),
           ),

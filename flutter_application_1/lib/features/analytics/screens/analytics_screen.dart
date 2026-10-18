@@ -630,7 +630,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     periodLabel: periodLabel,
                   ),
             child: Container(
-              height: 36,
+              height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 14),
               decoration: BoxDecoration(
                   color: AppColors.surface2,
@@ -874,7 +874,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       : _showMonthPicker(context)
                   : null,
               child: Container(
-                height: 36,
+                height: 44,
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
                   color: AppColors.surface2,
