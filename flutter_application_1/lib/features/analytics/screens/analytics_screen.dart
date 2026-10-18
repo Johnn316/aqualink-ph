@@ -837,6 +837,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           // Row 3: fixed 250px (insight cards have fixed inner chart heights).
           const double row3H    = 250;
           const double insightCH = row3H - 20 - 20 - 32 - 16;
+          // Row 2: fixed height per period — avoids IntrinsicHeight, which is
+          // incompatible with fl_chart and LayoutBuilder (neither reports
+          // intrinsic dimensions).
+          final double row2H    = _selectedPeriod == 'year' ? 440.0 : 380.0;
+          // card padding(40) + header(32) + spacing(16+8) + footer text(14) ≈ 110
+          final double r2ChartH = row2H - 110;
 
           return Container(
             color: AppColors.bg,
@@ -859,9 +865,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         kpiWide,
                         const SizedBox(height: 16),
 
-                        // Row 2 — IntrinsicHeight: right panel drives the height,
-                        // chart card stretches to match.
-                        IntrinsicHeight(
+                        // Row 2: SizedBox with fixed height per mode so
+                        // fl_chart (no intrinsic height) and right panel
+                        // LayoutBuilder-free column both render correctly.
+                        SizedBox(
+                          height: row2H,
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -870,7 +878,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                                 child: _revenueChart(
                                   chartValues, chartMax,
                                   _highlightIdx(), _chartLabels(),
-                                  chartH: 180,
+                                  chartH: r2ChartH,
                                 ),
                               ),
                               const SizedBox(width: 16),
@@ -997,38 +1005,24 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           _cardHeader('Sales Forecast (Trend)',
               badge: _chip('Last 3 Months', AppColors.accent)),
           const SizedBox(height: 12),
-          // Responsive tile row: 3 tiles side-by-side; narrow → rows
-          LayoutBuilder(builder: (_, c) {
-            final tiles = [
-              _forecastKpi('Next Month Forecast',
-                  forecast > 0 ? '₱${_fmt(forecast)}' : 'No data',
-                  AppColors.accent2),
-              _forecastKpi('Projected Gallons',
-                  projectedGallons > 0 ? '$projectedGallons' : '—',
-                  AppColors.accent),
-              _forecastKpi('Trend', trendLabel, trendColor),
-            ];
-            if (c.maxWidth < 360) {
-              return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                tiles[0],
-                const SizedBox(height: 6),
-                tiles[1],
-                const SizedBox(height: 6),
-                tiles[2],
-              ]);
-            }
-            return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-              Expanded(child: tiles[0]),
-              const SizedBox(width: 8),
-              Expanded(child: tiles[1]),
-              const SizedBox(width: 8),
-              Expanded(child: tiles[2]),
-            ]);
-          }),
+          // Tile row: parent is always wide enough on desktop/tablet
+          // (right panel ≥ 400 px), so a Row of 3 equal tiles never overflows.
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+                child: _forecastKpi(
+                    'Next Month Forecast',
+                    forecast > 0 ? '₱${_fmt(forecast)}' : 'No data',
+                    AppColors.accent2)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: _forecastKpi(
+                    'Projected Gallons',
+                    projectedGallons > 0 ? '$projectedGallons' : '—',
+                    AppColors.accent)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: _forecastKpi('Trend', trendLabel, trendColor)),
+          ]),
         ],
       ),
     );
@@ -1305,7 +1299,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   if (cashCount > 0)
                     Flexible(
                         flex: cashCount,
-                        child: Container(color: AppColors.warn)),
+                        child: Container(color: AppColors.accent)),
                   if (gcashCount > 0)
                     Flexible(
                         flex: gcashCount,
@@ -1322,7 +1316,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   payTotal > 0
                       ? '$cashCount (${(cashCount / payTotal * 100).round()}%)'
                       : '0',
-                  AppColors.warn),
+                  AppColors.accent),
               const SizedBox(width: 16),
               _legend(
                   'GCash',
