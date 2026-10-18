@@ -821,10 +821,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           }
 
           // ── DESKTOP ───────────────────────────────────────────────────────
-          const double row3H     = 240;
-          const double insightCH = row3H - 20 - 20 - 32 - 16;
-          final double row2H     = _selectedPeriod == 'year' ? 340.0 : 300.0;
-          final double r2ChartH  = row2H - 110;
+          // Fluid row heights: fill the viewport; minimums guard short windows.
+          // overhead = topPad(24) + header(44) + gap(16) + kpi(90) + gap(16)
+          //            + gap(16) + botPad(24) = 230
+          const double fixedH  = 230.0;
+          final double availH  = constraints.maxHeight.isInfinite
+              ? 900.0
+              : constraints.maxHeight;
+          final double rem     = max(0.0, availH - fixedH);
+          final double row2H   = max(300.0, rem * 0.55);
+          final double row3H   = max(260.0, rem * 0.45);
+          final double r2ChartH = row2H - 110;
 
           // One-row header: title | ‹ period › | toggle + export
           const dhMonths = [
@@ -938,12 +945,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   desktopHeader,
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   if (isLoading)
                     loadingSpinner
                   else ...[
                     kpiWide,
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     SizedBox(
                       height: row2H,
                       child: Row(
@@ -969,17 +976,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     SizedBox(
                       height: row3H,
                       child: Row(children: [
-                        Expanded(
-                            child: _forecastVsActualCard(
-                                orders, chartH: insightCH)),
+                        Expanded(child: _forecastVsActualCard(orders)),
                         const SizedBox(width: 16),
-                        Expanded(
-                            child: _busiestDaysCard(
-                                thisPeriod, chartH: insightCH)),
+                        Expanded(child: _busiestDaysCard(thisPeriod)),
                         const SizedBox(width: 16),
                         Expanded(child: _orderMixCard(thisPeriod)),
                       ]),
@@ -1552,8 +1555,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       ]);
 
   // Card 1 — Forecast vs Actual (fl_chart version)
-  Widget _forecastVsActualCard(List<OrderModel> allOrders,
-      {double chartH = 160}) {
+  Widget _forecastVsActualCard(List<OrderModel> allOrders) {
     final now = DateTime.now();
     const abbr = [
       'Jan','Feb','Mar','Apr','May','Jun',
@@ -1611,8 +1613,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(
-                height: chartH,
+              Expanded(
                 child: BarChart(BarChartData(
                   maxY: yMax,
                   barGroups: List.generate(fcValues.length, (i) {
@@ -1729,8 +1730,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   // Card 2 — Busiest Days (fl_chart)
-  Widget _busiestDaysCard(List<OrderModel> periodOrders,
-      {double chartH = 160}) {
+  Widget _busiestDaysCard(List<OrderModel> periodOrders) {
     const dayLabels = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
     final revByDow  = List<double>.filled(7, 0);
 
@@ -1751,8 +1751,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     Widget chartContent = hasData
         ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              height: chartH,
+            Expanded(
               child: BarChart(BarChartData(
                 maxY: yMax,
                 barGroups: List.generate(7, (i) {
@@ -1968,11 +1967,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _insightRowStacked(
       List<OrderModel> allOrders, List<OrderModel> periodOrders) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-          height: 280,
-          child: _forecastVsActualCard(allOrders, chartH: 160)),
+      SizedBox(height: 280, child: _forecastVsActualCard(allOrders)),
       const SizedBox(height: 12),
-      SizedBox(height: 280, child: _busiestDaysCard(periodOrders, chartH: 160)),
+      SizedBox(height: 280, child: _busiestDaysCard(periodOrders)),
       const SizedBox(height: 12),
       _orderMixCard(periodOrders),
     ]);
@@ -1985,11 +1982,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       SizedBox(
         height: 280,
         child: Row(children: [
-          Expanded(
-              child: _forecastVsActualCard(allOrders, chartH: 150)),
+          Expanded(child: _forecastVsActualCard(allOrders)),
           const SizedBox(width: 12),
-          Expanded(
-              child: _busiestDaysCard(periodOrders, chartH: 150)),
+          Expanded(child: _busiestDaysCard(periodOrders)),
         ]),
       ),
       const SizedBox(height: 12),
