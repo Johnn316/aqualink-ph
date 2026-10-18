@@ -369,12 +369,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
   Widget build(BuildContext context) {
     return Container(
       color: AppColors.bg,
-      child: SingleChildScrollView(
-        controller: _pageScrollCtrl,
-        padding: const EdgeInsets.all(20),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-          // ── Header ─────────────────────────────────────────────────────────
+          // ── Header ───────────────────────────────────────────────────────
           Text('Digital Logbook', style: AppTextStyles.pageTitle),
           const SizedBox(height: 2),
           Text(
@@ -384,21 +383,35 @@ class _LogbookScreenState extends State<LogbookScreen> {
           ),
           const SizedBox(height: 20),
 
-          LayoutBuilder(builder: (_, c) {
-            final isWide = c.maxWidth >= 768;
-            if (isWide) {
-              return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(width: 340, child: _form()),
-                const SizedBox(width: 20),
+          // ── Main content — Expanded gives the panel a bounded height ─────
+          Expanded(
+            child: LayoutBuilder(builder: (_, c) {
+              final isWide = c.maxWidth >= 768;
+              if (isWide) {
+                // Wide: form scrolls independently; panel fills the height.
+                return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  SizedBox(
+                    width: 340,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(bottom: 20),
+                      child: _form(),
+                    ),
+                  ),
+                  const SizedBox(width: 20),
+                  Expanded(child: _historyPanel()),
+                ]);
+              }
+              // Narrow: form capped at 380 px (scrollable), panel fills rest.
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 380),
+                  child: SingleChildScrollView(child: _form()),
+                ),
+                const SizedBox(height: 20),
                 Expanded(child: _historyPanel()),
               ]);
-            }
-            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _form(),
-              const SizedBox(height: 20),
-              _historyPanel(),
-            ]);
-          }),
+            }),
+          ),
         ]),
       ),
     );
@@ -714,39 +727,37 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
             Divider(color: AppColors.border, height: 1),
 
-            // ── Body ────────────────────────────────────────────────────────
-            if (snap.connectionState == ConnectionState.waiting)
-              const Padding(
-                padding: EdgeInsets.all(40),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (orders.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(40),
-                child: Center(child: Column(children: [
-                  Icon(Icons.book_outlined, size: 40, color: AppColors.muted),
-                  const SizedBox(height: 10),
-                  Text('No records for $monthLabel.',
-                      style: TextStyle(fontSize: 13, color: AppColors.muted)),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Use the form to add entries, or navigate to another month.',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
-                  ),
-                ])),
-              )
-            else
-              LayoutBuilder(builder: (_, tableConstraints) {
-                if (tableConstraints.maxWidth < 640) {
-                  return _cardList(visible);
-                }
-                return _tableView(visible, tableConstraints.maxWidth);
-              }),
-
-            // ── Pagination footer ────────────────────────────────────────────
-            if (snap.connectionState != ConnectionState.waiting &&
-                orders.isNotEmpty)
-              _paginationFooter(totalCount, visible.length),
+            // ── Body (Expanded gives CustomScrollView a bounded height) ─────
+            Expanded(
+              child: snap.connectionState == ConnectionState.waiting
+                  ? const Center(child: CircularProgressIndicator())
+                  : orders.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(40),
+                          child: Center(
+                            child: Column(children: [
+                              Icon(Icons.book_outlined,
+                                  size: 40, color: AppColors.muted),
+                              const SizedBox(height: 10),
+                              Text('No records for $monthLabel.',
+                                  style: TextStyle(
+                                      fontSize: 13, color: AppColors.muted)),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Use the form to add entries, or navigate to another month.',
+                                style: TextStyle(
+                                    fontSize: 11, color: AppColors.muted),
+                              ),
+                            ]),
+                          ),
+                        )
+                      : LayoutBuilder(builder: (_, c) {
+                          if (c.maxWidth < 640) {
+                            return _cardScrollView(visible, totalCount);
+                          }
+                          return _tableScrollView(visible, totalCount, c.maxWidth);
+                        }),
+            ),
           ]),
         );
       },
@@ -755,83 +766,96 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   // ── Card view (phone / narrow) ────────────────────────────────────────────
 
-  Widget _cardList(List<OrderModel> visible) {
-    return ListView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: visible.length,
-      itemBuilder: (ctx, i) {
-        final o = visible[i];
-        return Container(
-          margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-            Row(children: [
-              Text(o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.muted,
-                      fontFeatures: const [FontFeature('tnum')])),
-              const Spacer(),
-              _payStatusChip(o.paymentStatus),
-            ]),
-            const SizedBox(height: 4),
-            Text(o.customerName,
-                style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.text,
-                    fontWeight: FontWeight.w600),
-                overflow: TextOverflow.ellipsis),
-            const SizedBox(height: 4),
-            Wrap(spacing: 6, runSpacing: 4, children: [
-              _logChip(o.type),
-              _logChip(o.orderCategory),
-              _logChip(o.paymentMethod),
-            ]),
-            const SizedBox(height: 6),
-            Row(children: [
-              Text('₱${o.amount.toStringAsFixed(0)}',
-                  style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.accent2,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature('tnum')])),
-              const SizedBox(width: 12),
-              Text('${o.quantity} gal',
-                  style: TextStyle(fontSize: 12, color: AppColors.text2)),
-            ]),
-          ]),
-        );
-      },
+  Widget _cardScrollView(List<OrderModel> visible, int total) {
+    return CustomScrollView(
+      controller: _pageScrollCtrl,
+      slivers: [
+        SliverList.builder(
+          itemCount: visible.length,
+          itemBuilder: (ctx, i) {
+            final o = visible[i];
+            return Container(
+              margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Row(children: [
+                  Text(o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: AppColors.muted,
+                          fontFeatures: const [FontFeature('tnum')])),
+                  const Spacer(),
+                  _payStatusChip(o.paymentStatus),
+                ]),
+                const SizedBox(height: 4),
+                Text(o.customerName,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w600),
+                    overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 4),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  _logChip(o.type),
+                  _logChip(o.orderCategory),
+                  _logChip(o.paymentMethod),
+                ]),
+                const SizedBox(height: 6),
+                Row(children: [
+                  Text('₱${o.amount.toStringAsFixed(0)}',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.accent2,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature('tnum')])),
+                  const SizedBox(width: 12),
+                  Text('${o.quantity} gal',
+                      style: TextStyle(fontSize: 12, color: AppColors.text2)),
+                ]),
+              ]),
+            );
+          },
+        ),
+        SliverToBoxAdapter(child: _paginationFooter(total, visible.length)),
+      ],
     );
   }
 
   // ── Table view (desktop / wide) ────────────────────────────────────────────
-  // Uses a custom header row + ListView.builder so rows are lazily built.
+  // CustomScrollView + slivers — one scrollable, no shrinkWrap.
 
-  Widget _tableView(List<OrderModel> visible, double availWidth) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minWidth: availWidth),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          _tableHeaderRow(),
-          ListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: visible.length,
-            itemBuilder: (ctx, i) => _tableDataRow(visible[i], i.isOdd),
-          ),
-        ]),
-      ),
+  static const double _tableMinWidth =
+      _c0 + _c1 + _c2 + _c3 + _c4 + _c5 + _c6 + _c7 + 32.0;
+
+  Widget _tableScrollView(List<OrderModel> visible, int total, double availWidth) {
+    final Widget csv = CustomScrollView(
+      controller: _pageScrollCtrl,
+      slivers: [
+        SliverToBoxAdapter(child: _tableHeaderRow()),
+        SliverList.builder(
+          itemCount: visible.length,
+          itemBuilder: (ctx, i) => _tableDataRow(visible[i], i.isOdd),
+        ),
+        SliverToBoxAdapter(child: _paginationFooter(total, visible.length)),
+      ],
     );
+
+    // When the panel is narrower than the table minimum, wrap in a horizontal
+    // scroll so header and rows scroll together (H-outer, V-inner).
+    if (availWidth < _tableMinWidth) {
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(width: _tableMinWidth, child: csv),
+      );
+    }
+    return csv;
   }
 
   static const double _c0 = 96;   // Date
