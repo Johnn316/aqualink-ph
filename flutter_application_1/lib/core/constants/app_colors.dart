@@ -106,4 +106,10 @@ class AppColors {
   static Color get onAccent  => _current.onAccent;
   static Color get onAccent2 => _current.onAccent2;
   static Color get onWarn    => _current.onWarn;
+
+  // Derived tint tokens — always use current theme's base color so light/dark both work.
+  static Color get accentFaded  => accent.withValues(alpha: 0.12);
+  static Color get successTint  => accent2.withValues(alpha: 0.12);
+  static Color get dangerTint   => danger.withValues(alpha: 0.12);
+  static Color get warnTint     => warn.withValues(alpha: 0.12);
 }
