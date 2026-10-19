@@ -115,7 +115,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
       await FirebaseFirestore.instance.doc('config/sms').set({
         'enabled':      _enabled,
         'senderId':     _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
-        'linksEnabled': _linksEnabled,
+        'linksEnabled': _linksEnabled && _linksAllowed,
         'siteUrl':      _siteUrlCtrl.text.trim().isEmpty
             ? 'aqualink-ph.com'
             : _siteUrlCtrl.text.trim(),

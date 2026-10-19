@@ -215,19 +215,31 @@ export async function sendSms(
 
   // 8. Build message content from Firestore config template or fallback,
   //    then append the tracking reminder (with or without link per config).
-  const templates    = (config['templates'] as Record<string, string>) ?? {};
-  const template     = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
-  const firstName    = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
-  const linksEnabled = (config['linksEnabled'] as boolean) ?? false;
-  const siteUrl      = (config['siteUrl'] as string)       ?? 'aqualink-ph.com';
-  // Shortened reminder keeps worst-case (base + Amt: P3,500 + reminder) ≤ 154 GSM chars.
-  const reminder     = linksEnabled && siteUrl
-    ? ` Track it here: ${siteUrl}`
-    : ' Check status on the AquaLink website.';
-  const content      = fillTemplate(template, firstName, shortId(orderId)) + reminder;
+  const templates = (config['templates'] as Record<string, string>) ?? {};
+  const template  = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
+  const firstName = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
 
   // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
-  const senderId  = (config['senderId'] as string | undefined) ?? 'Unisoft';
+  const senderId     = (config['senderId'] as string | undefined) ?? 'Unisoft';
+  const senderLower  = senderId.trim().toLowerCase();
+  const senderIsDefault = !senderLower || senderLower === 'unisoft' || senderLower === 'system';
+
+  // Links are only permitted with a registered Sender ID — UniSMS returns 422 otherwise.
+  // This mirrors _linksAllowed on the admin screen; enforce it server-side too.
+  const linksEnabledRaw = (config['linksEnabled'] as boolean) ?? false;
+  if (linksEnabledRaw && senderIsDefault) {
+    logger.warn('sendSms: linksEnabled=true but sender is default — forcing no-link reminder', {
+      orderId, statusKey, senderId,
+      hint: 'Set a registered Sender ID on the SMS Alerts screen to enable links.',
+    });
+  }
+  const linksEnabled = linksEnabledRaw && !senderIsDefault;
+  const siteUrl      = (config['siteUrl'] as string) ?? 'aqualink-ph.com';
+  // Shortened reminder keeps worst-case (base + Amt: P3,500 + reminder) ≤ 154 GSM chars.
+  const reminder = linksEnabled && siteUrl
+    ? ` Track it here: ${siteUrl}`
+    : ' Check status on the AquaLink website.';
+  const content  = fillTemplate(template, firstName, shortId(orderId)) + reminder;
 
   logger.info('sendSms: sending', {
     orderId, statusKey,
