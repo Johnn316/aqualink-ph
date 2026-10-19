@@ -17,8 +17,10 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   StreamSubscription<DocumentSnapshot>? _configSub;
 
   // Form state (mirrored from Firestore, editable locally)
-  bool   _enabled  = false;
-  String _senderId = 'system';
+  bool   _enabled      = false;
+  String _senderId     = 'system';
+  bool   _linksEnabled = false;
+  final  _siteUrlCtrl  = TextEditingController(text: 'aqualink-ph.com');
   final Map<String, TextEditingController> _tplCtrl = {
     'inTransit':      TextEditingController(),
     'readyForPickup': TextEditingController(),
@@ -67,8 +69,10 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
       final data = snap.data() as Map<String, dynamic>? ?? {};
       final templates = (data['templates'] as Map<String, dynamic>?) ?? {};
       setState(() {
-        _enabled  = data['enabled']  as bool?   ?? false;
-        _senderId = data['senderId'] as String? ?? 'system';
+        _enabled      = data['enabled']      as bool?   ?? false;
+        _senderId     = data['senderId']     as String? ?? 'system';
+        _linksEnabled = data['linksEnabled'] as bool?   ?? false;
+        _siteUrlCtrl.text = data['siteUrl'] as String? ?? 'aqualink-ph.com';
         for (final key in _tplCtrl.keys) {
           _tplCtrl[key]!.text =
               (templates[key] as String?) ?? _defaultTemplates[key]!;
@@ -83,6 +87,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     _configSub?.cancel();
+    _siteUrlCtrl.dispose();
     for (final c in _tplCtrl.values) {
       c.dispose();
     }
@@ -102,8 +107,12 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
         for (final e in _tplCtrl.entries) e.key: e.value.text.trim(),
       };
       await FirebaseFirestore.instance.doc('config/sms').set({
-        'enabled':   _enabled,
-        'senderId':  _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
+        'enabled':      _enabled,
+        'senderId':     _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
+        'linksEnabled': _linksEnabled,
+        'siteUrl':      _siteUrlCtrl.text.trim().isEmpty
+            ? 'aqualink-ph.com'
+            : _siteUrlCtrl.text.trim(),
         'templates': templates,
         'updatedAt': FieldValue.serverTimestamp(),
       });
@@ -239,11 +248,16 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                   ),
                   const SizedBox(height: 16),
 
+                  // ── Website link ────────────────────────────────────
+                  _websiteLinkCard(),
+                  const SizedBox(height: 16),
+
                   // ── Message templates ───────────────────────────────
                   _sectionLabel('Message Templates'),
                   const SizedBox(height: 4),
                   Text(
-                    'Use {{firstName}} and {{orderId}} as placeholders.',
+                    'Use {{firstName}} and {{orderId}} as placeholders. '
+                    'A tracking reminder is appended automatically.',
                     style: TextStyle(fontSize: 12, color: AppColors.muted),
                   ),
                   const SizedBox(height: 12),
@@ -391,6 +405,69 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                 ],
               ),
             ),
+    );
+  }
+
+  // Returns true when the toggle should be interactive (custom sender ID set).
+  bool get _linksAllowed {
+    final s = _senderId.trim().toLowerCase();
+    return s.isNotEmpty && s != 'system' && s != 'unisoft';
+  }
+
+  Widget _websiteLinkCard() {
+    final toggle = Row(children: [
+      Expanded(child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Include website link',
+            style: TextStyle(
+                color: _linksAllowed ? AppColors.text : AppColors.muted,
+                fontWeight: FontWeight.w600,
+                fontSize: 14)),
+        const SizedBox(height: 4),
+        Text(
+          'Appends "Track it here: <url>" instead of the default reminder.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12),
+        ),
+      ])),
+      Switch(
+        value: _linksEnabled && _linksAllowed,
+        activeThumbColor: AppColors.accent,
+        onChanged: _linksAllowed
+            ? (v) {
+                setState(() => _linksEnabled = v);
+                _markDirty();
+              }
+            : null,
+      ),
+    ]);
+
+    return _card(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _linksAllowed
+            ? toggle
+            : Tooltip(
+                message: 'Links require a registered Sender ID. '
+                    'Change the Sender ID from "Unisoft" to enable.',
+                child: toggle,
+              ),
+        if (_linksEnabled && _linksAllowed) ...[
+          const SizedBox(height: 12),
+          _fieldLabel('Website URL'),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _siteUrlCtrl,
+            style: TextStyle(fontSize: 13, color: AppColors.text),
+            decoration: _inputDec(hint: 'aqualink-ph.com'),
+            onChanged: (_) => _markDirty(),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'No "https://" — just the domain. '
+            'Included verbatim in every outgoing SMS.',
+            style: TextStyle(fontSize: 11, color: AppColors.muted),
+          ),
+        ],
+      ]),
     );
   }
 

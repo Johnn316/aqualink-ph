@@ -147,11 +147,17 @@ export async function sendSms(
     return;
   }
 
-  // 8. Build message content from Firestore config template or fallback.
-  const templates = (config['templates'] as Record<string, string>) ?? {};
-  const template  = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
-  const firstName = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
-  const content   = fillTemplate(template, firstName, shortId(orderId));
+  // 8. Build message content from Firestore config template or fallback,
+  //    then append the tracking reminder (with or without link per config).
+  const templates    = (config['templates'] as Record<string, string>) ?? {};
+  const template     = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
+  const firstName    = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
+  const linksEnabled = (config['linksEnabled'] as boolean) ?? false;
+  const siteUrl      = (config['siteUrl'] as string)       ?? 'aqualink-ph.com';
+  const reminder     = linksEnabled && siteUrl
+    ? ` Track it here: ${siteUrl}`
+    : ' Check your order status on the AquaLink website.';
+  const content      = fillTemplate(template, firstName, shortId(orderId)) + reminder;
 
   // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
   const senderId  = (config['senderId'] as string | undefined) ?? 'Unisoft';
