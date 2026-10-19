@@ -1,4 +1,5 @@
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions/v2';
 import axios from 'axios';
 
 // Maps Firestore status values → template keys stored in config/sms.templates.
@@ -93,17 +94,42 @@ export async function sendSms(
 
   // 1. Map status → template key (category-aware for 'In Transit').
   const statusKey = resolveStatusKey(status, orderData);
-  if (!statusKey) return;
+  if (!statusKey) {
+    logger.info('sendSms: skip — no SMS template for this status', {
+      orderId,
+      status,
+      orderCategory: orderData['orderCategory'] ?? '(missing)',
+    });
+    return;
+  }
 
   // 2. Read SMS config; abort if feature is disabled.
   const configSnap = await db.doc('config/sms').get();
   const config     = (configSnap.data() ?? {}) as Record<string, unknown>;
-  if (!config['enabled']) return;
+  if (!config['enabled']) {
+    logger.info('sendSms: skip — SMS disabled or config/sms missing', {
+      orderId,
+      statusKey,
+      configDocExists: configSnap.exists,
+      enabledValue: config['enabled'] ?? '(field missing)',
+    });
+    return;
+  }
+  logger.info('sendSms: config OK — proceeding', {
+    orderId,
+    statusKey,
+    senderId:     config['senderId']     ?? '(missing)',
+    linksEnabled: config['linksEnabled'] ?? false,
+    manual:       options.manual,
+  });
 
   // 3. Normalize phone number; abort on invalid.
   const rawPhone = (orderData['customerContact'] as string) ?? '';
   const phone    = normalizePhone(rawPhone);
   if (!phone) {
+    logger.warn('sendSms: skip — invalid/missing phone', {
+      orderId, statusKey, rawPhone: rawPhone || '(empty)',
+    });
     await logSms({
       orderId, orderData, status, statusKey,
       phone: rawPhone || 'missing', content: '',
@@ -112,9 +138,16 @@ export async function sendSms(
     });
     return;
   }
+  // Log only the last 4 digits — never log the full phone number.
+  logger.info('sendSms: phone resolved', {
+    orderId, statusKey, phoneSuffix: phone.slice(-4),
+  });
 
   // 4. Smart/TNT/Sun detection — not reachable with default Sender ID (Globe/DITO only).
   if (isSmartTntSun(phone)) {
+    logger.info('sendSms: skip — Smart/TNT/Sun number, incompatible with default Sender ID', {
+      orderId, statusKey, prefix: phone.substring(3, 6),
+    });
     await logSms({
       orderId, orderData, status, statusKey,
       phone, content: '',
@@ -126,6 +159,9 @@ export async function sendSms(
   }
 
   // 5. Idempotency guard for automatic triggers (at-most-once per status per order).
+  //    NOTE: the flag is set before the send attempt. If the API call later fails,
+  //    the order will not receive another auto-trigger SMS for this status.
+  //    Staff can always resend via the manual "Notify" button, which bypasses this guard.
   if (!options.manual) {
     const alreadySent = await db.runTransaction(async (tx) => {
       const orderRef  = db.collection('orders').doc(orderId);
@@ -136,7 +172,13 @@ export async function sendSms(
       tx.update(orderRef, { [`smsSent.${statusKey}`]: true });
       return false;
     });
-    if (alreadySent) return;
+    if (alreadySent) {
+      logger.info('sendSms: skip — idempotency guard: already attempted for this status', {
+        orderId, statusKey,
+        note: 'Use manual Notify button to retry regardless of this guard.',
+      });
+      return;
+    }
   }
 
   // 6. Per-phone daily rate limit — at most 5 SMS per phone number per calendar day.
@@ -145,6 +187,9 @@ export async function sendSms(
   const rateLimitSnap = await rateLimitRef.get();
   const dailyCount    = (rateLimitSnap.data()?.['count'] as number) ?? 0;
   if (dailyCount >= 5) {
+    logger.info('sendSms: skip — per-phone daily rate limit reached', {
+      orderId, statusKey, dailyCount, today,
+    });
     await logSms({
       orderId, orderData, status, statusKey, phone, content: '',
       manual: options.manual, success: false,
@@ -157,6 +202,9 @@ export async function sendSms(
   const orderSnap = await db.collection('orders').doc(orderId).get();
   const smsTotal  = (orderSnap.data()?.['smsTotal'] as number) ?? 0;
   if (smsTotal >= 2) {
+    logger.info('sendSms: skip — per-order SMS cap reached', {
+      orderId, statusKey, smsTotal,
+    });
     await logSms({
       orderId, orderData, status, statusKey, phone, content: '',
       manual: options.manual, success: false,
@@ -181,6 +229,14 @@ export async function sendSms(
   // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
   const senderId  = (config['senderId'] as string | undefined) ?? 'Unisoft';
 
+  logger.info('sendSms: sending', {
+    orderId, statusKey,
+    senderId: senderId !== 'system' ? senderId : '(omitted)',
+    contentLength: content.length,
+    dailyCount,
+    smsTotal,
+  });
+
   // 9. Call UniSMS API.
   //    Confirmed field names from UniSMS docs: recipient, content, sender_id.
   //    Auth: HTTP Basic, secret key as username, empty password.
@@ -196,9 +252,23 @@ export async function sendSms(
     });
     referenceId = (response.data?.['reference_id'] as string) ?? null;
     success     = true;
+    logger.info('sendSms: API success', {
+      orderId, statusKey, referenceId,
+      httpStatus: response.status,
+    });
   } catch (err: unknown) {
-    const e = err as { response?: { data?: { message?: string } }; message?: string };
-    errorMessage = e?.response?.data?.message ?? e?.message ?? 'unknown';
+    const e = err as {
+      response?: { status?: number; data?: unknown };
+      message?: string;
+    };
+    const httpStatus  = e?.response?.status ?? null;
+    const apiBody     = JSON.stringify(e?.response?.data ?? null);
+    errorMessage = (e?.response?.data as { message?: string })?.message
+      ?? e?.message
+      ?? 'unknown';
+    logger.error('sendSms: API error', {
+      orderId, statusKey, httpStatus, apiBody, errorMessage,
+    });
   }
 
   // 10. Append an immutable audit log entry.

@@ -3,6 +3,7 @@ initializeApp();
 
 import { onDocumentUpdated }      from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
+import { logger }                 from 'firebase-functions/v2';
 import { getFirestore }           from 'firebase-admin/firestore';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
@@ -13,15 +14,27 @@ import { sendSms }                from './sms';
 export const onOrderStatusWrite = onDocumentUpdated(
   { document: 'orders/{orderId}', secrets: [uniSmsKey] },
   async (event) => {
-    const before = event.data?.before.data() as Record<string, unknown> | undefined;
-    const after  = event.data?.after.data()  as Record<string, unknown> | undefined;
-    if (!before || !after) return;
+    const orderId = event.params['orderId'];
+    const before  = event.data?.before.data() as Record<string, unknown> | undefined;
+    const after   = event.data?.after.data()  as Record<string, unknown> | undefined;
+    if (!before || !after) {
+      logger.warn('onOrderStatusWrite: missing event data', { orderId });
+      return;
+    }
 
     const statusBefore = before['status'] as string | undefined;
     const statusAfter  = after['status']  as string | undefined;
+    // Non-status writes (updatedAt, paymentStatus, etc.) are the majority — skip silently.
     if (!statusAfter || statusBefore === statusAfter) return;
 
-    const orderId = event.params['orderId'];
+    logger.info('onOrderStatusWrite: status changed → calling sendSms', {
+      orderId,
+      from:          statusBefore ?? '(none)',
+      to:            statusAfter,
+      orderCategory: after['orderCategory'] ?? '(missing)',
+      customerName:  after['customerName']  ?? '(missing)',
+      manual:        false,
+    });
     await sendSms(orderId, after, statusAfter, {
       manual: false,
       apiKey: uniSmsKey.value(),
