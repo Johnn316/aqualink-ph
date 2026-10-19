@@ -193,7 +193,10 @@ class _MainLayoutState extends State<MainLayout> {
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        // Desktop top bar sits in the content column — match the content bg so
+        // the sidebar (surface) reads as the distinct panel, not the top bar.
+        // Mobile top bar stays surface to match the drawer.
+        color: isMobile ? AppColors.surface : AppColors.bg,
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(children: [
@@ -277,7 +280,10 @@ class _MainLayoutState extends State<MainLayout> {
   Widget _buildSidebar() {
     return Container(
       width: 200,
-      color: AppColors.surface,
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(right: BorderSide(color: AppColors.border, width: 1)),
+      ),
       child: Column(children: [
         Container(
           height: 64,

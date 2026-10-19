@@ -114,7 +114,9 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 28),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        // Match admin/staff: top bar uses content-area bg; border provides the
+        // horizontal separation. Mobile stays surface (unchanged).
+        color: AppColors.bg,
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(children: [
