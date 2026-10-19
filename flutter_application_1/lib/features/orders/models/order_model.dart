@@ -27,6 +27,8 @@ class OrderModel {
   final String? cancelledByRole;  // 'customer' | 'staff' | null
   final String? cancelReason;
   final String? cancelledBy;      // uid of who cancelled
+  // Written by Cloud Functions only — never included in toMap().
+  final int smsTotal;
 
   const OrderModel({
     this.id,
@@ -55,6 +57,7 @@ class OrderModel {
     this.cancelledByRole,
     this.cancelReason,
     this.cancelledBy,
+    this.smsTotal = 0,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -84,6 +87,7 @@ class OrderModel {
     cancelledByRole:     d['cancelledByRole']     as String?,
     cancelReason:        d['cancelReason']        as String?,
     cancelledBy:         d['cancelledBy']         as String?,
+    smsTotal:            d['smsTotal']            as int?    ?? 0,
   );
 
   Map<String, dynamic> toMap() => {

@@ -84,12 +84,17 @@ export interface SendSmsOptions {
   apiKey:    string;
 }
 
+export interface SmsResult {
+  sent:   boolean;
+  reason: string | null;
+}
+
 export async function sendSms(
   orderId:   string,
   orderData: Record<string, unknown>,
   status:    string,
   options:   SendSmsOptions,
-): Promise<void> {
+): Promise<SmsResult> {
   const db = getFirestore();
 
   // 1. Map status → template key (category-aware for 'In Transit').
@@ -100,7 +105,7 @@ export async function sendSms(
       status,
       orderCategory: orderData['orderCategory'] ?? '(missing)',
     });
-    return;
+    return { sent: false, reason: 'no_template' };
   }
 
   // 2. Read SMS config; abort if feature is disabled.
@@ -113,7 +118,7 @@ export async function sendSms(
       configDocExists: configSnap.exists,
       enabledValue: config['enabled'] ?? '(field missing)',
     });
-    return;
+    return { sent: false, reason: 'sms_disabled' };
   }
   logger.info('sendSms: config OK — proceeding', {
     orderId,
@@ -136,9 +141,8 @@ export async function sendSms(
       manual: options.manual, success: false,
       errorMessage: 'invalid_phone', referenceId: null, staffUid: options.staffUid,
     });
-    return;
+    return { sent: false, reason: 'invalid_phone' };
   }
-  // Log only the last 4 digits — never log the full phone number.
   logger.info('sendSms: phone resolved', {
     orderId, statusKey, phoneSuffix: phone.slice(-4),
   });
@@ -155,7 +159,7 @@ export async function sendSms(
       errorMessage: 'Network not supported by current Sender ID (Globe/DITO only)',
       referenceId: null, staffUid: options.staffUid,
     });
-    return;
+    return { sent: false, reason: 'network_not_supported' };
   }
 
   // 5. Idempotency guard for automatic triggers (at-most-once per status per order).
@@ -177,7 +181,7 @@ export async function sendSms(
         orderId, statusKey,
         note: 'Use manual Notify button to retry regardless of this guard.',
       });
-      return;
+      return { sent: false, reason: 'idempotency_guard' };
     }
   }
 
@@ -195,7 +199,7 @@ export async function sendSms(
       manual: options.manual, success: false,
       errorMessage: 'rate_limit_exceeded', referenceId: null, staffUid: options.staffUid,
     });
-    return;
+    return { sent: false, reason: 'rate_limit_exceeded' };
   }
 
   // 7. Per-order cap — at most 2 SMS per order (auto + manual combined).
@@ -210,7 +214,7 @@ export async function sendSms(
       manual: options.manual, success: false,
       errorMessage: 'per_order_limit_reached', referenceId: null, staffUid: options.staffUid,
     });
-    return;
+    return { sent: false, reason: 'per_order_limit_reached' };
   }
 
   // 8. Build message content from Firestore config template or fallback,
@@ -296,6 +300,8 @@ export async function sendSms(
       smsTotal: FieldValue.increment(1),
     });
   }
+
+  return { sent: success, reason: success ? null : errorMessage };
 }
 
 interface LogParams {

@@ -876,12 +876,24 @@ class FirestoreService {
     } catch (_) {} // doc may not exist on first open
   }
 
+  /// Live stream of up to 10 smsLog entries for a given order, newest first.
+  static Stream<QuerySnapshot> streamSmsLogByOrder(String orderId) =>
+      _db
+          .collection('smsLog')
+          .where('orderId', isEqualTo: orderId)
+          .orderBy('sentAt', descending: true)
+          .limit(10)
+          .snapshots();
+
   /// Calls the notifyCustomerSms Cloud Function (manual staff trigger).
+  /// Returns the callable result map — includes `smsSent` and `reason` fields.
   /// Throws [FirebaseFunctionsException] on error — callers should handle it.
-  static Future<void> notifyCustomerSms(String orderId) async {
-    final callable = FirebaseFunctions.instance
+  static Future<Map<String, dynamic>> notifyCustomerSms(String orderId) async {
+    final callable = FirebaseFunctions
+        .instanceFor(region: 'asia-southeast1')
         .httpsCallable('notifyCustomerSms');
-    await callable.call({'orderId': orderId});
+    final result = await callable.call({'orderId': orderId});
+    return Map<String, dynamic>.from(result.data as Map);
   }
 
   // ── Expenses ───────────────────────────────────────────────────────────────

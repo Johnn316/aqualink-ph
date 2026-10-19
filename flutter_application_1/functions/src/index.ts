@@ -12,7 +12,7 @@ import { sendSms }                from './sms';
 // Fires when any order document changes. Sends an SMS if the `status` field
 // changed to a value that has an SMS template. Idempotent via smsSent map.
 export const onOrderStatusWrite = onDocumentUpdated(
-  { document: 'orders/{orderId}', secrets: [uniSmsKey] },
+  { document: 'orders/{orderId}', secrets: [uniSmsKey], region: 'asia-southeast1' },
   async (event) => {
     const orderId = event.params['orderId'];
     const before  = event.data?.before.data() as Record<string, unknown> | undefined;
@@ -46,7 +46,7 @@ export const onOrderStatusWrite = onDocumentUpdated(
 // Staff presses "Notify" in the Orders screen. Reads the current order status
 // and sends an SMS to the customer. No idempotency check — staff can retry.
 export const notifyCustomerSms = onCall(
-  { secrets: [uniSmsKey] },
+  { secrets: [uniSmsKey], region: 'asia-southeast1' },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -73,12 +73,12 @@ export const notifyCustomerSms = onCall(
     const orderData = orderSnap.data() as Record<string, unknown>;
     const status    = orderData['status'] as string;
 
-    await sendSms(orderId, orderData, status, {
+    const result = await sendSms(orderId, orderData, status, {
       manual:   true,
       staffUid: request.auth.uid,
       apiKey:   uniSmsKey.value(),
     });
 
-    return { success: true };
+    return { success: true, smsSent: result.sent, reason: result.reason };
   },
 );

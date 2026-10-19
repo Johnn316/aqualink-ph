@@ -11,6 +11,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/sms_utils.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -106,8 +107,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final _searchCtrl = TextEditingController();
   Timer? _debounce;
 
-  // SMS config gate — streamed live so flipping enabled:true activates UI instantly.
+  // SMS config — streamed live so flipping enabled:true activates UI instantly.
   bool _smsEnabled = false;
+  Map<String, dynamic> _smsConfig = {};
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
 
   // Customer map — keyed by doc ID; used for verified/blocked badges with zero per-row reads.
@@ -261,9 +263,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   void _listenSmsConfig() {
     _smsConfigSub = FirestoreService.streamSmsConfig().listen((snap) {
-      final enabled =
-          (snap.data() as Map<String, dynamic>?)?['enabled'] as bool? ?? false;
-      if (mounted) setState(() => _smsEnabled = enabled);
+      final config  = snap.data() as Map<String, dynamic>? ?? {};
+      final enabled = config['enabled'] as bool? ?? false;
+      if (mounted) setState(() { _smsEnabled = enabled; _smsConfig = config; });
     });
   }
 
@@ -317,10 +319,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
       duration: Duration(seconds: 2),
     ));
     try {
-      await FirestoreService.notifyCustomerSms(o.id!);
-      messenger.showSnackBar(const SnackBar(
-        content: Text('SMS sent successfully.'),
-      ));
+      final result = await FirestoreService.notifyCustomerSms(o.id!);
+      final sent   = result['smsSent'] as bool? ?? false;
+      final reason = result['reason']  as String?;
+      if (sent) {
+        messenger.showSnackBar(const SnackBar(content: Text('SMS sent successfully.')));
+      } else {
+        messenger.showSnackBar(SnackBar(
+          content: Text(smsBlockReason(reason)),
+          backgroundColor: AppColors.warn,
+        ));
+      }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
     }
@@ -2236,7 +2245,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _showOrderDetail(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => _OrderDetailDialog(order: o, smsEnabled: _smsEnabled),
+      builder: (_) => _OrderDetailDialog(
+        order: o,
+        smsEnabled: _smsEnabled,
+        smsConfig: _smsConfig,
+      ),
     );
   }
 
@@ -2269,7 +2282,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
 class _OrderDetailDialog extends StatefulWidget {
   final OrderModel order;
   final bool smsEnabled;
-  const _OrderDetailDialog({required this.order, this.smsEnabled = false});
+  final Map<String, dynamic> smsConfig;
+  const _OrderDetailDialog({
+    required this.order,
+    this.smsEnabled = false,
+    this.smsConfig  = const {},
+  });
   @override
   State<_OrderDetailDialog> createState() => _OrderDetailDialogState();
 }
@@ -2280,6 +2298,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   bool _cancelling      = false;
   bool _notifying       = false;
   Stream<QuerySnapshot>? _paymentLogStream;
+  Stream<QuerySnapshot>? _smsLogStream;
 
   OrderModel get o => widget.order;
 
@@ -2288,6 +2307,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     super.initState();
     if (o.id != null) {
       _paymentLogStream = FirestoreService.streamPaymentLog(o.id!);
+      _smsLogStream     = FirestoreService.streamSmsLogByOrder(o.id!);
     }
   }
 
@@ -2308,22 +2328,182 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
   int get _stepIndex => _statusSteps.indexOf(o.status);
 
   Future<void> _handleNotify() async {
+    final preview = buildSmsPreview(o, widget.smsConfig);
+    if (preview == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Send SMS to ${o.customerName.split(' ').first}?',
+            style: TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Message that will be sent:',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text(preview,
+                  style: TextStyle(
+                      fontSize: 12, color: AppColors.text, height: 1.5)),
+            ),
+            const SizedBox(height: 8),
+            Text('Max 2 SMS per order. Respects daily phone limit.',
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: AppColors.onAccent),
+            child: const Text('Send',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
     final messenger = ScaffoldMessenger.of(context);
-    final nav       = Navigator.of(context);
     setState(() => _notifying = true);
     try {
-      await FirestoreService.notifyCustomerSms(o.id!);
-      if (mounted) {
-        setState(() => _notifying = false);
-        nav.pop();
-        messenger.showSnackBar(const SnackBar(
-          content: Text('SMS notification sent.'),
+      final result = await FirestoreService.notifyCustomerSms(o.id!);
+      if (!mounted) return;
+      setState(() => _notifying = false);
+      final sent   = result['smsSent'] as bool? ?? false;
+      final reason = result['reason']  as String?;
+      if (sent) {
+        messenger.showSnackBar(
+            const SnackBar(content: Text('SMS sent successfully.')));
+      } else {
+        messenger.showSnackBar(SnackBar(
+          content: Text(smsBlockReason(reason)),
+          backgroundColor: AppColors.warn,
         ));
       }
     } catch (e) {
       if (mounted) setState(() => _notifying = false);
       messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
     }
+  }
+
+  Widget _buildSmsSection(bool isCancelled) {
+    final preview  = buildSmsPreview(o, widget.smsConfig);
+    final canSend  = preview != null && !isCancelled;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      // Section label
+      Row(children: [
+        Icon(Icons.sms_outlined, size: 13, color: AppColors.muted),
+        const SizedBox(width: 5),
+        Text('SMS', style: AppTextStyles.label.copyWith(color: AppColors.muted)),
+      ]),
+      const SizedBox(height: 10),
+
+      // SMS history
+      if (_smsLogStream != null)
+        StreamBuilder<QuerySnapshot>(
+          stream: _smsLogStream!,
+          builder: (_, snap) {
+            final docs = snap.data?.docs ?? [];
+            if (docs.isEmpty) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text('No SMS sent for this order.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: docs.map((doc) {
+                final d       = doc.data() as Map<String, dynamic>;
+                final success = d['success'] as bool?   ?? false;
+                final manual  = d['manual']  as bool?   ?? false;
+                final status  = d['status']  as String? ?? '—';
+                final sentAt  = (d['sentAt'] as Timestamp?)?.toDate();
+                final errMsg  = d['errorMessage'] as String?;
+                final timeStr = sentAt != null ? _formatDate(sentAt) : '—';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    Icon(
+                      success ? Icons.check_circle_outline : Icons.error_outline,
+                      size: 13,
+                      color: success ? AppColors.accent2 : AppColors.danger,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$status · ${manual ? "Manual" : "Auto"}',
+                            style: TextStyle(fontSize: 12, color: AppColors.text2),
+                          ),
+                          if (!success && errMsg != null && errMsg.isNotEmpty)
+                            Text(errMsg,
+                                style: TextStyle(
+                                    fontSize: 11, color: AppColors.danger)),
+                        ],
+                      ),
+                    ),
+                    Text(timeStr,
+                        style: TextStyle(
+                            fontSize: 10,
+                            color: AppColors.muted,
+                            fontFeatures: const [FontFeature('tnum')])),
+                  ]),
+                );
+              }).toList(),
+            );
+          },
+        ),
+
+      // Send button (only for eligible statuses)
+      if (canSend) ...[
+        const SizedBox(height: 4),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _notifying ? null : _handleNotify,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.accent,
+              side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
+              padding: const EdgeInsets.symmetric(vertical: 11),
+            ),
+            icon: _notifying
+                ? SizedBox(
+                    width: 14, height: 14,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: AppColors.accent))
+                : const Icon(Icons.sms_outlined, size: 16),
+            label: Text(
+                _notifying ? 'Sending SMS…' : 'Send Update SMS',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ],
+    ]);
   }
 
   @override
@@ -2715,40 +2895,12 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                   const SizedBox(height: 8),
                 ],
 
-                // Notify button — staff manual SMS trigger (SMS gated)
-                if (widget.smsEnabled &&
-                    const {
-                      'In Transit',
-                      'Ready for Pickup',
-                      'Delivered',
-                      'Picked Up',
-                    }.contains(o.status) &&
-                    !isCancelled) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _notifying ? null : _handleNotify,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.accent,
-                        side: BorderSide(
-                            color: AppColors.accent.withValues(alpha: 0.5)),
-                        padding: const EdgeInsets.symmetric(vertical: 11),
-                      ),
-                      icon: _notifying
-                          ? SizedBox(
-                              width: 14, height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: AppColors.accent))
-                          : const Icon(Icons.sms_outlined, size: 16),
-                      label: Text(
-                          _notifying
-                              ? 'Sending SMS…'
-                              : 'Notify Customer via SMS',
-                          style:
-                              const TextStyle(fontWeight: FontWeight.w600)),
-                    ),
-                  ),
+                // ── SMS section (history + send) ─────────────────────────
+                if (widget.smsEnabled) ...[
+                  const SizedBox(height: 14),
+                  Divider(color: AppColors.border, height: 1),
+                  const SizedBox(height: 14),
+                  _buildSmsSection(isCancelled),
                 ],
 
                 if (!isCancelled && !isDelivered)

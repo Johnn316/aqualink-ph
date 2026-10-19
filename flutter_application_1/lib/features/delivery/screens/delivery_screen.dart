@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
@@ -21,6 +22,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   StreamSubscription<QuerySnapshot>? _customerSub;
   late final Stream<QuerySnapshot> _ordersStream;
   final Set<String> _busyMarkPaid = {};
+  final Set<String> _busySmsSend  = {};
+
+  bool _smsEnabled = false;
+  Map<String, dynamic> _smsConfig = {};
+  StreamSubscription<DocumentSnapshot>? _smsConfigSub;
 
   @override
   void initState() {
@@ -28,13 +34,23 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     themeNotifier.addListener(_onTheme);
     _ordersStream = FirestoreService.streamLiveOrders();
     _listenCustomers();
+    _listenSmsConfig();
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
+    _smsConfigSub?.cancel();
     super.dispose();
+  }
+
+  void _listenSmsConfig() {
+    _smsConfigSub = FirestoreService.streamSmsConfig().listen((snap) {
+      final config  = snap.data() as Map<String, dynamic>? ?? {};
+      final enabled = config['enabled'] as bool? ?? false;
+      if (mounted) setState(() { _smsEnabled = enabled; _smsConfig = config; });
+    });
   }
 
   void _onTheme() => setState(() {});
@@ -374,6 +390,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   isPaid ? Icons.check_circle_outline : Icons.pending_outlined,
                   isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
                   isPaid ? AppColors.accent2 : AppColors.warn),
+              if (_smsEnabled)
+                _infoPill(
+                  o.smsTotal > 0 ? Icons.check_circle_outline : Icons.sms_outlined,
+                  o.smsTotal > 0 ? 'SMS ✓' : 'SMS not sent',
+                  o.smsTotal > 0 ? AppColors.accent2 : AppColors.muted,
+                ),
             ]),
           ]),
         ),
@@ -599,10 +621,103 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ),
                 )),
             ]),
+
+            // SMS send button — shown when SMS is enabled and status has a template
+            if (_smsEnabled && smsEligibleStatus(o.status)) ...[
+              const SizedBox(height: 8),
+              _smallBtn(
+                label: _busySmsSend.contains(o.id) ? 'Sending…' : 'Send Update SMS',
+                icon: Icons.sms_outlined,
+                color: AppColors.accent,
+                busy: _busySmsSend.contains(o.id),
+                onTap: () => _handleSmsSend(context, o),
+              ),
+            ],
           ]),
         ),
       ]),
     );
+  }
+
+  Future<void> _handleSmsSend(BuildContext context, OrderModel o) async {
+    final preview   = buildSmsPreview(o, _smsConfig);
+    if (preview == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final firstName = o.customerName.split(' ').first;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Send SMS to $firstName?',
+            style: TextStyle(
+                fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Message that will be sent:',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Text(preview,
+                  style: TextStyle(
+                      fontSize: 12, color: AppColors.text, height: 1.5)),
+            ),
+            const SizedBox(height: 8),
+            Text('Max 2 SMS per order. Respects daily phone limit.',
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent,
+                foregroundColor: AppColors.onAccent),
+            child: const Text('Send',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || o.id == null) return;
+
+    setState(() => _busySmsSend.add(o.id!));
+    try {
+      final result = await FirestoreService.notifyCustomerSms(o.id!);
+      if (!mounted) return;
+      final sent   = result['smsSent'] as bool? ?? false;
+      final reason = result['reason']  as String?;
+      if (sent) {
+        messenger.showSnackBar(const SnackBar(content: Text('SMS sent successfully.')));
+      } else {
+        messenger.showSnackBar(SnackBar(
+          content: Text(smsBlockReason(reason)),
+          backgroundColor: AppColors.warn,
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busySmsSend.remove(o.id!));
+    }
   }
 
   // ── Payment-gate dialog for delivering an unpaid order ────────────────────
