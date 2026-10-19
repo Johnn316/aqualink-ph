@@ -21,11 +21,13 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   String _senderId     = 'system';
   bool   _linksEnabled = false;
   final  _siteUrlCtrl  = TextEditingController(text: 'aqualink-ph.com');
+  // Order matches delivery flows: Refill (2 keys) → New Gallon (2 keys) → Walk-in (1 key).
   final Map<String, TextEditingController> _tplCtrl = {
-    'inTransit':      TextEditingController(),
-    'readyForPickup': TextEditingController(),
-    'delivered':      TextEditingController(),
-    'pickedUp':       TextEditingController(),
+    'onTheWayToPickUp': TextEditingController(),
+    'inTransitRefill':  TextEditingController(),
+    'inTransit':        TextEditingController(),
+    'readyForPickup':   TextEditingController(),
+    'delivered':        TextEditingController(),
   };
 
   bool _saving  = false;
@@ -34,13 +36,20 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   late final Stream<QuerySnapshot> _smsLogStream;
 
   static const _tplLabels = {
-    'inTransit':      'In Transit',
-    'readyForPickup': 'Ready for Pickup',
-    'delivered':      'Delivered',
-    'pickedUp':       'Picked Up',
+    'onTheWayToPickUp': 'On the Way to Pick Up  (Refill #1)',
+    'inTransitRefill':  'In Transit — Refill     (Refill #2)',
+    'inTransit':        'In Transit — New Gallon (Delivery #2)',
+    'readyForPickup':   'Ready for Pickup        (Walk-in #1)',
+    'delivered':        'Delivered               (Delivery #2)',
   };
 
   static const _defaultTemplates = {
+    'onTheWayToPickUp':
+        'Hi {{firstName}}, your AquaLink driver is on the way to pick up '
+        'your gallon for {{orderId}}.',
+    'inTransitRefill':
+        'Hi {{firstName}}, your refilled AquaLink gallon {{orderId}} is on '
+        "its way back. We'll be there shortly.",
     'inTransit':
         'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. '
         'Driver is heading to your location.',
@@ -49,9 +58,6 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
         'at the station. See you soon!',
     'delivered':
         'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. '
-        'Thank you for choosing AquaLink.',
-    'pickedUp':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. '
         'Thank you for choosing AquaLink.',
   };
 

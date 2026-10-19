@@ -2,26 +2,44 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import axios from 'axios';
 
 // Maps Firestore status values → template keys stored in config/sms.templates.
+// 'In Transit' is NOT in this map — it is category-aware (see resolveStatusKey).
 const STATUS_KEY: Record<string, string> = {
-  'In Transit':       'inTransit',
-  'Ready for Pickup': 'readyForPickup',
-  'Delivered':        'delivered',
-  'Picked Up':        'pickedUp',
+  'On the Way to Pick Up': 'onTheWayToPickUp',
+  'Ready for Pickup':      'readyForPickup',
+  'Delivered':             'delivered',
 };
 
-// No emojis, no URLs, all under 160 characters.
+// Resolved per-flow:
+//   New Gallon delivery  → In Transit (inTransit)    + Delivered
+//   Refill delivery      → On the Way to Pick Up     + In Transit (inTransitRefill)
+//   Walk-in / Pick-up    → Ready for Pickup only
+function resolveStatusKey(
+  status: string,
+  orderData: Record<string, unknown>,
+): string | null {
+  if (status === 'In Transit') {
+    const cat = (orderData['orderCategory'] as string) ?? 'New Gallon';
+    return cat === 'Refill' ? 'inTransitRefill' : 'inTransit';
+  }
+  return STATUS_KEY[status] ?? null;
+}
+
+// No emojis, no URLs.
+// All verified ≤154 chars with 15-char name + worst-case " Amt: P3,500" (12) + short reminder (38).
 const FALLBACK_TEMPLATES: Record<string, string> = {
+  onTheWayToPickUp:
+    'Hi {{firstName}}, your AquaLink driver is on the way to pick up your gallon for {{orderId}}.',
   inTransit:
     'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. ' +
     'Driver is heading to your location.',
+  inTransitRefill:
+    'Hi {{firstName}}, your refilled AquaLink gallon {{orderId}} is on its way back. ' +
+    "We'll be there shortly.",
   readyForPickup:
     'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup ' +
     'at the station. See you soon!',
   delivered:
     'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. ' +
-    'Thank you for choosing AquaLink.',
-  pickedUp:
-    'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. ' +
     'Thank you for choosing AquaLink.',
 };
 
@@ -73,8 +91,8 @@ export async function sendSms(
 ): Promise<void> {
   const db = getFirestore();
 
-  // 1. Map status → template key; no template = nothing to send.
-  const statusKey = STATUS_KEY[status];
+  // 1. Map status → template key (category-aware for 'In Transit').
+  const statusKey = resolveStatusKey(status, orderData);
   if (!statusKey) return;
 
   // 2. Read SMS config; abort if feature is disabled.
@@ -154,9 +172,10 @@ export async function sendSms(
   const firstName    = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
   const linksEnabled = (config['linksEnabled'] as boolean) ?? false;
   const siteUrl      = (config['siteUrl'] as string)       ?? 'aqualink-ph.com';
+  // Shortened reminder keeps worst-case (base + Amt: P3,500 + reminder) ≤ 154 GSM chars.
   const reminder     = linksEnabled && siteUrl
     ? ` Track it here: ${siteUrl}`
-    : ' Check your order status on the AquaLink website.';
+    : ' Check status on the AquaLink website.';
   const content      = fillTemplate(template, firstName, shortId(orderId)) + reminder;
 
   // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
