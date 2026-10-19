@@ -11,10 +11,6 @@ class AdminSmsSettingsScreen extends StatefulWidget {
   State<AdminSmsSettingsScreen> createState() => _AdminSmsSettingsScreenState();
 }
 
-// Cloud Functions are not yet deployed — SMS cannot be sent in the current build.
-const _kSmsInactiveReason =
-    'SMS notifications are configured but inactive — requires the '
-    'Semaphore SMS gateway via Cloud Functions, planned for live deployment.';
 
 class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
   // Config stream
@@ -44,13 +40,17 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
 
   static const _defaultTemplates = {
     'inTransit':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way! 🚚',
+        'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. '
+        'Driver is heading to your location.',
     'readyForPickup':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup. 🏪',
+        'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup '
+        'at the station. See you soon!',
     'delivered':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. Thank you! 💧',
+        'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. '
+        'Thank you for choosing AquaLink.',
     'pickedUp':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. Thank you! 💧',
+        'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. '
+        'Thank you for choosing AquaLink.',
   };
 
   @override
@@ -150,7 +150,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                       Text('SMS Alerts',
                           style: AppTextStyles.heading2
                               .copyWith(color: AppColors.text)),
-                      Text('Delivery status notifications via Semaphore SMS',
+                      Text('Delivery status notifications via UniSMS',
                           style: AppTextStyles.bodySmall
                               .copyWith(color: AppColors.muted)),
                     ]),
@@ -173,38 +173,40 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                   ]),
                   const SizedBox(height: 16),
 
-                  // ── Inactive banner ─────────────────────────────────
-                  _inactiveBanner(),
+                  // ── Network info note ───────────────────────────────
+                  _networkInfoNote(),
                   const SizedBox(height: 20),
 
-                  // ── Enable / Disable toggle (disabled — CF not deployed) ──
-                  Tooltip(
-                    message: _kSmsInactiveReason,
-                    child: _card(
-                      child: Row(children: [
-                        Expanded(child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                          Text('SMS Notifications',
-                              style: TextStyle(
-                                  color: AppColors.text,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 14)),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Inactive — Cloud Functions not yet deployed',
+                  // ── Enable / Disable toggle ──────────────────────────
+                  _card(
+                    child: Row(children: [
+                      Expanded(child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                        Text('SMS Notifications',
                             style: TextStyle(
-                                color: AppColors.muted,
-                                fontSize: 12),
-                          ),
-                        ])),
-                        Switch(
-                          value: _enabled,
-                          activeThumbColor: AppColors.accent,
-                          onChanged: null,
+                                color: AppColors.text,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14)),
+                        const SizedBox(height: 4),
+                        Text(
+                          _enabled
+                              ? 'Active — sending on status changes'
+                              : 'Disabled — no SMS will be sent',
+                          style: TextStyle(
+                              color: AppColors.muted,
+                              fontSize: 12),
                         ),
-                      ]),
-                    ),
+                      ])),
+                      Switch(
+                        value: _enabled,
+                        activeThumbColor: AppColors.accent,
+                        onChanged: (v) {
+                          setState(() => _enabled = v);
+                          _markDirty();
+                        },
+                      ),
+                    ]),
                   ),
                   const SizedBox(height: 16),
 
@@ -219,7 +221,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                         style: TextStyle(
                             fontSize: 13, color: AppColors.text),
                         decoration: _inputDec(
-                            hint: 'e.g. AQUALINKPH (verify with Semaphore)'),
+                            hint: 'e.g. Unisoft — registered with UniSMS'),
                         onChanged: (v) {
                           _senderId = v;
                           _markDirty();
@@ -228,8 +230,8 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Leave "system" to use the default Semaphore sender. '
-                        'Custom IDs require Semaphore approval.',
+                        'Default is "Unisoft". '
+                        'Custom IDs require registration with UniSMS.',
                         style: TextStyle(
                             fontSize: 11, color: AppColors.muted),
                       ),
@@ -302,14 +304,15 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                       return _card(
                         child: Column(
                           children: docs.map((doc) {
-                            final d         = doc.data() as Map<String, dynamic>;
-                            final success   = d['success']      as bool?   ?? false;
-                            final manual    = d['manual']       as bool?   ?? false;
-                            final name      = d['customerName'] as String? ?? '—';
-                            final phone     = d['phone']        as String? ?? '—';
-                            final status    = d['status']       as String? ?? '—';
-                            final errMsg    = d['errorMessage'] as String?;
-                            final sentAt    = (d['sentAt'] as Timestamp?)?.toDate();
+                            final d           = doc.data() as Map<String, dynamic>;
+                            final success     = d['success']      as bool?   ?? false;
+                            final manual      = d['manual']       as bool?   ?? false;
+                            final name        = d['customerName'] as String? ?? '—';
+                            final phone       = d['phone']        as String? ?? '—';
+                            final status      = d['status']       as String? ?? '—';
+                            final errMsg      = d['errorMessage'] as String?;
+                            final referenceId = d['referenceId']  as String?;
+                            final sentAt      = (d['sentAt'] as Timestamp?)?.toDate();
                             return Container(
                               padding: const EdgeInsets.symmetric(
                                   vertical: 10),
@@ -352,9 +355,16 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
                                             fontSize: 11,
                                             color: AppColors.muted),
                                       ),
+                                      if (success && referenceId != null)
+                                        Text(
+                                          'Ref: $referenceId',
+                                          style: TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.muted),
+                                        ),
                                       if (!success && errMsg != null)
                                         Text(
-                                          'Error: $errMsg',
+                                          errMsg,
                                           style: TextStyle(
                                               fontSize: 11,
                                               color: AppColors.danger),
@@ -384,23 +394,24 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
     );
   }
 
-  Widget _inactiveBanner() => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+  Widget _networkInfoNote() => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
-          color: AppColors.warn.withValues(alpha: 0.10),
-          border: Border.all(color: AppColors.warn.withValues(alpha: 0.40)),
+          color: AppColors.accent.withValues(alpha: 0.07),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(Icons.info_outline_rounded,
-              size: 18, color: AppColors.warn),
+              size: 16, color: AppColors.accent),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
-              _kSmsInactiveReason,
+              'Delivers to Globe and DITO numbers. '
+              'Smart, TNT, and Sun need a registered Sender ID.',
               style: TextStyle(
                   fontSize: 12,
-                  color: AppColors.warn,
+                  color: AppColors.text2,
                   height: 1.5),
             ),
           ),

@@ -9,12 +9,31 @@ const STATUS_KEY: Record<string, string> = {
   'Picked Up':        'pickedUp',
 };
 
+// No emojis, no URLs, all under 160 characters.
 const FALLBACK_TEMPLATES: Record<string, string> = {
-  inTransit:      'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way! 🚚',
-  readyForPickup: 'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup. 🏪',
-  delivered:      'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. Thank you! 💧',
-  pickedUp:       'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. Thank you! 💧',
+  inTransit:
+    'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. ' +
+    'Driver is heading to your location.',
+  readyForPickup:
+    'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup ' +
+    'at the station. See you soon!',
+  delivered:
+    'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. ' +
+    'Thank you for choosing AquaLink.',
+  pickedUp:
+    'Hi {{firstName}}, your AquaLink order {{orderId}} has been picked up. ' +
+    'Thank you for choosing AquaLink.',
 };
+
+// Philippine Smart/TNT/Sun prefixes in E.164 (+639XX → check chars [3..5]).
+// UniSMS default Sender ID (Unisoft) supports Globe and DITO only.
+const SMART_TNT_SUN_PREFIXES = new Set([
+  // Smart / TNT
+  '908','910','911','912','913','914','918','919','920','921',
+  '928','929','930','938','939','940','942','946','947','948','949','998','999',
+  // Sun (now under Smart/PLDT)
+  '922','923','924','925','931','932','933','934','944',
+]);
 
 // Mirrors normalizePhone() in auth_service.dart — keep in sync.
 export function normalizePhone(raw: string): string | null {
@@ -23,6 +42,11 @@ export function normalizePhone(raw: string): string | null {
   if (digits.length === 12 && digits.startsWith('63')) return '+' + digits;
   if (digits.length === 10) return '+63' + digits;
   return null;
+}
+
+function isSmartTntSun(phone: string): boolean {
+  // phone = '+639XXXXXXXXX' → prefix is phone[3..5], e.g. '+639181234567' → '918'
+  return phone.length >= 6 && SMART_TNT_SUN_PREFIXES.has(phone.substring(3, 6));
 }
 
 function shortId(docId: string): string {
@@ -58,8 +82,32 @@ export async function sendSms(
   const config     = (configSnap.data() ?? {}) as Record<string, unknown>;
   if (!config['enabled']) return;
 
-  // 3. Idempotency guard for automatic triggers (at-most-once per status per order).
-  //    Uses a transaction to atomically check and set smsSent.{statusKey}.
+  // 3. Normalize phone number; abort on invalid.
+  const rawPhone = (orderData['customerContact'] as string) ?? '';
+  const phone    = normalizePhone(rawPhone);
+  if (!phone) {
+    await logSms({
+      orderId, orderData, status, statusKey,
+      phone: rawPhone || 'missing', content: '',
+      manual: options.manual, success: false,
+      errorMessage: 'invalid_phone', referenceId: null, staffUid: options.staffUid,
+    });
+    return;
+  }
+
+  // 4. Smart/TNT/Sun detection — not reachable with default Sender ID (Globe/DITO only).
+  if (isSmartTntSun(phone)) {
+    await logSms({
+      orderId, orderData, status, statusKey,
+      phone, content: '',
+      manual: options.manual, success: false,
+      errorMessage: 'Network not supported by current Sender ID (Globe/DITO only)',
+      referenceId: null, staffUid: options.staffUid,
+    });
+    return;
+  }
+
+  // 5. Idempotency guard for automatic triggers (at-most-once per status per order).
   if (!options.manual) {
     const alreadySent = await db.runTransaction(async (tx) => {
       const orderRef  = db.collection('orders').doc(orderId);
@@ -73,20 +121,7 @@ export async function sendSms(
     if (alreadySent) return;
   }
 
-  // 4. Resolve and normalize the customer's phone number.
-  const rawPhone = (orderData['customerContact'] as string) ?? '';
-  const phone    = normalizePhone(rawPhone);
-  if (!phone) {
-    await logSms({
-      orderId, orderData, status, statusKey,
-      phone: rawPhone || 'missing', content: '',
-      manual: options.manual, success: false,
-      errorMessage: 'invalid_phone', staffUid: options.staffUid,
-    });
-    return;
-  }
-
-  // 5. Daily rate limit — at most 5 SMS per phone number per calendar day.
+  // 6. Per-phone daily rate limit — at most 5 SMS per phone number per calendar day.
   const today         = new Date().toISOString().split('T')[0];
   const rateLimitRef  = db.doc(`smsRateLimit/${phone.replace('+', '')}_${today}`);
   const rateLimitSnap = await rateLimitRef.get();
@@ -95,45 +130,64 @@ export async function sendSms(
     await logSms({
       orderId, orderData, status, statusKey, phone, content: '',
       manual: options.manual, success: false,
-      errorMessage: 'rate_limit_exceeded', staffUid: options.staffUid,
+      errorMessage: 'rate_limit_exceeded', referenceId: null, staffUid: options.staffUid,
     });
     return;
   }
 
-  // 6. Build message content from config template or fallback.
+  // 7. Per-order cap — at most 2 SMS per order (auto + manual combined).
+  const orderSnap = await db.collection('orders').doc(orderId).get();
+  const smsTotal  = (orderSnap.data()?.['smsTotal'] as number) ?? 0;
+  if (smsTotal >= 2) {
+    await logSms({
+      orderId, orderData, status, statusKey, phone, content: '',
+      manual: options.manual, success: false,
+      errorMessage: 'per_order_limit_reached', referenceId: null, staffUid: options.staffUid,
+    });
+    return;
+  }
+
+  // 8. Build message content from Firestore config template or fallback.
   const templates = (config['templates'] as Record<string, string>) ?? {};
   const template  = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
   const firstName = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
   const content   = fillTemplate(template, firstName, shortId(orderId));
-  const senderId  = config['senderId'] as string | undefined;
 
-  // 7. Call UniSMS API.
-  //    VERIFY field names at https://unismsapi.com/docs before going live.
-  //    Confirmed from spec: { recipient, content }. 'sender' field name unverified.
+  // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
+  const senderId  = (config['senderId'] as string | undefined) ?? 'Unisoft';
+
+  // 9. Call UniSMS API.
+  //    Confirmed field names from UniSMS docs: recipient, content, sender_id.
+  //    Auth: HTTP Basic, secret key as username, empty password.
   let success      = false;
   let errorMessage: string | null = null;
+  let referenceId:  string | null = null;
   try {
     const payload: Record<string, string> = { recipient: phone, content };
-    if (senderId && senderId !== 'system') payload['sender'] = senderId;
-    await axios.post('https://unismsapi.com/api/sms', payload, {
+    if (senderId && senderId !== 'system') payload['sender_id'] = senderId;
+    const response = await axios.post('https://unismsapi.com/api/sms', payload, {
       auth:    { username: options.apiKey, password: '' },
       timeout: 10_000,
     });
-    success = true;
+    referenceId = (response.data?.['reference_id'] as string) ?? null;
+    success     = true;
   } catch (err: unknown) {
     const e = err as { response?: { data?: { message?: string } }; message?: string };
     errorMessage = e?.response?.data?.message ?? e?.message ?? 'unknown';
   }
 
-  // 8. Append an immutable audit log entry.
+  // 10. Append an immutable audit log entry.
   await logSms({
     orderId, orderData, status, statusKey, phone, content,
-    manual: options.manual, success, errorMessage, staffUid: options.staffUid,
+    manual: options.manual, success, errorMessage, referenceId, staffUid: options.staffUid,
   });
 
-  // 9. Increment daily counter only on success.
+  // 11. On success: increment per-phone daily counter and per-order total.
   if (success) {
     await rateLimitRef.set({ count: dailyCount + 1, date: today }, { merge: true });
+    await db.collection('orders').doc(orderId).update({
+      smsTotal: FieldValue.increment(1),
+    });
   }
 }
 
@@ -147,6 +201,7 @@ interface LogParams {
   manual:       boolean;
   success:      boolean;
   errorMessage: string | null;
+  referenceId:  string | null;
   staffUid?:    string;
 }
 
@@ -163,6 +218,7 @@ async function logSms(p: LogParams): Promise<void> {
     manual:       p.manual,
     success:      p.success,
     errorMessage: p.errorMessage,
+    referenceId:  p.referenceId,
     triggeredBy:  p.manual ? 'staff' : 'auto',
     staffUid:     p.staffUid ?? null,
     sentAt:       FieldValue.serverTimestamp(),
