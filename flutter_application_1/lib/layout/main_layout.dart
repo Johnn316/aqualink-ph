@@ -280,17 +280,18 @@ class _MainLayoutState extends State<MainLayout> {
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppColors.border)),
-          ),
-          child: Row(children: [
+          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             AppLogo(size: 28, iconSize: 14),
             const SizedBox(width: 8),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('AquaLink PH', style: TextStyle(color: AppColors.text,
-                  fontSize: 13, fontWeight: FontWeight.bold)),
-              Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
-            ]),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                    fontSize: 13, fontWeight: FontWeight.bold)),
+                Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+              ],
+            ),
           ]),
         ),
         const SizedBox(height: 8),
@@ -407,17 +408,18 @@ class _MainLayoutState extends State<MainLayout> {
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           alignment: Alignment.centerLeft,
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppColors.border)),
-          ),
-          child: Row(children: [
+          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             AppLogo(size: 28, iconSize: 14),
             const SizedBox(width: 8),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('AquaLink PH', style: TextStyle(color: AppColors.text,
-                  fontSize: 13, fontWeight: FontWeight.bold)),
-              Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
-            ]),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                    fontSize: 13, fontWeight: FontWeight.bold)),
+                Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+              ],
+            ),
           ]),
         ),
         const SizedBox(height: 8),
