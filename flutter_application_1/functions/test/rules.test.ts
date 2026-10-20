@@ -10,13 +10,13 @@
 
 import {
   initializeTestEnvironment,
-  RulesTestEnvironment,
   assertFails,
   assertSucceeds,
 } from '@firebase/rules-unit-testing';
+import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import * as fs   from 'fs';
 import * as path from 'path';
-import { describe, it, before, after, afterEach } from 'mocha';
+import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
          collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 
@@ -264,8 +264,9 @@ describe('customers/{customerId}', () => {
   });
 
   it('deny: customer cannot change verified', async () => {
+    // Seed has verified:true; setting it to false is a real diff change that must be blocked.
     await assertFails(
-      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { verified: true }),
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { verified: false }),
     );
   });
 

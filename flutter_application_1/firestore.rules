@@ -313,13 +313,17 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow read:   if isSignedIn() &&
                          (request.auth.uid == customerId || isAdminOrStaff());
+        // senderRole must exactly match the caller's real role — prevents staff from
+        // claiming senderRole:'admin' (or vice versa) in the message record.
         allow create: if isSignedIn() &&
                          request.resource.data.senderId == request.auth.uid &&
                          (
                            (request.auth.uid == customerId &&
                             request.resource.data.senderRole == 'customer') ||
-                           (isAdminOrStaff() &&
-                            request.resource.data.senderRole in ['staff', 'admin'])
+                           (isAdmin() &&
+                            request.resource.data.senderRole == 'admin') ||
+                           (isStaff() &&
+                            request.resource.data.senderRole == 'staff')
                          );
         allow update: if false;
         allow delete: if false;
