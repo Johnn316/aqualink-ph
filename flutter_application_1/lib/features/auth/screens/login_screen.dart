@@ -145,6 +145,149 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  // ── Forgot password (customer portal) ────────────────────────────────────
+  Future<void> _showForgotPasswordDialog() async {
+    final emailCtrl = TextEditingController();
+    bool loading    = false;
+    bool sent       = false;
+    String? errMsg;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !loading,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Text('Reset Password',
+              style: TextStyle(color: AppColors.text, fontSize: 15,
+                  fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 340,
+            child: sent
+                ? Column(mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Icon(Icons.mark_email_read_outlined,
+                        color: AppColors.accent2, size: 32),
+                    const SizedBox(height: 12),
+                    Text(
+                      'If an account exists for that email, a reset link has been sent. '
+                      'Check your inbox and spam folder.',
+                      style: TextStyle(fontSize: 13, color: AppColors.text),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'No access to your email? Contact the water station.',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    ),
+                  ])
+                : Column(mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Enter your account email and we\'ll send you a reset link.',
+                        style: TextStyle(fontSize: 13, color: AppColors.text2)),
+                    const SizedBox(height: 14),
+                    Text('Email', style: TextStyle(fontSize: 11,
+                        color: AppColors.text2, fontWeight: FontWeight.w500)),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: emailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      autofocus: true,
+                      style: TextStyle(fontSize: 13, color: AppColors.text),
+                      decoration: InputDecoration(
+                        hintText: 'you@example.com',
+                        hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                        filled: true,
+                        fillColor: AppColors.surface2,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.accent),
+                        ),
+                      ),
+                    ),
+                    if (errMsg != null) ...[
+                      const SizedBox(height: 8),
+                      Text(errMsg!,
+                          style: TextStyle(fontSize: 11,
+                              color: AppColors.danger)),
+                    ],
+                  ]),
+          ),
+          actions: sent
+              ? [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text('Close',
+                        style: TextStyle(color: AppColors.accent)),
+                  ),
+                ]
+              : [
+                  TextButton(
+                    onPressed: loading
+                        ? null
+                        : () => Navigator.of(ctx).pop(),
+                    child: Text('Cancel',
+                        style: TextStyle(color: AppColors.muted)),
+                  ),
+                  TextButton(
+                    onPressed: loading
+                        ? null
+                        : () async {
+                            final email = emailCtrl.text.trim();
+                            if (email.isEmpty) {
+                              setDialogState(() =>
+                                  errMsg = 'Please enter your email.');
+                              return;
+                            }
+                            setDialogState(() { loading = true; errMsg = null; });
+                            try {
+                              await FirebaseAuth.instance
+                                  .sendPasswordResetEmail(email: email);
+                              setDialogState(() { sent = true; loading = false; });
+                            } on FirebaseAuthException catch (e) {
+                              setDialogState(() {
+                                loading = false;
+                                // Never reveal whether the account exists
+                                if (e.code == 'user-not-found') {
+                                  sent = true;
+                                } else {
+                                  errMsg = _authError(e.code);
+                                }
+                              });
+                            } catch (e) {
+                              setDialogState(() {
+                                loading = false;
+                                errMsg = friendlyError(e);
+                              });
+                            }
+                          },
+                    child: loading
+                        ? SizedBox(
+                            width: 16, height: 16,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: AppColors.accent),
+                          )
+                        : Text('Send Link',
+                            style: TextStyle(
+                                color: AppColors.accent,
+                                fontWeight: FontWeight.w600)),
+                  ),
+                ],
+        ),
+      ),
+    );
+  }
+
   // ── Register (customer only) ──────────────────────────────────────────────
   static String _cap(String s) =>
       s.trim().split(RegExp(r'\s+')).where((w) => w.isNotEmpty)
@@ -598,13 +741,27 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 12),
 
                   if (!_isRegister)
-                    Text(
-                      widget.portal == 'customer'
-                          ? 'Forgot password? Contact the water station.'
-                          : 'Forgot password? Contact the system admin.',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted),
-                      textAlign: TextAlign.center,
-                    ),
+                    widget.portal == 'customer'
+                        ? TextButton(
+                            onPressed: _showForgotPasswordDialog,
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              'Forgot password?',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.accent,
+                                  decoration: TextDecoration.underline),
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        : Text(
+                            'Forgot password? Contact the system admin.',
+                            style: TextStyle(fontSize: 11, color: AppColors.muted),
+                            textAlign: TextAlign.center,
+                          ),
                 ]),
                 ),
               ),

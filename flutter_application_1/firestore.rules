@@ -80,6 +80,12 @@ service cloud.firestore {
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
            request.resource.data.points < resource.data.points
+         ) &&
+         // Customer may only clear mustChangePassword (set it to false), never set it to true.
+         (
+           !request.resource.data.diff(resource.data)
+             .affectedKeys().hasAny(['mustChangePassword']) ||
+           request.resource.data.mustChangePassword == false
          ))
       );
       allow delete: if isAdminOrStaff();

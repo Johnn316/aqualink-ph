@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/features/auth/screens/force_password_change_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_home_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_order_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_my_gallons_screen.dart';
@@ -21,6 +24,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   int _selectedIndex = 0;
   String? _displayName;
   late final List<Widget> _screens;
+  late final Stream<DocumentSnapshot> _customerStream;
 
   static const int _profileIndex = 7;
 
@@ -40,6 +44,11 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     _loadName();
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    _customerStream = FirebaseFirestore.instance
+        .collection('customers')
+        .doc(uid)
+        .snapshots();
     // Initialize screens once — closures are stable, no re-creation on rebuild.
     _screens = [
       CustomerHomeScreen(
@@ -92,6 +101,21 @@ class _CustomerLayoutState extends State<CustomerLayout> {
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot>(
+      stream: _customerStream,
+      builder: (context, snap) {
+        final mustChange =
+            snap.data?.data() != null &&
+            (snap.data!.data() as Map<String, dynamic>)['mustChangePassword'] == true;
+        if (mustChange) {
+          return const ForcePasswordChangeScreen();
+        }
+        return _buildPortal(context);
+      },
+    );
+  }
+
+  Widget _buildPortal(BuildContext context) {
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 768;
 

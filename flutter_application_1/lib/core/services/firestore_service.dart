@@ -896,6 +896,17 @@ class FirestoreService {
     return Map<String, dynamic>.from(result.data as Map);
   }
 
+  /// Calls the setTemporaryPassword Cloud Function (admin only).
+  /// Returns `{ 'tempPassword': String }`.
+  /// Throws [FirebaseFunctionsException] on error — callers should handle it.
+  static Future<Map<String, dynamic>> setTemporaryPassword(String uid) async {
+    final callable = FirebaseFunctions
+        .instanceFor(region: 'asia-southeast1')
+        .httpsCallable('setTemporaryPassword');
+    final result = await callable.call({'uid': uid});
+    return Map<String, dynamic>.from(result.data as Map);
+  }
+
   // ── Expenses ───────────────────────────────────────────────────────────────
   static CollectionReference get expenses => _db.collection('expenses');
 

@@ -4,7 +4,8 @@ initializeApp();
 import { onDocumentUpdated }      from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { logger }                 from 'firebase-functions/v2';
-import { getFirestore }           from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
 
@@ -80,5 +81,71 @@ export const notifyCustomerSms = onCall(
     });
 
     return { success: true, smsSent: result.sent, reason: result.reason };
+  },
+);
+
+// ── Admin: set temporary password ─────────────────────────────────────────────
+// Verifies the caller is an active admin, generates an 8-character temp
+// password (no ambiguous characters), sets it via Admin SDK, marks
+// customers/{uid}.mustChangePassword = true, and writes an audit log entry.
+// Never logs or returns the password in logs.
+export const setTemporaryPassword = onCall(
+  { region: 'asia-southeast1' },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Authentication required.');
+    }
+
+    const db       = getFirestore();
+    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
+    const callerData = callerSnap.data();
+    if (!callerData || callerData['role'] !== 'admin' || callerData['active'] === false) {
+      throw new HttpsError('permission-denied', 'Only active admins can set temporary passwords.');
+    }
+
+    const targetUid = request.data?.['uid'] as string | undefined;
+    if (!targetUid) {
+      throw new HttpsError('invalid-argument', 'uid is required.');
+    }
+
+    const targetUserSnap = await db.collection('users').doc(targetUid).get();
+    if (!targetUserSnap.exists) {
+      throw new HttpsError('not-found', 'User not found.');
+    }
+    const targetData = targetUserSnap.data();
+    if (targetData?.['role'] !== 'customer') {
+      throw new HttpsError('invalid-argument', 'Temporary password can only be set for customer accounts.');
+    }
+
+    // Generate 8-char password: letters + digits, no ambiguous chars (0 O 1 l I)
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+    let tempPassword = '';
+    for (let i = 0; i < 8; i++) {
+      tempPassword += chars[Math.floor(Math.random() * chars.length)];
+    }
+
+    await getAuth().updateUser(targetUid, { password: tempPassword });
+
+    await db.collection('customers').doc(targetUid).update({
+      mustChangePassword: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    // Audit log — no password stored
+    await db.collection('passwordResetLog').add({
+      resetBy:      request.auth.uid,
+      resetByName:  callerData['name'] ?? '',
+      targetUid,
+      targetName:   targetData?.['name'] ?? '',
+      type:         'admin_temp_password',
+      createdAt:    FieldValue.serverTimestamp(),
+    });
+
+    logger.info('setTemporaryPassword: temp password set', {
+      resetBy:   request.auth.uid,
+      targetUid,
+    });
+
+    return { tempPassword };
   },
 );

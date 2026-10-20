@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
+import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -1709,6 +1711,154 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
     a.click();
   }
 
+  Future<void> _handleSetTempPassword() async {
+    final c   = widget.customer;
+    final uid = c.id;
+    if (uid == null) return;
+
+    // Confirm dialog
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Text('Set temporary password?',
+            style: TextStyle(color: AppColors.text, fontSize: 15,
+                fontWeight: FontWeight.bold)),
+        content: SizedBox(
+          width: 340,
+          child: Text(
+            'This will generate an 8-character temporary password for '
+            '${c.fullName}. They will be forced to set a new password on '
+            'their next login. The temporary password will be shown once.',
+            style: TextStyle(fontSize: 13, color: AppColors.text2),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Generate',
+                style: TextStyle(color: AppColors.accent,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    // Call Cloud Function
+    String? tempPassword;
+    String? errMsg;
+    try {
+      final result = await FirestoreService.setTemporaryPassword(uid);
+      tempPassword = result['tempPassword'] as String?;
+    } catch (e) {
+      errMsg = friendlyError(e);
+    }
+
+    if (!mounted) return;
+
+    // Show result
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        bool copied = false;
+        return StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
+            title: Text(
+              errMsg != null ? 'Error' : 'Temporary Password',
+              style: TextStyle(color: AppColors.text, fontSize: 15,
+                  fontWeight: FontWeight.bold),
+            ),
+            content: SizedBox(
+              width: 340,
+              child: errMsg != null
+                  ? Text(errMsg,
+                      style: TextStyle(fontSize: 13, color: AppColors.danger))
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Temporary password for ${c.fullName}:',
+                          style: TextStyle(
+                              fontSize: 12, color: AppColors.text2),
+                        ),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface2,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(
+                                tempPassword ?? '',
+                                style: TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.accent,
+                                    letterSpacing: 2,
+                                    fontFeatures: const [
+                                      FontFeature('tnum')
+                                    ]),
+                              ),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                copied
+                                    ? Icons.check_circle_outline
+                                    : Icons.copy_outlined,
+                                size: 18,
+                                color: copied
+                                    ? AppColors.accent2
+                                    : AppColors.muted,
+                              ),
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(
+                                    text: tempPassword ?? ''));
+                                setS(() => copied = true);
+                              },
+                              tooltip: 'Copy',
+                            ),
+                          ]),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Share this password securely. It will not be '
+                          'shown again.',
+                          style: TextStyle(
+                              fontSize: 11, color: AppColors.muted),
+                        ),
+                      ],
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: Text('Done',
+                    style: TextStyle(
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   String _formatDate(DateTime dt) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
                     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -1970,9 +2120,24 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
             child: PopupMenuButton<String>(
               onSelected: (v) {
                 if (v == 'delete') widget.onDelete();
+                if (v == 'temp_password') _handleSetTempPassword();
               },
               color: AppColors.surface,
               itemBuilder: (_) => [
+                if (widget.role == 'admin') ...[
+                  PopupMenuItem(
+                    value: 'temp_password',
+                    child: Row(children: [
+                      Icon(Icons.lock_reset_outlined,
+                          color: AppColors.accent, size: 16),
+                      const SizedBox(width: 8),
+                      Text('Set temporary password',
+                          style: TextStyle(
+                              color: AppColors.text, fontSize: 13)),
+                    ]),
+                  ),
+                  const PopupMenuDivider(),
+                ],
                 PopupMenuItem(
                   value: 'delete',
                   child: Row(children: [
