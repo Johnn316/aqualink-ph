@@ -27,6 +27,9 @@ class OrderModel {
   final String? cancelledByRole;  // 'customer' | 'staff' | null
   final String? cancelReason;
   final String? cancelledBy;      // uid of who cancelled
+  final String? cancelledByName;
+  final DateTime? cancelledAt;
+  final bool refundDue;
   // Written by Cloud Functions only — never included in toMap().
   final int smsTotal;
 
@@ -57,6 +60,9 @@ class OrderModel {
     this.cancelledByRole,
     this.cancelReason,
     this.cancelledBy,
+    this.cancelledByName,
+    this.cancelledAt,
+    this.refundDue = false,
     this.smsTotal = 0,
   });
 
@@ -87,6 +93,9 @@ class OrderModel {
     cancelledByRole:     d['cancelledByRole']     as String?,
     cancelReason:        d['cancelReason']        as String?,
     cancelledBy:         d['cancelledBy']         as String?,
+    cancelledByName:     d['cancelledByName']     as String?,
+    cancelledAt:         (d['cancelledAt'] as Timestamp?)?.toDate(),
+    refundDue:           d['refundDue']           as bool?   ?? false,
     smsTotal:            d['smsTotal']            as int?    ?? 0,
   );
 
@@ -113,9 +122,11 @@ class OrderModel {
     if (isRewardRedemption) 'isRewardRedemption': true,
     if (rewardItem      != null) 'rewardItem':      rewardItem,
     if (pointsCost      != null) 'pointsCost':      pointsCost,
-    if (cancelledByRole != null) 'cancelledByRole': cancelledByRole,
-    if (cancelReason    != null) 'cancelReason':    cancelReason,
-    if (cancelledBy     != null) 'cancelledBy':     cancelledBy,
+    if (cancelledByRole  != null) 'cancelledByRole':  cancelledByRole,
+    if (cancelReason     != null) 'cancelReason':     cancelReason,
+    if (cancelledBy      != null) 'cancelledBy':      cancelledBy,
+    if (cancelledByName  != null) 'cancelledByName':  cancelledByName,
+    if (refundDue)                'refundDue':         true,
   };
 
   bool get isRefill => orderCategory == 'Refill';

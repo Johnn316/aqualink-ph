@@ -633,39 +633,78 @@ class FirestoreService {
     });
   }
 
-  /// Cancels an order and atomically restores inventory in one transaction.
-  /// Pass [inventoryItemName] for new-gallon orders that deducted stock;
-  /// omit it (null) for refill orders that did not touch inventory.
+  /// Cancels an order with full metadata and atomically restores inventory,
+  /// voids any gallon docs, or restores gallons to "In Use" in one transaction.
+  ///
+  /// All reads precede all writes so the Firestore web SDK does not reject
+  /// the transaction with a read-after-write error.
   static Future<void> cancelOrderAndRestoreInventory(
     String orderId, {
+    required String cancelledByUid,
+    required String cancelledByRole,
+    required String cancelledByName,
+    required String cancelReason,
     String? inventoryItemName,
     int qty = 1,
+    bool refundDue = false,
+    List<String> gallonIdsToVoid    = const [],
+    List<String> gallonIdsToRestore = const [],
   }) async {
-    if (inventoryItemName == null) {
-      await cancelOrder(orderId);
-      return;
+    // Pre-fetch inventory reference OUTSIDE the transaction (query, not a
+    // transactional read) so we know which doc to read inside.
+    DocumentSnapshot? invDocSnap;
+    if (inventoryItemName != null) {
+      final invSnap = await inventory
+          .where('name', isEqualTo: inventoryItemName)
+          .limit(1)
+          .get();
+      if (invSnap.docs.isNotEmpty) invDocSnap = invSnap.docs.first;
     }
-    final invSnap = await inventory
-        .where('name', isEqualTo: inventoryItemName)
-        .limit(1)
-        .get();
+
     await _db.runTransaction((tx) async {
-      final orderRef = orders.doc(orderId);
+      // ── READ PHASE (all reads before any writes) ────────────────────────
+      final orderRef  = orders.doc(orderId);
+      final orderSnap = await tx.get(orderRef);
+      final invSnap   = invDocSnap != null ? await tx.get(invDocSnap.reference) : null;
+
+      final currentStatus =
+          (orderSnap.data() as Map<String, dynamic>?)?['status'] as String? ?? '';
+      const terminal = {'Cancelled', 'Delivered', 'Picked Up', 'Completed'};
+      if (terminal.contains(currentStatus)) {
+        throw Exception('Order is already $currentStatus and cannot be cancelled.');
+      }
+
+      // ── WRITE PHASE ─────────────────────────────────────────────────────
       tx.update(orderRef, {
-        'status': 'Cancelled',
-        'updatedAt': FieldValue.serverTimestamp(),
+        'status':          'Cancelled',
+        'cancelledBy':     cancelledByUid,
+        'cancelledByRole': cancelledByRole,
+        'cancelledByName': cancelledByName,
+        'cancelReason':    cancelReason,
+        'cancelledAt':     FieldValue.serverTimestamp(),
+        'updatedAt':       FieldValue.serverTimestamp(),
+        if (refundDue) 'refundDue': true,
       });
-      if (invSnap.docs.isNotEmpty) {
-        final invRef  = invSnap.docs.first.reference;
-        final invData = await tx.get(invRef);
-        final data       = invData.data() as Map<String, dynamic>;
-        final available  = (data['available'] as int? ?? 0) + qty;
-        final outInUse   = ((data['outInUse']  as int? ?? 0) - qty).clamp(0, 99999);
-        tx.update(invRef, {
+
+      if (invSnap != null && invSnap.exists) {
+        final data      = invSnap.data() as Map<String, dynamic>? ?? {};
+        final available = (data['available'] as int? ?? 0) + qty;
+        final outInUse  =
+            ((data['outInUse'] as int? ?? 0) - qty).clamp(0, 99999);
+        tx.update(invDocSnap!.reference, {
           'available': available,
           'outInUse':  outInUse,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+      }
+
+      for (final id in gallonIdsToVoid) {
+        tx.update(gallons.doc(id),
+            {'status': 'Voided', 'lastUpdated': FieldValue.serverTimestamp()});
+      }
+      for (final id in gallonIdsToRestore) {
+        tx.update(gallons.doc(id),
+            {'status': 'In Use', 'lastUpdated': FieldValue.serverTimestamp()});
       }
     });
   }

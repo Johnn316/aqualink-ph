@@ -12,6 +12,7 @@ import 'package:flutter_application_1/features/customers/models/customer_model.d
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -90,6 +91,122 @@ bool _orderGallonsToStation(OrderModel o, String nextStatus) {
       (o.type == 'Pick-up' && nextStatus == 'Refilling');
 }
 
+Future<String?> _pickCancelReason(BuildContext context) async {
+  final otherCtrl = TextEditingController();
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) {
+      String? localSelected;
+      return StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text('Cancel Reason',
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.text)),
+              const SizedBox(height: 4),
+              Text('Select the reason for cancellation:',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              const SizedBox(height: 12),
+              RadioGroup<String>(
+                groupValue: localSelected,
+                onChanged: (v) => setS(() => localSelected = v),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final r in [
+                      'Customer not home',
+                      'Customer refused',
+                      'Wrong address',
+                      'Customer request',
+                      'Other',
+                    ])
+                      RadioListTile<String>(
+                        value: r,
+                        title: Text(r,
+                            style: TextStyle(
+                                fontSize: 13, color: AppColors.text)),
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        activeColor: AppColors.danger,
+                      ),
+                  ],
+                ),
+              ),
+              if (localSelected == 'Other') ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: otherCtrl,
+                  autofocus: true,
+                  style: TextStyle(fontSize: 13, color: AppColors.text),
+                  decoration: InputDecoration(
+                    hintText: 'Describe the reason…',
+                    hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                    filled: true,
+                    fillColor: AppColors.bg,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: AppColors.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: AppColors.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: AppColors.accent),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border)),
+                    child: const Text('Back'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: localSelected == null
+                        ? null
+                        : () {
+                            final r = localSelected == 'Other'
+                                ? (otherCtrl.text.trim().isEmpty
+                                    ? 'Other'
+                                    : 'Other: ${otherCtrl.text.trim()}')
+                                : localSelected!;
+                            Navigator.pop(ctx, r);
+                          },
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white),
+                    child: const Text('Continue'),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      );
+    },
+  );
+  otherCtrl.dispose();
+  return result;
+}
+
 class OrdersScreen extends StatefulWidget {
   const OrdersScreen({super.key});
   @override
@@ -111,6 +228,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
+
+  // Current user — for cancel metadata
+  String? _currentUid;
+  String? _currentRole;
+  String? _currentUserName;
 
   // Customer map — keyed by doc ID; used for verified/blocked badges with zero per-row reads.
   Map<String, dynamic> _customerMap = {};
@@ -149,6 +271,21 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _listenCustomers();
     _listenOrders();
     _refreshKpis();
+    _loadCurrentUser();
+  }
+
+  Future<void> _loadCurrentUser() async {
+    final user = AuthService.currentUser;
+    if (user == null) return;
+    final name = await AuthService.getDisplayName();
+    final role = await AuthService.getRole();
+    if (mounted) {
+      setState(() {
+        _currentUid      = user.uid;
+        _currentUserName = name ?? '';
+        _currentRole     = role ?? 'staff';
+      });
+    }
   }
 
   Future<void> _refreshKpis() async {
@@ -2177,69 +2314,97 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
-  void _confirmCancel(BuildContext context, OrderModel o) {
-    showDialog(
+  void _confirmCancel(BuildContext context, OrderModel o) async {
+    final isPending = o.status == 'Pending';
+
+    // Non-pending statuses require a reason picker first.
+    String? reason;
+    if (!isPending) {
+      reason = await _pickCancelReason(context);
+      if (reason == null || !context.mounted) return;
+    }
+
+    final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) {
-        var working = false;
-        return StatefulBuilder(
-          builder: (ctx, setS) => Dialog(
-            backgroundColor: AppColors.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
-                const SizedBox(height: 12),
-                Text('Cancel Order?', style: TextStyle(
-                    color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Text('Cancel ${o.displayId} for ${o.customerName}?\nThis cannot be undone.',
-                    style: TextStyle(color: AppColors.muted, fontSize: 13),
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 20),
-                Row(children: [
-                  Expanded(child: OutlinedButton(
-                    onPressed: working ? null : () => Navigator.pop(ctx),
-                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
-                        side: BorderSide(color: AppColors.border)),
-                    child: const Text('Back'),
-                  )),
-                  const SizedBox(width: 12),
-                  Expanded(child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger, foregroundColor: Colors.white),
-                    onPressed: working ? null : () async {
-                      setS(() => working = true);
-                      try {
-                        final itemName = o.isRefill ? null
-                            : (o.inventoryItemName ?? '5-Gallon Container');
-                        await FirestoreService.cancelOrderAndRestoreInventory(
-                          o.id!, inventoryItemName: itemName, qty: o.quantity);
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      } catch (e) {
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                          ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-                            content: Text('Cancel failed: ${friendlyError(e)}'),
-                            backgroundColor: AppColors.danger,
-                          ));
-                        }
-                      }
-                    },
-                    child: working
-                        ? const SizedBox(width: 18, height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2,
-                                color: Colors.white))
-                        : const Text('Cancel Order'),
-                  )),
-                ]),
-              ]),
-            ),
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: Row(children: [
+          Icon(Icons.warning_amber, color: AppColors.danger, size: 22),
+          const SizedBox(width: 8),
+          Text('Cancel Order?',
+              style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold)),
+        ]),
+        content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${o.displayId} — ${o.customerName}',
+                  style: TextStyle(
+                      color: AppColors.text,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+              if (reason != null) ...[
+                const SizedBox(height: 6),
+                Text('Reason: $reason',
+                    style: TextStyle(color: AppColors.muted, fontSize: 12)),
+              ],
+              const SizedBox(height: 6),
+              Text('This cannot be undone.',
+                  style: TextStyle(color: AppColors.danger, fontSize: 12)),
+            ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Back', style: TextStyle(color: AppColors.muted)),
           ),
-        );
-      },
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel Order'),
+          ),
+        ],
+      ),
     );
+    if (confirm != true || !context.mounted) return;
+
+    final uid  = _currentUid      ?? '';
+    final role = _currentRole     ?? 'staff';
+    final name = _currentUserName ?? 'Staff';
+    final gallonIdsToRestore = o.isRefill &&
+            (o.status == 'Gallons Collected' ||
+             o.status == 'Refilling' ||
+             o.status == 'In Transit')
+        ? o.gallonIds
+        : <String>[];
+
+    try {
+      await FirestoreService.cancelOrderAndRestoreInventory(
+        o.id!,
+        cancelledByUid:    uid,
+        cancelledByRole:   role,
+        cancelledByName:   name,
+        cancelReason:      reason ?? '',
+        inventoryItemName: o.isRefill
+            ? null
+            : (o.inventoryItemName ?? '5-Gallon Container'),
+        qty:               o.quantity,
+        refundDue:         o.paymentStatus == 'Paid',
+        gallonIdsToRestore: gallonIdsToRestore,
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Cancel failed: ${friendlyError(e)}'),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+    }
   }
 
   void _showOrderDetail(BuildContext context, OrderModel o) {
@@ -2247,8 +2412,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
       context: context,
       builder: (_) => _OrderDetailDialog(
         order: o,
-        smsEnabled: _smsEnabled,
-        smsConfig: _smsConfig,
+        smsEnabled:    _smsEnabled,
+        smsConfig:     _smsConfig,
+        cancellerUid:  _currentUid      ?? '',
+        cancellerRole: _currentRole     ?? 'staff',
+        cancellerName: _currentUserName ?? 'Staff',
       ),
     );
   }
@@ -2283,10 +2451,16 @@ class _OrderDetailDialog extends StatefulWidget {
   final OrderModel order;
   final bool smsEnabled;
   final Map<String, dynamic> smsConfig;
+  final String cancellerUid;
+  final String cancellerRole;
+  final String cancellerName;
   const _OrderDetailDialog({
     required this.order,
-    this.smsEnabled = false,
-    this.smsConfig  = const {},
+    this.smsEnabled    = false,
+    this.smsConfig     = const {},
+    this.cancellerUid  = '',
+    this.cancellerRole = 'staff',
+    this.cancellerName = 'Staff',
   });
   @override
   State<_OrderDetailDialog> createState() => _OrderDetailDialogState();
@@ -2908,37 +3082,67 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                     width: double.infinity,
                     child: OutlinedButton(
                       onPressed: _cancelling ? null : () async {
-                        setState(() => _cancelling = true);
+                        // Capture before any await so context is never used
+                        // across an async gap without a fresh mounted guard.
                         final nav       = Navigator.of(context);
                         final messenger = ScaffoldMessenger.of(context);
-                        final confirm = await _confirmCancelInDialog(context);
-                        if (confirm == true) {
-                          try {
-                            final itemName = o.isRefill ? null
-                                : (o.inventoryItemName ?? '5-Gallon Container');
-                            await FirestoreService.cancelOrderAndRestoreInventory(
-                              o.id!, inventoryItemName: itemName, qty: o.quantity);
-                            if (mounted) nav.pop();
-                          } catch (e) {
-                            if (mounted) {
-                              setState(() => _cancelling = false);
-                              messenger.showSnackBar(SnackBar(
-                                content: Text('Cancel failed: ${friendlyError(e)}'),
-                                backgroundColor: AppColors.danger,
-                              ));
-                            }
+
+                        final isPending = o.status == 'Pending';
+                        String? reason;
+                        if (!isPending) {
+                          reason = await _pickCancelReason(context);
+                          if (reason == null) return;
+                          if (!mounted) return;
+                        }
+
+                        if (!context.mounted) return;
+                        final confirm =
+                            await _confirmCancelInDialog(context, reason);
+                        if (confirm != true) return;
+                        if (!mounted) return;
+
+                        setState(() => _cancelling = true);
+                        try {
+                          final gallonIdsToRestore = o.isRefill &&
+                                  (o.status == 'Gallons Collected' ||
+                                   o.status == 'Refilling' ||
+                                   o.status == 'In Transit')
+                              ? o.gallonIds
+                              : <String>[];
+
+                          await FirestoreService.cancelOrderAndRestoreInventory(
+                            o.id!,
+                            cancelledByUid:    widget.cancellerUid,
+                            cancelledByRole:   widget.cancellerRole,
+                            cancelledByName:   widget.cancellerName,
+                            cancelReason:      reason ?? '',
+                            inventoryItemName: o.isRefill
+                                ? null
+                                : (o.inventoryItemName ?? '5-Gallon Container'),
+                            qty:               o.quantity,
+                            refundDue:         o.paymentStatus == 'Paid',
+                            gallonIdsToRestore: gallonIdsToRestore,
+                          );
+                          if (mounted) nav.pop();
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() => _cancelling = false);
+                            messenger.showSnackBar(SnackBar(
+                              content: Text('Cancel failed: ${friendlyError(e)}'),
+                              backgroundColor: AppColors.danger,
+                            ));
                           }
-                        } else {
-                          if (mounted) setState(() => _cancelling = false);
                         }
                       },
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger,
-                        side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+                        side: BorderSide(
+                            color: AppColors.danger.withValues(alpha: 0.4)),
                         padding: const EdgeInsets.symmetric(vertical: 11),
                       ),
                       child: _cancelling
-                          ? SizedBox(width: 14, height: 14,
+                          ? SizedBox(
+                              width: 14, height: 14,
                               child: CircularProgressIndicator(
                                   strokeWidth: 2, color: AppColors.danger))
                           : const Text('Cancel Order',
@@ -2966,13 +3170,29 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                             child: Text(
                               o.cancelledByRole == 'customer'
                                   ? 'Cancelled by customer'
-                                  : 'This order has been cancelled',
+                                  : o.cancelledByName != null &&
+                                          o.cancelledByName!.isNotEmpty
+                                      ? 'Cancelled by ${o.cancelledByName}'
+                                      : 'This order has been cancelled',
                               style: TextStyle(
                                   fontSize: 12,
                                   color: AppColors.danger,
                                   fontWeight: FontWeight.w600)),
                           ),
                         ]),
+                        if (o.cancelledAt != null) ...[
+                          const SizedBox(height: 2),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 20),
+                            child: Text(
+                              _formatDate(o.cancelledAt!),
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.danger
+                                      .withValues(alpha: 0.7)),
+                            ),
+                          ),
+                        ],
                         if (o.cancelReason != null &&
                             o.cancelReason!.isNotEmpty) ...[
                           const SizedBox(height: 4),
@@ -3180,29 +3400,49 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
     return '${months[dt.month - 1]} ${dt.day}, ${dt.year}  $h:$m $ampm';
   }
 
-  Future<bool?> _confirmCancelInDialog(BuildContext context) => showDialog<bool>(
-    context: context,
-    builder: (_) => AlertDialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      title: Text('Cancel Order?',
-          style: TextStyle(color: AppColors.text, fontSize: 16)),
-      content: Text('This will cancel ${o.displayId} for ${o.customerName}.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13)),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: Text('Back', style: TextStyle(color: AppColors.muted)),
+  Future<bool?> _confirmCancelInDialog(BuildContext context, String? reason) =>
+      showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          title: Text('Cancel Order?',
+              style: TextStyle(color: AppColors.text, fontSize: 16)),
+          content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${o.displayId} — ${o.customerName}',
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                if (reason != null && reason.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text('Reason: $reason',
+                      style:
+                          TextStyle(color: AppColors.muted, fontSize: 12)),
+                ],
+                const SizedBox(height: 6),
+                Text('This cannot be undone.',
+                    style: TextStyle(color: AppColors.danger, fontSize: 12)),
+              ]),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Back', style: TextStyle(color: AppColors.muted)),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Cancel Order'),
+            ),
+          ],
         ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.danger, foregroundColor: Colors.white),
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Cancel Order'),
-        ),
-      ],
-    ),
-  );
+      );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
