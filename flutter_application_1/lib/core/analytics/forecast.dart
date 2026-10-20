@@ -103,20 +103,23 @@ double wma(List<double> values) {
 
 /// Returns a copy of [revenueMap] with sparse months zeroed out.
 ///
-/// A month is sparse when its order count is below [fraction] × the average
-/// monthly count across all months in [countMap]. Sparse months are set to 0
-/// so [ForecastEngine] treats them as "no data" and skips them when collecting
-/// prior-month values.
+/// A month is sparse when its order count is below [fraction] × the **peak**
+/// (maximum) monthly count in [countMap]. Using the peak rather than the mean
+/// makes the threshold immune to dilution: adding sparse pilot months to the
+/// dataset cannot lower the max and accidentally let those same months survive.
 ///
-/// [fraction] defaults to 0.5 (50% of average).
+/// Zeroed months are treated as "no data" by [ForecastEngine] and skipped when
+/// collecting prior-month values.
+///
+/// [fraction] defaults to 0.5 (50% of peak month volume).
 Map<String, double> filterSparseMonths(
   Map<String, double> revenueMap,
   Map<String, int> countMap, {
   double fraction = 0.5,
 }) {
   if (countMap.isEmpty) return Map<String, double>.from(revenueMap);
-  final avgCount  = countMap.values.fold(0, (s, v) => s + v) / countMap.length;
-  final threshold = avgCount * fraction;
+  final peakCount = countMap.values.reduce((a, b) => a > b ? a : b);
+  final threshold = peakCount * fraction;
   final result    = Map<String, double>.from(revenueMap);
   for (final k in countMap.keys) {
     if ((countMap[k] ?? 0) < threshold) {

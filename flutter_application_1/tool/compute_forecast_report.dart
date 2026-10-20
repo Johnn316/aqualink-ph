@@ -88,8 +88,8 @@ void main() {
   // Historical JSON ends at 2026-05; Jun–Sep 2026 are live-pilot (not in JSON).
   final now       = DateTime(2026, 10, 21);
   final allMonths = revenueMap.keys.toList()..sort();
-  final avgCount  = countMap.values.fold(0, (s, v) => s + v) / countMap.length;
-  final threshold = avgCount * 0.5;
+  final peakCount = countMap.values.reduce((a, b) => a > b ? a : b);
+  final threshold = peakCount * 0.5;
 
   print('═══════════════════════════════════════════════════════');
   print(' AquaLink Forecast Accuracy Report  (2026-10-21)');
@@ -100,14 +100,14 @@ void main() {
   for (final k in allMonths) {
     final cnt  = countMap[k] ?? 0;
     final rev  = revenueMap[k] ?? 0.0;
-    final flag = cnt < threshold ? '  ← SPARSE (${cnt.round()} < ${threshold.round()})' : '';
+    final flag = cnt < threshold ? '  ← SPARSE ($cnt < ${threshold.round()})' : '';
     print('  $k   ${cnt.toString().padLeft(5)} orders   ₱${rev.toStringAsFixed(0).padLeft(9)}$flag');
   }
   print('  (2026-06 … 2026-09: live-pilot data — not in historical JSON,');
   print('   treated as absent / 0 revenue for this script)');
   print('');
-  print('Avg monthly order count (historical): ${avgCount.toStringAsFixed(0)}');
-  print('Sparse threshold (50% of avg):        ${threshold.toStringAsFixed(0)}');
+  print('Peak monthly order count (historical): $peakCount');
+  print('Sparse threshold (50% of peak):        ${threshold.toStringAsFixed(0)}');
   print('');
 
   // ── Helper: run backtest for a given revenue map ──────────────────────────
@@ -204,7 +204,7 @@ void main() {
   }
   print('Sparse months excluded from second run: $sparseList');
   print('');
-  runBacktest('EXCLUDING sparse months (< ${threshold.toStringAsFixed(0)} orders)', filteredMap);
+  runBacktest('EXCLUDING sparse months (< ${threshold.toStringAsFixed(0)} orders = 50% of peak)', filteredMap);
 
   // ── Next-month forecast ───────────────────────────────────────────────────
   print('── Next-month forecast (November 2026) ─────────────────');

@@ -3,11 +3,10 @@ import 'package:flutter_application_1/core/analytics/forecast.dart';
 
 void main() {
   group('filterSparseMonths', () {
-    test('zeros months below 50% of avg count', () {
-      // avg = (300+1000+1000)/3 = 766.7, threshold = 383
-      // Aug has 300 < 383 → zeroed
+    test('zeros months below 50% of PEAK count', () {
+      // peak = 1000, threshold = 500; Aug has 300 < 500 → zeroed
       final rev   = {'2025-08': 5000.0, '2025-10': 40000.0, '2025-11': 42000.0};
-      final count = {'2025-08': 300, '2025-10': 1000, '2025-11': 1000};
+      final count = {'2025-08': 300, '2025-10': 1000, '2025-11': 900};
       final result = filterSparseMonths(rev, count);
       expect(result['2025-08'], 0.0);
       expect(result['2025-10'], 40000.0);
@@ -17,9 +16,32 @@ void main() {
     test('keeps all months when none are sparse', () {
       final rev   = {'2025-10': 40000.0, '2025-11': 42000.0};
       final count = {'2025-10': 1000, '2025-11': 950};
+      // peak=1000, threshold=500; 950 ≥ 500 → kept
       final result = filterSparseMonths(rev, count);
       expect(result['2025-10'], 40000.0);
       expect(result['2025-11'], 42000.0);
+    });
+
+    test('peak-based threshold is immune to dilution by sparse months', () {
+      // Adding 4 pilot months with 50 orders each does NOT lower the threshold.
+      // peak stays at 1000 → threshold stays at 500 → pilot months (50) still filtered.
+      final rev   = {
+        '2025-10': 40000.0, '2025-11': 42000.0,
+        '2026-06': 500.0,   '2026-07': 600.0,
+        '2026-08': 400.0,   '2026-09': 300.0,
+      };
+      final count = {
+        '2025-10': 1000, '2025-11': 900,
+        '2026-06': 50,   '2026-07': 60,
+        '2026-08': 45,   '2026-09': 40,
+      };
+      final result = filterSparseMonths(rev, count);
+      expect(result['2025-10'], 40000.0);
+      expect(result['2025-11'], 42000.0);
+      expect(result['2026-06'], 0.0); // sparse → zeroed
+      expect(result['2026-07'], 0.0);
+      expect(result['2026-08'], 0.0);
+      expect(result['2026-09'], 0.0);
     });
 
     test('empty countMap returns copy of revenueMap unchanged', () {
@@ -29,12 +51,12 @@ void main() {
     });
 
     test('custom fraction parameter works', () {
-      // threshold at 80% = 800 → month with 850 survives
+      // peak=1000, threshold at 80% = 800 → month with 850 survives
       final rev   = {'2025-10': 40000.0, '2025-11': 1000.0};
       final count = {'2025-10': 1000, '2025-11': 850};
       final result = filterSparseMonths(rev, count, fraction: 0.8);
       expect(result['2025-10'], 40000.0);
-      expect(result['2025-11'], 1000.0); // 850 >= 800 → kept
+      expect(result['2025-11'], 1000.0); // 850 ≥ 800 → kept
     });
 
     test('does not mutate original revenueMap', () {
