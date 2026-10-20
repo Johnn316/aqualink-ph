@@ -243,6 +243,14 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ── Password reset log ────────────────────────────────────────────────────
+    // Written exclusively by the setTemporaryPassword Cloud Function (Admin SDK,
+    // bypasses rules). Admin can read for the audit log screen; no client writes.
+    match /passwordResetLog/{entryId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+
     // ── Conversations (in-app messaging) ──────────────────────────────────────
     // Header doc — read/write for the owning customer and admin/staff.
     match /conversations/{customerId} {

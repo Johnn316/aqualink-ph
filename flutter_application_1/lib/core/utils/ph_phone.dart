@@ -37,6 +37,18 @@ String? validatePHPhone(String suffix) {
   return 'Enter a valid PH mobile number (e.g. 917 123 4567)';
 }
 
+/// Convenience class for display helpers.
+class PhPhone {
+  PhPhone._();
+
+  /// Returns '•••• XXXX' (last 4 digits). Returns '' for empty/unrecognisable.
+  static String mask(String contact) {
+    final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.length < 4) return '';
+    return '•••• ${digits.substring(digits.length - 4)}';
+  }
+}
+
 /// Digits-only formatter for the 10-character suffix field.
 /// Normalizes pasted "09…" (11 digits) and "+639…" / "639…" (12 digits) to the
 /// 10-digit subscriber suffix automatically.

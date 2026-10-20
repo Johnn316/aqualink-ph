@@ -85,10 +85,10 @@ export const notifyCustomerSms = onCall(
 );
 
 // ── Admin: set temporary password ─────────────────────────────────────────────
-// Verifies the caller is an active admin, generates an 8-character temp
-// password (no ambiguous characters), sets it via Admin SDK, marks
-// customers/{uid}.mustChangePassword = true, and writes an audit log entry.
-// Never logs or returns the password in logs.
+// Verifies the caller is an active admin, enforces rate limits, generates an
+// 8-character temp password (no ambiguous characters), sets it via Admin SDK,
+// marks customers/{uid}.mustChangePassword = true, and writes an audit log
+// entry with verification results. Never logs or returns the password in logs.
 export const setTemporaryPassword = onCall(
   { region: 'asia-southeast1' },
   async (request) => {
@@ -96,7 +96,7 @@ export const setTemporaryPassword = onCall(
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
 
-    const db       = getFirestore();
+    const db         = getFirestore();
     const callerSnap = await db.collection('users').doc(request.auth.uid).get();
     const callerData = callerSnap.data();
     if (!callerData || callerData['role'] !== 'admin' || callerData['active'] === false) {
@@ -117,6 +117,39 @@ export const setTemporaryPassword = onCall(
       throw new HttpsError('invalid-argument', 'Temporary password can only be set for customer accounts.');
     }
 
+    // Rate limits — query passwordResetLog for entries within the last 24 hours
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const customerResetSnap = await db.collection('passwordResetLog')
+      .where('targetUid', '==', targetUid)
+      .where('createdAt', '>=', since24h)
+      .get();
+    if (customerResetSnap.size >= 3) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'This customer has already had 3 password resets in the last 24 hours. Try again later.',
+      );
+    }
+
+    const adminResetSnap = await db.collection('passwordResetLog')
+      .where('resetBy', '==', request.auth.uid)
+      .where('createdAt', '>=', since24h)
+      .get();
+    if (adminResetSnap.size >= 10) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'You have reached the daily limit of 10 password resets. Try again tomorrow.',
+      );
+    }
+
+    // Parse caller-supplied verification results
+    const rawChecks = request.data?.['verificationChecks'] as Record<string, unknown> | undefined;
+    const verificationChecks = {
+      phone:   rawChecks?.['phone']   === true,
+      address: rawChecks?.['address'] === true,
+      order:   rawChecks?.['order']   === true,
+    };
+
     // Generate 8-char password: letters + digits, no ambiguous chars (0 O 1 l I)
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
     let tempPassword = '';
@@ -131,14 +164,16 @@ export const setTemporaryPassword = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    // Audit log — no password stored
+    // Audit log — no password stored; no IP address (not in Privacy Notice)
     await db.collection('passwordResetLog').add({
-      resetBy:      request.auth.uid,
-      resetByName:  callerData['name'] ?? '',
+      resetBy:           request.auth.uid,
+      resetByName:       callerData['name'] ?? '',
+      resetByRole:       callerData['role'] ?? 'admin',
       targetUid,
-      targetName:   targetData?.['name'] ?? '',
-      type:         'admin_temp_password',
-      createdAt:    FieldValue.serverTimestamp(),
+      targetName:        targetData?.['name'] ?? '',
+      type:              'admin_temp_password',
+      verificationChecks,
+      createdAt:         FieldValue.serverTimestamp(),
     });
 
     logger.info('setTemporaryPassword: temp password set', {

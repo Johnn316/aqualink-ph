@@ -1716,36 +1716,107 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
     final uid = c.id;
     if (uid == null) return;
 
-    // Confirm dialog
+    // Verification dialog — 3 checkboxes must be ticked before Generate is enabled
+    bool verifiedPhone   = false;
+    bool verifiedAddress = false;
+    bool verifiedOrder   = false;
+
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        title: Text('Set temporary password?',
-            style: TextStyle(color: AppColors.text, fontSize: 15,
-                fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: 340,
-          child: Text(
-            'This will generate an 8-character temporary password for '
-            '${c.fullName}. They will be forced to set a new password on '
-            'their next login. The temporary password will be shown once.',
-            style: TextStyle(fontSize: 13, color: AppColors.text2),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text('Generate',
-                style: TextStyle(color: AppColors.accent,
-                    fontWeight: FontWeight.w600)),
-          ),
-        ],
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final allChecked = verifiedPhone && verifiedAddress && verifiedOrder;
+          return AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12)),
+            title: Text('Verify Identity',
+                style: TextStyle(color: AppColors.text, fontSize: 15,
+                    fontWeight: FontWeight.bold)),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Verbally confirm each item with ${c.fullName} before '
+                    'generating a temporary password.',
+                    style: TextStyle(fontSize: 12, color: AppColors.text2),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: verifiedPhone,
+                    onChanged: (v) =>
+                        setS(() => verifiedPhone = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(
+                      'Confirmed registered mobile number '
+                      '(${PhPhone.mask(c.contact)})',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.text),
+                    ),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: verifiedAddress,
+                    onChanged: (v) =>
+                        setS(() => verifiedAddress = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(
+                      'Confirmed delivery address',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.text),
+                    ),
+                  ),
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: verifiedOrder,
+                    onChanged: (v) =>
+                        setS(() => verifiedOrder = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text(
+                      'Confirmed a recent order reference',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.text),
+                    ),
+                  ),
+                  if (!allChecked) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'Check all three boxes to enable Generate.',
+                      style: TextStyle(
+                          fontSize: 11, color: AppColors.muted),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: Text('Cancel',
+                    style: TextStyle(color: AppColors.muted)),
+              ),
+              TextButton(
+                onPressed: allChecked
+                    ? () => Navigator.of(ctx).pop(true)
+                    : null,
+                child: Text('Generate',
+                    style: TextStyle(
+                        color: allChecked
+                            ? AppColors.accent
+                            : AppColors.muted,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -1754,7 +1825,12 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
     String? tempPassword;
     String? errMsg;
     try {
-      final result = await FirestoreService.setTemporaryPassword(uid);
+      final result = await FirestoreService.setTemporaryPassword(
+        uid,
+        verifiedPhone:   verifiedPhone,
+        verifiedAddress: verifiedAddress,
+        verifiedOrder:   verifiedOrder,
+      );
       tempPassword = result['tempPassword'] as String?;
     } catch (e) {
       errMsg = friendlyError(e);

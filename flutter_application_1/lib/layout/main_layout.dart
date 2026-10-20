@@ -11,6 +11,7 @@ import 'package:flutter_application_1/features/analytics/screens/analytics_scree
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_password_resets_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/staff_sms_log_screen.dart';
@@ -66,6 +67,8 @@ class _MainLayoutState extends State<MainLayout> {
         _NavItem(icon: Icons.sms_outlined,             label: 'SMS Alerts'),
       if (isAdmin)
         _NavItem(icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
+      if (isAdmin)
+        _NavItem(icon: Icons.lock_reset_outlined,      label: 'Password Resets'),
     ];
     // OrdersScreen is NOT in this list — it's built dynamically in
     // _currentScreen so it receives the live searchQuery each rebuild.
@@ -83,6 +86,7 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin) const LogbookScreen(),
       if (isAdmin) const AdminSmsSettingsScreen(),
       if (isAdmin) const AdminManageStaffScreen(),
+      if (isAdmin) const AdminPasswordResetsScreen(),
     ];
   }
 
