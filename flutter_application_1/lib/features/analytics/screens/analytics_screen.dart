@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/analytics/forecast.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class AnalyticsScreen extends StatefulWidget {
@@ -348,22 +349,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return map;
   }
 
-  static String _ym(int year, int month) =>
-      '$year-${month.toString().padLeft(2, '0')}';
-
-  double _forecast(Map<String, double> revenueMap) {
-    final now = DateTime.now();
-    final lookback = <double>[];
-    for (int k = 1; k <= 3; k++) {
-      int y = now.year, m = now.month - k;
-      while (m <= 0) { m += 12; y--; }
-      lookback.add(revenueMap[_ym(y, m)] ?? 0);
-    }
-    if (lookback.every((v) => v == 0)) return 0;
-    final avg = lookback.fold(0.0, (s, v) => s + v) / lookback.length;
-    return avg * 1.1;
-  }
-
   List<double> _dailyRevenue(List<OrderModel> orders) {
     final daysInMonth =
         DateTime(_viewMonth.year, _viewMonth.month + 1, 0).day;
@@ -603,9 +588,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final chartMax =
             chartValues.isEmpty ? 0.0 : chartValues.reduce(max);
 
-        final forecast = _forecast(revenueMap);
+        final forecastResult  = ForecastEngine.forecast(revenueMap);
         final projectedGallons = grossRevenue > 0 && transactions > 0
-            ? ((forecast / (grossRevenue / transactions)) * 1.0).round()
+            ? ((forecastResult.value / (grossRevenue / transactions)) * 1.0)
+                .round()
             : 0;
 
         final isLoading =
@@ -774,7 +760,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     if (_selectedPeriod == 'year') ...[
                       const SizedBox(height: 12),
                       _forecastSection(
-                          forecast, projectedGallons, grossRevenue),
+                          forecastResult, projectedGallons, grossRevenue),
                     ],
                     const SizedBox(height: 12),
                     _insightRowStacked(orders, thisPeriod),
@@ -810,7 +796,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     if (_selectedPeriod == 'year') ...[
                       const SizedBox(height: 12),
                       _forecastSection(
-                          forecast, projectedGallons, grossRevenue),
+                          forecastResult, projectedGallons, grossRevenue),
                     ],
                     const SizedBox(height: 12),
                     _insightRowTablet(orders, thisPeriod),
@@ -970,7 +956,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                             child: _rightPanel(
                               walkinPct, deliveryPct,
                               grossRevenue, transactions, periodExpenses,
-                              forecast, projectedGallons,
+                              forecastResult, projectedGallons,
                             ),
                           ),
                         ],
@@ -1036,7 +1022,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _rightPanel(int walkinPct, int deliveryPct, double revenue,
       int transactions, double expenses,
-      double forecast, int projectedGallons) {
+      ForecastResult forecastResult, int projectedGallons) {
     if (_selectedPeriod == 'year') {
       // Breakdown at natural height; Forecast fills remainder to match chart bottom.
       return Column(
@@ -1046,7 +1032,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses),
           const SizedBox(height: 8),
           Expanded(
-              child: _forecastSection(forecast, projectedGallons, revenue)),
+              child: _forecastSection(forecastResult, projectedGallons, revenue)),
         ],
       );
     }
@@ -1056,14 +1042,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Widget _forecastSection(
-      double forecast, int projectedGallons, double grossRevenue) {
-    final trendLabel = forecast > grossRevenue
-        ? 'Growing'
-        : forecast > 0
-            ? 'Stable'
-            : 'No data';
-    final trendColor =
-        forecast > grossRevenue ? AppColors.accent2 : AppColors.warn;
+      ForecastResult result, int projectedGallons, double grossRevenue) {
+    final accLabel = result.hasData && result.backtestMonths > 0
+        ? '${result.accuracyPct.toStringAsFixed(0)}%'
+        : '—';
+    final accColor =
+        result.accuracyPct >= 70 ? AppColors.accent2 : AppColors.warn;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1073,14 +1057,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _cardHeader('Sales Forecast',
-              badge: _chip('Last 3 Months', AppColors.accent)),
+              badge: _chip('WMA', AppColors.accent)),
           const SizedBox(height: 8),
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(
                 child: _forecastKpi(
                     'Next Month',
-                    forecast > 0 ? '₱${_fmt(forecast)}' : 'No data',
-                    AppColors.accent2)),
+                    result.hasData ? '₱${_fmt(result.value)}' : 'N/A',
+                    AppColors.accent2,
+                    sub: result.hasData && result.avgAbsError > 0
+                        ? '± ₱${_fmt(result.avgAbsError)}'
+                        : null)),
             const SizedBox(width: 6),
             Expanded(
                 child: _forecastKpi(
@@ -1088,9 +1075,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     projectedGallons > 0 ? '$projectedGallons' : '—',
                     AppColors.accent)),
             const SizedBox(width: 6),
-            Expanded(
-                child: _forecastKpi('Trend', trendLabel, trendColor)),
+            Expanded(child: _forecastKpi('Accuracy', accLabel, accColor)),
           ]),
+          if (result.hasData) ...[
+            const SizedBox(height: 6),
+            Text(
+              result.caption,
+              style: AppTextStyles.micro.copyWith(color: AppColors.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ],
       ),
     );
@@ -1387,7 +1382,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         ]),
       );
 
-  Widget _forecastKpi(String label, String value, Color color) =>
+  Widget _forecastKpi(String label, String value, Color color,
+          {String? sub}) =>
       Container(
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
@@ -1402,6 +1398,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppTextStyles.heading2.copyWith(color: color)),
+          if (sub != null) ...[
+            const SizedBox(height: 1),
+            Text(sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.micro.copyWith(color: AppColors.text2)),
+          ],
           const SizedBox(height: 2),
           Text(label,
               maxLines: 1,
@@ -1526,16 +1529,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Insight cards ──────────────────────────────────────────────────────────
 
-  double _revForMonth(List<OrderModel> orders, int year, int month) =>
-      orders
-          .where((o) =>
-              o.createdAt != null &&
-              o.createdAt!.year == year &&
-              o.createdAt!.month == month &&
-              o.paymentStatus == 'Paid' &&
-              o.status != 'Cancelled')
-          .fold(0.0, (s, o) => s + o.amount);
-
   Widget _insightEmpty(String msg) => Center(
         child: Text(msg,
             textAlign: TextAlign.center,
@@ -1556,32 +1549,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // Card 1 — Forecast vs Actual (fl_chart version)
   Widget _forecastVsActualCard(List<OrderModel> allOrders) {
-    final now = DateTime.now();
-    const abbr = [
-      'Jan','Feb','Mar','Apr','May','Jun',
-      'Jul','Aug','Sep','Oct','Nov','Dec'
-    ];
+    final revenueMap = _buildRevenueMap(allOrders);
+    final btPoints   = ForecastEngine.backtestPoints(revenueMap);
 
-    final fcValues  = <double>[];
-    final actValues = <double>[];
-    final moLabels  = <String>[];
-
-    for (int i = 6; i >= 1; i--) {
-      int y = now.year, m = now.month - i;
-      while (m <= 0) { m += 12; y--; }
-      final actual   = _revForMonth(allOrders, y, m);
-      final lookback = <double>[];
-      for (int k = 1; k <= 3; k++) {
-        int ly = y, lm = m - k;
-        while (lm <= 0) { lm += 12; ly--; }
-        lookback.add(_revForMonth(allOrders, ly, lm));
-      }
-      if (lookback.where((v) => v > 0).length < 2) continue;
-      final avg = lookback.fold(0.0, (s, v) => s + v) / lookback.length;
-      fcValues.add(avg * 1.1);
-      actValues.add(actual);
-      moLabels.add(abbr[m - 1]);
-    }
+    final fcValues  = btPoints.map((p) => p.forecast).toList();
+    final actValues = btPoints.map((p) => p.actual).toList();
+    final moLabels  = btPoints.map((p) => p.label).toList();
 
     String? accLabel;
     Color accColor = AppColors.accent2;
