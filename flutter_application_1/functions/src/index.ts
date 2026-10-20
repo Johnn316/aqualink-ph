@@ -13,7 +13,8 @@ import { sendSms }                from './sms';
 // Fires when any order document changes. Sends an SMS if the `status` field
 // changed to a value that has an SMS template. Idempotent via smsSent map.
 export const onOrderStatusWrite = onDocumentUpdated(
-  { document: 'orders/{orderId}', secrets: [uniSmsKey], region: 'asia-southeast1' },
+  { document: 'orders/{orderId}', secrets: [uniSmsKey], region: 'asia-southeast1',
+    maxInstances: 10, timeoutSeconds: 30 },
   async (event) => {
     const orderId = event.params['orderId'];
     const before  = event.data?.before.data() as Record<string, unknown> | undefined;
@@ -47,7 +48,7 @@ export const onOrderStatusWrite = onDocumentUpdated(
 // Staff presses "Notify" in the Orders screen. Reads the current order status
 // and sends an SMS to the customer. No idempotency check — staff can retry.
 export const notifyCustomerSms = onCall(
-  { secrets: [uniSmsKey], region: 'asia-southeast1' },
+  { secrets: [uniSmsKey], region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -62,9 +63,22 @@ export const notifyCustomerSms = onCall(
     // but a server check provides defence-in-depth.
     const db       = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
-    const role     = userSnap.data()?.['role'] as string | undefined;
+    const userData = userSnap.data();
+    const role     = userData?.['role'] as string | undefined;
     if (role !== 'admin' && role !== 'staff') {
       throw new HttpsError('permission-denied', 'Only admin or staff can send SMS.');
+    }
+
+    // L-2: per-staff daily manual send limit (30/day).
+    const today           = new Date().toISOString().split('T')[0];
+    const staffLimitRef   = db.doc(`smsManualLimit/${request.auth.uid}_${today}`);
+    const staffLimitSnap  = await staffLimitRef.get();
+    const staffSentToday  = (staffLimitSnap.data()?.['count'] as number) ?? 0;
+    if (staffSentToday >= 30) {
+      throw new HttpsError(
+        'resource-exhausted',
+        'Daily manual SMS limit (30) reached. Try again tomorrow.',
+      );
     }
 
     const orderSnap = await db.collection('orders').doc(orderId).get();
@@ -80,6 +94,10 @@ export const notifyCustomerSms = onCall(
       apiKey:   uniSmsKey.value(),
     });
 
+    if (result.sent) {
+      await staffLimitRef.set({ count: staffSentToday + 1, date: today }, { merge: true });
+    }
+
     return { success: true, smsSent: result.sent, reason: result.reason };
   },
 );
@@ -90,7 +108,7 @@ export const notifyCustomerSms = onCall(
 // marks customers/{uid}.mustChangePassword = true, and writes an audit log
 // entry with verification results. Never logs or returns the password in logs.
 export const setTemporaryPassword = onCall(
-  { region: 'asia-southeast1' },
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -182,5 +200,115 @@ export const setTemporaryPassword = onCall(
     });
 
     return { tempPassword };
+  },
+);
+
+// ── Reward redemption ─────────────────────────────────────────────────────────
+// C-1 fix: reward orders are created exclusively server-side so that the points
+// deduction and order creation are atomic and verified. Firestore rules no longer
+// allow clients to create orders with isRewardRedemption:true or paymentStatus:'Paid'.
+export const redeemRewardOrder = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Authentication required.');
+    }
+
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const userData = userSnap.data();
+    if (!userData || userData['role'] !== 'customer') {
+      throw new HttpsError('permission-denied', 'Only customers can redeem rewards.');
+    }
+
+    const rewardItem      = (request.data?.['rewardItem']      as string | undefined)?.trim();
+    const pointsCost      = request.data?.['pointsCost']      as number | undefined;
+    const orderType       = (request.data?.['orderType']       as string | undefined)?.trim();
+    const deliveryAddress = (request.data?.['deliveryAddress'] as string | undefined)?.trim() ?? '';
+    const notes           = (request.data?.['notes']           as string | undefined)?.trim() ?? '';
+
+    if (!rewardItem || typeof pointsCost !== 'number' || pointsCost <= 0 || !orderType) {
+      throw new HttpsError('invalid-argument', 'rewardItem, pointsCost, and orderType are required.');
+    }
+    if (!['Delivery', 'Pick-up'].includes(orderType)) {
+      throw new HttpsError('invalid-argument', 'orderType must be "Delivery" or "Pick-up".');
+    }
+    if (orderType === 'Delivery' && !deliveryAddress) {
+      throw new HttpsError('invalid-argument', 'deliveryAddress is required for Delivery orders.');
+    }
+
+    const orderRef = db.collection('orders').doc();
+
+    await db.runTransaction(async (tx) => {
+      const customerRef  = db.collection('customers').doc(uid);
+      const customerSnap = await tx.get(customerRef);
+      if (!customerSnap.exists) {
+        throw new HttpsError('not-found', 'Customer record not found.');
+      }
+      const customerData = customerSnap.data()!;
+
+      if (customerData['verified'] !== true) {
+        throw new HttpsError(
+          'permission-denied',
+          'Account must be verified to redeem rewards. Visit the station or contact staff.',
+        );
+      }
+
+      const currentPoints = (customerData['points'] as number) ?? 0;
+      if (currentPoints < pointsCost) {
+        throw new HttpsError(
+          'resource-exhausted',
+          `Not enough points. You have ${currentPoints} pts but need ${pointsCost} pts.`,
+        );
+      }
+
+      const newBalance      = currentPoints - pointsCost;
+      const customerName    = (customerData['fullName'] as string) ?? '';
+      const customerContact = (customerData['contact']  as string) ?? '';
+
+      tx.update(customerRef, {
+        points:    newBalance,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      tx.set(
+        db.collection('customers').doc(uid).collection('pointsLog').doc(),
+        {
+          type:       'redeemed',
+          points:     -pointsCost,
+          balance:    newBalance,
+          rewardItem,
+          at:         FieldValue.serverTimestamp(),
+          by:         uid,
+        },
+      );
+
+      tx.set(orderRef, {
+        customerId:         uid,
+        customerName,
+        customerContact,
+        address:            orderType === 'Delivery' ? deliveryAddress : 'Pick-up at station',
+        orderCategory:      rewardItem,
+        type:               orderType,
+        quantity:           1,
+        amount:             0,
+        paymentMethod:      'Points',
+        paymentStatus:      'Paid',
+        status:             'Pending',
+        isHistorical:       false,
+        isRewardRedemption: true,
+        rewardItem,
+        pointsCost,
+        notes,
+        pointsAwarded:      true,
+        createdAt:          FieldValue.serverTimestamp(),
+        updatedAt:          FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.info('redeemRewardOrder: reward redeemed', { uid, rewardItem, pointsCost });
+    return { success: true };
   },
 );

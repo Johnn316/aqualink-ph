@@ -324,7 +324,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 () => setState(() => _obscurePass = !_obscurePass),
                 validator: (v) {
                   if (v!.isEmpty) return 'Required';
-                  if (v.length < 6) return 'Minimum 6 characters';
+                  if (v.length < 8) return 'Minimum 8 characters';
                   return null;
                 }),
             const SizedBox(height: 14),

@@ -471,89 +471,25 @@ class FirestoreService {
     });
   }
 
-  /// Redeems loyalty points for [rewardItem] atomically.
+  /// Redeems loyalty points via the redeemRewardOrder Cloud Function.
   ///
-  /// Single transaction: verifies account, guards balance, deducts points,
-  /// logs the redemption, and creates a ₱0 reward order. Either all succeed
-  /// or nothing is written — no partial state is possible.
-  static Future<void> redeemReward({
-    required String customerId,
+  /// The CF runs the transaction server-side (verify + deduct + order create)
+  /// so Firestore rules never need to allow paymentStatus:'Paid' from the client.
+  static Future<void> redeemRewardOrder({
     required String rewardItem,
     required int    pointsCost,
     required String orderType,
     required String deliveryAddress,
-    required String customerName,
-    required String customerContact,
     String notes = '',
   }) async {
-    // Generate the order ref before the transaction so we can set it atomically.
-    final orderRef = orders.doc();
-
-    await _db.runTransaction((tx) async {
-      final customerRef  = customers.doc(customerId);
-      final customerSnap = await tx.get(customerRef);
-      if (!customerSnap.exists) throw Exception('Customer record not found.');
-      final customerData = customerSnap.data() as Map<String, dynamic>;
-
-      // Verified gate — unverified accounts cannot redeem.
-      final verified = customerData['verified'] as bool? ?? false;
-      if (!verified) {
-        throw Exception(
-            'Account must be verified to redeem rewards. '
-            'Visit the station or contact staff.');
-      }
-
-      // Balance guard — atomic read prevents going negative.
-      final currentPoints = customerData['points'] as int? ?? 0;
-      if (currentPoints < pointsCost) {
-        throw Exception(
-            'Not enough points. You have $currentPoints pts but need $pointsCost pts.');
-      }
-
-      final newBalance = currentPoints - pointsCost;
-
-      // Deduct points (decrease-only — Firestore rule enforces direction).
-      tx.update(customerRef, {
-        'points':    newBalance,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-
-      // Append redemption log entry.
-      tx.set(
-        customers.doc(customerId).collection('pointsLog').doc(),
-        {
-          'type':       'redeemed',
-          'points':     -pointsCost,
-          'balance':    newBalance,
-          'rewardItem': rewardItem,
-          'at':         FieldValue.serverTimestamp(),
-          'by':         customerId,
-        },
-      );
-
-      // Create the ₱0 reward order atomically.
-      // pointsAwarded:true prevents awardPointsForOrder from ever running on it.
-      tx.set(orderRef, {
-        'customerId':         customerId,
-        'customerName':       customerName,
-        'customerContact':    customerContact,
-        'address':            deliveryAddress,
-        'orderCategory':      rewardItem,
-        'type':               orderType,
-        'quantity':           1,
-        'amount':             0.0,
-        'paymentMethod':      'Points',
-        'paymentStatus':      'Paid',
-        'status':             'Pending',
-        'isHistorical':       false,
-        'isRewardRedemption': true,
-        'rewardItem':         rewardItem,
-        'pointsCost':         pointsCost,
-        'notes':              notes,
-        'pointsAwarded':      true,
-        'createdAt':          FieldValue.serverTimestamp(),
-        'updatedAt':          FieldValue.serverTimestamp(),
-      });
+    final callable = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+        .httpsCallable('redeemRewardOrder');
+    await callable.call(<String, dynamic>{
+      'rewardItem':      rewardItem,
+      'pointsCost':      pointsCost,
+      'orderType':       orderType,
+      'deliveryAddress': deliveryAddress,
+      'notes':           notes,
     });
   }
 

@@ -47,3 +47,13 @@ app.*.map.json
 
 # Generated dump files
 system_dump.txt
+
+# Secret files — never commit credentials
+.env
+.env.*
+*.env
+service-account.json
+*-service-account.json
+firebase-adminsdk*.json
+*.pem
+*.key

@@ -1,11 +1,13 @@
 ﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/constants/rewards_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class CustomerRewardsScreen extends StatefulWidget {
   const CustomerRewardsScreen({super.key});
@@ -500,24 +502,13 @@ class _RedeemSheetState extends State<_RedeemSheet> {
 
     setState(() => _redeeming = true);
     try {
-      final snap = await FirebaseFirestore.instance
-          .collection('customers')
-          .doc(user.uid)
-          .get();
-      final data    = snap.data() ?? {};
-      final name    = data['fullName'] as String? ?? '';
-      final contact = data['contact']  as String? ?? '';
-
-      await FirestoreService.redeemReward(
-        customerId:      user.uid,
+      await FirestoreService.redeemRewardOrder(
         rewardItem:      widget.reward.name,
         pointsCost:      widget.reward.pointsCost,
         orderType:       _orderType,
         deliveryAddress: _orderType == 'Delivery'
             ? _addressCtrl.text.trim()
             : 'Pick-up at station',
-        customerName:    name,
-        customerContact: contact,
         notes:           _notesCtrl.text.trim(),
       );
 
@@ -528,9 +519,11 @@ class _RedeemSheetState extends State<_RedeemSheet> {
     } catch (e) {
       if (mounted) {
         setState(() => _redeeming = false);
+        final msg = e is FirebaseFunctionsException
+            ? (e.message ?? 'Redemption failed. Please try again.')
+            : friendlyError(e);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              e.toString().replaceFirst('Exception: ', '')),
+          content: Text(msg),
           backgroundColor: AppColors.danger,
           behavior: SnackBarBehavior.floating,
         ));

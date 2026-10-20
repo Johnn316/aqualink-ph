@@ -47,10 +47,19 @@ service cloud.firestore {
                        (isSignedIn() && request.auth.uid == uid &&
                         request.resource.data.role == 'customer');
       allow update: if isAdmin() ||
-        (isSignedIn() &&
+        // H-1: self-update blocked if deactivated; active/role/verified are immutable.
+        // L-3: email must look like an address; contact capped at 15 chars.
+        (isSignedIn() && isActive() &&
          request.auth.uid == uid &&
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['role', 'verified']));
+           .affectedKeys().hasAny(['role', 'verified', 'active']) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) ||
+          (request.resource.data.email is string &&
+           request.resource.data.email.size() <= 200 &&
+           request.resource.data.email.matches('.*@.*'))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['contact']) ||
+          (request.resource.data.contact is string &&
+           request.resource.data.contact.size() <= 15)));
       allow delete: if isAdmin();
     }
 
@@ -73,9 +82,11 @@ service cloud.firestore {
       allow update: if isSignedIn() && (
         isAdminOrStaff() ||
         (request.auth.uid == customerId &&
+         // H-3: type/createdAt are admin-managed — blocked from self-update.
+         // L-3: email/contact format guards.
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['verified',
-                                   'termsAcceptedAt', 'termsVersion']) &&
+           .affectedKeys().hasAny(['verified', 'termsAcceptedAt', 'termsVersion',
+                                   'type', 'createdAt']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
@@ -86,18 +97,24 @@ service cloud.firestore {
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['mustChangePassword']) ||
            request.resource.data.mustChangePassword == false
-         ))
+         ) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) ||
+          (request.resource.data.email is string &&
+           request.resource.data.email.size() <= 200 &&
+           request.resource.data.email.matches('.*@.*'))) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['contact']) ||
+          (request.resource.data.contact is string &&
+           request.resource.data.contact.size() <= 15)))
       );
       allow delete: if isAdminOrStaff();
 
-      // Points history — append-only audit trail; customer can read their own
-      // and append their own redemption entries (isCustomer guard + uid match).
-      // No update or delete — entries are immutable once written.
+      // Points history — append-only audit trail; customer can read their own.
+      // C-1: writes now go exclusively through the redeemRewardOrder Cloud Function
+      // (Admin SDK, bypasses rules). No client writes needed or allowed.
       match /pointsLog/{entryId} {
         allow read:   if isSignedIn() &&
                          (request.auth.uid == customerId || isAdminOrStaff());
-        allow create: if isAdminOrStaff() ||
-                         (isCustomer() && request.auth.uid == customerId);
+        allow create: if isAdminOrStaff();
       }
     }
 
@@ -115,18 +132,30 @@ service cloud.firestore {
       // Admin may create any order including historical backfill (isHistorical:true).
       // Staff may create live orders only (isHistorical must be false).
       // Customer creates must be for themselves and start as Pending;
-      //   regular orders start Unpaid; reward redemptions (isRewardRedemption:true)
-      //   may start Paid because points were deducted atomically in the same tx.
+      //   regular orders start Unpaid; reward redemptions are created server-side
+      //   by the redeemRewardOrder Cloud Function — clients may not set Paid.
+      //   H-4: quantity 1–50, amount 0–100000, address/customerName length-capped.
       allow create: if isSignedIn() && (
         isAdmin() ||
         (isStaff() &&
          request.resource.data.isHistorical == false) ||
+        // C-1: isRewardRedemption and paymentStatus:'Paid' are CF-only.
         (isCustomer() &&
          request.resource.data.customerId == request.auth.uid &&
          request.resource.data.status == 'Pending' &&
          request.resource.data.isHistorical == false &&
-         (request.resource.data.paymentStatus == 'Unpaid' ||
-          request.resource.data.isRewardRedemption == true) &&
+         request.resource.data.isRewardRedemption != true &&
+         request.resource.data.paymentStatus == 'Unpaid' &&
+         request.resource.data.quantity is int &&
+         request.resource.data.quantity >= 1 &&
+         request.resource.data.quantity <= 50 &&
+         request.resource.data.amount is number &&
+         request.resource.data.amount >= 0 &&
+         request.resource.data.amount <= 100000 &&
+         request.resource.data.address is string &&
+         request.resource.data.address.size() <= 300 &&
+         request.resource.data.customerName is string &&
+         request.resource.data.customerName.size() <= 100 &&
          // GCash orders must carry a reference number
          (request.resource.data.paymentMethod != 'GCash' ||
           (request.resource.data.gcashRefNumber is string &&
@@ -208,9 +237,11 @@ service cloud.firestore {
 
     // ── Phone index ───────────────────────────────────────────────────────────
     // Maps normalizedPhone → uid; enforces one-account-per-phone at registration.
-    // The registering user (newly signed in) writes only their own uid.
+    // H-2: get (single-doc lookup) allowed for any signed-in user (duplicate-phone
+    // check during registration); list (full collection scan) restricted to staff+.
     match /phoneIndex/{phone} {
-      allow read:   if isSignedIn();
+      allow get:    if isSignedIn();
+      allow list:   if isAdminOrStaff();
       allow create: if isAdmin() ||
                        (isSignedIn() &&
                         request.resource.data.uid == request.auth.uid);
@@ -239,6 +270,14 @@ service cloud.firestore {
     // Per-phone daily counter managed exclusively by Cloud Functions.
     // Admin can read for diagnostics; no client writes ever.
     match /smsRateLimit/{limitId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+
+    // ── Staff manual SMS rate limit ───────────────────────────────────────────
+    // L-2: per-staff daily manual-send counter, managed by notifyCustomerSms CF.
+    // Admin can read for diagnostics; no client writes ever.
+    match /smsManualLimit/{limitId} {
       allow read:  if isAdmin();
       allow write: if false;
     }

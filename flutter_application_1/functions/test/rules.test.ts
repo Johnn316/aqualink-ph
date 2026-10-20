@@ -1,0 +1,901 @@
+/**
+ * Firestore security rules test suite — AquaLink PH
+ *
+ * Run with: npm run test:rules
+ * (Requires Firebase Emulator; the script starts it via firebase emulators:exec.)
+ *
+ * Covers every collection, every role, and every Phase-2 security finding
+ * as a regression test.
+ */
+
+import {
+  initializeTestEnvironment,
+  RulesTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} from '@firebase/rules-unit-testing';
+import * as fs   from 'fs';
+import * as path from 'path';
+import { describe, it, before, after, afterEach } from 'mocha';
+import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
+         collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+
+// ── Test environment ──────────────────────────────────────────────────────────
+
+let env: RulesTestEnvironment;
+
+const RULES_PATH = path.resolve(__dirname, '../../firestore.rules');
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-aqualink',
+    firestore: {
+      rules: fs.readFileSync(RULES_PATH, 'utf8'),
+      host:  'localhost',
+      port:  8080,
+    },
+  });
+});
+
+afterEach(async () => {
+  await env.clearFirestore();
+});
+
+after(async () => {
+  await env.cleanup();
+});
+
+// ── Context helpers ───────────────────────────────────────────────────────────
+
+const UID = {
+  admin:       'admin-uid',
+  staff:       'staff-uid',
+  deactStaff:  'deact-staff-uid',
+  deactAdmin:  'deact-admin-uid',
+  cust:        'cust-uid',
+  cust2:       'cust2-uid',
+  anon:        null,
+};
+
+function anon()          { return env.unauthenticatedContext(); }
+function asAdmin()       { return env.authenticatedContext(UID.admin,      {}); }
+function asStaff()       { return env.authenticatedContext(UID.staff,      {}); }
+function asDeactStaff()  { return env.authenticatedContext(UID.deactStaff, {}); }
+function asDeactAdmin()  { return env.authenticatedContext(UID.deactAdmin, {}); }
+function asCust(uid = UID.cust) { return env.authenticatedContext(uid, {}); }
+
+/** Seed required user/customer docs with security rules disabled. */
+async function seed() {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users', UID.admin),      { role: 'admin',    active: true });
+    await setDoc(doc(db, 'users', UID.staff),      { role: 'staff',    active: true });
+    await setDoc(doc(db, 'users', UID.deactStaff), { role: 'staff',    active: false });
+    await setDoc(doc(db, 'users', UID.deactAdmin), { role: 'admin',    active: false });
+    await setDoc(doc(db, 'users', UID.cust),       { role: 'customer' });
+    await setDoc(doc(db, 'users', UID.cust2),      { role: 'customer' });
+    await setDoc(doc(db, 'customers', UID.cust),   {
+      fullName: 'Test Customer', contact: '+639171234567',
+      verified: true, points: 500, type: 'Regular',
+      termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+    });
+    await setDoc(doc(db, 'customers', UID.cust2),  {
+      fullName: 'Other Customer', contact: '+639179999999',
+      verified: true, points: 0, type: 'New',
+      termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+    });
+  });
+}
+
+// Valid customer order payload satisfying the new H-4 + C-1 rules.
+function validCustomerOrder(uid: string) {
+  return {
+    customerId:      uid,
+    customerName:    'Test Customer',
+    address:         '123 Test St, Makati',
+    status:          'Pending',
+    isHistorical:    false,
+    isRewardRedemption: false,
+    paymentStatus:   'Unpaid',
+    paymentMethod:   'Cash',
+    quantity:        2,
+    amount:          120,
+    type:            'Delivery',
+    orderCategory:   'Refill',
+    createdAt:       serverTimestamp(),
+    updatedAt:       serverTimestamp(),
+  };
+}
+
+// ══ users/{uid} ══════════════════════════════════════════════════════════════
+
+describe('users/{uid}', () => {
+  beforeEach(seed);
+
+  it('allow: customer reads own doc', async () => {
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'users', UID.cust)));
+  });
+
+  it('deny: customer reads other user doc', async () => {
+    await assertFails(getDoc(doc(asCust().firestore(), 'users', UID.admin)));
+  });
+
+  it('allow: admin reads any user doc', async () => {
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
+  });
+
+  it('deny: anonymous reads any user doc', async () => {
+    await assertFails(getDoc(doc(anon().firestore(), 'users', UID.cust)));
+  });
+
+  it('allow: customer creates own doc with role=customer', async () => {
+    const newUid = 'new-cust-uid';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      // Ensure no users doc yet — just the auth session exists
+    });
+    await assertSucceeds(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'users', newUid), {
+        role: 'customer', email: 'new@test.com',
+      }),
+    );
+  });
+
+  it('deny: customer creates doc for another uid', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'users', 'someone-else'), {
+        role: 'customer', email: 'x@test.com',
+      }),
+    );
+  });
+
+  it('deny: customer creates doc with role=admin', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'users', UID.cust), {
+        role: 'admin', email: 'x@test.com',
+      }),
+    );
+  });
+
+  // H-1 regression: cannot self-activate
+  it('H-1: deny: customer cannot set active:true on own doc', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', UID.cust), { role: 'customer', active: false }, { merge: true });
+    });
+    await assertFails(
+      updateDoc(doc(env.authenticatedContext(UID.cust, {}).firestore(), 'users', UID.cust), { active: true }),
+    );
+  });
+
+  it('H-1: deny: deactivated staff cannot self-update anything', async () => {
+    await assertFails(
+      updateDoc(doc(asDeactStaff().firestore(), 'users', UID.deactStaff), { name: 'new name' }),
+    );
+  });
+
+  it('H-1: deny: customer cannot change role', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { role: 'staff' }),
+    );
+  });
+
+  it('H-1: deny: customer cannot change verified', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { verified: true }),
+    );
+  });
+
+  it('allow: customer updates own non-blocked field', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { name: 'New Name' }),
+    );
+  });
+
+  // L-3: email format
+  it('L-3: deny: customer sets email without @', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { email: 'notanemail' }),
+    );
+  });
+
+  it('L-3: allow: customer sets valid email', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { email: 'me@example.com' }),
+    );
+  });
+
+  // L-3: contact length
+  it('L-3: deny: customer sets contact longer than 15 chars', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'users', UID.cust), { contact: '+6391712345671234' }),
+    );
+  });
+
+  it('allow: admin updates any user doc', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'users', UID.cust), { active: false }),
+    );
+  });
+
+  it('deny: staff cannot delete user', async () => {
+    await assertFails(deleteDoc(doc(asStaff().firestore(), 'users', UID.cust)));
+  });
+
+  it('allow: admin can delete user', async () => {
+    await assertSucceeds(deleteDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
+  });
+});
+
+// ══ customers/{customerId} ═══════════════════════════════════════════════════
+
+describe('customers/{customerId}', () => {
+  beforeEach(seed);
+
+  it('allow: customer reads own doc', async () => {
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'customers', UID.cust)));
+  });
+
+  it('deny: customer reads other customer doc', async () => {
+    await assertFails(getDoc(doc(asCust().firestore(), 'customers', UID.cust2)));
+  });
+
+  it('allow: admin reads any customer doc', async () => {
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'customers', UID.cust)));
+  });
+
+  it('allow: staff reads any customer doc', async () => {
+    await assertSucceeds(getDoc(doc(asStaff().firestore(), 'customers', UID.cust)));
+  });
+
+  it('deny: anonymous reads customer doc', async () => {
+    await assertFails(getDoc(doc(anon().firestore(), 'customers', UID.cust)));
+  });
+
+  // H-3 regression: cannot self-promote type
+  it('H-3: deny: customer cannot change type field', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { type: 'VIP' }),
+    );
+  });
+
+  it('H-3: deny: customer cannot change createdAt', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { createdAt: serverTimestamp() }),
+    );
+  });
+
+  it('deny: customer cannot change verified', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { verified: true }),
+    );
+  });
+
+  it('deny: customer cannot increase points', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { points: 9999 }),
+    );
+  });
+
+  it('deny: customer cannot set mustChangePassword:true', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { mustChangePassword: true }),
+    );
+  });
+
+  it('allow: customer clears mustChangePassword', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust), { mustChangePassword: true }, { merge: true });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { mustChangePassword: false }),
+    );
+  });
+
+  // L-3: contact format
+  it('L-3: deny: customer sets contact >15 chars', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { contact: '+6391712345678901' }),
+    );
+  });
+
+  it('allow: admin updates any customer field', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { type: 'VIP', verified: true }),
+    );
+  });
+
+  it('deny: deactivated staff cannot update customer', async () => {
+    await assertFails(
+      updateDoc(doc(asDeactStaff().firestore(), 'customers', UID.cust), { address: 'New Address' }),
+    );
+  });
+});
+
+// ══ customers/{id}/pointsLog/{entry} ══════════════════════════════════════════
+
+describe('customers/{id}/pointsLog/{entry}', () => {
+  beforeEach(seed);
+
+  it('allow: customer reads own pointsLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust, 'pointsLog', 'e1'), { type: 'earned', points: 10 });
+    });
+    await assertSucceeds(
+      getDoc(doc(asCust().firestore(), 'customers', UID.cust, 'pointsLog', 'e1')),
+    );
+  });
+
+  it('deny: customer reads other customer pointsLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust2, 'pointsLog', 'e1'), { type: 'earned', points: 10 });
+    });
+    await assertFails(
+      getDoc(doc(asCust().firestore(), 'customers', UID.cust2, 'pointsLog', 'e1')),
+    );
+  });
+
+  // C-1 regression: customer may no longer write pointsLog
+  it('C-1: deny: customer cannot create own pointsLog entry', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'customers', UID.cust, 'pointsLog'), {
+        type: 'redeemed', points: -350,
+      }),
+    );
+  });
+
+  it('allow: admin creates pointsLog entry', async () => {
+    await assertSucceeds(
+      addDoc(collection(asAdmin().firestore(), 'customers', UID.cust, 'pointsLog'), {
+        type: 'earned', points: 10,
+      }),
+    );
+  });
+});
+
+// ══ orders/{orderId} ══════════════════════════════════════════════════════════
+
+describe('orders/{orderId}', () => {
+  beforeEach(seed);
+
+  async function seedOrder(id: string, overrides: Record<string, unknown> = {}) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', id), {
+        customerId: UID.cust, status: 'Pending', isHistorical: false,
+        paymentStatus: 'Unpaid', quantity: 1, amount: 60,
+        ...overrides,
+      });
+    });
+  }
+
+  it('allow: customer reads own order', async () => {
+    await seedOrder('ord1');
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'orders', 'ord1')));
+  });
+
+  it('deny: customer reads other customer order', async () => {
+    await seedOrder('ord1', { customerId: UID.cust2 });
+    await assertFails(getDoc(doc(asCust().firestore(), 'orders', 'ord1')));
+  });
+
+  it('allow: staff reads any order', async () => {
+    await seedOrder('ord1');
+    await assertSucceeds(getDoc(doc(asStaff().firestore(), 'orders', 'ord1')));
+  });
+
+  it('deny: anonymous reads order', async () => {
+    await seedOrder('ord1');
+    await assertFails(getDoc(doc(anon().firestore(), 'orders', 'ord1')));
+  });
+
+  // Valid customer order creation
+  it('allow: customer creates valid order', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), validCustomerOrder(UID.cust)),
+    );
+  });
+
+  // H-4 regression: quantity bound
+  it('H-4: deny: customer creates order with quantity=51', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), quantity: 51,
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with quantity=0', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), quantity: 0,
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with negative amount', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), amount: -1,
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with amount > 100000', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), amount: 100001,
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with address > 300 chars', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), address: 'A'.repeat(301),
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with customerName > 100 chars', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), customerName: 'A'.repeat(101),
+      }),
+    );
+  });
+
+  // C-1 regression: reward bypass blocked
+  it('C-1: deny: customer creates order with paymentStatus=Paid', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), paymentStatus: 'Paid',
+      }),
+    );
+  });
+
+  it('C-1: deny: customer creates order with isRewardRedemption=true', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), isRewardRedemption: true,
+      }),
+    );
+  });
+
+  it('deny: customer creates order for another customer', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust2), customerId: UID.cust2,
+      }),
+    );
+  });
+
+  it('deny: customer creates order with status=Delivered', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), status: 'Delivered',
+      }),
+    );
+  });
+
+  // GCash must carry reference number
+  it('deny: customer creates GCash order without gcashRefNumber', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), paymentMethod: 'GCash',
+      }),
+    );
+  });
+
+  it('allow: customer creates GCash order with gcashRefNumber', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), paymentMethod: 'GCash', gcashRefNumber: 'GCX12345',
+      }),
+    );
+  });
+
+  // Customer cancel
+  it('allow: customer cancels own pending order', async () => {
+    await seedOrder('ord1');
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), {
+        status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+        cancelReason: 'Changed mind', cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot update order to Delivered', async () => {
+    await seedOrder('ord1');
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), { status: 'Delivered' }),
+    );
+  });
+
+  it('allow: staff updates any order', async () => {
+    await seedOrder('ord1');
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), { status: 'Confirmed', updatedAt: serverTimestamp() }),
+    );
+  });
+
+  it('deny: customer deletes order', async () => {
+    await seedOrder('ord1');
+    await assertFails(deleteDoc(doc(asCust().firestore(), 'orders', 'ord1')));
+  });
+
+  it('allow: admin creates historical order', async () => {
+    await assertSucceeds(
+      addDoc(collection(asAdmin().firestore(), 'orders'), {
+        customerId: UID.cust, status: 'Delivered', isHistorical: true,
+        paymentStatus: 'Paid', quantity: 1, amount: 60,
+      }),
+    );
+  });
+
+  it('deny: staff creates historical order', async () => {
+    await assertFails(
+      addDoc(collection(asStaff().firestore(), 'orders'), {
+        customerId: UID.cust, status: 'Delivered', isHistorical: true,
+        paymentStatus: 'Paid', quantity: 1, amount: 60,
+      }),
+    );
+  });
+});
+
+// ══ phoneIndex/{phone} ════════════════════════════════════════════════════════
+
+describe('phoneIndex/{phone}', () => {
+  beforeEach(seed);
+
+  async function seedPhone() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'phoneIndex', '+639171234567'), { uid: UID.cust });
+    });
+  }
+
+  // H-2 regression: single-doc get allowed, list denied for customers
+  it('H-2: allow: customer gets specific phone doc (duplicate check)', async () => {
+    await seedPhone();
+    await assertSucceeds(
+      getDoc(doc(asCust().firestore(), 'phoneIndex', '+639171234567')),
+    );
+  });
+
+  it('H-2: deny: customer lists entire phoneIndex collection', async () => {
+    await seedPhone();
+    await assertFails(
+      getDocs(collection(asCust().firestore(), 'phoneIndex')),
+    );
+  });
+
+  it('allow: staff lists phoneIndex', async () => {
+    await seedPhone();
+    await assertSucceeds(
+      getDocs(collection(asStaff().firestore(), 'phoneIndex')),
+    );
+  });
+
+  it('deny: anonymous reads phoneIndex', async () => {
+    await seedPhone();
+    await assertFails(
+      getDoc(doc(anon().firestore(), 'phoneIndex', '+639171234567')),
+    );
+  });
+
+  it('allow: customer creates own phoneIndex entry', async () => {
+    await assertSucceeds(
+      setDoc(doc(asCust().firestore(), 'phoneIndex', '+639179876543'), { uid: UID.cust }),
+    );
+  });
+
+  it('deny: customer creates phoneIndex entry for another uid', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'phoneIndex', '+639179876543'), { uid: UID.cust2 }),
+    );
+  });
+
+  it('deny: customer updates phoneIndex entry', async () => {
+    await seedPhone();
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'phoneIndex', '+639171234567'), { uid: UID.cust2 }),
+    );
+  });
+
+  it('allow: admin updates phoneIndex', async () => {
+    await seedPhone();
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'phoneIndex', '+639171234567'), { uid: UID.admin }),
+    );
+  });
+});
+
+// ══ gallons/{gallonId} ════════════════════════════════════════════════════════
+
+describe('gallons/{gallonId}', () => {
+  beforeEach(seed);
+
+  async function seedGallon() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'gal1'), { qrCode: 'AQUALINK:GAL-000001-01:cust1' });
+    });
+  }
+
+  it('allow: customer reads gallon (QR lookup)', async () => {
+    await seedGallon();
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'gallons', 'gal1')));
+  });
+
+  it('deny: anonymous reads gallon', async () => {
+    await seedGallon();
+    await assertFails(getDoc(doc(anon().firestore(), 'gallons', 'gal1')));
+  });
+
+  it('deny: customer writes gallon', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'gallons', 'gal2'), { qrCode: 'AQUALINK:GAL-000002-01:x' }),
+    );
+  });
+
+  it('allow: staff writes gallon', async () => {
+    await assertSucceeds(
+      setDoc(doc(asStaff().firestore(), 'gallons', 'gal2'), { qrCode: 'AQUALINK:GAL-000002-01:x' }),
+    );
+  });
+});
+
+// ══ expenses/{expenseId} ══════════════════════════════════════════════════════
+
+describe('expenses/{expenseId}', () => {
+  beforeEach(seed);
+
+  it('allow: admin reads expenses', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'expenses', 'e1'), { amount: 500, note: 'supplies' });
+    });
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'expenses', 'e1')));
+  });
+
+  it('deny: staff reads expenses', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'expenses', 'e1'), { amount: 500 });
+    });
+    await assertFails(getDoc(doc(asStaff().firestore(), 'expenses', 'e1')));
+  });
+
+  it('deny: customer reads expenses', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'expenses', 'e1'), { amount: 500 });
+    });
+    await assertFails(getDoc(doc(asCust().firestore(), 'expenses', 'e1')));
+  });
+
+  it('allow: admin creates expense', async () => {
+    await assertSucceeds(
+      addDoc(collection(asAdmin().firestore(), 'expenses'), { amount: 200, note: 'container' }),
+    );
+  });
+
+  it('deny: staff creates expense', async () => {
+    await assertFails(
+      addDoc(collection(asStaff().firestore(), 'expenses'), { amount: 200 }),
+    );
+  });
+});
+
+// ══ config/{doc} ══════════════════════════════════════════════════════════════
+
+describe('config/{doc}', () => {
+  beforeEach(seed);
+
+  it('allow: customer reads config', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'sms'), { enabled: true });
+    });
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', 'sms')));
+  });
+
+  it('deny: anonymous reads config', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'sms'), { enabled: true });
+    });
+    await assertFails(getDoc(doc(anon().firestore(), 'config', 'sms')));
+  });
+
+  it('deny: staff writes config', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'config', 'sms'), { enabled: false }),
+    );
+  });
+
+  it('allow: admin writes config', async () => {
+    await assertSucceeds(
+      setDoc(doc(asAdmin().firestore(), 'config', 'sms'), { enabled: true }),
+    );
+  });
+});
+
+// ══ smsLog / smsRateLimit / smsManualLimit / passwordResetLog ════════════════
+
+describe('append-only logs (smsLog, smsRateLimit, smsManualLimit, passwordResetLog)', () => {
+  beforeEach(seed);
+
+  const logCollections = ['smsLog', 'smsRateLimit', 'smsManualLimit'];
+
+  for (const col of logCollections) {
+    it(`deny: customer writes to ${col}`, async () => {
+      await assertFails(
+        setDoc(doc(asCust().firestore(), col, 'entry1'), { x: 1 }),
+      );
+    });
+
+    it(`deny: staff writes to ${col}`, async () => {
+      await assertFails(
+        setDoc(doc(asStaff().firestore(), col, 'entry1'), { x: 1 }),
+      );
+    });
+
+    it(`deny: admin writes to ${col} (CF-only)`, async () => {
+      await assertFails(
+        setDoc(doc(asAdmin().firestore(), col, 'entry1'), { x: 1 }),
+      );
+    });
+  }
+
+  it('deny: staff reads smsRateLimit', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'smsRateLimit', 'e1'), { count: 3 });
+    });
+    await assertFails(getDoc(doc(asStaff().firestore(), 'smsRateLimit', 'e1')));
+  });
+
+  it('allow: admin reads smsRateLimit', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'smsRateLimit', 'e1'), { count: 3 });
+    });
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'smsRateLimit', 'e1')));
+  });
+
+  it('allow: admin reads smsManualLimit', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'smsManualLimit', 'e1'), { count: 5 });
+    });
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'smsManualLimit', 'e1')));
+  });
+
+  it('allow: admin+staff read smsLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'smsLog', 'e1'), { message: 'ok' });
+    });
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'smsLog', 'e1')));
+    await assertSucceeds(getDoc(doc(asStaff().firestore(), 'smsLog', 'e1')));
+  });
+
+  it('deny: customer reads smsLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'smsLog', 'e1'), { message: 'ok' });
+    });
+    await assertFails(getDoc(doc(asCust().firestore(), 'smsLog', 'e1')));
+  });
+
+  it('deny: client writes passwordResetLog', async () => {
+    await assertFails(
+      addDoc(collection(asAdmin().firestore(), 'passwordResetLog'), { type: 'admin_temp_password' }),
+    );
+  });
+
+  it('allow: admin reads passwordResetLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'passwordResetLog', 'r1'), { type: 'admin_temp_password' });
+    });
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'passwordResetLog', 'r1')));
+  });
+
+  it('deny: staff reads passwordResetLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'passwordResetLog', 'r1'), { type: 'admin_temp_password' });
+    });
+    await assertFails(getDoc(doc(asStaff().firestore(), 'passwordResetLog', 'r1')));
+  });
+});
+
+// ══ conversations/{customerId} + messages ════════════════════════════════════
+
+describe('conversations/{customerId}', () => {
+  beforeEach(seed);
+
+  async function seedConv() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'conversations', UID.cust), {
+        customerId: UID.cust, lastMessage: 'hi',
+      });
+    });
+  }
+
+  it('allow: customer reads own conversation', async () => {
+    await seedConv();
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'conversations', UID.cust)));
+  });
+
+  it('deny: customer reads other conversation', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'conversations', UID.cust2), { customerId: UID.cust2 });
+    });
+    await assertFails(getDoc(doc(asCust().firestore(), 'conversations', UID.cust2)));
+  });
+
+  it('deny: customer creates conversation for another uid', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'conversations', UID.cust2), {
+        customerId: UID.cust2,
+      }),
+    );
+  });
+
+  it('allow: customer creates own conversation', async () => {
+    await assertSucceeds(
+      setDoc(doc(asCust().firestore(), 'conversations', UID.cust), {
+        customerId: UID.cust, lastMessage: 'hello',
+      }),
+    );
+  });
+
+  it('deny: customer deletes conversation', async () => {
+    await seedConv();
+    await assertFails(deleteDoc(doc(asCust().firestore(), 'conversations', UID.cust)));
+  });
+
+  it('allow: admin deletes conversation', async () => {
+    await seedConv();
+    await assertSucceeds(deleteDoc(doc(asAdmin().firestore(), 'conversations', UID.cust)));
+  });
+
+  // Messages
+  it('allow: customer sends message with senderRole=customer', async () => {
+    await seedConv();
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.cust, senderRole: 'customer', text: 'hello',
+      }),
+    );
+  });
+
+  it('deny: customer sends message with senderRole=staff (impersonation)', async () => {
+    await seedConv();
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.cust, senderRole: 'staff', text: 'I am staff',
+      }),
+    );
+  });
+
+  it('deny: customer edits a message', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'conversations', UID.cust, 'messages', 'm1'), {
+        senderId: UID.cust, senderRole: 'customer', text: 'original',
+      });
+    });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'conversations', UID.cust, 'messages', 'm1'), {
+        text: 'edited',
+      }),
+    );
+  });
+
+  it('deny: staff sends message with senderRole=admin', async () => {
+    await seedConv();
+    await assertFails(
+      addDoc(collection(asStaff().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.staff, senderRole: 'admin', text: 'I am admin',
+      }),
+    );
+  });
+
+  it('allow: staff sends message with senderRole=staff', async () => {
+    await seedConv();
+    await assertSucceeds(
+      addDoc(collection(asStaff().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.staff, senderRole: 'staff', text: 'Your order is ready.',
+      }),
+    );
+  });
+});
