@@ -101,6 +101,31 @@ double wma(List<double> values) {
   return weighted / wSum;
 }
 
+/// Returns a copy of [revenueMap] with sparse months zeroed out.
+///
+/// A month is sparse when its order count is below [fraction] × the average
+/// monthly count across all months in [countMap]. Sparse months are set to 0
+/// so [ForecastEngine] treats them as "no data" and skips them when collecting
+/// prior-month values.
+///
+/// [fraction] defaults to 0.5 (50% of average).
+Map<String, double> filterSparseMonths(
+  Map<String, double> revenueMap,
+  Map<String, int> countMap, {
+  double fraction = 0.5,
+}) {
+  if (countMap.isEmpty) return Map<String, double>.from(revenueMap);
+  final avgCount  = countMap.values.fold(0, (s, v) => s + v) / countMap.length;
+  final threshold = avgCount * fraction;
+  final result    = Map<String, double>.from(revenueMap);
+  for (final k in countMap.keys) {
+    if ((countMap[k] ?? 0) < threshold) {
+      result[k] = 0;
+    }
+  }
+  return result;
+}
+
 /// Demand forecast engine using Weighted Moving Average.
 class ForecastEngine {
   ForecastEngine._();

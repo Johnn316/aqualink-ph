@@ -2,6 +2,49 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_application_1/core/analytics/forecast.dart';
 
 void main() {
+  group('filterSparseMonths', () {
+    test('zeros months below 50% of avg count', () {
+      // avg = (300+1000+1000)/3 = 766.7, threshold = 383
+      // Aug has 300 < 383 → zeroed
+      final rev   = {'2025-08': 5000.0, '2025-10': 40000.0, '2025-11': 42000.0};
+      final count = {'2025-08': 300, '2025-10': 1000, '2025-11': 1000};
+      final result = filterSparseMonths(rev, count);
+      expect(result['2025-08'], 0.0);
+      expect(result['2025-10'], 40000.0);
+      expect(result['2025-11'], 42000.0);
+    });
+
+    test('keeps all months when none are sparse', () {
+      final rev   = {'2025-10': 40000.0, '2025-11': 42000.0};
+      final count = {'2025-10': 1000, '2025-11': 950};
+      final result = filterSparseMonths(rev, count);
+      expect(result['2025-10'], 40000.0);
+      expect(result['2025-11'], 42000.0);
+    });
+
+    test('empty countMap returns copy of revenueMap unchanged', () {
+      final rev    = {'2025-10': 40000.0};
+      final result = filterSparseMonths(rev, {});
+      expect(result, {'2025-10': 40000.0});
+    });
+
+    test('custom fraction parameter works', () {
+      // threshold at 80% = 800 → month with 850 survives
+      final rev   = {'2025-10': 40000.0, '2025-11': 1000.0};
+      final count = {'2025-10': 1000, '2025-11': 850};
+      final result = filterSparseMonths(rev, count, fraction: 0.8);
+      expect(result['2025-10'], 40000.0);
+      expect(result['2025-11'], 1000.0); // 850 >= 800 → kept
+    });
+
+    test('does not mutate original revenueMap', () {
+      final rev   = {'2025-08': 5000.0, '2025-10': 40000.0};
+      final count = {'2025-08': 100, '2025-10': 1000};
+      filterSparseMonths(rev, count);
+      expect(rev['2025-08'], 5000.0); // original unchanged
+    });
+  });
+
   group('forecastYm', () {
     test('pads single-digit month', () {
       expect(forecastYm(2025, 3), '2025-03');

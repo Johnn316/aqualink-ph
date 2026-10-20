@@ -349,6 +349,19 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return map;
   }
 
+  // Order count per month (all non-cancelled orders regardless of payment).
+  Map<String, int> _buildOrderCountMap(List<OrderModel> orders) {
+    final map = <String, int>{};
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.status == 'Cancelled') continue;
+      final key =
+          '${o.createdAt!.year}-${o.createdAt!.month.toString().padLeft(2, '0')}';
+      map[key] = (map[key] ?? 0) + 1;
+    }
+    return map;
+  }
+
   List<double> _dailyRevenue(List<OrderModel> orders) {
     final daysInMonth =
         DateTime(_viewMonth.year, _viewMonth.month + 1, 0).day;
@@ -579,7 +592,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             bdTotal > 0 ? (deliveryCount / bdTotal * 100).round() : 0;
 
         final monthly     = _monthlyRevenue(orders);
-        final revenueMap  = _buildRevenueMap(orders);
+        final revenueMap  = filterSparseMonths(
+            _buildRevenueMap(orders), _buildOrderCountMap(orders));
         final chartValues = _selectedPeriod == 'week'
             ? _weeklyRevenue(orders)
             : _selectedPeriod == 'month'
@@ -1549,7 +1563,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // Card 1 — Forecast vs Actual (fl_chart version)
   Widget _forecastVsActualCard(List<OrderModel> allOrders) {
-    final revenueMap = _buildRevenueMap(allOrders);
+    final revenueMap = filterSparseMonths(
+        _buildRevenueMap(allOrders), _buildOrderCountMap(allOrders));
     final btPoints   = ForecastEngine.backtestPoints(revenueMap);
 
     final fcValues  = btPoints.map((p) => p.forecast).toList();
