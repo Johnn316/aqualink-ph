@@ -308,8 +308,8 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'Passwords do not match.');
       return;
     }
-    if (pass.length < 6) {
-      setState(() => _error = 'Password must be at least 6 characters.');
+    if (pass.length < 8) {
+      setState(() => _error = 'Password must be at least 8 characters.');
       return;
     }
     if (!_termsAccepted) {

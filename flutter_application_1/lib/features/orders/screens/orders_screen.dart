@@ -468,7 +468,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ));
       }
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
     }
   }
 
@@ -2577,7 +2577,7 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
       }
     } catch (e) {
       if (mounted) setState(() => _notifying = false);
-      messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+      messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
     }
   }
 

@@ -72,7 +72,7 @@ String smsBlockReason(String? reason) {
     'per_order_limit_reached' =>
         'Limit reached: this order has already received 2 SMS messages.',
     'rate_limit_exceeded' =>
-        'Daily limit reached for this phone number (5 SMS/day).',
+        'Daily limit reached for this phone number (30 SMS/day).',
     'network_not_supported' =>
         'Network not supported. Globe and DITO only with default Sender ID.',
     'invalid_phone'  => 'Invalid phone number on this order.',
