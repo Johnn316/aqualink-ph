@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
@@ -28,6 +30,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   Map<String, dynamic> _smsConfig = {};
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
 
+  String? _currentUid;
+  String? _currentUserName;
+
   @override
   void initState() {
     super.initState();
@@ -35,6 +40,19 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _ordersStream = FirestoreService.streamLiveOrders();
     _listenCustomers();
     _listenSmsConfig();
+    _loadCurrentUser();
+  }
+
+  Future<void> _loadCurrentUser() async {
+    final user = AuthService.currentUser;
+    if (user == null) return;
+    final name = await AuthService.getDisplayName();
+    if (mounted) {
+      setState(() {
+        _currentUid      = user.uid;
+        _currentUserName = name ?? '';
+      });
+    }
   }
 
   @override
@@ -598,14 +616,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   color: AppColors.warn,
                   busy: _busyMarkPaid.contains(o.id),
                   onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
                     final ok = await confirmPaymentToggle(context, o, 'Paid');
-                    if (ok == true && mounted) {
-                      setState(() => _busyMarkPaid.add(o.id!));
-                      try {
-                        await FirestoreService.updateOrderPayment(o.id!, 'Paid');
-                      } finally {
-                        if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
-                      }
+                    if (ok != true || !mounted) return;
+                    setState(() => _busyMarkPaid.add(o.id!));
+                    try {
+                      await FirestoreService.updateOrderPayment(o.id!, 'Paid',
+                          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+                    } catch (e) {
+                      messenger.showSnackBar(SnackBar(
+                        content: Text(friendlyError(e)),
+                        backgroundColor: AppColors.danger,
+                      ));
+                    } finally {
+                      if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
                     }
                   },
                 )),
@@ -781,8 +805,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     onPressed: working ? null : () async {
                       setS(() => working = true);
                       try {
-                        await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                        await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+                        await FirestoreService.completeDeliveryAndPay(
+                          o.id!, 'Delivered',
+                          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
                         if (o.isRefill) {
                           await FirestoreService.refillGallons(o.gallonIds);
                         } else {
@@ -812,8 +837,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     onPressed: working ? null : () async {
                       setS(() => working = true);
                       try {
-                        await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                        await FirestoreService.logPendingDelivery(o.id!);
+                        await FirestoreService.completeDeliveryPaymentPending(
+                          o.id!, 'Delivered',
+                          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
                         if (o.isRefill) {
                           await FirestoreService.refillGallons(o.gallonIds);
                         } else {
