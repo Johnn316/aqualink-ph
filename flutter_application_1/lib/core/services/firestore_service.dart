@@ -368,15 +368,17 @@ class FirestoreService {
     }
   }
 
-  static Future<void> updateOrderPayment(String id, String paymentStatus) async {
+  static Future<void> updateOrderPayment(
+      String id, String paymentStatus, {
+      String byUid = '', String byName = '',
+  }) async {
     final user = FirebaseAuth.instance.currentUser;
-    String byName = '';
-    if (user != null) {
-      final snap = await _db.collection('users').doc(user.uid).get();
+    final uid  = byUid.isNotEmpty  ? byUid  : (user?.uid  ?? '');
+    String name = byName;
+    if (name.isEmpty && user != null) {
+      final snap    = await _db.collection('users').doc(user.uid).get();
       final rawName = snap.data()?['name'] as String?;
-      byName = (rawName != null && rawName.isNotEmpty)
-          ? rawName
-          : (user.email ?? '');
+      name = (rawName != null && rawName.isNotEmpty) ? rawName : (user.email ?? '');
     }
     final batch = _db.batch();
     batch.update(orders.doc(id), {
@@ -385,13 +387,11 @@ class FirestoreService {
     });
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
       'status': paymentStatus,
-      'by':     user?.uid ?? '',
-      'byName': byName,
+      'by':     uid,
+      'byName': name,
       'at':     FieldValue.serverTimestamp(),
     });
     await batch.commit();
-    // If this payment marks the order Paid, check whether delivery is already
-    // done. awardPointsForOrder is idempotent (pointsAwarded guard).
     if (paymentStatus == 'Paid') {
       final snap = await orders.doc(id).get();
       final data = snap.data() as Map<String, dynamic>? ?? {};
@@ -419,6 +419,48 @@ class FirestoreService {
       'byName': byName,
       'at':     FieldValue.serverTimestamp(),
     });
+  }
+
+  /// Marks an order as [status] (Delivered/Picked Up) AND paid in one batch,
+  /// then awards loyalty points. Down from 7+ RTTs to 2.
+  static Future<void> completeDeliveryAndPay(
+      String id, String status, {
+      required String byUid, required String byName,
+  }) async {
+    final batch = _db.batch();
+    batch.update(orders.doc(id), {
+      'status':        status,
+      'paymentStatus': 'Paid',
+      'updatedAt':     FieldValue.serverTimestamp(),
+    });
+    batch.set(orders.doc(id).collection('paymentLog').doc(), {
+      'status': 'Paid',
+      'by':     byUid,
+      'byName': byName,
+      'at':     FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+    await awardPointsForOrder(id);
+  }
+
+  /// Marks an order as [status] and logs payment-still-pending in one batch.
+  /// Down from 5–6 RTTs to 1.
+  static Future<void> completeDeliveryPaymentPending(
+      String id, String status, {
+      required String byUid, required String byName,
+  }) async {
+    final batch = _db.batch();
+    batch.update(orders.doc(id), {
+      'status':    status,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+    batch.set(orders.doc(id).collection('paymentLog').doc(), {
+      'status': 'PendingAcknowledged',
+      'by':     byUid,
+      'byName': byName,
+      'at':     FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
   }
 
   /// Awards loyalty points for [orderId] atomically.

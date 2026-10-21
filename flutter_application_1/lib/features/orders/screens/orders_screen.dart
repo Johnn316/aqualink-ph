@@ -258,6 +258,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
   int _trueTotal = 0, _truePending = 0, _trueTransit = 0, _trueDelivered = 0, _trueUnpaid = 0;
   bool _hasMoreOlderFinished = false;
 
+  // ── Optimistic save indicator ─────────────────────────────────────────────
+  final Set<String> _savingPaymentIds = {};
+
+  // ── KPI debounce ──────────────────────────────────────────────────────────
+  Timer? _kpiDebounce;
+
   // ── Pagination ───────────────────────────────────────────────────────────────
   int _currentPage = 1;
   int _pageSize    = 25;
@@ -308,6 +314,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
     } catch (_) {}
   }
 
+  // Debounced KPI refresh — max once every 3 s across both active + finished streams.
+  void _scheduleKpiRefresh() {
+    _kpiDebounce?.cancel();
+    _kpiDebounce = Timer(const Duration(seconds: 3), _refreshKpis);
+  }
+
   void _listenOrders() {
     final since = DateTime.now().subtract(const Duration(days: 7));
     _activeSub = FirestoreService.streamActiveOrders().listen(
@@ -322,7 +334,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           _loading = false;
           _cacheKey = null;
         });
-        _refreshKpis();
+        _scheduleKpiRefresh();
       },
       onError: (_) {
         if (mounted) setState(() { _loading = false; _hasError = true; });
@@ -339,7 +351,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               .toList();
           _cacheKey = null;
         });
-        _refreshKpis();
+        _scheduleKpiRefresh();
       },
     );
   }
@@ -379,6 +391,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     _debounce?.cancel();
+    _kpiDebounce?.cancel();
     _searchCtrl.dispose();
     _smsConfigSub?.cancel();
     _customerSub?.cancel();
@@ -1573,11 +1586,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     icon: Icons.payments_outlined,
                     color: AppColors.accent2,
                     onTap: () async {
+                      final messenger = ScaffoldMessenger.of(context);
                       final ok =
                           await confirmPaymentToggle(context, o, 'Paid');
                       if (ok == true) {
-                        await FirestoreService.updateOrderPayment(
-                            o.id!, 'Paid');
+                        if (mounted) setState(() => _savingPaymentIds.add(o.id!));
+                        try {
+                          await FirestoreService.updateOrderPayment(o.id!, 'Paid',
+                              byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+                        } catch (e) {
+                          if (mounted) setState(() => _savingPaymentIds.remove(o.id!));
+                          messenger.showSnackBar(SnackBar(
+                            content: Text(friendlyError(e)),
+                            backgroundColor: AppColors.danger,
+                          ));
+                          return;
+                        }
+                        if (mounted) setState(() => _savingPaymentIds.remove(o.id!));
                       }
                     },
                   ),
@@ -1963,7 +1988,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
       if (canMarkPaid && o.paymentMethod != 'GCash')
         _actionChip('Mark Paid', AppColors.accent2, () async {
           final ok = await confirmPaymentToggle(context, o, 'Paid');
-          if (ok == true) await FirestoreService.updateOrderPayment(o.id!, 'Paid');
+          if (ok == true) {
+            await FirestoreService.updateOrderPayment(o.id!, 'Paid',
+                byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+          }
         }),
       if (canMarkPaid && canCancel) const SizedBox(width: 5),
 
@@ -2154,9 +2182,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     label: Text('Payment Received — Paid + $nextStatus',
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                     onPressed: () async {
-                      await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                      await FirestoreService.completeDeliveryAndPay(
+                        o.id!, nextStatus,
+                        byUid: _currentUid ?? '', byName: _currentUserName ?? '');
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      await FirestoreService.updateOrderPayment(o.id!, 'Paid');
                       if (o.isRefill) {
                         await FirestoreService.refillGallons(o.gallonIds);
                       } else {
@@ -2182,9 +2211,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     label: Text('$nextStatus — Keep Payment Pending',
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                     onPressed: () async {
-                      await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                      await FirestoreService.completeDeliveryPaymentPending(
+                        o.id!, nextStatus,
+                        byUid: _currentUid ?? '', byName: _currentUserName ?? '');
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      await FirestoreService.logPendingDelivery(o.id!);
                       if (o.isRefill) {
                         await FirestoreService.refillGallons(o.gallonIds);
                       } else {
@@ -2830,7 +2860,9 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                               if (ok != true) return;
                               setState(() => _updatingPayment = true);
                               await FirestoreService.updateOrderPayment(
-                                  o.id!, newStatus);
+                                  o.id!, newStatus,
+                                  byUid: widget.cancellerUid,
+                                  byName: widget.cancellerName);
                               if (mounted) {
                                 setState(() => _updatingPayment = false);
                                 nav.pop();
@@ -2960,9 +2992,10 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                         onPressed: _updatingStatus ? null : () async {
                           setState(() => _updatingStatus = true);
                           final nav = Navigator.of(context);
-                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          await FirestoreService.completeDeliveryAndPay(
+                            o.id!, nextStatus,
+                            byUid: widget.cancellerUid, byName: widget.cancellerName);
                           if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                          await FirestoreService.updateOrderPayment(o.id!, 'Paid');
                           if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {
                               await FirestoreService.refillGallons(o.gallonIds);
@@ -2995,9 +3028,10 @@ class _OrderDetailDialogState extends State<_OrderDetailDialog> {
                         onPressed: _updatingStatus ? null : () async {
                           setState(() => _updatingStatus = true);
                           final nav = Navigator.of(context);
-                          await FirestoreService.updateOrderStatus(o.id!, nextStatus);
+                          await FirestoreService.completeDeliveryPaymentPending(
+                            o.id!, nextStatus,
+                            byUid: widget.cancellerUid, byName: widget.cancellerName);
                           if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                          await FirestoreService.logPendingDelivery(o.id!);
                           if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {
                               await FirestoreService.refillGallons(o.gallonIds);
