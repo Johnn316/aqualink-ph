@@ -90,7 +90,7 @@ service cloud.firestore {
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
-           request.resource.data.points < resource.data.points
+           request.resource.data.get('points', 0) < resource.data.get('points', 0)
          ) &&
          // Customer may only clear mustChangePassword (set it to false), never set it to true.
          (
@@ -144,7 +144,7 @@ service cloud.firestore {
          request.resource.data.customerId == request.auth.uid &&
          request.resource.data.status == 'Pending' &&
          request.resource.data.isHistorical == false &&
-         request.resource.data.isRewardRedemption != true &&
+         request.resource.data.get('isRewardRedemption', false) != true &&
          request.resource.data.paymentStatus == 'Unpaid' &&
          request.resource.data.quantity is int &&
          request.resource.data.quantity >= 1 &&
@@ -158,8 +158,8 @@ service cloud.firestore {
          request.resource.data.customerName.size() <= 100 &&
          // GCash orders must carry a reference number
          (request.resource.data.paymentMethod != 'GCash' ||
-          (request.resource.data.gcashRefNumber is string &&
-           request.resource.data.gcashRefNumber.size() > 0)))
+          (request.resource.data.get('gcashRefNumber', '') is string &&
+           request.resource.data.get('gcashRefNumber', '').size() > 0)))
       );
       allow update: if isAdminOrStaff() ||
         // Customer may cancel their own order while it is still Pending.

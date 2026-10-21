@@ -769,12 +769,13 @@ describe('inventory/{itemId}', () => {
         isHistorical: false, paymentStatus: 'Unpaid',
       });
     });
-    const b = writeBatch(asCust().firestore());
-    b.update(doc(asCust().firestore(), 'orders', 'ord1'), {
+    const custDb = asCust().firestore();
+    const b = writeBatch(custDb);
+    b.update(doc(custDb, 'orders', 'ord1'), {
       status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
       cancelReason: 'Changed mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
     });
-    b.update(doc(asCust().firestore(), 'inventory', 'inv1'), {
+    b.update(doc(custDb, 'inventory', 'inv1'), {
       available: 10, outInUse: 5, updatedAt: serverTimestamp(), cancelOrderId: 'ord1',
     });
     await assertSucceeds(b.commit());
