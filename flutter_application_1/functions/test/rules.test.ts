@@ -87,23 +87,62 @@ async function seed() {
   });
 }
 
-// Valid customer order payload satisfying the new H-4 + C-1 rules.
+/**
+ * Exact payload the app writes for a Refill+Cash+Delivery order.
+ * Mirrors customer_order_screen.dart _placeOrder() + firestore_service.dart addOrder().
+ *
+ * Notable absences (intentional):
+ *   isRewardRedemption — app never sets this field; rule checks "!= true" which
+ *                        evaluates to true when the field is absent (null != true).
+ *   updatedAt          — not written on order create; only on status advances.
+ */
 function validCustomerOrder(uid: string) {
   return {
     customerId:      uid,
     customerName:    'Test Customer',
+    customerContact: '+639171234567',
     address:         '123 Test St, Makati',
-    status:          'Pending',
-    isHistorical:    false,
-    isRewardRedemption: false,
-    paymentStatus:   'Unpaid',
-    paymentMethod:   'Cash',
     quantity:        2,
-    amount:          120,
-    type:            'Delivery',
+    amount:          70,          // 2 × kPriceRefill (35.0)
     orderCategory:   'Refill',
-    createdAt:       serverTimestamp(),
-    updatedAt:       serverTimestamp(),
+    type:            'Delivery',
+    paymentMethod:   'Cash',
+    paymentStatus:   'Unpaid',
+    status:          'Pending',
+    notes:           '',
+    gallonIds:       ['gal-001', 'gal-002'],
+    isHistorical:    false,       // appended by FirestoreService.addOrder()
+    createdAt:       serverTimestamp(),  // appended by FirestoreService.addOrder()
+  };
+}
+
+/** Exact payload for a New Gallon+Cash+Delivery order (inventory deducted separately). */
+function validNewGallonOrder(uid: string) {
+  return {
+    customerId:       uid,
+    customerName:     'Test Customer',
+    customerContact:  '+639171234567',
+    address:          '123 Test St, Makati',
+    quantity:         1,
+    amount:           250,        // 1 × kPriceNewGallon (250.0)
+    orderCategory:    'New Gallon',
+    type:             'Delivery',
+    paymentMethod:    'Cash',
+    paymentStatus:    'Unpaid',
+    status:           'Pending',
+    notes:            '',
+    inventoryItemName: '5-Gallon Container',
+    isHistorical:     false,
+    createdAt:        serverTimestamp(),
+  };
+}
+
+/** Exact payload for a Pickup order (address is the station placeholder). */
+function validPickupOrder(uid: string) {
+  return {
+    ...validCustomerOrder(uid),
+    type:    'Pickup',
+    address: 'Pick-up — Station',
   };
 }
 
@@ -387,10 +426,32 @@ describe('orders/{orderId}', () => {
     await assertFails(getDoc(doc(anon().firestore(), 'orders', 'ord1')));
   });
 
-  // Valid customer order creation
-  it('allow: customer creates valid order', async () => {
+  // Valid customer order creation — exact app payloads
+  it('allow: customer creates Refill+Cash+Delivery order (exact app payload)', async () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), validCustomerOrder(UID.cust)),
+    );
+  });
+
+  it('allow: customer creates New Gallon+Cash+Delivery order (exact app payload)', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), validNewGallonOrder(UID.cust)),
+    );
+  });
+
+  it('allow: customer creates Pickup+Cash order (address = station placeholder)', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), validPickupOrder(UID.cust)),
+    );
+  });
+
+  it('allow: customer creates GCash+Refill+Delivery order (exact app payload)', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust),
+        paymentMethod: 'GCash',
+        gcashRefNumber: 'GCX-99887766',
+      }),
     );
   });
 
