@@ -6,11 +6,11 @@
 String friendlyError(Object e) {
   final raw = e.toString();
 
-  // Firestore permission-denied — customer likely hit an access rule.
-  // Show a friendly message instead of the raw Firebase error text.
+  // Firestore permission-denied — caller hit an access rule or session expired.
   if (raw.contains('permission-denied') ||
       raw.contains('Missing or insufficient permissions')) {
-    return "Couldn't place your order. Please try again or contact the station.";
+    return "You don't have permission to do that, or your session expired. "
+        "Please refresh and try again.";
   }
 
   var msg = raw;

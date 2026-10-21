@@ -18,7 +18,7 @@ import * as fs   from 'fs';
 import * as path from 'path';
 import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-         collection, addDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
+         collection, addDoc, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
 
@@ -337,6 +337,13 @@ describe('customers/{customerId}', () => {
     );
   });
 
+  // Profile update — exact path that customer_order_screen saves delivery address
+  it('allow: customer updates own address (exact place-order follow-up write)', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { address: '456 New St, Manila' }),
+    );
+  });
+
   it('allow: admin updates any customer field', async () => {
     await assertSucceeds(
       updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { type: 'VIP', verified: true }),
@@ -346,6 +353,47 @@ describe('customers/{customerId}', () => {
   it('deny: deactivated staff cannot update customer', async () => {
     await assertFails(
       updateDoc(doc(asDeactStaff().firestore(), 'customers', UID.cust), { address: 'New Address' }),
+    );
+  });
+
+  // Terms acceptance — exact payload from register_screen.dart (customers doc created at registration)
+  it('allow: customer creates own customer doc with valid termsAcceptedAt', async () => {
+    const newUid = 'new-reg-uid';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+    });
+    await assertSucceeds(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567',
+        termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
+      }),
+    );
+  });
+
+  it('deny: customer creates customer doc without termsAcceptedAt', async () => {
+    const newUid = 'new-reg-uid2';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+    });
+    await assertFails(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567', termsVersion: '1.0',
+        // termsAcceptedAt absent — must fail
+      }),
+    );
+  });
+
+  it('deny: customer creates customer doc with stale termsAcceptedAt (>5 min old)', async () => {
+    const newUid = 'new-reg-uid3';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+    });
+    const stale = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000); // 10 min ago
+    await assertFails(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567',
+        termsAcceptedAt: stale, termsVersion: '1.0',
+      }),
     );
   });
 });
@@ -573,10 +621,62 @@ describe('orders/{orderId}', () => {
     );
   });
 
-  it('allow: staff updates any order', async () => {
+  // Staff order-status advances — each mirrors the exact Firestore write from FirestoreService
+  it('allow: staff accepts order (Pending → Confirmed)', async () => {
     await seedOrder('ord1');
     await assertSucceeds(
-      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), { status: 'Confirmed', updatedAt: serverTimestamp() }),
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Confirmed', updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('allow: staff marks order In Transit', async () => {
+    await seedOrder('ord1', { status: 'Confirmed' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'In Transit', updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('allow: staff delivers order and marks Paid (deliver+paid)', async () => {
+    await seedOrder('ord1', { status: 'In Transit' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Delivered', paymentStatus: 'Paid',
+        deliveredAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        deliveredBy: UID.staff, deliveredByName: 'Staff Member',
+      }),
+    );
+  });
+
+  it('allow: staff delivers order and keeps payment pending (deliver+pending)', async () => {
+    await seedOrder('ord1', { status: 'In Transit' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Delivered', paymentStatus: 'Unpaid',
+        deliveredAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        deliveredBy: UID.staff, deliveredByName: 'Staff Member',
+      }),
+    );
+  });
+
+  it('allow: staff cancels In Transit order', async () => {
+    await seedOrder('ord1', { status: 'In Transit' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Cancelled', cancelledBy: UID.staff, cancelledByRole: 'staff',
+        cancelReason: 'Customer unreachable', cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot update order status', async () => {
+    await seedOrder('ord1');
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), { status: 'Confirmed' }),
     );
   });
 
@@ -599,6 +699,115 @@ describe('orders/{orderId}', () => {
       addDoc(collection(asStaff().firestore(), 'orders'), {
         customerId: UID.cust, status: 'Delivered', isHistorical: true,
         paymentStatus: 'Paid', quantity: 1, amount: 60,
+      }),
+    );
+  });
+});
+
+// ══ inventory/{itemId} ═══════════════════════════════════════════════════════
+// Mirrors deductInventoryAndAddOrder (New Gallon) and cancelOrder (restore).
+
+describe('inventory/{itemId}', () => {
+  beforeEach(seed);
+
+  async function seedInventory(id = 'inv1', available = 10, outInUse = 5) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'inventory', id), {
+        name: '5-Gallon Container', available, outInUse,
+      });
+    });
+  }
+
+  it('allow: customer reads inventory (stock check)', async () => {
+    await seedInventory();
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'inventory', 'inv1')));
+  });
+
+  // Exact deduct path from deductInventoryAndAddOrder — available↓, outInUse↑, zero-sum
+  it('allow: customer deducts inventory for New Gallon order (exact tx payload)', async () => {
+    await seedInventory('inv1', 10, 5);
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv1'), {
+        available: 9, outInUse: 6, updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer deducts more than conservation allows (amount mismatch)', async () => {
+    await seedInventory('inv1', 10, 5);
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv1'), {
+        available: 8, outInUse: 6, updatedAt: serverTimestamp(), // took 2 but only +1 outInUse
+      }),
+    );
+  });
+
+  it('deny: customer deducts to negative available', async () => {
+    await seedInventory('inv1', 0, 5);
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv1'), {
+        available: -1, outInUse: 6, updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer deducts with extra fields', async () => {
+    await seedInventory('inv1', 10, 5);
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv1'), {
+        available: 9, outInUse: 6, updatedAt: serverTimestamp(), name: 'Changed',
+      }),
+    );
+  });
+
+  // Inventory restore on customer cancel — must be a batch with the order cancel
+  it('allow: customer restores inventory on cancel (batch with order cancel)', async () => {
+    await seedInventory('inv1', 9, 6);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'ord1'), {
+        customerId: UID.cust, status: 'Pending', quantity: 1,
+        isHistorical: false, paymentStatus: 'Unpaid',
+      });
+    });
+    const b = writeBatch(asCust().firestore());
+    b.update(doc(asCust().firestore(), 'orders', 'ord1'), {
+      status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+      cancelReason: 'Changed mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+    b.update(doc(asCust().firestore(), 'inventory', 'inv1'), {
+      available: 10, outInUse: 5, updatedAt: serverTimestamp(), cancelOrderId: 'ord1',
+    });
+    await assertSucceeds(b.commit());
+  });
+
+  it('deny: customer restores inventory without matching order cancel in batch', async () => {
+    await seedInventory('inv1', 9, 6);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'ord1'), {
+        customerId: UID.cust, status: 'Pending', quantity: 1,
+        isHistorical: false, paymentStatus: 'Unpaid',
+      });
+    });
+    // Inventory restore alone (no order cancel in same batch) — getAfter still sees Pending
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv1'), {
+        available: 10, outInUse: 5, updatedAt: serverTimestamp(), cancelOrderId: 'ord1',
+      }),
+    );
+  });
+
+  it('deny: customer creates inventory document', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'inventory', 'inv-new'), {
+        name: 'Fake Item', available: 999, outInUse: 0,
+      }),
+    );
+  });
+
+  it('allow: staff creates inventory document', async () => {
+    await assertSucceeds(
+      setDoc(doc(asStaff().firestore(), 'inventory', 'inv-new'), {
+        name: '5-Gallon Container', available: 50, outInUse: 0,
       }),
     );
   });

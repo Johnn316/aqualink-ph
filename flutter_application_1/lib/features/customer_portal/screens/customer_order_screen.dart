@@ -300,7 +300,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _success       = null;
       });
     } catch (e) {
-      setState(() => _error = friendlyError(e));
+      final s = e.toString();
+      final msg = (s.contains('permission-denied') ||
+                   s.contains('Missing or insufficient permissions'))
+          ? "Couldn't place your order. Please try again or contact the station."
+          : friendlyError(e);
+      setState(() => _error = msg);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
