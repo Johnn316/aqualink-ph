@@ -344,6 +344,22 @@ describe('customers/{customerId}', () => {
     );
   });
 
+  // points guard: line 91-93 only runs when 'points' is in affectedKeys().
+  // An address update never touches points, so resource.data.get('points',0) is never reached.
+  it('allow: customer updates address when customer doc has no points field', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust), {
+        fullName: 'Test Customer', contact: '+639171234567',
+        verified: true, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+        // no 'points' field — simulates legacy or pre-rewards customer doc
+      });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { address: '456 New St, Manila' }),
+    );
+  });
+
   it('allow: admin updates any customer field', async () => {
     await assertSucceeds(
       updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { type: 'VIP', verified: true }),
