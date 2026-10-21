@@ -17,6 +17,13 @@ class _AdminPasswordResetsScreenState
   int _currentPage = 1;
   int _pageSize    = 25;
   final _scrollCtrl = ScrollController();
+  late final Stream<QuerySnapshot> _stream;
+
+  @override
+  void initState() {
+    super.initState();
+    _stream = FirestoreService.streamPasswordResetLog();
+  }
 
   void _onPageChanged(int page) {
     setState(() => _currentPage = page);
@@ -47,7 +54,7 @@ class _AdminPasswordResetsScreenState
                 Text('Password Resets', style: AppTextStyles.pageTitle),
                 const SizedBox(height: 4),
                 Text(
-                  'Audit log of admin-initiated temporary password resets.',
+                  'Audit log of admin-initiated temporary password resets  ·  Last 90 days',
                   style: AppTextStyles.pageSub,
                 ),
               ],
@@ -56,7 +63,7 @@ class _AdminPasswordResetsScreenState
           const SizedBox(height: 16),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: FirestoreService.streamPasswordResetLog(),
+              stream: _stream,
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());

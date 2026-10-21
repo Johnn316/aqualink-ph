@@ -17,11 +17,20 @@ class _StaffSmsLogScreenState extends State<StaffSmsLogScreen> {
   int _currentPage = 1;
   int _pageSize    = 25;
   final _scrollCtrl = ScrollController();
+  late final Stream<QuerySnapshot> _stream;
 
-  Stream<QuerySnapshot> get _stream => _db
-      .collection('smsLog')
-      .orderBy('sentAt', descending: true)
-      .snapshots();
+  @override
+  void initState() {
+    super.initState();
+    final cutoff = Timestamp.fromDate(
+        DateTime.now().subtract(const Duration(days: 30)));
+    _stream = _db
+        .collection('smsLog')
+        .where('sentAt', isGreaterThanOrEqualTo: cutoff)
+        .orderBy('sentAt', descending: true)
+        .limit(500)
+        .snapshots();
+  }
 
   void _onPageChanged(int page) {
     setState(() => _currentPage = page);
@@ -61,7 +70,7 @@ class _StaffSmsLogScreenState extends State<StaffSmsLogScreen> {
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text('SMS Log', style: AppTextStyles.pageTitle),
       const SizedBox(height: 2),
-      Text('Recent SMS notifications sent to customers',
+      Text('Recent SMS notifications sent to customers  ·  Last 30 days',
           style: AppTextStyles.pageSub),
     ]),
   );

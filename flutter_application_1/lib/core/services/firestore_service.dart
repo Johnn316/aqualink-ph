@@ -909,10 +909,15 @@ class FirestoreService {
     return Map<String, dynamic>.from(result.data as Map);
   }
 
-  static Stream<QuerySnapshot> streamPasswordResetLog() =>
-      _db.collection('passwordResetLog')
-         .orderBy('createdAt', descending: true)
-         .snapshots();
+  static Stream<QuerySnapshot> streamPasswordResetLog() {
+    final cutoff = Timestamp.fromDate(
+        DateTime.now().subtract(const Duration(days: 90)));
+    return _db.collection('passwordResetLog')
+        .where('createdAt', isGreaterThanOrEqualTo: cutoff)
+        .orderBy('createdAt', descending: true)
+        .limit(200)
+        .snapshots();
+  }
 
   // ── Expenses ───────────────────────────────────────────────────────────────
   static CollectionReference get expenses => _db.collection('expenses');
