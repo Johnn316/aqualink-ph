@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
+import 'package:flutter_application_1/core/widgets/delivery_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
@@ -747,129 +748,36 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // ── Payment-gate dialog for delivering an unpaid order ────────────────────
 
   void _confirmDeliveryWithPayment(BuildContext context, OrderModel o) {
-    showDialog(
+    showDeliveryPaymentDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        var working = false;
-        return StatefulBuilder(
-          builder: (ctx, setS) => Dialog(
-            backgroundColor: AppColors.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.check_circle_outline, color: AppColors.accent2, size: 40),
-                const SizedBox(height: 12),
-                Text('Order Delivered?', style: TextStyle(
-                    color: AppColors.text, fontSize: 16, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Text('Confirm delivery to ${o.customerName}.',
-                    style: TextStyle(color: AppColors.muted, fontSize: 13),
-                    textAlign: TextAlign.center),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.warn.withValues(alpha: 0.08),
-                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(
-                      'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
-                      'Choose how to proceed:',
-                      style: TextStyle(fontSize: 12, color: AppColors.warn,
-                          fontWeight: FontWeight.w500),
-                    )),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent2,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: working
-                        ? const SizedBox(width: 15, height: 15,
-                            child: CircularProgressIndicator(strokeWidth: 2,
-                                color: Colors.white))
-                        : const Icon(Icons.check_circle_outline, size: 15),
-                    label: const Text('Payment Received — Paid + Delivered',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                    onPressed: working ? null : () async {
-                      setS(() => working = true);
-                      try {
-                        await FirestoreService.completeDeliveryAndPay(
-                          o.id!, 'Delivered',
-                          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
-                        if (o.isRefill) {
-                          await FirestoreService.refillGallons(o.gallonIds);
-                        } else {
-                          await FirestoreService.autoRegisterGallons(
-                            orderId: o.id!, customerId: o.customerId,
-                            customerName: o.customerName, quantity: o.quantity,
-                          );
-                        }
-                      } finally {
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.warn,
-                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.pending_outlined, size: 15),
-                    label: const Text('Delivered — Keep Payment Pending',
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                    onPressed: working ? null : () async {
-                      setS(() => working = true);
-                      try {
-                        await FirestoreService.completeDeliveryPaymentPending(
-                          o.id!, 'Delivered',
-                          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
-                        if (o.isRefill) {
-                          await FirestoreService.refillGallons(o.gallonIds);
-                        } else {
-                          await FirestoreService.autoRegisterGallons(
-                            orderId: o.id!, customerId: o.customerId,
-                            customerName: o.customerName, quantity: o.quantity,
-                          );
-                        }
-                      } finally {
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.muted,
-                      side: BorderSide(color: AppColors.border),
-                    ),
-                    onPressed: working ? null : () => Navigator.pop(ctx),
-                    child: const Text('Back'),
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        );
+      customerName: o.customerName,
+      amount: o.amount,
+      paidStatus: 'Delivered',
+      onPaid: () async {
+        await FirestoreService.completeDeliveryAndPay(
+          o.id!, 'Delivered',
+          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        if (o.isRefill) {
+          await FirestoreService.refillGallons(o.gallonIds);
+        } else {
+          await FirestoreService.autoRegisterGallons(
+            orderId: o.id!, customerId: o.customerId,
+            customerName: o.customerName, quantity: o.quantity,
+          );
+        }
+      },
+      onPending: () async {
+        await FirestoreService.completeDeliveryPaymentPending(
+          o.id!, 'Delivered',
+          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        if (o.isRefill) {
+          await FirestoreService.refillGallons(o.gallonIds);
+        } else {
+          await FirestoreService.autoRegisterGallons(
+            orderId: o.id!, customerId: o.customerId,
+            customerName: o.customerName, quantity: o.quantity,
+          );
+        }
       },
     );
   }

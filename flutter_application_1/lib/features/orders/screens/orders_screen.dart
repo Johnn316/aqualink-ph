@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
+import 'package:flutter_application_1/core/widgets/delivery_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
@@ -2120,9 +2121,53 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }) {
     final showPayOption = (nextStatus == 'Delivered' || nextStatus == 'Picked Up') && o.paymentStatus == 'Unpaid';
 
+    // Unpaid delivery/pickup → redesigned shared payment-choice dialog.
+    if (showPayOption) {
+      showDeliveryPaymentDialog(
+        context: context,
+        customerName: o.customerName,
+        amount: o.amount,
+        paidStatus: nextStatus,
+        onPaid: () async {
+          await FirestoreService.completeDeliveryAndPay(
+            o.id!, nextStatus,
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+          if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
+            await FirestoreService.updateGallonsAtStation(o.gallonIds);
+          }
+          if (o.isRefill) {
+            await FirestoreService.refillGallons(o.gallonIds);
+          } else {
+            await FirestoreService.autoRegisterGallons(
+              orderId: o.id!, customerId: o.customerId,
+              customerName: o.customerName, quantity: o.quantity,
+            );
+          }
+        },
+        onPending: () async {
+          await FirestoreService.completeDeliveryPaymentPending(
+            o.id!, nextStatus,
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+          if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
+            await FirestoreService.updateGallonsAtStation(o.gallonIds);
+          }
+          if (o.isRefill) {
+            await FirestoreService.refillGallons(o.gallonIds);
+          } else {
+            await FirestoreService.autoRegisterGallons(
+              orderId: o.id!, customerId: o.customerId,
+              customerName: o.customerName, quantity: o.quantity,
+            );
+          }
+        },
+      );
+      return;
+    }
+
+    // Paid or non-terminal status → generic advance confirmation.
     showDialog(
       context: context,
-      barrierDismissible: !showPayOption,
+      barrierDismissible: true,
       builder: (_) => StatefulBuilder(
         builder: (ctx, setS) => Dialog(
           backgroundColor: AppColors.surface,
@@ -2147,135 +2192,43 @@ class _OrdersScreenState extends State<OrdersScreen> {
               Text('Mark ${o.displayId} as "$nextStatus"?',
                   style: TextStyle(color: AppColors.muted, fontSize: 13),
                   textAlign: TextAlign.center),
-
-              // ── Payment gate: forced choice when completing an unpaid order ──
-              if (showPayOption) ...[
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.warn.withValues(alpha: 0.08),
-                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(
-                      'Payment of ₱${o.amount.toStringAsFixed(0)} is unpaid. '
-                      'Choose how to proceed:',
-                      style: TextStyle(fontSize: 12, color: AppColors.warn,
-                          fontWeight: FontWeight.w500),
-                    )),
-                  ]),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent2,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.check_circle_outline, size: 15),
-                    label: Text('Payment Received — Paid + $nextStatus',
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                    onPressed: () async {
-                      await FirestoreService.completeDeliveryAndPay(
-                        o.id!, nextStatus,
-                        byUid: _currentUid ?? '', byName: _currentUserName ?? '');
-                      if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      if (o.isRefill) {
-                        await FirestoreService.refillGallons(o.gallonIds);
-                      } else {
-                        await FirestoreService.autoRegisterGallons(
-                          orderId: o.id!, customerId: o.customerId,
-                          customerName: o.customerName, quantity: o.quantity,
-                        );
-                      }
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.warn,
-                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.pending_outlined, size: 15),
-                    label: Text('$nextStatus — Keep Payment Pending',
-                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                    onPressed: () async {
-                      await FirestoreService.completeDeliveryPaymentPending(
-                        o.id!, nextStatus,
-                        byUid: _currentUid ?? '', byName: _currentUserName ?? '');
-                      if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      if (o.isRefill) {
-                        await FirestoreService.refillGallons(o.gallonIds);
-                      } else {
-                        await FirestoreService.autoRegisterGallons(
-                          orderId: o.id!, customerId: o.customerId,
-                          customerName: o.customerName, quantity: o.quantity,
-                        );
-                      }
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
+              const SizedBox(height: 20),
+              Row(children: [
+                Expanded(child: OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.muted,
-                      side: BorderSide(color: AppColors.border),
-                    ),
-                    onPressed: () => Navigator.pop(ctx),
-                    child: const Text('Back'),
-                  ),
-                ),
-              ] else ...[
-                const SizedBox(height: 20),
-                Row(children: [
-                  Expanded(child: OutlinedButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.muted,
-                        side: BorderSide(color: AppColors.border)),
-                    child: const Text('Back'),
-                  )),
-                  const SizedBox(width: 12),
-                  Expanded(child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: Colors.white),
-                    onPressed: () async {
-                      await FirestoreService.updateOrderStatus(
-                          o.id!, nextStatus);
-                      if (gallonsToAtStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                        if (o.isRefill) {
-                          await FirestoreService.refillGallons(o.gallonIds);
-                        } else {
-                          await FirestoreService.autoRegisterGallons(
-                            orderId:      o.id!,
-                            customerId:   o.customerId,
-                            customerName: o.customerName,
-                            quantity:     o.quantity,
-                          );
-                        }
+                      side: BorderSide(color: AppColors.border)),
+                  child: const Text('Back'),
+                )),
+                const SizedBox(width: 12),
+                Expanded(child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white),
+                  onPressed: () async {
+                    await FirestoreService.updateOrderStatus(
+                        o.id!, nextStatus);
+                    if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
+                      await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                    }
+                    if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                      if (o.isRefill) {
+                        await FirestoreService.refillGallons(o.gallonIds);
+                      } else {
+                        await FirestoreService.autoRegisterGallons(
+                          orderId:      o.id!,
+                          customerId:   o.customerId,
+                          customerName: o.customerName,
+                          quantity:     o.quantity,
+                        );
                       }
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    },
-                    child: Text(nextLabel),
-                  )),
-                ]),
-              ],
+                    }
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  child: Text(nextLabel),
+                )),
+              ]),
             ]),
           ),
         ),
