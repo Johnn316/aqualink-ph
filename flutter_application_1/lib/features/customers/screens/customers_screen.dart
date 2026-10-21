@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
+import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -30,6 +31,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
   late final Stream<QuerySnapshot> _customersStream;
   bool _seederRunning = false;
 
+  // ── Pagination ────────────────────────────────────────────────────────────
+  int _currentPage = 1;
+  int _pageSize    = 25;
+  final _scrollCtrl = ScrollController();
+
+  void _onPageChanged(int page) {
+    setState(() => _currentPage = page);
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(0,
+          duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -38,7 +52,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
-        if (mounted) setState(() => _searchQuery = _searchCtrl.text);
+        if (mounted) {
+          setState(() {
+            _searchQuery = _searchCtrl.text;
+            _currentPage = 1;
+          });
+        }
       });
     });
   }
@@ -48,6 +67,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     themeNotifier.removeListener(_onTheme);
     _debounce?.cancel();
     _searchCtrl.dispose();
+    _scrollCtrl.dispose();
     super.dispose();
   }
 
@@ -119,6 +139,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           }
 
           return SingleChildScrollView(
+            controller: _scrollCtrl,
             padding: const EdgeInsets.all(24),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -289,8 +310,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             style: TextStyle(fontSize: 12, color: AppColors.border)),
                       ])),
                     )
-                  else
+                  else ...[
                     LayoutBuilder(builder: (_, lc) {
+                      final totalPg = (displayedCustomers.length / _pageSize).ceil().clamp(1, 999999);
+                      final pg      = _currentPage.clamp(1, totalPg);
+                      final pagedC  = displayedCustomers
+                          .skip((pg - 1) * _pageSize)
+                          .take(_pageSize)
+                          .toList();
                       // Overhead = 2×horizontalMargin + (cols-1)×columnSpacing
                       //          = 2×16 + 5×8 = 72px
                       // Each column label/cell is sized to its share of the remainder
@@ -322,7 +349,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               DataColumn(label: SizedBox(width: wVerified, child: Text('Verified', style: _colStyle()))),
                               DataColumn(label: SizedBox(width: wActions,  child: Text('Actions',  style: _colStyle()))),
                             ],
-                            rows: displayedCustomers.map((c) => DataRow(cells: [
+                            rows: pagedC.map((c) => DataRow(cells: [
                               // Customer name + avatar — Expanded clips long names gracefully
                               DataCell(SizedBox(width: wCustomer, child: Row(children: [
                                 CircleAvatar(
@@ -412,6 +439,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
                         ),
                       );
                     }),
+                    PaginationBar(
+                      currentPage:       _currentPage.clamp(1, (displayedCustomers.length / _pageSize).ceil().clamp(1, 999999)),
+                      totalItems:        displayedCustomers.length,
+                      pageSize:          _pageSize,
+                      onPageChanged:     _onPageChanged,
+                      onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+                      label: 'customers',
+                    ),
+                  ],
                 ]),
               ),
             ]),
@@ -431,13 +467,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
     int total, int regular, int newCount, int verified, {
     required bool isPhone,
   }) {
+    final totalPg = (displayed.length / _pageSize).ceil().clamp(1, 999999);
+    final pg      = _currentPage.clamp(1, totalPg);
+    final paged   = displayed.skip((pg - 1) * _pageSize).take(_pageSize).toList();
     final nameCounts = <String, int>{};
-    for (final c in displayed) {
+    for (final c in paged) {
       nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
     }
     final showEmpty = all.isEmpty || displayed.isEmpty;
 
     return CustomScrollView(
+      controller: _scrollCtrl,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -581,15 +621,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
             sliver: SliverList(
               delegate: SliverChildBuilderDelegate(
                 (_, i) {
-                  final c = displayed[i];
+                  final c = paged[i];
                   final showCode = (nameCounts[c.fullName] ?? 0) > 1;
                   return _listRow(context, c, showCode, isPhone);
                 },
-                childCount: displayed.length,
+                childCount: paged.length,
               ),
             ),
           ),
 
+        if (!showEmpty)
+          SliverToBoxAdapter(
+            child: PaginationBar(
+              currentPage:       pg,
+              totalItems:        displayed.length,
+              pageSize:          _pageSize,
+              onPageChanged:     _onPageChanged,
+              onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+              label: 'customers',
+            ),
+          ),
         const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
       ],
     );

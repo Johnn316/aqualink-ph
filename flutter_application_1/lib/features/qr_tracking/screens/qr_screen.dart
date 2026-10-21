@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
+import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 
 class QrScreen extends StatefulWidget {
   const QrScreen({super.key});
@@ -32,6 +33,11 @@ class _QrScreenState extends State<QrScreen> {
   String _scannedPaymentStatus = '';
   bool   _detailsLoading       = false;
   final Set<String> _busyPrintIds = {};
+
+  // ── Gallon registry pagination ──────────────────────────────────────────────
+  int _gallonsPage     = 1;
+  int _gallonsPageSize = 25;
+  final _gallonsScrollCtrl = ScrollController();
 
   @override
   void initState() {
@@ -65,6 +71,7 @@ class _QrScreenState extends State<QrScreen> {
     themeNotifier.removeListener(_onTheme);
     _gallonsSub?.cancel();
     _searchCtrl.dispose();
+    _gallonsScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -238,9 +245,16 @@ class _QrScreenState extends State<QrScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final totalPg     = (_gallons.length / _gallonsPageSize).ceil().clamp(1, 999999);
+    final pg          = _gallonsPage.clamp(1, totalPg);
+    final pagedGallons = _gallons
+        .skip((pg - 1) * _gallonsPageSize)
+        .take(_gallonsPageSize)
+        .toList();
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: CustomScrollView(
+        controller: _gallonsScrollCtrl,
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.all(20),
@@ -515,8 +529,8 @@ class _QrScreenState extends State<QrScreen> {
                 delegate: SliverChildBuilderDelegate(
                   (ctx, index) {
                     final isPhone = MediaQuery.sizeOf(ctx).width < 600;
-                    final g = _gallons[index];
-                    final isLast = index == _gallons.length - 1;
+                    final g = pagedGallons[index];
+                    final isLast = index == pagedGallons.length - 1;
                     return Container(
                       decoration: BoxDecoration(
                         color: AppColors.surface,
@@ -631,13 +645,36 @@ class _QrScreenState extends State<QrScreen> {
                             ]),
                     );
                   },
-                  childCount: _gallons.length,
+                  childCount: pagedGallons.length,
                 ),
               ),
             ),
 
-          if (_gallonsLoading || _gallons.isEmpty)
-            const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
+          if (!_gallonsLoading && _gallons.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                child: PaginationBar(
+                  currentPage:       pg,
+                  totalItems:        _gallons.length,
+                  pageSize:          _gallonsPageSize,
+                  onPageChanged: (p) {
+                    setState(() => _gallonsPage = p);
+                    if (_gallonsScrollCtrl.hasClients) {
+                      _gallonsScrollCtrl.animateTo(0,
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOut);
+                    }
+                  },
+                  onPageSizeChanged: (s) => setState(() {
+                    _gallonsPageSize = s;
+                    _gallonsPage     = 1;
+                  }),
+                  label: 'gallons',
+                ),
+              ),
+            ),
+          const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
         ],
       ),
     );

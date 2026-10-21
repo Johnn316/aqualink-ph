@@ -13,6 +13,7 @@ import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -257,6 +258,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   int _trueTotal = 0, _truePending = 0, _trueTransit = 0, _trueDelivered = 0, _trueUnpaid = 0;
   bool _hasMoreOlderFinished = false;
 
+  // ── Pagination ───────────────────────────────────────────────────────────────
+  int _currentPage = 1;
+  int _pageSize    = 25;
+  final _ordersScrollCtrl = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -264,7 +270,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
-        if (mounted) setState(() => _searchQuery = _searchCtrl.text);
+        if (mounted) setState(() { _searchQuery = _searchCtrl.text; _currentPage = 1; });
       });
     });
     _listenSmsConfig();
@@ -378,6 +384,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _customerSub?.cancel();
     _activeSub?.cancel();
     _finishedSub?.cancel();
+    _ordersScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -543,12 +550,33 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return _buildDesktopPage(context, orders);
   }
 
+  // ── Pagination helper ─────────────────────────────────────────────────────
+
+  void _onOrdersPageChanged(int p) {
+    setState(() => _currentPage = p);
+    final totalPg = (_filteredCache.length / _pageSize).ceil().clamp(1, 999999);
+    if (p >= totalPg && _hasMoreOlderFinished && !_olderLoading) {
+      _loadOlderFinished();
+    }
+    if (_ordersScrollCtrl.hasClients) {
+      _ordersScrollCtrl.animateTo(0,
+          duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    }
+  }
+
   // ── Tablet card layout (600–768px): lazy CustomScrollView ────────────────
 
   Widget _buildTabletPage(BuildContext context, List<OrderModel> orders) {
+    final totalPg     = (_filteredCache.length / _pageSize).ceil().clamp(1, 999999);
+    final pg          = _currentPage.clamp(1, totalPg);
+    final pagedOrders = _filteredCache
+        .skip((pg - 1) * _pageSize)
+        .take(_pageSize)
+        .toList();
     return Container(
       color: AppColors.bg,
       child: CustomScrollView(
+        controller: _ordersScrollCtrl,
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -681,6 +709,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               _noMoreOlder = false;
                               _lastOlderDoc = null;
                               _cacheKey = null;
+                              _currentPage = 1;
                             }),
                             child: Container(
                               margin: const EdgeInsets.only(right: 6),
@@ -755,7 +784,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               sliver: SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (_, i) {
-                    final isLast = i == _filteredCache.length - 1 && !_hasMoreOlderFinished;
+                    final isLast = i == pagedOrders.length - 1;
                     return Container(
                       decoration: BoxDecoration(
                         color: AppColors.surface,
@@ -771,45 +800,24 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               )
                             : null,
                       ),
-                      child: _mobileOrderCard(context, _filteredCache[i]),
+                      child: _mobileOrderCard(context, pagedOrders[i]),
                     );
                   },
-                  childCount: _filteredCache.length,
+                  childCount: pagedOrders.length,
                 ),
               ),
             ),
-          if (!_loading && _filteredCache.isNotEmpty && _hasMoreOlderFinished)
+          if (!_loading && _filteredCache.isNotEmpty)
             SliverPadding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               sliver: SliverToBoxAdapter(
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    border: Border(
-                      left: BorderSide(color: AppColors.border),
-                      right: BorderSide(color: AppColors.border),
-                      bottom: BorderSide(color: AppColors.border),
-                    ),
-                    borderRadius: const BorderRadius.only(
-                      bottomLeft: Radius.circular(10),
-                      bottomRight: Radius.circular(10),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _olderLoading ? null : _loadOlderFinished,
-                        icon: Icon(Icons.expand_more, size: 14, color: AppColors.muted),
-                        label: const Text('Load older finished orders'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.muted,
-                          side: BorderSide(color: AppColors.border),
-                        ),
-                      ),
-                    ),
-                  ),
+                child: PaginationBar(
+                  currentPage:       pg,
+                  totalItems:        _filteredCache.length,
+                  pageSize:          _pageSize,
+                  onPageChanged:     _onOrdersPageChanged,
+                  onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+                  label: 'orders',
                 ),
               ),
             ),
@@ -822,9 +830,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ── Desktop table layout (>768px) ─────────────────────────────────────────
 
   Widget _buildDesktopPage(BuildContext context, List<OrderModel> orders) {
+    final totalPg      = (_filteredCache.length / _pageSize).ceil().clamp(1, 999999);
+    final pg           = _currentPage.clamp(1, totalPg);
+    final pagedOrders  = _filteredCache
+        .skip((pg - 1) * _pageSize)
+        .take(_pageSize)
+        .toList();
     return Container(
       color: AppColors.bg,
       child: SingleChildScrollView(
+        controller: _ordersScrollCtrl,
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           // ── Header ───────────────────────────────────────────────────
@@ -956,6 +971,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         _noMoreOlder = false;
                         _lastOlderDoc = null;
                         _cacheKey = null;
+                        _currentPage = 1;
                       }),
                       child: Container(
                         margin: const EdgeInsets.only(right: 6),
@@ -1042,7 +1058,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       DataColumn(label: Text('Time',      style: _colStyle())),
                       DataColumn(label: Text('Actions',   style: _colStyle())),
                     ],
-                    rows: _filteredCache.map((o) {
+                    rows: pagedOrders.map((o) {
                       final hasUnpaidWarning =
                           o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
                       return DataRow(
@@ -1105,25 +1121,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ),
                   ),
                 )),
-              if (_hasMoreOlderFinished) ...[
-                Divider(color: AppColors.border, height: 1),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      onPressed: _olderLoading ? null : _loadOlderFinished,
-                      icon: Icon(Icons.expand_more, size: 14, color: AppColors.muted),
-                      label: const Text('Load older finished orders'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.muted,
-                        side: BorderSide(color: AppColors.border),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ]),
+          ),
+          PaginationBar(
+            currentPage:       pg,
+            totalItems:        _filteredCache.length,
+            pageSize:          _pageSize,
+            onPageChanged:     _onOrdersPageChanged,
+            onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+            label: 'orders',
           ),
 
         ]),
@@ -1134,8 +1140,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ── Phone page: CustomScrollView with lazy SliverList ──────────────────
 
   Widget _buildPhonePage(BuildContext context, List<OrderModel> orders) {
-    final loading = _loading;
+    final loading     = _loading;
+    final totalPg     = (_filteredCache.length / _pageSize).ceil().clamp(1, 999999);
+    final pg          = _currentPage.clamp(1, totalPg);
+    final pagedOrders = _filteredCache
+        .skip((pg - 1) * _pageSize)
+        .take(_pageSize)
+        .toList();
     return CustomScrollView(
+      controller: _ordersScrollCtrl,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -1266,6 +1279,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               _noMoreOlder = false;
                               _lastOlderDoc = null;
                               _cacheKey = null;
+                              _currentPage = 1;
                             }),
                             child: Container(
                               margin: const EdgeInsets.only(right: 6),
@@ -1365,32 +1379,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
               delegate: SliverChildBuilderDelegate(
                 (_, i) => Padding(
                   padding: EdgeInsets.only(bottom: 10, top: i == 0 ? 8 : 0),
-                  child: _mobileOrderCard(context, _filteredCache[i]),
+                  child: _mobileOrderCard(context, pagedOrders[i]),
                 ),
-                childCount: _filteredCache.length,
+                childCount: pagedOrders.length,
               ),
             ),
           ),
 
-        // ── Load older finished orders ────────────────────────────────────
-        if (_hasMoreOlderFinished)
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: OutlinedButton.icon(
-                  onPressed: _olderLoading ? null : _loadOlderFinished,
-                  icon: Icon(Icons.expand_more, size: 16, color: AppColors.muted),
-                  label: const Text('Load older finished orders'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.muted,
-                    side: BorderSide(color: AppColors.border),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    minimumSize: const Size(double.infinity, 44),
-                  ),
-                ),
-              ),
+        if (!loading && _filteredCache.isNotEmpty)
+          SliverToBoxAdapter(
+            child: PaginationBar(
+              currentPage:       pg,
+              totalItems:        _filteredCache.length,
+              pageSize:          _pageSize,
+              onPageChanged:     _onOrdersPageChanged,
+              onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+              label: 'orders',
             ),
           ),
 

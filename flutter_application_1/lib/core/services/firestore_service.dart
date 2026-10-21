@@ -185,6 +185,21 @@ class FirestoreService {
     return q.get();
   }
 
+  /// Total count of all finished (non-historical) orders for pagination totals.
+  /// Returns 0 on error.
+  static Future<int> fetchFinishedOrdersCount() async {
+    try {
+      final snap = await orders
+          .where('isHistorical', isEqualTo: false)
+          .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed', 'Cancelled'])
+          .count()
+          .get();
+      return snap.count ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   /// Aggregate counts for the Orders KPI row.
   /// Each count() costs 1 read per 1000 matching docs — cheap at any scale.
   /// Returns [total, pending, inTransit, delivered, unpaid].

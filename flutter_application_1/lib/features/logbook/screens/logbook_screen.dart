@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class LogbookScreen extends StatefulWidget {
@@ -36,9 +37,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
   late Stream<QuerySnapshot> _logbookStream;
 
   // ── Pagination ────────────────────────────────────────────────────────────
-  static const int _pageSize = 50;
-  int  _visibleCount = _pageSize;
-  bool _loadingMore  = false;
+  int _currentPage = 1;
+  int _pageSize    = 25;
 
   final ScrollController _pageScrollCtrl = ScrollController();
 
@@ -120,8 +120,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
     return _logbookMonth.year == now.year && _logbookMonth.month == now.month;
   }
 
-  void _resetVisible() {
-    setState(() => _visibleCount = _pageSize);
+  void _resetPage() {
+    setState(() => _currentPage = 1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_pageScrollCtrl.hasClients) {
         _pageScrollCtrl.animateTo(0,
@@ -134,7 +134,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     if (_atOldestMonth) return;
     final m = DateTime(_logbookMonth.year, _logbookMonth.month - 1);
     setState(() { _logbookMonth = m; _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m); });
-    _resetVisible();
+    _resetPage();
   }
 
   void _nextMonth() {
@@ -142,7 +142,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     final m   = DateTime(_logbookMonth.year, _logbookMonth.month + 1);
     if (m.year > now.year || (m.year == now.year && m.month > now.month)) return;
     setState(() { _logbookMonth = m; _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m); });
-    _resetVisible();
+    _resetPage();
   }
 
   void _showMonthPicker(BuildContext ctx) {
@@ -197,7 +197,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           _logbookMonth  = newMonth;
                           _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
                         });
-                        _resetVisible();
+                        _resetPage();
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -316,9 +316,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
           _date             = DateTime.now().subtract(const Duration(days: 1));
           _warnCurrentMonth = false;
           _saving           = false;
-          if (DateTime(_date.year, _date.month) == _logbookMonth) {
-            _visibleCount++;
-          }
+          // New record added — stay on current page (stream updates totalItems)
         });
         // Close bottom sheet if one is open.
         if (Navigator.canPop(context)) Navigator.pop(context);
@@ -412,7 +410,9 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           .length;
                       final avgPerDay =
                           distinctDays > 0 ? totalAmt / distinctDays : 0.0;
-                      final visible = orders.take(_visibleCount).toList();
+                      final totalPages = (totalCount / _pageSize).ceil().clamp(1, 999999);
+                      final page    = _currentPage.clamp(1, totalPages);
+                      final visible = orders.skip((page - 1) * _pageSize).take(_pageSize).toList();
                       final isLoading =
                           snap.connectionState == ConnectionState.waiting;
 
@@ -991,7 +991,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
             );
           },
         ),
-        SliverToBoxAdapter(child: _paginationFooter(total, visible.length)),
+        SliverToBoxAdapter(child: _buildPaginationBar(total)),
       ],
     );
   }
@@ -1017,8 +1017,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
               itemBuilder: (ctx, i) =>
                   _tableRow(visible[i], i.isOdd, cols, hPad),
             ),
-            SliverToBoxAdapter(
-                child: _paginationFooter(total, visible.length)),
+            SliverToBoxAdapter(child: _buildPaginationBar(total)),
           ],
         ),
       ),
@@ -1128,59 +1127,24 @@ class _LogbookScreenState extends State<LogbookScreen> {
       fontWeight: FontWeight.w600,
       letterSpacing: 0.5);
 
-  // ── Pagination footer ─────────────────────────────────────────────────────
+  // ── Pagination bar ────────────────────────────────────────────────────────
 
-  Widget _paginationFooter(int total, int showing) {
-    final allShown = showing >= total;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-      child: Row(children: [
-        Expanded(
-          child: Text(
-            allShown
-                ? 'All ${_fmtCount(total)} record${total == 1 ? '' : 's'} shown'
-                : 'Showing $showing of ${_fmtCount(total)} records',
-            style: AppTextStyles.bodySmall.copyWith(color: AppColors.text2),
-          ),
-        ),
-        if (!allShown) ...[
-          const SizedBox(width: 12),
-          SizedBox(
-            height: 44,
-            child: OutlinedButton(
-              onPressed: _loadingMore
-                  ? null
-                  : () {
-                      setState(() {
-                        _loadingMore = true;
-                        _visibleCount += _pageSize;
-                      });
-                      Future.microtask(() {
-                        if (mounted) setState(() => _loadingMore = false);
-                      });
-                    },
-              style: OutlinedButton.styleFrom(
-                side: BorderSide(color: AppColors.border),
-                foregroundColor: AppColors.text,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(6)),
-              ),
-              child: _loadingMore
-                  ? SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: AppColors.accent),
-                    )
-                  : Text('Load 50 more',
-                      style: TextStyle(fontSize: 12, color: AppColors.text)),
-            ),
-          ),
-        ],
-      ]),
-    );
-  }
+  Widget _buildPaginationBar(int total) => PaginationBar(
+    currentPage:       _currentPage.clamp(1, (total / _pageSize).ceil().clamp(1, 999999)),
+    totalItems:        total,
+    pageSize:          _pageSize,
+    onPageChanged:     (p) {
+      setState(() => _currentPage = p);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_pageScrollCtrl.hasClients) {
+          _pageScrollCtrl.animateTo(0,
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOut);
+        }
+      });
+    },
+    onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
+  );
 
   // ── Widget helpers ────────────────────────────────────────────────────────
 

@@ -3,9 +3,34 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 
-class AdminPasswordResetsScreen extends StatelessWidget {
+class AdminPasswordResetsScreen extends StatefulWidget {
   const AdminPasswordResetsScreen({super.key});
+  @override
+  State<AdminPasswordResetsScreen> createState() =>
+      _AdminPasswordResetsScreenState();
+}
+
+class _AdminPasswordResetsScreenState
+    extends State<AdminPasswordResetsScreen> {
+  int _currentPage = 1;
+  int _pageSize    = 25;
+  final _scrollCtrl = ScrollController();
+
+  void _onPageChanged(int page) {
+    setState(() => _currentPage = page);
+    if (_scrollCtrl.hasClients) {
+      _scrollCtrl.animateTo(0,
+          duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,79 +71,105 @@ class AdminPasswordResetsScreen extends StatelessWidget {
                     ),
                   );
                 }
-                return ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24, vertical: 8),
-                  itemCount: docs.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final d = docs[i].data() as Map<String, dynamic>;
-                    final createdAt =
-                        (d['createdAt'] as Timestamp?)?.toDate();
-                    final checks =
-                        d['verificationChecks'] as Map<dynamic, dynamic>?;
-                    final phoneOk   = checks?['phone']   == true;
-                    final addressOk = checks?['address'] == true;
-                    final orderOk   = checks?['order']   == true;
-                    return Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        border: Border.all(color: AppColors.border),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 36,
-                            height: 36,
+
+                final totalPages = (docs.length / _pageSize).ceil().clamp(1, 999999);
+                final page = _currentPage.clamp(1, totalPages);
+                final paged = docs
+                    .skip((page - 1) * _pageSize)
+                    .take(_pageSize)
+                    .toList();
+
+                return Column(
+                  children: [
+                    Expanded(
+                      child: ListView.separated(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 24, vertical: 8),
+                        itemCount: paged.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (context, i) {
+                          final d = paged[i].data() as Map<String, dynamic>;
+                          final createdAt =
+                              (d['createdAt'] as Timestamp?)?.toDate();
+                          final checks =
+                              d['verificationChecks'] as Map<dynamic, dynamic>?;
+                          final phoneOk   = checks?['phone']   == true;
+                          final addressOk = checks?['address'] == true;
+                          final orderOk   = checks?['order']   == true;
+                          return Container(
+                            padding: const EdgeInsets.all(14),
                             decoration: BoxDecoration(
-                              color: AppColors.surface2,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppColors.surface,
+                              border: Border.all(color: AppColors.border),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Icon(Icons.lock_reset_outlined,
-                                size: 18, color: AppColors.accent),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
+                            child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  d['targetName'] as String? ?? '—',
-                                  style: AppTextStyles.cardTitle,
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.surface2,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(Icons.lock_reset_outlined,
+                                      size: 18, color: AppColors.accent),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Reset by ${d['resetByName'] ?? '—'}',
-                                  style: AppTextStyles.micro
-                                      .copyWith(color: AppColors.muted),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        d['targetName'] as String? ?? '—',
+                                        style: AppTextStyles.cardTitle,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Reset by ${d['resetByName'] ?? '—'}',
+                                        style: AppTextStyles.micro
+                                            .copyWith(color: AppColors.muted),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: [
+                                          _verifyChip('Phone',   phoneOk),
+                                          _verifyChip('Address', addressOk),
+                                          _verifyChip('Order',   orderOk),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                                const SizedBox(height: 6),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    _verifyChip('Phone', phoneOk),
-                                    _verifyChip('Address', addressOk),
-                                    _verifyChip('Order', orderOk),
-                                  ],
-                                ),
+                                if (createdAt != null)
+                                  Text(
+                                    _formatDateTime(createdAt),
+                                    style: AppTextStyles.micro
+                                        .copyWith(color: AppColors.muted),
+                                    textAlign: TextAlign.right,
+                                  ),
                               ],
                             ),
-                          ),
-                          if (createdAt != null)
-                            Text(
-                              _formatDateTime(createdAt),
-                              style: AppTextStyles.micro
-                                  .copyWith(color: AppColors.muted),
-                              textAlign: TextAlign.right,
-                            ),
-                        ],
+                          );
+                        },
                       ),
-                    );
-                  },
+                    ),
+                    PaginationBar(
+                      currentPage:       page,
+                      totalItems:        docs.length,
+                      pageSize:          _pageSize,
+                      onPageChanged:     _onPageChanged,
+                      onPageSizeChanged: (s) => setState(() {
+                        _pageSize    = s;
+                        _currentPage = 1;
+                      }),
+                    ),
+                  ],
                 );
               },
             ),
