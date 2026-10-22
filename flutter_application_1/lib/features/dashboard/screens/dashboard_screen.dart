@@ -186,15 +186,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ? 1
                   : weeklySales.values.reduce((a, b) => a > b ? a : b);
 
+              final isPhone  = outer.maxWidth < 600;
+              final isNarrow = outer.maxWidth < 700;
+
+              // Row-fill: show enough rows so the card fills the viewport.
+              // ~614 px is the fixed overhead above the table rows.
+              final rowCount = isPhone ? 8
+                  : ((outer.maxHeight - 614) / 48).floor().clamp(5, 15);
+
               final recentOrders = (orders.toList()
                 ..sort((a, b) {
                   if (a.createdAt == null) return 1;
                   if (b.createdAt == null) return -1;
                   return b.createdAt!.compareTo(a.createdAt!);
-                })).take(8).toList();
-
-              final isPhone  = outer.maxWidth < 600;
-              final isNarrow = outer.maxWidth < 700;
+                })).take(rowCount).toList();
 
               return Container(
                 color: AppColors.bg,
@@ -251,7 +256,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         Column(children: [
                           WfCard(
                             title: 'Weekly Gallons Sold',
-                            child: _gallonsChart(weeklySales, maxSales),
+                            child: SizedBox(
+                              height: 180,
+                              child: _gallonsChart(weeklySales, maxSales),
+                            ),
                           ),
                           const SizedBox(height: 12),
                           WfCard(
@@ -260,30 +268,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ])
                       else
-                        IntrinsicHeight(child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(flex: 2, child: WfCard(
-                              title: 'Weekly Gallons Sold',
-                              child: _gallonsChart(weeklySales, maxSales),
-                            )),
-                            const SizedBox(width: 12),
-                            Expanded(child: WfCard(
-                              title: 'Order Summary — This Month',
-                              child: _summary(orders),
-                            )),
-                          ],
-                        )),
+                        SizedBox(
+                          height: 280,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(flex: 2, child: WfCard(
+                                title: 'Weekly Gallons Sold',
+                                // Expanded fills the WfCard column's remaining height.
+                                child: Expanded(child: _gallonsChart(weeklySales, maxSales)),
+                              )),
+                              const SizedBox(width: 12),
+                              Expanded(child: WfCard(
+                                title: 'Order Summary — This Month',
+                                child: _summary(orders),
+                              )),
+                            ],
+                          ),
+                        ),
                       const SizedBox(height: 16),
 
                       // ── Recent Orders ─────────────────────────────────
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: isPhone
-                              ? 0
-                              : (outer.maxHeight - 540).clamp(200.0, 800.0),
-                        ),
-                        child: WfCard(
+                      WfCard(
                           title: 'Recent Orders',
                           action: widget.onNavigateToOrders != null
                               ? TextButton(
@@ -312,7 +318,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                           fontSize: 13))))
                               : _ordersTable(recentOrders, isPhone),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -420,9 +425,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final yMax    = _computeYMax(safeMax);
     final iv      = _yInterval(yMax);
 
-    return SizedBox(
-      height: 180,
-      child: LayoutBuilder(builder: (_, c) {
+    return LayoutBuilder(builder: (_, c) {
         final barW = ((c.maxWidth / 7) * 0.55).clamp(6.0, 24.0);
         return BarChart(
           BarChartData(
@@ -520,8 +523,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
         );
-      }),
-    );
+    });
   }
 
   // ── Order Summary ─────────────────────────────────────────────────────────
@@ -624,60 +626,98 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
-    return LayoutBuilder(builder: (_, c) => SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minWidth: c.maxWidth),
-        child: DataTable(
-          headingRowColor: WidgetStateProperty.all(AppColors.surface2),
-          dataRowColor:    WidgetStateProperty.all(AppColors.surface),
-          columnSpacing:   16,
-          dataRowMinHeight: 48,
-          dataRowMaxHeight: 60,
-          columns: [
-            DataColumn(label: Text('Order ID',    style: _colStyle())),
-            DataColumn(label: Text('Customer',    style: _colStyle())),
-            DataColumn(label: Text('Qty',         style: _colStyle())),
-            DataColumn(label: Text('Payment',     style: _colStyle())),
-            DataColumn(label: Text('Status',      style: _colStyle())),
-            DataColumn(label: Text('Date & Time', style: _colStyle())),
-          ],
-          rows: orders.map((o) => DataRow(
-            onSelectChanged: (_) => showDialog(
-              context: context,
-              builder: (_) => OrderDetailDialog(order: o),
-            ),
-            cells: [
-              DataCell(Text(o.displayId,
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.accent,
-                      fontFeatures: const [FontFeature('tnum')],
-                      fontWeight: FontWeight.w600))),
-              DataCell(Text(o.customerName,
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.text,
-                      fontWeight: FontWeight.w500))),
-              DataCell(Text('${o.quantity}',
-                  style: TextStyle(fontSize: 12, color: AppColors.text2))),
-              DataCell(Text(o.paymentStatus,
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: o.paymentStatus == 'Paid'
-                          ? AppColors.accent2
-                          : AppColors.warn,
-                      fontWeight: FontWeight.w500))),
-              DataCell(StatusBadge(label: o.status, type: _badge(o.status))),
-              DataCell(Text(fmtDateTime(o.createdAt),
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: AppColors.muted,
-                      fontFeatures: const [FontFeature('tnum')]))),
-            ],
-          )).toList(),
+    // Flex-based table: no DataTable (avoids checkbox column).
+    // Flex weights: Order ID 1.4 | Customer 2 | Qty 0.6 | Payment 1 | Status 1.3 | Date & Time 1.7
+    const hPad = EdgeInsets.symmetric(horizontal: 12, vertical: 0);
+    Widget cell(Widget w, int flex) =>
+        Expanded(flex: flex * 10 ~/ 1, child: Padding(padding: hPad, child: w));
+
+    Widget headerCell(String t, int flex) => cell(
+        Text(t, style: _colStyle(), overflow: TextOverflow.ellipsis), flex);
+
+    return Column(children: [
+      // Header
+      Container(
+        color: AppColors.surface2,
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(children: [
+          headerCell('Order ID',    14),
+          headerCell('Customer',    20),
+          headerCell('Qty',          6),
+          headerCell('Payment',     10),
+          headerCell('Status',      13),
+          headerCell('Date & Time', 17),
+        ]),
+      ),
+      Container(height: 1, color: AppColors.border),
+      // Data rows
+      ...orders.map((o) => _RecentRow(
+        onTap: () => showDialog(
+          context: context,
+          builder: (_) => OrderDetailDialog(order: o),
+        ),
+        child: Row(children: [
+          cell(Text(o.displayId,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12, color: AppColors.accent,
+                  fontFeatures: const [FontFeature('tnum')],
+                  fontWeight: FontWeight.w600)), 14),
+          cell(Text(o.customerName,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12, color: AppColors.text,
+                  fontWeight: FontWeight.w500)), 20),
+          cell(Text('${o.quantity}',
+              style: TextStyle(fontSize: 12, color: AppColors.text2)), 6),
+          cell(Text(o.paymentStatus,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12,
+                  color: o.paymentStatus == 'Paid'
+                      ? AppColors.accent2 : AppColors.warn,
+                  fontWeight: FontWeight.w500)), 10),
+          cell(StatusBadge(label: o.status, type: _badge(o.status)), 13),
+          cell(Text(fmtDateTime(o.createdAt),
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 12, color: AppColors.muted,
+                  fontFeatures: const [FontFeature('tnum')])), 17),
+        ]),
+      )),
+    ]);
+  }
+}
+
+// ── Hover-highlight row for Recent Orders ─────────────────────────────────────
+
+class _RecentRow extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _RecentRow({required this.child, this.onTap});
+  @override
+  State<_RecentRow> createState() => _RecentRowState();
+}
+
+class _RecentRowState extends State<_RecentRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter:  (_) => setState(() => _hovered = true),
+      onExit:   (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          height: 48,
+          color: _hovered
+              ? AppColors.accent.withValues(alpha: 0.06)
+              : AppColors.surface,
+          child: widget.child,
         ),
       ),
-    ));
+    );
   }
 }
