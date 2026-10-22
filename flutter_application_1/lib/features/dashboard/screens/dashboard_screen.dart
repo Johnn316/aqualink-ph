@@ -117,24 +117,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 .toList();
 
             // ── KPI calculations ─────────────────────────────────────────
-            final todayOrders = orders.where((o) => _isToday(o.createdAt)).toList();
-            final gallonsSoldToday = todayOrders
-                .where((o) => o.status != 'Cancelled')
-                .fold(0, (s, o) => s + o.quantity);
-            final revenueToday = todayOrders
+            final todayOrders    = orders.where((o) => _isToday(o.createdAt)).toList();
+            final todayActive    = todayOrders.where((o) => o.status != 'Cancelled').toList();
+            final gallonsSoldToday = todayActive.fold(0, (s, o) => s + o.quantity);
+            final revenueToday   = todayActive
                 .where((o) => o.paymentStatus == 'Paid')
                 .fold(0.0, (s, o) => s + o.amount);
+            // Unpaid = delivered/completed today but not yet collected
+            final unpaidToday    = todayActive
+                .where((o) =>
+                    (o.status == 'Delivered' || o.status == 'Completed' ||
+                     o.status == 'Picked Up') &&
+                    o.paymentStatus == 'Unpaid')
+                .fold(0.0, (s, o) => s + o.amount);
 
-            final pendingDeliveries = orders
-                .where((o) => o.type == 'Delivery' &&
-                    o.status != 'Delivered' && o.status != 'Cancelled')
-                .length;
-            final unconfirmedDeliveries = orders
-                .where((o) => o.type == 'Delivery' && o.status == 'Pending')
-                .length;
-
-            final activeOrders = orders
-                .where((o) => o.status != 'Delivered' && o.status != 'Cancelled')
+            // Needs Action = all statuses Pending (any type), non-historical
+            final needsAction    = orders.where((o) => o.status == 'Pending').length;
+            // Out for Delivery = delivery orders actively In Transit
+            final outForDelivery = orders
+                .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
                 .length;
 
             final lowStockItems = inventory.where((i) => i.isLowOrOut).toList();
@@ -192,35 +193,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     final isNarrow = c.maxWidth < 600;
                     final cards = [
                       KpiCard(
-                        label: 'Gallons Sold Today',
-                        value: '$gallonsSoldToday',
-                        sub: todayOrders.isEmpty ? 'No orders today' : '${todayOrders.length} orders placed',
+                        label: "Today's Orders",
+                        value: '${todayActive.length}',
+                        sub: todayActive.isEmpty
+                            ? 'No orders today'
+                            : '$gallonsSoldToday gallons sold',
                         accentColor: AppColors.accent2,
-                        subType: gallonsSoldToday > 0 ? SubType.up : SubType.neutral,
+                        subType: todayActive.isNotEmpty ? SubType.up : SubType.neutral,
                       ),
                       KpiCard(
                         label: 'Revenue Today',
                         value: '₱${revenueToday.toStringAsFixed(0)}',
-                        sub: 'From paid orders only',
-                        subType: revenueToday > 0 ? SubType.up : SubType.neutral,
+                        sub: unpaidToday > 0
+                            ? '₱${unpaidToday.toStringAsFixed(0)} unpaid'
+                            : 'All collected',
+                        subType: unpaidToday > 0 ? SubType.down : SubType.up,
                       ),
                       KpiCard(
-                        label: 'Pending Deliveries',
-                        value: '$pendingDeliveries',
-                        sub: unconfirmedDeliveries > 0
-                            ? '$unconfirmedDeliveries unconfirmed'
-                            : 'All confirmed',
-                        accentColor: pendingDeliveries > 0 ? AppColors.warn : AppColors.accent2,
-                        subType: pendingDeliveries > 0 ? SubType.down : SubType.up,
+                        label: 'Needs Action',
+                        value: '$needsAction',
+                        sub: needsAction > 0
+                            ? 'Confirm pending orders'
+                            : 'All clear',
+                        accentColor: needsAction > 0 ? AppColors.warn : AppColors.accent2,
+                        subType: needsAction > 0 ? SubType.down : SubType.up,
                       ),
                       KpiCard(
-                        label: 'Active Orders',
-                        value: '$activeOrders',
-                        sub: lowStockItems.isNotEmpty
-                            ? '${lowStockItems.length} low-stock item(s)'
-                            : 'Stock levels OK',
-                        accentColor: lowStockItems.isNotEmpty ? AppColors.danger : AppColors.accent,
-                        subType: lowStockItems.isNotEmpty ? SubType.down : SubType.up,
+                        label: 'Out for Delivery',
+                        value: '$outForDelivery',
+                        sub: outForDelivery > 0 ? 'Delivering now' : 'None out',
+                        accentColor: outForDelivery > 0 ? AppColors.accent : AppColors.accent2,
+                        subType: outForDelivery > 0 ? SubType.neutral : SubType.up,
                       ),
                     ];
 
@@ -257,7 +260,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         WfCard(title: 'Weekly Gallons Sold',
                             child: _bars(weeklySales, maxSales)),
                         const SizedBox(height: 12),
-                        WfCard(title: 'Order Summary', child: _summary(orders)),
+                        WfCard(title: 'Order Summary — This Month', child: _summary(orders)),
                       ]);
                     }
                     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -266,7 +269,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: _bars(weeklySales, maxSales))),
                       const SizedBox(width: 12),
                       Expanded(child: WfCard(
-                          title: 'Order Summary', child: _summary(orders))),
+                          title: 'Order Summary — This Month', child: _summary(orders))),
                     ]);
                   }),
                   const SizedBox(height: 16),
@@ -351,24 +354,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _summary(List<OrderModel> orders) {
-    int pending = 0, confirmed = 0, transit = 0, delivered = 0, cancelled = 0;
+  Widget _summary(List<OrderModel> allOrders) {
+    final now = DateTime.now();
+    final orders = allOrders.where((o) =>
+        o.createdAt != null &&
+        o.createdAt!.year  == now.year &&
+        o.createdAt!.month == now.month).toList();
+    int pending = 0, confirmed = 0, transit = 0, done = 0, cancelled = 0;
     for (final o in orders) {
       switch (o.status) {
-        case 'Pending':    pending++;    break;
-        case 'Confirmed':  confirmed++;  break;
-        case 'In Transit': transit++;    break;
-        case 'Delivered':  delivered++;  break;
-        case 'Cancelled':  cancelled++;  break;
+        case 'Pending':               pending++;   break;
+        case 'Confirmed':             confirmed++; break;
+        case 'In Transit':
+        case 'Gallons Collected':
+        case 'Refilling':
+        case 'On the Way to Pick Up':
+        case 'Ready for Pickup':      transit++;   break;
+        case 'Delivered':
+        case 'Picked Up':
+        case 'Completed':             done++;      break;
+        case 'Cancelled':             cancelled++; break;
       }
     }
-    final total = orders.length;
+    final total = pending + confirmed + transit + done + cancelled;
     return Column(children: [
-      _summaryRow('Pending',    '$pending',    AppColors.warn,    total: total),
-      _summaryRow('Confirmed',  '$confirmed',  AppColors.accent,  total: total),
-      _summaryRow('In Transit', '$transit',    AppColors.accent2, total: total),
-      _summaryRow('Delivered',  '$delivered',  AppColors.accent2, total: total),
-      _summaryRow('Cancelled',  '$cancelled',  AppColors.danger,  total: total),
+      _summaryRow('Pending',             '$pending',   AppColors.warn,    total: total),
+      _summaryRow('Confirmed',           '$confirmed', AppColors.accent,   total: total),
+      _summaryRow('In Transit',          '$transit',   AppColors.accent2,  total: total),
+      _summaryRow('Completed/Delivered', '$done',      AppColors.accent2,  total: total),
+      _summaryRow('Cancelled',           '$cancelled', AppColors.danger,   total: total),
     ]);
   }
 
