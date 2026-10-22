@@ -5,7 +5,7 @@
 AquaLink PH is a web-based information system developed for **Edelycalie Water Refilling Station** to digitalise and centralise the station's core business operations. The system covers the following functional areas:
 
 ### Customer-Facing Operations
-- Self-service customer registration and account management via a dedicated Customer Portal
+- Self-service customer registration (gated by a station-provided Team Access Code) and account management via a dedicated Customer Portal
 - Online order placement for water refills and new gallon purchases (quantities 1–50 gallons per order)
 - Support for three order fulfilment types: **Walk-in**, **Delivery**, and **Pick-up**
 - Three payment modes: **Cash**, **GCash** (with reference number), and **Cash on Delivery (COD)**
@@ -27,7 +27,7 @@ AquaLink PH is a web-based information system developed for **Edelycalie Water R
 All staff capabilities plus:
 - Revenue and volume analytics with a Weighted Moving Average (WMA) revenue forecast and backtest accuracy display
 - Expense tracking by category (Supplies, Utilities, Maintenance, Labor, Rent, Other)
-- Audit logbook
+- Historical sales logbook for entering offline/pre-system order records
 - SMS system configuration (enable/disable, sender ID, message templates, tracking link toggle)
 - Staff account management (add, deactivate staff)
 - Customer password reset via server-generated temporary passwords with identity verification workflow and full audit logging

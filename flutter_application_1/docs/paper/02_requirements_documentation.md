@@ -64,7 +64,7 @@ The table below summarises which roles can perform each operation. **Admin** inh
 
 | ID | Requirement |
 |---|---|
-| FR-S01 | The system shall display a Dashboard with: today's order count, today's revenue (₱), low-stock inventory alerts, active deliveries count, and a 7-day gallon sales bar chart. |
+| FR-S01 | The system shall display a Dashboard with four KPI cards (Today's Orders with gallons-sold sub-label, Revenue Today with unpaid-amount sub-label, Needs Action showing Pending order count, Out for Delivery showing In-Transit delivery count), a low-stock banner when any inventory item is at or below its reorder level, a Weekly Gallons Sold bar chart, and a recent-orders list sized to fill the viewport. |
 | FR-S02 | The system shall display a live-updating orders list, filterable by status, with an order detail dialog showing full order information, status timeline, and action buttons appropriate to the current status. |
 | FR-S03 | The system shall allow staff to advance an order through its status lifecycle: Pending → Confirmed → (In Transit | Ready for Pickup) → (Delivered | Picked Up) → Completed. |
 | FR-S04 | The system shall allow staff to cancel an order at any pre-completion status, recording the cancellation reason, cancelled-by name, and timestamp. |
@@ -85,9 +85,9 @@ The table below summarises which roles can perform each operation. **Admin** inh
 |---|---|
 | FR-A01 | The system shall display an Analytics screen showing monthly revenue, order volume, expense breakdown by category, net profit, and a WMA-based revenue forecast for the upcoming month with confidence range and backtest accuracy percentage. |
 | FR-A02 | The system shall allow admin to add, edit, and delete expense entries with fields: amount, category, description, and date. |
-| FR-A03 | The system shall display a logbook showing a chronological audit trail of significant system events. |
+| FR-A03 | The system shall provide a Logbook screen that allows admin to manually enter historical offline sales records (customer name, contact, address, date, quantity, amount, order type, category, payment method, payment status, notes) and view those records paginated by month with month-navigation controls. All logbook entries are stored as `isHistorical: true` orders and are excluded from the operational order workflow. |
 | FR-A04 | The system shall allow admin to configure SMS settings: enable/disable SMS, set a custom Sender ID, edit message templates per status type, toggle tracking link inclusion, and set the station website URL. |
-| FR-A05 | The system shall allow admin to create new staff accounts by providing name, email, password, and contact number, assigning the `staff` role. |
+| FR-A05 | The system shall allow admin to create new staff or admin accounts by providing first name, last name, email, password (minimum 6 characters), and contact number, selecting either the `staff` or `admin` role. Account creation uses a secondary Firebase App instance so the creating admin remains signed in on the primary session. |
 | FR-A06 | The system shall allow admin to deactivate (soft-delete) a staff account, preventing login while retaining their historical records. |
 | FR-A07 | The system shall allow admin to initiate a temporary password reset for a customer account: recording identity verification checks (phone, address, order history), calling the `setTemporaryPassword` Cloud Function, and displaying the generated temporary password for verbal communication to the customer. |
 | FR-A08 | The system shall display a Password Resets log showing all reset events with target customer name, resetting admin, timestamp, and verification checks performed. |

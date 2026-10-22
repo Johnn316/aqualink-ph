@@ -49,12 +49,12 @@ This file records inconsistencies, gaps, and potential issues found while readin
 
 ---
 
-## D-06 — No Analytics Test Coverage Beyond forecast.dart
+## D-06 — Firestore Security Rules Test Suite Omitted From Initial Documentation
 
-**Source:** `test/analytics_forecast_test.dart`; `lib/features/analytics/screens/analytics_screen.dart`  
-**Observation:** The only automated test file covers the `forecast.dart` analytics module (32 tests). There are no automated widget tests for the UI, no integration tests, no Cloud Function tests, and no Firestore rule emulator tests. All other functionality is covered by manual testing only.  
-**Impact:** Regressions in order management, authentication flows, QR registration, or Cloud Function behaviour would not be caught automatically.  
-**Recommendation:** Note the testing gap in the capstone paper's limitations section. For future iterations, consider adding Firestore emulator-based integration tests for Cloud Functions and Firestore rules.
+**Source:** `functions/test/rules.test.ts`; `functions/package.json` (`npm run test:rules`)  
+**Observation:** The initial documentation draft incorrectly claimed there were no Firestore rule emulator tests. `functions/test/rules.test.ts` contains **130 automated tests** that run against the Firebase Firestore emulator using `@firebase/rules-unit-testing`. Tests cover 11 Firestore collections (`users`, `customers`, `customers/{id}/pointsLog`, `orders`, `inventory`, `phoneIndex`, `gallons`, `expenses`, `config`, `smsLog/smsRateLimit/smsManualLimit/passwordResetLog`, `conversations/{id}/messages`) and include specific regression tests tagged H-1, H-2, H-3, H-4, C-1, and L-3. Tests are run with `npm run test:rules` from the `functions/` directory (requires the Firebase Emulator).  
+**Correction:** The capstone paper's test cases chapter has been updated to include a dedicated section documenting these 130 rules tests. The test summary table now reflects the corrected totals.  
+**Remaining gap:** There are still no automated unit tests for Cloud Function business logic (reward redemption, SMS dispatch, password reset Cloud Functions), and no widget or integration tests for the Flutter UI. All UI and Cloud Function behaviour is verified by manual testing only.
 
 ---
 

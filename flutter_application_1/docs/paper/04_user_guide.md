@@ -23,13 +23,14 @@ All portals open a Login screen. Navigate to the correct portal URL before loggi
 
 ### 1.1 Creating an Account
 
-1. Navigate to the root URL (e.g. `https://aqualink-ph.web.app`).
-2. On the Login screen, tap **Register**.
-3. Fill in: First name, Last name, Email address, Phone number, Delivery address, Password (minimum 6 characters).
+1. Navigate to the registration URL (e.g. `https://aqualink-ph.web.app/register`).
+2. Enter the **Team Access Code** provided by the station. This code gates registration to authorised customers only.
+3. Fill in: First name, Last name, Email address, Phone number, Delivery address, Password (minimum 8 characters), Confirm password.
 4. Check the **I accept the Terms and Conditions** checkbox.
 5. Tap **Create Account**.
 
 > **Notes:**
+> - The Team Access Code is required; registration cannot proceed without it.
 > - Each phone number can only be registered once.
 > - Your email address is used to log in; it cannot be changed after registration.
 > - If registration fails partway through, the system automatically removes the incomplete account so you can try again with the same email.
@@ -360,8 +361,20 @@ Expenses feed into the Analytics net profit calculation.
 
 ### 3.3 Logbook
 
+The Logbook is used to manually enter historical or offline sales records — orders that were taken on paper before the system was deployed, or transactions that occurred without internet access.
+
+**Entering a logbook record:**
+
 1. Tap **Logbook** in the sidebar.
-2. A chronological list of significant system events is shown for audit purposes.
+2. Select the **date** of the original transaction (defaults to yesterday).
+3. Fill in: Customer name, Contact (optional), Address (optional), Order type (Walk-in / Delivery / Pick-up), Category (New Gallon / Refill), Quantity, Amount (₱), Payment method, Payment status (Paid / Unpaid), and any Notes.
+4. Tap **Save Record**.
+
+All logbook entries are flagged as historical records (`isHistorical: true`) and are included in analytics calculations but excluded from the operational order workflow — they cannot have their status advanced and do not trigger SMS.
+
+**Viewing records:**
+- Use the **← / →** arrows at the top to navigate between months.
+- Records are listed in a paginated table showing date, customer, quantity, amount, and payment status.
 
 ---
 

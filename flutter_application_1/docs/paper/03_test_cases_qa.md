@@ -2,19 +2,23 @@
 
 ## 4.1 Testing Approach
 
-AquaLink PH uses a two-tier testing strategy:
+AquaLink PH uses a three-tier testing strategy:
 
 1. **Automated unit tests** (Dart `flutter_test`) for algorithmic business logic in the analytics forecast module.
-2. **Manual functional testing** executed against the live Firebase-backed development environment for all UI flows, role-based access control, Cloud Function behaviour, and cross-portal interactions.
+2. **Automated integration tests** (Node.js `mocha` + `@firebase/rules-unit-testing`) for Firestore Security Rules, executed against the Firebase Local Emulator Suite.
+3. **Manual functional testing** executed against the live Firebase-backed development environment for all UI flows, role-based access control, Cloud Function behaviour, and cross-portal interactions.
 
 Static analysis is enforced on every code change via `flutter analyze`; the build is not considered complete until zero errors or warnings are reported.
 
 ---
 
-## 4.2 Automated Test Suite
+## 4.2 Automated Test Suites
+
+### 4.2.1 Analytics Forecast Unit Tests
 
 **File:** `test/analytics_forecast_test.dart`  
 **Module under test:** `lib/core/analytics/forecast.dart`  
+**Runner:** `flutter test test/analytics_forecast_test.dart`  
 **Total test cases:** 32
 
 ### filterSparseMonths — 6 tests
@@ -83,6 +87,45 @@ Static analysis is enforced on every code change via `flutter analyze`; the buil
 | AT-30 | Perfect forecast → 100 % accuracy | 4 months of identical values (5000) | accuracyPct ≈ 100.0 |
 | AT-31 | accuracyPct never below 0 | 3 months at 1.0, then Oct=100000 (outlier) | accuracyPct ≥ 0.0 |
 | AT-32 | avgAbsError is mean absolute ₱ error | Jul=6000, Aug=8000, Sep=10000, Oct=9000 | avgAbsError ≈ 1575 ± 1.0 |
+
+---
+
+### 4.2.2 Firestore Security Rules Tests
+
+**File:** `functions/test/rules.test.ts`  
+**Runner:** `npm run test:rules` (from `functions/` directory; requires Firebase Emulator)  
+**Total test cases:** 130  
+**Framework:** Node.js mocha + `@firebase/rules-unit-testing`
+
+These tests verify that Firestore Security Rules correctly allow or deny reads and writes for every role (anonymous, customer, deactivated-staff, active-staff, deactivated-admin, active-admin) across all 11 collections. Each test calls `assertSucceeds()` or `assertFails()` against the emulated Firestore instance seeded with realistic documents matching the exact payloads the app writes.
+
+**Distribution by collection:**
+
+| Collection | Allow tests | Deny tests | Total |
+|---|:---:|:---:|:---:|
+| `users/{uid}` | 9 | 9 | 18 |
+| `customers/{customerId}` | 8 | 11 | 19 |
+| `customers/{id}/pointsLog/{entry}` | 2 | 2 | 4 |
+| `orders/{orderId}` | 16 | 15 | 31 |
+| `inventory/{itemId}` | 4 | 5 | 9 |
+| `phoneIndex/{phone}` | 4 | 4 | 8 |
+| `gallons/{gallonId}` | 2 | 2 | 4 |
+| `expenses/{expenseId}` | 2 | 3 | 5 |
+| `config/{doc}` | 2 | 2 | 4 |
+| `smsLog / smsRateLimit / smsManualLimit / passwordResetLog` | 6 | 11 | 17 |
+| `conversations/{id}` + `messages` subcollection | 5 | 6 | 11 |
+| **Total** | **60** | **70** | **130** |
+
+**Regression tags covered:**
+
+| Tag | Description |
+|---|---|
+| H-1 | Customer / deactivated staff cannot self-activate or change own role/verified flag |
+| H-2 | Customer may query a single `phoneIndex` doc (duplicate check) but cannot list the collection |
+| H-3 | Customer cannot self-promote `type` or modify `createdAt` |
+| H-4 | Order quantity/amount/address/customerName field-length bounds enforced at write |
+| C-1 | Customer cannot set `paymentStatus=Paid` or `isRewardRedemption=true` on order creation; cannot write their own `pointsLog` |
+| L-3 | Email must contain `@`; contact must be ≤ 15 characters |
 
 ---
 
@@ -184,21 +227,30 @@ Static analysis is enforced on every code change via `flutter analyze`; the buil
 
 ## 4.4 Test Summary
 
-| Category | Count |
-|---|---|
-| Automated unit tests | 32 |
-| Manual functional test cases | 35 (MT-01 to MT-42, minus 7 that are sub-checks) |
-| **Total test cases documented** | **67** |
+| Category | Count | Runner |
+|---|---|---|
+| Automated unit tests (analytics forecast) | 32 | `flutter test test/analytics_forecast_test.dart` |
+| Automated integration tests (Firestore rules) | 130 | `npm run test:rules` (in `functions/`) |
+| Manual functional test cases | 42 (MT-01 to MT-42) | Manual, against live dev environment |
+| **Total test cases documented** | **204** | |
 
 ### Automated Test Execution
 
-Run the automated tests from the project root:
+**Analytics forecast unit tests** (from project root):
 
 ```bash
 flutter test test/analytics_forecast_test.dart
 ```
 
-All 32 tests are expected to pass. If any test fails, the forecast algorithm or its helper functions have regressed and must be fixed before deployment.
+All 32 tests are expected to pass.
+
+**Firestore Security Rules tests** (from `functions/` directory; requires Firebase Emulator):
+
+```bash
+npm run test:rules
+```
+
+All 130 tests are expected to pass. A rules-test failure indicates a regression in `firestore.rules` and must be fixed before any rules deployment.
 
 ### flutter analyze
 
