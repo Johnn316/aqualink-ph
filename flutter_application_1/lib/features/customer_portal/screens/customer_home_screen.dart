@@ -167,11 +167,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               }
                             : null,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.danger,
-                          foregroundColor: Colors.white,
+                          backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                          foregroundColor: AppColors.danger,
+                          shadowColor: Colors.transparent,
+                          elevation: 0,
+                          side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)),
                           disabledBackgroundColor:
+                              AppColors.danger.withValues(alpha: 0.04),
+                          disabledForegroundColor:
                               AppColors.danger.withValues(alpha: 0.4),
-                          disabledForegroundColor: Colors.white60,
                         ),
                         child: const Text('Cancel Order',
                             style:
@@ -843,6 +847,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   isCancelling ? null : () => _doCancel(order, orderId),
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppColors.danger,
+                backgroundColor: AppColors.danger.withValues(alpha: 0.08),
                 side: BorderSide(
                     color: AppColors.danger.withValues(alpha: 0.4)),
                 padding: const EdgeInsets.symmetric(vertical: 9),

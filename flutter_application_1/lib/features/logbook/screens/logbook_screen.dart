@@ -466,8 +466,6 @@ class _LogbookScreenState extends State<LogbookScreen> {
                               style: OutlinedButton.styleFrom(
                                 side: BorderSide(color: AppColors.accent),
                                 foregroundColor: AppColors.accent,
-                                shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(8)),
                               ),
                               onPressed: () => _showAddRecordSheet(context),
                             ),
@@ -680,8 +678,6 @@ class _LogbookScreenState extends State<LogbookScreen> {
               foregroundColor: Colors.white,
               disabledBackgroundColor: AppColors.accent.withValues(alpha: 0.5),
               padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
             ),
             child: _saving
                 ? const SizedBox(

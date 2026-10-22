@@ -228,8 +228,6 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
               foregroundColor: Colors.white,
               padding:
                   const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
               elevation: 0,
               textStyle: const TextStyle(
                   fontSize: 12, fontWeight: FontWeight.w600),
@@ -305,8 +303,6 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                       ? BorderSide(color: AppColors.border) : BorderSide.none,
                   padding: const EdgeInsets.symmetric(
                       horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
                   elevation: 0,
                 ),
                 icon: Icon(
@@ -457,8 +453,6 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.accent,
               foregroundColor: AppColors.onAccent,
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
               elevation: 0,
             ),
             onPressed: _creating ? null : _createAccount,

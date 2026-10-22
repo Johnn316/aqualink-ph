@@ -283,8 +283,6 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                           horizontal: 14, vertical: 8),
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
                       elevation: 0,
                     ),
                     child: const Text('Redeem',
@@ -662,8 +660,6 @@ class _RedeemSheetState extends State<_RedeemSheet> {
                 foregroundColor: Colors.white,
                 padding:
                     const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10)),
                 elevation: 0,
               ),
               child: _redeeming

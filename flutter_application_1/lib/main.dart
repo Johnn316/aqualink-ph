@@ -91,12 +91,72 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
         scaffoldBackgroundColor: AppColors.bg,
         fontFamily: 'Inter',
         useMaterial3: false,
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w500, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
       ),
       darkTheme: ThemeData(
         brightness: Brightness.dark,
         scaffoldBackgroundColor: AppColors.bg,
         fontFamily: 'Inter',
         useMaterial3: false,
+        elevatedButtonTheme: ElevatedButtonThemeData(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w500, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
       ),
       // No named routes — _AuthGate's StreamBuilder handles all routing.
       // Logout in any layout just calls AuthService.signOut() and the

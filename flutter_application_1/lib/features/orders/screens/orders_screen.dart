@@ -194,8 +194,11 @@ Future<String?> _pickCancelReason(BuildContext context) async {
                             Navigator.pop(ctx, r);
                           },
                     style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger,
-                        foregroundColor: Colors.white),
+                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                        foregroundColor: AppColors.danger,
+                        shadowColor: Colors.transparent,
+                        elevation: 0,
+                        side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
                     child: const Text('Continue'),
                   ),
                 ),
@@ -3124,6 +3127,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                       },
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.danger,
+                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
                         side: BorderSide(
                             color: AppColors.danger.withValues(alpha: 0.4)),
                         padding: const EdgeInsets.symmetric(vertical: 11),
@@ -3307,42 +3311,99 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       );
 
   Widget _statusTimeline() {
-    return Row(children: List.generate(_statusSteps.length, (i) {
-      final step   = _statusSteps[i];
-      final done   = _stepIndex >= i;
-      final active = _stepIndex == i;
-      final color  = done ? AppColors.accent2 : AppColors.border;
+    return LayoutBuilder(builder: (context, constraints) {
+      // Compact fallback: icon row + current step label, no text under each icon.
+      // Triggers when each step would get < 46 px (long label steps like refill).
+      final perStep = constraints.maxWidth / _statusSteps.length;
+      if (perStep < 46 && _statusSteps.length > 4) {
+        return _statusTimelineCompact();
+      }
+      return Row(children: List.generate(_statusSteps.length, (i) {
+        final step   = _statusSteps[i];
+        final done   = _stepIndex >= i;
+        final active = _stepIndex == i;
+        final color  = done ? AppColors.accent2 : AppColors.border;
 
-      return Expanded(child: Row(children: [
-        Expanded(child: Column(children: [
-          Container(
-            width: 28, height: 28,
-            decoration: BoxDecoration(
-              color: done ? color.withValues(alpha: 0.15) : AppColors.surface2,
-              shape: BoxShape.circle,
-              border: Border.all(color: color, width: active ? 2 : 1),
+        return Expanded(child: Row(children: [
+          Expanded(child: Column(children: [
+            Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(
+                color: done ? color.withValues(alpha: 0.15) : AppColors.surface2,
+                shape: BoxShape.circle,
+                border: Border.all(color: color, width: active ? 2 : 1),
+              ),
+              child: Icon(
+                done ? Icons.check : _stepIcon(step),
+                size: 13,
+                color: done ? color : AppColors.muted,
+              ),
             ),
-            child: Icon(
-              done ? Icons.check : _stepIcon(step),
-              size: 13,
-              color: done ? color : AppColors.muted,
-            ),
+            const SizedBox(height: 4),
+            Text(step,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 9,
+                    color: active
+                        ? AppColors.text
+                        : (done ? AppColors.accent2 : AppColors.muted),
+                    fontWeight:
+                        active ? FontWeight.w600 : FontWeight.normal)),
+          ])),
+          if (i < _statusSteps.length - 1)
+            Expanded(child: Container(
+              height: 1,
+              margin: const EdgeInsets.only(bottom: 18),
+              color: _stepIndex > i ? AppColors.accent2 : AppColors.border,
+            )),
+        ]));
+      }));
+    });
+  }
+
+  Widget _statusTimelineCompact() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: List.generate(_statusSteps.length, (i) {
+          final done   = _stepIndex >= i;
+          final active = _stepIndex == i;
+          final color  = done ? AppColors.accent2 : AppColors.border;
+          return Expanded(child: Row(children: [
+            Expanded(child: Center(child: Container(
+              width: 24, height: 24,
+              decoration: BoxDecoration(
+                color: done ? color.withValues(alpha: 0.15) : AppColors.surface2,
+                shape: BoxShape.circle,
+                border: Border.all(color: color, width: active ? 2 : 1),
+              ),
+              child: Icon(
+                done ? Icons.check : _stepIcon(_statusSteps[i]),
+                size: 11,
+                color: done ? color : AppColors.muted,
+              ),
+            ))),
+            if (i < _statusSteps.length - 1)
+              Expanded(child: Container(
+                height: 1,
+                color: _stepIndex > i ? AppColors.accent2 : AppColors.border,
+              )),
+          ]));
+        })),
+        if (_stepIndex >= 0) ...[
+          const SizedBox(height: 6),
+          Text(
+            _statusSteps[_stepIndex],
+            style: TextStyle(
+                fontSize: 11,
+                color: AppColors.text2,
+                fontWeight: FontWeight.w500),
           ),
-          const SizedBox(height: 4),
-          Text(step, textAlign: TextAlign.center,
-              style: TextStyle(
-                  fontSize: 9,
-                  color: active ? AppColors.text : (done ? AppColors.accent2 : AppColors.muted),
-                  fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
-        ])),
-        if (i < _statusSteps.length - 1)
-          Expanded(child: Container(
-            height: 1,
-            margin: const EdgeInsets.only(bottom: 18),
-            color: _stepIndex > i ? AppColors.accent2 : AppColors.border,
-          )),
-      ]));
-    }));
+        ],
+      ],
+    );
   }
 
   IconData _stepIcon(String step) => switch (step) {
@@ -3423,8 +3484,11 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger,
-                  foregroundColor: Colors.white),
+                  backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                  foregroundColor: AppColors.danger,
+                  shadowColor: Colors.transparent,
+                  elevation: 0,
+                  side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text('Cancel Order'),
             ),
@@ -4498,8 +4562,6 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                           foregroundColor: Colors.white,
                           disabledBackgroundColor: AppColors.border,
                           padding: const EdgeInsets.symmetric(vertical: 13),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8)),
                         ),
                         icon: _saving
                             ? const SizedBox(width: 14, height: 14,
@@ -4812,8 +4874,6 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                 foregroundColor: Colors.white,
                 disabledBackgroundColor: AppColors.border,
                 padding: const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
               ),
               icon: _saving
                   ? const SizedBox(width: 14, height: 14,

@@ -146,8 +146,6 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
                     onPressed: _loading ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.accent,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8)),
                       elevation: 0,
                     ),
                     child: _loading

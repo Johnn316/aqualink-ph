@@ -276,7 +276,6 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               foregroundColor: Colors.white,
               disabledBackgroundColor: AppColors.accent.withValues(alpha: 0.5),
               padding: const EdgeInsets.symmetric(vertical: 12),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
             ),
             child: _saving
                 ? const SizedBox(width: 16, height: 16,
