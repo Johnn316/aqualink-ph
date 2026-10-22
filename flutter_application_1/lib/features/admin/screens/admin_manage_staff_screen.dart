@@ -277,19 +277,36 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                 }
                 if (snap.hasError) {
                   return Center(
-                    child: Text('Error loading accounts',
-                        style: TextStyle(color: AppColors.danger)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.error_outline,
+                              size: 40, color: AppColors.danger),
+                          const SizedBox(height: 12),
+                          Text('Could not load accounts',
+                              style: AppTextStyles.body
+                                  .copyWith(color: AppColors.text)),
+                          const SizedBox(height: 4),
+                          Text(snap.error.toString(),
+                              style: AppTextStyles.micro
+                                  .copyWith(color: AppColors.muted),
+                              textAlign: TextAlign.center),
+                        ],
+                      ),
+                    ),
                   );
                 }
 
                 final docs = List<QueryDocumentSnapshot<Map<String, dynamic>>>
                     .of(snap.data?.docs ?? []);
                 docs.sort((a, b) {
-                  final ra = a['role'] as String? ?? '';
-                  final rb = b['role'] as String? ?? '';
+                  final ra = a.data()['role'] as String? ?? '';
+                  final rb = b.data()['role'] as String? ?? '';
                   if (ra != rb) return ra == 'admin' ? -1 : 1;
-                  return (a['name'] as String? ?? '')
-                      .compareTo(b['name'] as String? ?? '');
+                  return (a.data()['name'] as String? ?? '')
+                      .compareTo(b.data()['name'] as String? ?? '');
                 });
 
                 if (docs.isEmpty) {
@@ -311,8 +328,8 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
 
                 final activeAdminCount = docs
                     .where((d) =>
-                        (d['role'] as String? ?? '') == 'admin' &&
-                        (d['active'] as bool? ?? true))
+                        (d.data()['role'] as String? ?? '') == 'admin' &&
+                        (d.data()['active'] as bool? ?? true))
                     .length;
 
                 return isPhone
