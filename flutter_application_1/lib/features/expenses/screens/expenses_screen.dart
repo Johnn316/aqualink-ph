@@ -22,6 +22,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   // Previous month total for vs-last-month chip
   double? _prevMonthTotal;
 
+  // Fallback expenses: docs where 'date' is null, shown via createdAt
+  List<ExpenseModel> _fallbackExpenses = [];
+
   // Filter + pagination
   String? _filterCategory;
   int _currentPage = 1;
@@ -34,6 +37,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     themeNotifier.addListener(_onTheme);
     _expenseStream = FirestoreService.streamExpensesByMonth(_month);
     _loadPrevMonthTotal();
+    _loadFallbackExpenses();
   }
 
   @override
@@ -59,6 +63,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     });
     _resetPage();
     _loadPrevMonthTotal();
+    _loadFallbackExpenses();
   }
 
   void _nextMonth() {
@@ -71,6 +76,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     });
     _resetPage();
     _loadPrevMonthTotal();
+    _loadFallbackExpenses();
   }
 
   void _resetPage() {
@@ -99,6 +105,27 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       if (mounted) setState(() => _prevMonthTotal = total);
     } catch (_) {
       if (mounted) setState(() => _prevMonthTotal = null);
+    }
+  }
+
+  Future<void> _loadFallbackExpenses() async {
+    final start = DateTime(_month.year, _month.month, 1);
+    final end   = DateTime(_month.year, _month.month + 1, 1);
+    try {
+      final snap = await FirestoreService.expenses
+          .where('date', isNull: true)
+          .get();
+      final list = snap.docs
+          .map((d) => ExpenseModel.fromMap(
+              d.id, d.data() as Map<String, dynamic>))
+          .where((e) {
+            final ca = e.createdAt;
+            return ca != null && !ca.isBefore(start) && ca.isBefore(end);
+          })
+          .toList();
+      if (mounted) setState(() => _fallbackExpenses = list);
+    } catch (_) {
+      if (mounted) setState(() => _fallbackExpenses = []);
     }
   }
 
@@ -161,6 +188,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         });
                         _resetPage();
                         _loadPrevMonthTotal();
+                        _loadFallbackExpenses();
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -328,10 +356,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               builder: (context, snap) {
                 if (snap.hasError) return _errorState();
 
-                final allExpenses = (snap.data?.docs ?? [])
-                    .map((d) => ExpenseModel.fromMap(
-                        d.id, d.data() as Map<String, dynamic>))
-                    .toList();
+                final streamIds = (snap.data?.docs ?? [])
+                    .map((d) => d.id)
+                    .toSet();
+                final allExpenses = [
+                  ...(snap.data?.docs ?? []).map((d) => ExpenseModel.fromMap(
+                      d.id, d.data() as Map<String, dynamic>)),
+                  ..._fallbackExpenses.where((e) => !streamIds.contains(e.id)),
+                ];
 
                 final presentCats = kExpenseCategories
                     .where((c) => allExpenses.any((e) => e.category == c))
@@ -483,7 +515,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              _statChip('Total', '₱${_fmtAmt(totalAmt)}', AppColors.danger),
+              _statChip('Total', '₱${_fmtAmt(totalAmt)}', AppColors.text),
               _statChip('Entries', '${allExpenses.length}', AppColors.text),
               if (topCat != null)
                 _statChip('Top Category', topCat, _categoryColor(topCat)),
@@ -679,6 +711,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     const SizedBox(height: 5),
                     Row(children: [
                       _catChip(e.category),
+                      if (_isAutoExpense(e)) ...[
+                        const SizedBox(width: 4),
+                        _autoChip(),
+                      ],
                       const SizedBox(width: 8),
                       Text(_fmtDateShort(e.date),
                           style: TextStyle(
@@ -802,11 +838,19 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           SizedBox(width: w.cat, child: _catChip(e.category)),
           SizedBox(
             width: w.desc,
-            child: Text(
-              e.description.isNotEmpty ? e.description : '—',
-              style: TextStyle(fontSize: 14, color: AppColors.text),
-              overflow: TextOverflow.ellipsis,
-            ),
+            child: Row(children: [
+              Expanded(
+                child: Text(
+                  e.description.isNotEmpty ? e.description : '—',
+                  style: TextStyle(fontSize: 14, color: AppColors.text),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (_isAutoExpense(e)) ...[
+                const SizedBox(width: 6),
+                _autoChip(),
+              ],
+            ]),
           ),
           SizedBox(
             width: w.amount,
@@ -952,6 +996,20 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   );
 
   // ── Helpers ───────────────────────────────────────────────────────────────
+
+  bool _isAutoExpense(ExpenseModel e) => e.description.startsWith('Restock:');
+
+  Widget _autoChip() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.warn.withValues(alpha: 0.12),
+      border: Border.all(color: AppColors.warn.withValues(alpha: 0.40)),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text('Auto', style: TextStyle(
+        fontSize: 9, color: AppColors.warn, fontWeight: FontWeight.w700,
+        letterSpacing: 0.3)),
+  );
 
   Color _categoryColor(String cat) => switch (cat) {
     'Supplies'    => AppColors.accent,

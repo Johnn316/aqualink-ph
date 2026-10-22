@@ -33,7 +33,9 @@ class ExpenseModel {
     amount:      (d['amount']      as num?   ?? 0).toDouble(),
     category:    d['category']     as String? ?? 'Other',
     description: d['description']  as String? ?? '',
-    date:        (d['date']        as Timestamp?)?.toDate() ?? DateTime.now(),
+    date:        d['date'] is Timestamp
+                   ? (d['date'] as Timestamp).toDate()
+                   : (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     createdBy:   d['createdBy']    as String? ?? '',
     createdAt:   (d['createdAt']   as Timestamp?)?.toDate(),
   );
