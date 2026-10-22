@@ -83,12 +83,19 @@ Your order will appear in the system with a status of **Pending**.
 1. Tap **Track** in the navigation.
 2. Your active orders are listed. Tap any order to see the full status timeline.
 
-**Status lifecycle:**
+**Status lifecycle (delivery refill):**
 
 ```
-Pending → Confirmed → In Transit (Delivery) / Ready for Pickup (Pick-up/Walk-in)
-        → Delivered / Picked Up → Completed
+Pending → Confirmed → On the Way to Pick Up → Gallons Collected
+        → Refilling → In Transit → Delivered
         → Cancelled (at any pre-completion step)
+```
+
+**Status lifecycle (walk-in / pick-up):**
+
+```
+Pending → Refilling → Ready for Pickup → Picked Up / Completed
+        → Cancelled (while Pending only)
 ```
 
 You will receive an **SMS notification** on your registered phone number at key status changes (if your network is Globe or DITO).
@@ -204,14 +211,31 @@ The detail dialog shows:
 
 #### Advancing an Order
 
+**Delivery orders** go through a multi-step workflow so the system tracks the driver's round-trip to collect empty gallons before refilling:
+
+| Current Status | Button | New Status | QR scan required? |
+|---|---|---|---|
+| Pending | **Confirm** | Confirmed | No |
+| Confirmed | **Head Out for Pickup** | On the Way to Pick Up | No |
+| On the Way to Pick Up | **Mark Gallons Collected** | Gallons Collected | Yes — scan the customer's gallon(s) |
+| Gallons Collected | **Start Refilling** | Refilling | No |
+| Refilling | **Out for Delivery** | In Transit | No |
+| In Transit | **Mark Delivered** | Delivered | No |
+
+**Walk-in orders:**
+
 | Current Status | Button | New Status |
 |---|---|---|
-| Pending | **Confirm** | Confirmed |
-| Confirmed (Delivery) | **Dispatch** | In Transit |
-| Confirmed (Pick-up/Walk-in) | **Ready** | Ready for Pickup |
-| In Transit | **Delivered** | Delivered |
+| Pending | **Start Refilling** | Refilling |
+| Refilling | **Ready** | Ready for Pickup |
 | Ready for Pickup | **Picked Up** | Picked Up |
-| Delivered / Picked Up | **Complete** | Completed |
+
+**Pick-up orders:**
+
+| Current Status | Button | New Status |
+|---|---|---|
+| Pending | **Ready** | Ready for Pickup |
+| Ready for Pickup | **Picked Up** | Picked Up |
 
 #### Cancelling an Order
 
@@ -402,13 +426,14 @@ All logbook entries are flagged as historical records (`isHistorical: true`) and
 1. Tap **Manage Staff** in the sidebar.
 2. The list shows all staff accounts with their name, email, and status.
 
-#### Adding a Staff Account
+#### Adding a Staff or Admin Account
 
-1. Tap **Add Staff**.
-2. Enter: Name, Email, Phone, Password.
-3. Tap **Create Account**.
+1. Tap **Add Staff / Admin** (expand the form at the top of the screen).
+2. Enter: First name, Last name, Email, Contact number, Password (minimum 8 characters).
+3. Select the role: **Staff** or **Admin**.
+4. Tap **Create Account**.
 
-The account is created with `role: 'staff'`. The new staff member can log in immediately at `/staff`.
+The account is created with the chosen role. Staff log in at `/staff`; admins at `/admin`. The creating admin remains signed in throughout.
 
 #### Deactivating a Staff Account
 
@@ -447,17 +472,19 @@ The Password Resets log below the form shows all past reset events with the admi
 
 ## Appendix A — Order Status Reference
 
-| Status | Meaning |
-|---|---|
-| Pending | Order placed; awaiting staff confirmation |
-| Confirmed | Staff confirmed the order; being prepared |
-| In Transit | Delivery order: driver is on the way |
-| On the Way to Pick Up | Refill order: driver is collecting the empty gallon |
-| Ready for Pickup | Walk-in or Pick-up order: ready at the station |
-| Delivered | Order delivered to customer's address |
-| Picked Up | Customer collected the order from the station |
-| Completed | Order fully completed and closed |
-| Cancelled | Order cancelled (by customer or staff) |
+| Status | Meaning | Order types |
+|---|---|---|
+| Pending | Order placed; awaiting staff confirmation | All |
+| Confirmed | Staff confirmed; delivery driver preparing to head out | Delivery |
+| On the Way to Pick Up | Driver is heading to customer to collect empty gallon | Delivery (refill) |
+| Gallons Collected | Driver has collected the empty gallon and returned to station | Delivery (refill) |
+| Refilling | Gallon is being refilled at the station | Delivery (refill), Walk-in |
+| In Transit | Filled gallon is on the way to the customer | Delivery |
+| Ready for Pickup | Order ready; customer can collect at the station | Walk-in, Pick-up |
+| Delivered | Order delivered to customer's address | Delivery |
+| Picked Up | Customer collected the order from the station | Walk-in, Pick-up |
+| Completed | Order fully completed and closed | All |
+| Cancelled | Order cancelled (by customer while Pending, or by staff) | All |
 
 ---
 
