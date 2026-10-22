@@ -412,7 +412,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
 
     final initials = _initials(name);
     final avatarColor =
-        role == 'admin' ? AppColors.danger : AppColors.accent2;
+        role == 'admin' ? AppColors.accent : AppColors.accent2;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -517,7 +517,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
 
         final initials    = _initials(name);
         final avatarColor = role == 'admin'
-            ? AppColors.danger : AppColors.accent2;
+            ? AppColors.accent : AppColors.accent2;
 
         return Container(
           padding: const EdgeInsets.all(14),
@@ -661,7 +661,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   // ── Chip / badge helpers ───────────────────────────────────────────────────
 
   Widget _roleBadge(String role) {
-    final color = role == 'admin' ? AppColors.danger : AppColors.accent2;
+    final color = role == 'admin' ? AppColors.accent : AppColors.accent2;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -989,7 +989,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
 
   Widget _roleChip(String role, IconData icon) {
     final sel   = _newRole == role;
-    final color = role == 'admin' ? AppColors.danger : AppColors.accent2;
+    final color = role == 'admin' ? AppColors.accent : AppColors.accent2;
     return Expanded(
       child: GestureDetector(
         onTap: () => setState(() => _newRole = role),
