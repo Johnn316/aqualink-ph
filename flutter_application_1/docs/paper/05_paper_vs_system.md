@@ -55,7 +55,7 @@ Last verified: 2026-10-23 against branch `master`.
 | C-12 | **Loyalty rewards** — "completing at least 10 refills or purchases = 1 free refill or 1 free gallon" | `customers/{id}/pointsLog` subcollection; `redeemRewardOrder` Cloud Function; Firestore rules block client-side `pointsLog` writes and block setting `isRewardRedemption: true` on orders | MATCH |
 | C-13 | **In-app messaging (customer support inbox)** | `conversations/{customerId}/messages` subcollection; `StreamBuilder` on Firestore provides real-time updates; Firestore rules block sender-role impersonation | MATCH |
 | C-14 | **Analytics restricted to admin** | `MainLayout` conditionally renders the Analytics nav item only for `role == 'admin'`; staff cannot access `/analytics` | MATCH |
-| C-15 | **Excel/CSV export of sales reports** — UAT survey Question 26 asks "You can easily download your sales and financial reports into an Excel or CSV file"; implementation plan also mentions it | **No CSV/PDF/Excel export exists.** `analytics_screen.dart` has no export function. Analytics are view-only. | GAP — UAT survey tests a feature that was not implemented |
+| C-15 | **Excel/CSV export of sales reports** — UAT survey Question 26 asks "You can easily download your sales and financial reports into an Excel or CSV file"; implementation plan also mentions it | `analytics_screen.dart` `_exportCsv()` downloads `aqualink-sales-YYYY-MM.csv` with orders, expenses, monthly revenue, and profit summary; `orders_screen.dart` `_exportOrdersCsv()` downloads `aqualink-orders-YYYY-MM.csv` for the current filtered list; UTF-8 BOM ensures ₱ and ñ display correctly in Excel | MATCH |
 
 ---
 
@@ -74,9 +74,9 @@ Last verified: 2026-10-23 against branch `master`.
 
 | Status | Count | Items |
 |---|:---:|---|
-| MATCH — paper and system agree | 14 | A-01–07 (partial), B-01–05, B-07, C-07–14, D-01–02 |
+| MATCH — paper and system agree | 15 | A-01–07 (partial), B-01–05, B-07, C-07–15, D-01–02 |
 | CORRECTED — paper was wrong; fixed in this revision | 6 | B-03, C-01, C-03, C-04, C-05, (A-02 within A-03) |
-| GAP — paper omits or misrepresents; documented here | 7 | A-03, A-04, B-06, B-08, C-02, C-06, C-15 |
+| GAP — paper omits or misrepresents; documented here | 6 | A-03, A-04, B-06, B-08, C-02, C-06 |
 
 ---
 
@@ -89,7 +89,7 @@ Last verified: 2026-10-23 against branch `master`.
 5. **Thermal printer** (B-06): Clarify that the system uses a browser-based A4 print API (`printReceiptHtml`), not a thermal printer driver. Hardware table entry should read "any A4 printer."
 6. **Cloud Functions** (B-08): Add Firebase Cloud Functions (gen-2, asia-southeast1) to the technical background — `redeemRewardOrder`, `onOrderWriteSms`, and supporting helpers are significant backend components.
 7. **Promotions Management** (C-06): Either document this as a planned-but-not-implemented feature or remove it from the requirements section entirely.
-8. **Excel/CSV export** (C-15): Remove UAT survey Question 26 or document this as a planned future enhancement; the feature does not exist.
+8. **Excel/CSV export** (C-15): Feature is now implemented — no correction needed.
 
 ---
 
