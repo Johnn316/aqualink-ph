@@ -48,6 +48,10 @@ app.*.map.json
 # Generated dump files
 system_dump.txt
 
+# Test output files
+*-results.txt
+rules-results.txt
+
 # Secret files — never commit credentials
 .env
 .env.*
