@@ -918,14 +918,18 @@ class FirestoreService {
   /// Checks whether [ref] has already been used on another order.
   /// Returns the display ID ('ORD-XXXXXX') of the conflicting order,
   /// or null if no duplicate exists.
-  /// Single-field equality queries are automatically indexed by Firestore.
+  ///
+  /// Pass [customerId] when calling as a customer — Firestore rules require
+  /// `customerId == uid` on the query; without it the read is denied.
+  /// Pass [excludeOrderId] to ignore the order being edited/created.
   static Future<String?> findOrderByGcashRef(
-      String ref, {String excludeOrderId = ''}) async {
+      String ref, {String excludeOrderId = '', String customerId = ''}) async {
     if (ref.isEmpty) return null;
-    final snap = await orders
-        .where('gcashRefNumber', isEqualTo: ref)
-        .limit(2)
-        .get();
+    var q = orders.where('gcashRefNumber', isEqualTo: ref);
+    if (customerId.isNotEmpty) {
+      q = q.where('customerId', isEqualTo: customerId);
+    }
+    final snap = await q.limit(2).get();
     for (final d in snap.docs) {
       if (d.id != excludeOrderId) {
         return 'ORD-${d.id.substring(0, 6).toUpperCase()}';

@@ -280,9 +280,18 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         setState(() => _error = 'GCash reference number must be 10–13 digits.');
         return;
       }
-      // Duplicate ref check — new order has no ID to exclude yet.
+      // Scoped duplicate ref check — pass customerId so the query matches the
+      // Firestore rule that requires customerId == uid on customer list queries.
+      // Any permission error is treated as "no duplicate" to avoid blocking checkout.
       setState(() { _loading = true; _error = null; _success = null; });
-      final dup = await FirestoreService.findOrderByGcashRef(ref);
+      final uid = AuthService.currentUser?.uid ?? '';
+      String? dup;
+      try {
+        dup = await FirestoreService.findOrderByGcashRef(
+            ref, customerId: uid);
+      } catch (_) {
+        dup = null; // query failed — don't block the order
+      }
       if (!mounted) return;
       if (dup != null) {
         setState(() {

@@ -18,7 +18,8 @@ import * as fs   from 'fs';
 import * as path from 'path';
 import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-         collection, addDoc, serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
+         collection, addDoc, query, where,
+         serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
 
@@ -759,6 +760,44 @@ describe('orders/{orderId}', () => {
       updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), {
         gcashRefNumber: '12345678901',
       }),
+    );
+  });
+
+  // Duplicate-ref query rules — scoping for findOrderByGcashRef
+  it('deny: customer queries orders by gcashRefNumber without customerId filter', async () => {
+    await seedOrder('ord-gcash2', {
+      customerId: UID.cust, paymentMethod: 'GCash', gcashRefNumber: '11122233344',
+    });
+    await assertFails(
+      getDocs(query(
+        collection(asCust().firestore(), 'orders'),
+        where('gcashRefNumber', '==', '11122233344'),
+      )),
+    );
+  });
+
+  it('allow: customer queries own orders by gcashRefNumber (customerId == uid)', async () => {
+    await seedOrder('ord-gcash3', {
+      customerId: UID.cust, paymentMethod: 'GCash', gcashRefNumber: '55566677788',
+    });
+    await assertSucceeds(
+      getDocs(query(
+        collection(asCust().firestore(), 'orders'),
+        where('customerId',      '==', UID.cust),
+        where('gcashRefNumber',  '==', '55566677788'),
+      )),
+    );
+  });
+
+  it('allow: staff queries all orders by gcashRefNumber (global dup-ref check)', async () => {
+    await seedOrder('ord-gcash4', {
+      customerId: UID.cust, paymentMethod: 'GCash', gcashRefNumber: '99988877766',
+    });
+    await assertSucceeds(
+      getDocs(query(
+        collection(asStaff().firestore(), 'orders'),
+        where('gcashRefNumber', '==', '99988877766'),
+      )),
     );
   });
 });
