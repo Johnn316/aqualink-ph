@@ -1,12 +1,14 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 
 // Caps numeric input at [max] — blocks any digit that would exceed it.
 class _MaxValueFormatter extends TextInputFormatter {
@@ -58,8 +60,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   double _cashTendered  = 0;
 
   // GCash account info (loaded from config/app)
-  String _gcashAccountName   = '';
-  String _gcashAccountNumber = '';
+  String  _gcashAccountName   = '';
+  String  _gcashAccountNumber = '';
+  String? _gcashQrDataUrl;       // loaded lazily on first GCash selection
+  bool    _gcashQrLoaded = false;
 
   String _customerName    = '';
   String _customerContact = '';
@@ -194,8 +198,25 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     } catch (_) {}
   }
 
+  // Lazy — called only when GCash is selected, not on every screen load.
+  Future<void> _loadGcashQr() async {
+    if (_gcashQrLoaded) return;
+    _gcashQrLoaded = true;
+    try {
+      final doc = await FirestoreService.getGcashQr();
+      if (mounted) {
+        setState(() {
+          _gcashQrDataUrl = (doc.data() as Map<String, dynamic>?)?['image'] as String?;
+        });
+      }
+    } catch (_) {}
+  }
+
   bool get _outOfStock =>
       _orderCategory == 'New Gallon' && !_stockLoading && _availableStock < _quantity;
+
+  bool get _gcashConfigured =>
+      _gcashAccountName.isNotEmpty && _gcashAccountNumber.isNotEmpty;
 
   bool get _gcashRefValid {
     if (_paymentMethod != 'GCash') return true;
@@ -840,7 +861,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   'Pay at station / on delivery'),
               const SizedBox(width: 8),
               _payBtn('GCash', Icons.phone_android_outlined,
-                  'Pay first, then enter the reference no.'),
+                  _gcashConfigured
+                      ? 'Pay first, then enter the reference no.'
+                      : 'GCash not available yet',
+                  disabled: !_gcashConfigured),
             ]),
             const SizedBox(height: 6),
             if (_paymentMethod == 'Cash')
@@ -1082,14 +1106,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   );
 
   Widget _gcashInfoCard() {
-    final name   = _gcashAccountName.isNotEmpty
-        ? _gcashAccountName
-        : 'AquaLink Station';
-    final number = _gcashAccountNumber.isNotEmpty
-        ? _gcashAccountNumber
-        : '09XX XXX XXXX';
-    final isPlaceholder =
-        _gcashAccountName.isEmpty || _gcashAccountNumber.isEmpty;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1098,56 +1114,111 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             color: const Color(0xFF0D7A4E).withValues(alpha: 0.3)),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Row(children: [
-        Container(
-          width: 32, height: 32,
-          decoration: BoxDecoration(
-            color: const Color(0xFF0D7A4E),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: const Center(
-            child: Text('G',
-                style: TextStyle(color: Colors.white,
-                    fontWeight: FontWeight.w900, fontSize: 16)),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-            Text('Send payment to this GCash account:',
-                style: TextStyle(fontSize: 11, color: AppColors.muted)),
-            const SizedBox(height: 2),
-            Text(name,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
-                    color: AppColors.text)),
-            Text(number,
-                style: TextStyle(fontSize: 12, color: AppColors.text2,
-                    fontFeatures: const [FontFeature('tnum')])),
-            if (isPlaceholder) ...[
-              const SizedBox(height: 2),
-              Text('(admin: set gcashAccountName & gcashAccountNumber in Firestore config/app)',
-                  style: TextStyle(fontSize: 9, color: AppColors.warn)),
-            ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // QR image (shown after lazy load; tap to enlarge)
+          if (_gcashQrDataUrl != null) ...[
+            Center(
+              child: GestureDetector(
+                onTap: () => showGcashQrDialog(context,
+                    customerInstruction: true),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.network(
+                    _gcashQrDataUrl!,
+                    width: 160, height: 160,
+                    fit: BoxFit.contain,
+                    errorBuilder: (ctx, err, st) => const Icon(
+                        Icons.broken_image, size: 60, color: Colors.grey),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  final anchor = web.HTMLAnchorElement()
+                    ..href = _gcashQrDataUrl!
+                    ..setAttribute('download', 'gcash_qr.jpg');
+                  web.document.body?.append(anchor);
+                  anchor.click();
+                  try { anchor.remove(); } catch (_) {}
+                },
+                icon: const Icon(Icons.download_rounded, size: 14),
+                label: const Text('Save QR',
+                    style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0D7A4E),
+                  side: const BorderSide(
+                      color: Color(0xFF0D7A4E)),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 6),
+                  shape: const StadiumBorder(),
+                  minimumSize: const Size(0, 36),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          // Account name + number row
+          Row(children: [
+            Container(
+              width: 28, height: 28,
+              decoration: BoxDecoration(
+                color: const Color(0xFF0D7A4E),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: const Center(
+                child: Text('G',
+                    style: TextStyle(color: Colors.white,
+                        fontWeight: FontWeight.w900, fontSize: 14)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Text(_gcashAccountName,
+                    style: TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w700,
+                        color: AppColors.text)),
+                Text(_gcashAccountNumber,
+                    style: TextStyle(fontSize: 12, color: AppColors.text2,
+                        fontFeatures: const [FontFeature('tnum')])),
+              ]),
+            ),
           ]),
-        ),
-      ]),
+          const SizedBox(height: 8),
+          Text(
+            'Scan or upload this QR in GCash, pay, then enter the reference number below.',
+            style: TextStyle(fontSize: 11, color: AppColors.muted),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _payBtn(String method, IconData icon, String sub) {
-    final active = _paymentMethod == method;
+  Widget _payBtn(String method, IconData icon, String sub,
+      {bool disabled = false}) {
+    final active = !disabled && _paymentMethod == method;
     return Expanded(
       child: GestureDetector(
-        onTap: () => setState(() {
-          _paymentMethod = method;
-          if (method != 'Cash') {
-            _showBillInput = false;
-            _billCtrl.clear();
-            _cashTendered = 0;
-          }
-        }),
+        onTap: disabled
+            ? null
+            : () {
+                setState(() {
+                  _paymentMethod = method;
+                  if (method != 'Cash') {
+                    _showBillInput = false;
+                    _billCtrl.clear();
+                    _cashTendered = 0;
+                  }
+                });
+                if (method == 'GCash') _loadGcashQr();
+              },
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
           decoration: BoxDecoration(
@@ -1159,11 +1230,16 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Column(children: [
-            Icon(icon, size: 18, color: active ? AppColors.accent : AppColors.muted),
+            Icon(icon, size: 18,
+                color: disabled
+                    ? AppColors.muted
+                    : active ? AppColors.accent : AppColors.muted),
             const SizedBox(height: 4),
             Text(method, style: AppTextStyles.bodySmall.copyWith(
                 fontWeight: FontWeight.w600,
-                color: active ? AppColors.accent : AppColors.text)),
+                color: disabled
+                    ? AppColors.muted
+                    : active ? AppColors.accent : AppColors.text)),
             const SizedBox(height: 2),
             Text(sub, style: AppTextStyles.labelMd,
                 textAlign: TextAlign.center),

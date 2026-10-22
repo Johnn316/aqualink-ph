@@ -384,6 +384,8 @@ class FirestoreService {
   static Future<void> updateOrderPayment(
       String id, String paymentStatus, {
       String byUid = '', String byName = '',
+      String? gcashRefNumber,
+      String? paymentMethod,
   }) async {
     final user = FirebaseAuth.instance.currentUser;
     final uid  = byUid.isNotEmpty  ? byUid  : (user?.uid  ?? '');
@@ -394,10 +396,17 @@ class FirestoreService {
       name = (rawName != null && rawName.isNotEmpty) ? rawName : (user.email ?? '');
     }
     final batch = _db.batch();
-    batch.update(orders.doc(id), {
+    final orderUpdate = <String, dynamic>{
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
-    });
+    };
+    if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
+      orderUpdate['gcashRefNumber'] = gcashRefNumber;
+    }
+    if (paymentMethod != null && paymentMethod.isNotEmpty) {
+      orderUpdate['paymentMethod'] = paymentMethod;
+    }
+    batch.update(orders.doc(id), orderUpdate);
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
       'status': paymentStatus,
       'by':     uid,
@@ -439,13 +448,18 @@ class FirestoreService {
   static Future<void> completeDeliveryAndPay(
       String id, String status, {
       required String byUid, required String byName,
+      String? gcashRefNumber,
   }) async {
     final batch = _db.batch();
-    batch.update(orders.doc(id), {
+    final orderUpdate = <String, dynamic>{
       'status':        status,
       'paymentStatus': 'Paid',
       'updatedAt':     FieldValue.serverTimestamp(),
-    });
+    };
+    if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
+      orderUpdate['gcashRefNumber'] = gcashRefNumber;
+    }
+    batch.update(orders.doc(id), orderUpdate);
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
       'status': 'Paid',
       'by':     byUid,
@@ -859,6 +873,35 @@ class FirestoreService {
   /// gcashAccountName and gcashAccountNumber.
   static Future<DocumentSnapshot> getAppConfig() =>
       _db.doc('config/app').get();
+
+  /// One-shot read of config/gcashQr — holds {image (base64 dataUrl), updatedAt, updatedBy}.
+  static Future<DocumentSnapshot> getGcashQr() =>
+      _db.doc('config/gcashQr').get();
+
+  /// Saves GCash account name + number to config/app (merge so other fields survive).
+  static Future<void> saveGcashAccount({
+    required String name,
+    required String number,
+    required String updatedBy,
+  }) =>
+      _db.doc('config/app').set({
+        'gcashAccountName':   name,
+        'gcashAccountNumber': number,
+        'updatedAt':          FieldValue.serverTimestamp(),
+        'updatedBy':          updatedBy,
+      }, SetOptions(merge: true));
+
+  /// Stores the QR base64 data URL in config/gcashQr (separate doc keeps config/app small).
+  static Future<void> saveGcashQr(String dataUrl, String updatedBy) =>
+      _db.doc('config/gcashQr').set({
+        'image':     dataUrl,
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedBy': updatedBy,
+      });
+
+  /// Removes the QR image from config/gcashQr.
+  static Future<void> removeGcashQr() =>
+      _db.doc('config/gcashQr').delete();
 
   // ── SMS ────────────────────────────────────────────────────────────────────
 

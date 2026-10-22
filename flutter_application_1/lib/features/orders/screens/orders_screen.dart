@@ -2933,9 +2933,26 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                           ? null
                           : () async {
                               final newStatus = isPaid ? 'Unpaid' : 'Paid';
-                              // Capture nav before any await so we don't use
-                              // BuildContext across an async gap.
                               final nav = Navigator.of(context);
+
+                              // GCash → Paid: collect ref number first.
+                              if (o.paymentMethod == 'GCash' && newStatus == 'Paid') {
+                                final ref = await confirmGcashPayment(context, o);
+                                if (ref == null) return;
+                                setState(() => _updatingPayment = true);
+                                await FirestoreService.updateOrderPayment(
+                                    o.id!, newStatus,
+                                    byUid: widget.cancellerUid,
+                                    byName: widget.cancellerName,
+                                    gcashRefNumber: ref,
+                                    paymentMethod: 'GCash');
+                                if (mounted) {
+                                  setState(() => _updatingPayment = false);
+                                  nav.pop();
+                                }
+                                return;
+                              }
+
                               final ok = await confirmPaymentToggle(
                                   context, o, newStatus);
                               if (ok != true) return;

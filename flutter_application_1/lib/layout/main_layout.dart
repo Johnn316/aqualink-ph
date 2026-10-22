@@ -11,6 +11,7 @@ import 'package:flutter_application_1/features/analytics/screens/analytics_scree
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_password_resets_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_payment_settings_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
@@ -66,6 +67,8 @@ class _MainLayoutState extends State<MainLayout> {
         _NavItem(icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
       if (isAdmin)
         _NavItem(icon: Icons.lock_reset_outlined,      label: 'Password Resets'),
+      if (isAdmin)
+        _NavItem(icon: Icons.payment_outlined,         label: 'Payment Settings'),
     ];
     // OrdersScreen is NOT in this list — it's built dynamically in
     // _currentScreen so it receives the live searchQuery each rebuild.
@@ -86,6 +89,7 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin) const LogbookScreen(),
       if (isAdmin) const AdminManageStaffScreen(),
       if (isAdmin) const AdminPasswordResetsScreen(),
+      if (isAdmin) const AdminPaymentSettingsScreen(),
     ];
   }
 
@@ -315,9 +319,9 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
-        // MAIN section: all items except the last one for admin (Manage Staff is system).
+        // MAIN section: all items except the last 2 for admin (system items).
         ...List.generate(
-          widget.role == 'admin' ? _navItems.length - 1 : _navItems.length,
+          widget.role == 'admin' ? _navItems.length - 2 : _navItems.length,
           (i) => _sidebarItem(i),
         ),
         const Spacer(),
@@ -363,6 +367,7 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
+        if (widget.role == 'admin') _sidebarItem(_navItems.length - 2),
         if (widget.role == 'admin') _sidebarItem(_navItems.length - 1),
         _logoutItem(),
         const SizedBox(height: 12),

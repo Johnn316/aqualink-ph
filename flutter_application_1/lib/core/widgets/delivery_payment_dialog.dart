@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 
@@ -7,9 +8,9 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 /// Desktop (≥ 600 px): centered Dialog, max 420 px, fade+scale entrance.
 /// Phone  (< 600 px): modal bottom sheet, rounded top corners 24, drag handle.
 ///
-/// The two callbacks ([onPaid] / [onPending]) execute the Firestore work.
-/// The dialog handles its own loading state and dismissal (always pops in
-/// finally so it can never be left open on error).
+/// [paymentMethod] optional — when 'GCash', shows a ref number input before
+/// confirming payment. The collected ref is passed to [onPaidWithRef].
+/// [onPaidWithRef] used instead of [onPaid] for GCash orders.
 Future<void> showDeliveryPaymentDialog({
   required BuildContext context,
   required String customerName,
@@ -18,6 +19,8 @@ Future<void> showDeliveryPaymentDialog({
   required String paidStatus,
   required Future<void> Function() onPaid,
   required Future<void> Function() onPending,
+  String paymentMethod = 'Cash',
+  Future<void> Function(String gcashRef)? onPaidWithRef,
 }) async {
   final isPhone = MediaQuery.sizeOf(context).width < 600;
 
@@ -56,8 +59,10 @@ Future<void> showDeliveryPaymentDialog({
                   customerName: customerName,
                   amount: amount,
                   paidStatus: paidStatus,
+                  paymentMethod: paymentMethod,
                   onPaid: onPaid,
                   onPending: onPending,
+                  onPaidWithRef: onPaidWithRef,
                 ),
               ),
             ],
@@ -74,7 +79,7 @@ Future<void> showDeliveryPaymentDialog({
     barrierLabel: '',
     barrierColor: Colors.black54,
     transitionDuration: const Duration(milliseconds: 220),
-    transitionBuilder: (_, anim, _, child) => FadeTransition(
+    transitionBuilder: (ctx2, anim, sec, child) => FadeTransition(
       opacity: anim,
       child: ScaleTransition(
         scale: Tween<double>(begin: 0.92, end: 1.0).animate(
@@ -83,7 +88,7 @@ Future<void> showDeliveryPaymentDialog({
         child: child,
       ),
     ),
-    pageBuilder: (_, _, _) => Center(
+    pageBuilder: (ctx3, a1, a2) => Center(
       child: Material(
         color: Colors.transparent,
         child: ConstrainedBox(
@@ -106,8 +111,10 @@ Future<void> showDeliveryPaymentDialog({
               customerName: customerName,
               amount: amount,
               paidStatus: paidStatus,
+              paymentMethod: paymentMethod,
               onPaid: onPaid,
               onPending: onPending,
+              onPaidWithRef: onPaidWithRef,
             ),
           ),
         ),
@@ -122,15 +129,19 @@ class _DeliveryPaymentContent extends StatefulWidget {
   final String customerName;
   final double amount;
   final String paidStatus;
+  final String paymentMethod;
   final Future<void> Function() onPaid;
   final Future<void> Function() onPending;
+  final Future<void> Function(String gcashRef)? onPaidWithRef;
 
   const _DeliveryPaymentContent({
     required this.customerName,
     required this.amount,
     required this.paidStatus,
+    this.paymentMethod = 'Cash',
     required this.onPaid,
     required this.onPending,
+    this.onPaidWithRef,
   });
 
   @override
@@ -140,6 +151,18 @@ class _DeliveryPaymentContent extends StatefulWidget {
 
 class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
   bool _working = false;
+  final _refCtrl = TextEditingController();
+  bool _refValid = false;
+
+  bool get _isGcash => widget.paymentMethod == 'GCash';
+
+  @override
+  void dispose() {
+    _refCtrl.dispose();
+    super.dispose();
+  }
+
+  bool _isRefValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
 
   @override
   Widget build(BuildContext context) {
@@ -225,6 +248,52 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
 
         const SizedBox(height: 20),
 
+        // ── GCash ref field (only for GCash orders) ────────────────────
+        if (_isGcash) ...[
+          const SizedBox(height: 4),
+          Text('GCash Reference Number',
+              style: TextStyle(fontSize: 11, color: AppColors.muted,
+                  fontWeight: FontWeight.w600, letterSpacing: 0.3)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _refCtrl,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 13,
+            style: TextStyle(fontSize: 14, color: AppColors.text,
+                fontFeatures: const [FontFeature('tnum')]),
+            decoration: InputDecoration(
+              hintText: '10–13 digit reference',
+              hintStyle: TextStyle(color: AppColors.muted, fontSize: 12),
+              counterText: '',
+              filled: true,
+              fillColor: AppColors.surface2,
+              border: OutlineInputBorder(
+                borderSide: BorderSide(color: AppColors.border),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AppColors.border),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: AppColors.accent, width: 1.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12, vertical: 10),
+            ),
+            onChanged: (v) => setState(() => _refValid = _isRefValid(v)),
+          ),
+          if (_refCtrl.text.isNotEmpty && !_refValid)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Must be 10–13 digits.',
+                  style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ),
+          const SizedBox(height: 12),
+        ],
+
         // ── Primary: Payment Received — Paid + {status} ────────────────
         SizedBox(
           width: double.infinity, height: 52,
@@ -247,13 +316,17 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
               'Payment Received — Paid + ${widget.paidStatus}',
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
-            onPressed: _working
+            onPressed: (_working || (_isGcash && !_refValid))
                 ? null
                 : () async {
                     setState(() => _working = true);
                     final nav = Navigator.of(context);
                     try {
-                      await widget.onPaid();
+                      if (_isGcash && widget.onPaidWithRef != null) {
+                        await widget.onPaidWithRef!(_refCtrl.text.trim());
+                      } else {
+                        await widget.onPaid();
+                      }
                     } finally {
                       nav.pop();
                     }

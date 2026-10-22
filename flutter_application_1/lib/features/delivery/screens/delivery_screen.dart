@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/widgets/delivery_payment_dialog.dart';
+import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
@@ -607,10 +608,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     : () => _confirmDeliveryWithPayment(context, o),
               ),
 
-            // Secondary row — Mark Paid + Receipt
+            // Secondary row — Mark Paid / GCash QR + Receipt
             const SizedBox(height: 8),
             Row(children: [
-              if (!isPaid)
+              if (!isPaid && o.paymentMethod != 'GCash')
                 Expanded(child: _smallBtn(
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
@@ -634,6 +635,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     }
                   },
                 )),
+              if (!isPaid && o.paymentMethod == 'GCash')
+                Expanded(child: _smallBtn(
+                  label: 'Show GCash QR',
+                  icon: Icons.qr_code_outlined,
+                  color: AppColors.accent,
+                  onTap: () => showGcashQrDialog(context, amount: o.amount),
+                )),
               if (!isPaid) const SizedBox(width: 8),
               if (isInTransit || o.status == 'Delivered')
                 Expanded(child: _smallBtn(
@@ -646,6 +654,35 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ),
                 )),
             ]),
+            if (!isPaid && o.paymentMethod == 'GCash') ...[
+              const SizedBox(height: 8),
+              _smallBtn(
+                label: 'Verify GCash',
+                icon: Icons.verified_outlined,
+                color: AppColors.accent,
+                busy: _busyMarkPaid.contains(o.id),
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  final ref = await confirmGcashPayment(context, o);
+                  if (ref == null || !mounted) return;
+                  setState(() => _busyMarkPaid.add(o.id!));
+                  try {
+                    await FirestoreService.updateOrderPayment(o.id!, 'Paid',
+                        byUid: _currentUid ?? '',
+                        byName: _currentUserName ?? '',
+                        gcashRefNumber: ref,
+                        paymentMethod: 'GCash');
+                  } catch (e) {
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(friendlyError(e)),
+                      backgroundColor: AppColors.danger,
+                    ));
+                  } finally {
+                    if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
+                  }
+                },
+              ),
+            ],
 
             // SMS send button — shown when SMS is enabled and status has a template
             if (_smsEnabled && smsEligibleStatus(o.status)) ...[
@@ -754,10 +791,25 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       customerName: o.customerName,
       amount: o.amount,
       paidStatus: 'Delivered',
+      paymentMethod: o.paymentMethod,
       onPaid: () async {
         await FirestoreService.completeDeliveryAndPay(
           o.id!, 'Delivered',
           byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        if (o.isRefill) {
+          await FirestoreService.refillGallons(o.gallonIds);
+        } else {
+          await FirestoreService.autoRegisterGallons(
+            orderId: o.id!, customerId: o.customerId,
+            customerName: o.customerName, quantity: o.quantity,
+          );
+        }
+      },
+      onPaidWithRef: (ref) async {
+        await FirestoreService.completeDeliveryAndPay(
+          o.id!, 'Delivered',
+          byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+          gcashRefNumber: ref);
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {

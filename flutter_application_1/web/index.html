@@ -161,6 +161,36 @@
       w.print();
     }
 
+    // Resizes and JPEG-compresses an image dataUrl client-side.
+    // Returns a Promise<string> with a data:image/jpeg;base64,... url.
+    // maxSide: longest edge in pixels (800). qualityHigh/qualityLow: 0–1 JPEG quality.
+    function _resizeAndCompressQr(dataUrl, maxSide, qualityHigh, qualityLow, maxKb) {
+      return new Promise(function(resolve, reject) {
+        var img = new Image();
+        img.onload = function() {
+          var w = img.naturalWidth, h = img.naturalHeight;
+          if (w > maxSide || h > maxSide) {
+            if (w >= h) { h = Math.round(h * maxSide / w); w = maxSide; }
+            else        { w = Math.round(w * maxSide / h); h = maxSide; }
+          }
+          var canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          var out = canvas.toDataURL('image/jpeg', qualityHigh);
+          if (out.length * 0.75 / 1024 > maxKb) {
+            out = canvas.toDataURL('image/jpeg', qualityLow);
+          }
+          if (out.length * 0.75 / 1024 > maxKb) {
+            reject('too_large');
+          } else {
+            resolve(out);
+          }
+        };
+        img.onerror = function() { reject('load_error'); };
+        img.src = dataUrl;
+      });
+    }
+
     // Called by Flutter (via dart:js_interop) when the first real screen is
     // painted and ready.  Fades the HTML splash out over 150 ms then removes
     // it.  A 15 s safety timeout fires _alReady() even if Flutter never calls

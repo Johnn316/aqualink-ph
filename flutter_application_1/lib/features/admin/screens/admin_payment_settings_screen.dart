@@ -1,0 +1,449 @@
+import 'dart:async';
+import 'dart:js_interop';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:web/web.dart' as web;
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+
+// JS interop for the canvas resize helper defined in web/index.html.
+@JS('_resizeAndCompressQr')
+external JSPromise<JSString> _resizeAndCompressQrJs(
+    JSString dataUrl, int maxSide, double qualityHigh, double qualityLow,
+    int maxKb);
+
+class AdminPaymentSettingsScreen extends StatefulWidget {
+  const AdminPaymentSettingsScreen({super.key});
+
+  @override
+  State<AdminPaymentSettingsScreen> createState() =>
+      _AdminPaymentSettingsScreenState();
+}
+
+class _AdminPaymentSettingsScreenState
+    extends State<AdminPaymentSettingsScreen> {
+  final _nameCtrl   = TextEditingController();
+  final _numberCtrl = TextEditingController();
+
+  String? _qrDataUrl;   // currently saved QR (dataUrl from Firestore)
+  String? _pendingQr;   // newly picked/processed QR (not yet saved)
+  bool    _removeQr = false; // user requested removal
+
+  bool    _loading  = true;
+  bool    _saving   = false;
+  String? _error;
+  String? _qrError;
+
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    themeNotifier.removeListener(_onTheme);
+    _nameCtrl.dispose();
+    _numberCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onTheme() => setState(() {});
+
+  Future<void> _load() async {
+    try {
+      final results = await Future.wait([
+        FirestoreService.getAppConfig(),
+        FirestoreService.getGcashQr(),
+      ]);
+      final appData = results[0].data() as Map<String, dynamic>?;
+      final qrData  = results[1].data() as Map<String, dynamic>?;
+      if (mounted) {
+        setState(() {
+          _nameCtrl.text   = appData?['gcashAccountName']   as String? ?? '';
+          _numberCtrl.text = appData?['gcashAccountNumber'] as String? ?? '';
+          _qrDataUrl       = qrData?['image']               as String?;
+          _loading         = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() { _loading = false; _error = 'Failed to load settings.'; });
+    }
+  }
+
+  Future<void> _pickQrImage() async {
+    setState(() => _qrError = null);
+    try {
+      final dataUrl = await _pickFileAsDataUrl();
+      if (dataUrl == null) return;
+
+      // Resize + compress via JS canvas helper.
+      final jsResult = await _resizeAndCompressQrJs(
+        dataUrl.toJS, 800, 0.85, 0.55, 200,
+      ).toDart;
+      final processed = jsResult.toDart;
+
+      // Final size guard: ~200 KB limit.
+      if (processed.length * 0.75 / 1024 > 200) {
+        setState(() => _qrError = 'Image is too large after compression. Please use a simpler QR image.');
+        return;
+      }
+      setState(() { _pendingQr = processed; _removeQr = false; });
+    } catch (e) {
+      final msg = e.toString();
+      setState(() => _qrError = msg.contains('too_large')
+          ? 'Image is too large after compression. Please use a simpler QR image.'
+          : 'Could not process image. Use a PNG or JPEG under 2 MB.');
+    }
+  }
+
+  Future<String?> _pickFileAsDataUrl() async {
+    final input = web.document.createElement('input') as web.HTMLInputElement
+      ..type = 'file'
+      ..accept = 'image/png,image/jpeg';
+    web.document.body?.append(input);
+
+    final completer = Completer<String?>();
+    input.addEventListener('change', ((web.Event e) {
+      final files = input.files;
+      if (files == null || files.length == 0) {
+        completer.complete(null);
+        return;
+      }
+      final file = files.item(0);
+      if (file == null) { completer.complete(null); return; }
+      final reader = web.FileReader();
+      reader.addEventListener('load', ((web.Event e) {
+        final r = reader.result?.dartify();
+        completer.complete(r is String ? r : null);
+      }).toJS);
+      reader.addEventListener('error', ((web.Event e) {
+        completer.complete(null);
+      }).toJS);
+      reader.readAsDataURL(file);
+    }).toJS);
+
+    input.click();
+    final result = await completer.future;
+    try { input.remove(); } catch (_) {}
+    return result;
+  }
+
+  bool get _nameValid =>
+      _nameCtrl.text.trim().isNotEmpty &&
+      _nameCtrl.text.trim().length <= 60;
+
+  bool get _numberValid =>
+      RegExp(r'^09\d{9}$').hasMatch(_numberCtrl.text.trim());
+
+  bool get _canSave => !_saving && _nameValid && _numberValid;
+
+  Future<void> _save() async {
+    if (!_canSave) return;
+    setState(() => _saving = true);
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      await FirestoreService.saveGcashAccount(
+        name:      _nameCtrl.text.trim(),
+        number:    _numberCtrl.text.trim(),
+        updatedBy: uid,
+      );
+      if (_removeQr) {
+        await FirestoreService.removeGcashQr();
+        if (mounted) setState(() { _qrDataUrl = null; _removeQr = false; _pendingQr = null; });
+      } else if (_pendingQr != null) {
+        await FirestoreService.saveGcashQr(_pendingQr!, uid);
+        if (mounted) setState(() { _qrDataUrl = _pendingQr; _pendingQr = null; });
+      }
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Payment settings saved.'),
+            backgroundColor: AppColors.accent2,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Save failed: $e'),
+            backgroundColor: AppColors.danger,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return Container(
+        color: AppColors.bg,
+        child: Center(
+            child: CircularProgressIndicator(color: AppColors.accent)),
+      );
+    }
+
+    final qrPreview = _removeQr ? null : (_pendingQr ?? _qrDataUrl);
+
+    return Container(
+      color: AppColors.bg,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Header ──────────────────────────────────────────────────
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.phone_android_outlined,
+                    color: AppColors.accent, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Payment Settings',
+                    style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
+                Text('GCash account details shown to customers at checkout',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ]),
+            ]),
+
+            const SizedBox(height: 24),
+
+            if (_error != null)
+              Container(
+                margin: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.08),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(_error!,
+                    style: TextStyle(fontSize: 13, color: AppColors.danger)),
+              ),
+
+            // ── Account details card ─────────────────────────────────────
+            _card(children: [
+              _label('GCash Account Name'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _nameCtrl,
+                maxLength: 60,
+                style: TextStyle(fontSize: 14, color: AppColors.text),
+                onChanged: (_) => setState(() {}),
+                decoration: _inputDecor('e.g. Maria Santos'),
+              ),
+              const SizedBox(height: 14),
+              _label('GCash Number'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _numberCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(11),
+                ],
+                style: TextStyle(fontSize: 14, color: AppColors.text,
+                    fontFeatures: const [FontFeature('tnum')]),
+                onChanged: (_) => setState(() {}),
+                decoration: _inputDecor('09XXXXXXXXX'),
+              ),
+              if (_numberCtrl.text.isNotEmpty && !_numberValid)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Must be 09XXXXXXXXX (11 digits).',
+                      style: TextStyle(fontSize: 11, color: AppColors.danger)),
+                ),
+            ]),
+
+            const SizedBox(height: 16),
+
+            // ── QR image card ────────────────────────────────────────────
+            _card(children: [
+              Row(children: [
+                Text('GCash QR Code',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                const Spacer(),
+                if (qrPreview != null)
+                  TextButton.icon(
+                    onPressed: () => setState(() {
+                      _removeQr = true;
+                      _pendingQr = null;
+                    }),
+                    icon: Icon(Icons.delete_outline,
+                        size: 14, color: AppColors.danger),
+                    label: Text('Remove',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.danger)),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 10),
+              if (qrPreview != null) ...[
+                Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      qrPreview,
+                      width: 200, height: 200,
+                      fit: BoxFit.contain,
+                      errorBuilder: (ctx4, err, st) =>
+                          const Icon(Icons.broken_image,
+                              size: 60, color: Colors.grey),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Center(
+                  child: OutlinedButton.icon(
+                    icon: const Icon(Icons.refresh_rounded, size: 14),
+                    label: const Text('Replace QR',
+                        style: TextStyle(fontSize: 12)),
+                    onPressed: _pickQrImage,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.text2,
+                      side: BorderSide(color: AppColors.border),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ),
+              ] else ...[
+                Center(
+                  child: Container(
+                    width: 200, height: 140,
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2,
+                      border: Border.all(
+                          color: AppColors.border, style: BorderStyle.solid),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                      Icon(Icons.qr_code_2, size: 48, color: AppColors.muted),
+                      const SizedBox(height: 8),
+                      Text('No QR uploaded',
+                          style: TextStyle(
+                              fontSize: 12, color: AppColors.muted)),
+                    ]),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Center(
+                  child: ElevatedButton.icon(
+                    icon: const Icon(Icons.upload_rounded, size: 14),
+                    label: const Text('Upload QR Image',
+                        style: TextStyle(fontSize: 12)),
+                    onPressed: _pickQrImage,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      shape: const StadiumBorder(),
+                    ),
+                  ),
+                ),
+              ],
+              if (_qrError != null) ...[
+                const SizedBox(height: 8),
+                Text(_qrError!,
+                    style: TextStyle(fontSize: 12, color: AppColors.danger)),
+              ],
+              const SizedBox(height: 6),
+              Text('PNG or JPEG. Resized to 800 px and compressed to ≤200 KB.',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted)),
+            ]),
+
+            const SizedBox(height: 24),
+
+            // ── Save button ──────────────────────────────────────────────
+            SizedBox(
+              height: 44,
+              child: ElevatedButton(
+                onPressed: _canSave ? _save : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.accent.withValues(alpha: 0.4),
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                ),
+                child: _saving
+                    ? const SizedBox(
+                        width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Text('Save Settings',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+            ),
+
+            const SizedBox(height: 40),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _card({required List<Widget> children}) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+  );
+
+  Widget _label(String text) => Text(text,
+      style: TextStyle(fontSize: 11, color: AppColors.muted,
+          fontWeight: FontWeight.w600, letterSpacing: 0.3));
+
+  InputDecoration _inputDecor(String hint) => InputDecoration(
+    hintText: hint,
+    hintStyle: TextStyle(color: AppColors.muted, fontSize: 13),
+    counterText: '',
+    filled: true,
+    fillColor: AppColors.surface2,
+    border: OutlineInputBorder(
+      borderSide: BorderSide(color: AppColors.border),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: AppColors.border),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderSide: BorderSide(color: AppColors.accent, width: 1.5),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+  );
+}
