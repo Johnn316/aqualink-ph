@@ -984,4 +984,17 @@ class FirestoreService {
       expenses.add({...data, 'createdAt': FieldValue.serverTimestamp()});
 
   static Future<void> deleteExpense(String id) => expenses.doc(id).delete();
+
+  static Stream<QuerySnapshot> streamExpensesByMonth(DateTime month) {
+    final start = Timestamp.fromDate(DateTime(month.year, month.month, 1));
+    final end   = Timestamp.fromDate(DateTime(month.year, month.month + 1, 1));
+    return expenses
+        .where('date', isGreaterThanOrEqualTo: start)
+        .where('date', isLessThan: end)
+        .orderBy('date', descending: true)
+        .snapshots();
+  }
+
+  static Future<void> updateExpense(String id, Map<String, dynamic> data) =>
+      expenses.doc(id).update(data);
 }
