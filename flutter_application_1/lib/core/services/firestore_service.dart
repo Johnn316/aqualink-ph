@@ -185,6 +185,19 @@ class FirestoreService {
     return q.get();
   }
 
+  /// All non-historical orders with createdAt in [from, to).
+  /// Requires composite index: [isHistorical ASC, createdAt DESC].
+  static Future<QuerySnapshot> fetchOrdersInDateRange({
+    required DateTime from,
+    required DateTime to,
+  }) =>
+      (orders as CollectionReference<Map<String, dynamic>>)
+          .where('isHistorical', isEqualTo: false)
+          .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(from))
+          .where('createdAt', isLessThan: Timestamp.fromDate(to))
+          .orderBy('createdAt', descending: true)
+          .get();
+
   /// Total count of all finished (non-historical) orders for pagination totals.
   /// Returns 0 on error.
   static Future<int> fetchFinishedOrdersCount() async {

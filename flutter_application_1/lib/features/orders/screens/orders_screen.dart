@@ -581,39 +581,79 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   // ── CSV export ────────────────────────────────────────────────────────────
 
-  void _exportOrdersCsv() {
-    final orders = _filteredCache;
-    final now = DateTime.now();
-    final buf = StringBuffer();
-    buf.writeln('Date,Order ID,Customer,Type,Category,Qty,Amount (PHP),'
-        'Payment Method,Payment Status,Status');
-    for (final o in orders) {
-      buf.writeln([
-        _csvField(fmtDateTime(o.createdAt)),
-        _csvField(o.displayId),
-        _csvField(o.customerName),
-        _csvField(o.type),
-        _csvField(o.orderCategory),
-        '${o.quantity}',
-        o.amount.toStringAsFixed(2),
-        _csvField(o.paymentMethod),
-        _csvField(o.paymentStatus),
-        _csvField(o.status),
-      ].join(','));
+  bool _exportLoading = false;
+
+  Widget _exportCsvButton() => OutlinedButton.icon(
+        onPressed: _exportLoading ? null : _exportOrdersCsv,
+        icon: _exportLoading
+            ? const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.download_outlined, size: 14),
+        label: const Text('Export CSV'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: AppColors.border),
+          foregroundColor: AppColors.text2,
+        ),
+      );
+
+  Future<void> _exportOrdersCsv() async {
+    if (_exportLoading) return;
+    setState(() => _exportLoading = true);
+    try {
+      final now = DateTime.now();
+      final from = DateTime(now.year, now.month);
+      final to   = DateTime(now.year, now.month + 1);
+      final snap = await FirestoreService.fetchOrdersInDateRange(
+        from: from, to: to,
+      );
+      final allOrders = snap.docs
+          .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+          .toList();
+      final filtered = _filter(allOrders);
+      final buf = StringBuffer();
+      buf.writeln('Date,Order ID,Customer,Type,Category,Qty,Amount (PHP),'
+          'Payment Method,Payment Status,Status');
+      for (final o in filtered) {
+        buf.writeln([
+          _csvField(fmtDateTime(o.createdAt)),
+          _csvField(o.displayId),
+          _csvField(o.customerName),
+          _csvField(o.type),
+          _csvField(o.orderCategory),
+          '${o.quantity}',
+          o.amount.toStringAsFixed(2),
+          _csvField(o.paymentMethod),
+          _csvField(o.paymentStatus),
+          _csvField(o.status),
+        ].join(','));
+      }
+      final csv = '\u{FEFF}${buf.toString()}';
+      final blob = web.Blob(
+        [csv.toJS].toJS,
+        web.BlobPropertyBag(type: 'text/csv;charset=utf-8'),
+      );
+      final url      = web.URL.createObjectURL(blob);
+      final filename = 'aqualink-orders-${now.year}-'
+          '${now.month.toString().padLeft(2, '0')}.csv';
+      web.HTMLAnchorElement()
+        ..href = url
+        ..setAttribute('download', filename)
+        ..click();
+      web.URL.revokeObjectURL(url);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Export failed — please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportLoading = false);
     }
-    final csv = '\u{FEFF}${buf.toString()}';
-    final blob = web.Blob(
-      [csv.toJS].toJS,
-      web.BlobPropertyBag(type: 'text/csv;charset=utf-8'),
-    );
-    final url = web.URL.createObjectURL(blob);
-    final filename =
-        'aqualink-orders-${now.year}-${now.month.toString().padLeft(2, '0')}.csv';
-    web.HTMLAnchorElement()
-      ..href = url
-      ..setAttribute('download', filename)
-      ..click();
-    web.URL.revokeObjectURL(url);
   }
 
   String _csvField(String s) {
@@ -679,17 +719,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: _exportOrdersCsv,
-                      icon: const Icon(Icons.download_outlined, size: 14),
-                      label: const Text('Export CSV'),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 44),
-                        shape: const StadiumBorder(),
-                        side: BorderSide(color: AppColors.border),
-                        foregroundColor: AppColors.text2,
-                      ),
-                    ),
+                    _exportCsvButton(),
                   ]),
                 ]),
                 const SizedBox(height: 16),
@@ -952,17 +982,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: _exportOrdersCsv,
-                icon: const Icon(Icons.download_outlined, size: 14),
-                label: const Text('Export CSV'),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 44),
-                  shape: const StadiumBorder(),
-                  side: BorderSide(color: AppColors.border),
-                  foregroundColor: AppColors.text2,
-                ),
-              ),
+              _exportCsvButton(),
             ]),
           ]),
           const SizedBox(height: 16),
@@ -1270,17 +1290,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ]),
                   ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: _exportOrdersCsv,
-                  icon: const Icon(Icons.download_outlined, size: 14),
-                  label: const Text('Export CSV'),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 44),
-                    shape: const StadiumBorder(),
-                    side: BorderSide(color: AppColors.border),
-                    foregroundColor: AppColors.text2,
-                  ),
-                ),
+                _exportCsvButton(),
               ]),
               const SizedBox(height: 16),
               GridView.count(
