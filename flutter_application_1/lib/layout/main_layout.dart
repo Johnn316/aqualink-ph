@@ -9,12 +9,11 @@ import 'package:flutter_application_1/features/inventory/screens/inventory_scree
 import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
-import 'package:flutter_application_1/features/admin/screens/admin_sms_settings_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_password_resets_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
-import 'package:flutter_application_1/features/sms/screens/staff_sms_log_screen.dart';
+import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
 import 'package:flutter_application_1/core/widgets/app_logo.dart';
 
 class MainLayout extends StatefulWidget {
@@ -56,15 +55,13 @@ class _MainLayoutState extends State<MainLayout> {
       _NavItem(icon: Icons.inventory_2_rounded,    label: 'Inventory'),
       _NavItem(icon: Icons.people_rounded,                    label: 'Customers'),
       _NavItem(icon: Icons.chat_bubble_outline_rounded,       label: 'Inbox'),
-      _NavItem(icon: Icons.sms_outlined,                       label: 'SMS Log'),
+      _NavItem(icon: Icons.sms_outlined,                       label: 'SMS'),
       if (isAdmin)
         _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
       if (isAdmin)
         _NavItem(icon: Icons.payments_rounded,     label: 'Expenses'),
       if (isAdmin)
         _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
-      if (isAdmin)
-        _NavItem(icon: Icons.sms_outlined,             label: 'SMS Alerts'),
       if (isAdmin)
         _NavItem(icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
       if (isAdmin)
@@ -83,11 +80,10 @@ class _MainLayoutState extends State<MainLayout> {
       InventoryScreen(role: widget.role),
       CustomersScreen(role: widget.role),
       StaffConversationsScreen(role: widget.role),
-      const StaffSmsLogScreen(),
+      SmsScreen(role: widget.role),
       if (isAdmin) const AnalyticsScreen(),
       if (isAdmin) const ExpensesScreen(),
       if (isAdmin) const LogbookScreen(),
-      if (isAdmin) const AdminSmsSettingsScreen(),
       if (isAdmin) const AdminManageStaffScreen(),
       if (isAdmin) const AdminPasswordResetsScreen(),
     ];

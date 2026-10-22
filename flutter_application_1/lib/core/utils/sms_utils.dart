@@ -1,3 +1,5 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 // Status values that have SMS templates (mirrors resolveStatusKey in sms.ts).
@@ -66,22 +68,82 @@ String? buildSmsPreview(OrderModel o, Map<String, dynamic> smsConfig) {
     + reminder;
 }
 
-/// Human-readable explanation for a blocked/failed SMS reason code.
+// ---------------------------------------------------------------------------
+// Outcome classification
+// ---------------------------------------------------------------------------
+
+enum SmsOutcome { sent, notSent, failed }
+
+// Reason codes stored in errorMessage that indicate an intentional skip.
+const _skipCodes = {
+  'invalid_phone',
+  'rate_limit_exceeded',
+  'per_order_limit_reached',
+  'network_not_supported',  // may appear in older log entries
+};
+
+/// Classifies an smsLog document into SENT / NOT SENT / FAILED.
+SmsOutcome smsOutcome(bool success, String? errorMessage) {
+  if (success) return SmsOutcome.sent;
+  if (errorMessage == null || errorMessage.isEmpty) return SmsOutcome.failed;
+  if (_skipCodes.contains(errorMessage)) return SmsOutcome.notSent;
+  // Actual logged string for Smart/TNT/Sun rejection (see sms.ts logSms call).
+  if (errorMessage.startsWith('Network not supported')) return SmsOutcome.notSent;
+  return SmsOutcome.failed;
+}
+
+/// Icon for each outcome.
+IconData smsOutcomeIcon(SmsOutcome outcome) => switch (outcome) {
+  SmsOutcome.sent    => Icons.check_circle_outline,
+  SmsOutcome.notSent => Icons.info_outline,
+  SmsOutcome.failed  => Icons.warning_amber_outlined,
+};
+
+/// Accent colour for each outcome.
+Color smsOutcomeColor(SmsOutcome outcome) => switch (outcome) {
+  SmsOutcome.sent    => AppColors.accent2,
+  SmsOutcome.notSent => AppColors.muted,
+  SmsOutcome.failed  => AppColors.warn,
+};
+
+/// Short label used in badges / filter chips.
+String smsOutcomeLabel(SmsOutcome outcome) => switch (outcome) {
+  SmsOutcome.sent    => 'Sent',
+  SmsOutcome.notSent => 'Not sent',
+  SmsOutcome.failed  => 'Failed',
+};
+
+// ---------------------------------------------------------------------------
+// Human-readable reason strings
+// ---------------------------------------------------------------------------
+
+/// Plain-language explanation shown in order detail, snackbar, and log rows.
+/// Never shows raw reason codes.
 String smsBlockReason(String? reason) {
   return switch (reason) {
     'per_order_limit_reached' =>
-        'Limit reached: this order has already received 2 SMS messages.',
+        'Limit reached — this order has already received 2 SMS messages.',
     'rate_limit_exceeded' =>
-        'Daily limit reached for this phone number (30 SMS/day).',
+        'Daily limit reached for this phone number.',
     'network_not_supported' =>
         'Network not supported. Globe and DITO only with default Sender ID.',
-    'invalid_phone'  => 'Invalid phone number on this order.',
-    'sms_disabled'   => 'SMS notifications are currently disabled.',
-    'no_template'    => 'No SMS template for the current order status.',
+    'invalid_phone'     => 'Invalid or missing phone number.',
+    'sms_disabled'      => 'SMS notifications are currently disabled.',
+    'no_template'       => 'No SMS template for the current order status.',
     'idempotency_guard' =>
-        'Auto-trigger already attempted for this status. Use manual send to retry.',
+        'Auto-trigger already attempted for this status.',
     _ => reason ?? 'SMS was not sent.',
   };
+}
+
+/// Plain-language reason derived from a stored errorMessage field.
+/// Used in the SMS log tab and order detail SMS history rows.
+String smsLogReason(String? errorMessage) {
+  if (errorMessage == null || errorMessage.isEmpty) return 'SMS was not sent.';
+  if (errorMessage.startsWith('Network not supported')) {
+    return 'Network not supported — Globe and DITO only.';
+  }
+  return smsBlockReason(errorMessage);
 }
 
 /// Whether the current order status is eligible for a manual SMS send.

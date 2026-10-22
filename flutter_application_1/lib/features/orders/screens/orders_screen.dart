@@ -2704,13 +2704,14 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                 final sentAt  = (d['sentAt'] as Timestamp?)?.toDate();
                 final errMsg  = d['errorMessage'] as String?;
                 final timeStr = sentAt != null ? _formatDate(sentAt) : '—';
+                final outcome = smsOutcome(success, errMsg);
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Row(children: [
                     Icon(
-                      success ? Icons.check_circle_outline : Icons.error_outline,
+                      smsOutcomeIcon(outcome),
                       size: 13,
-                      color: success ? AppColors.accent2 : AppColors.danger,
+                      color: smsOutcomeColor(outcome),
                     ),
                     const SizedBox(width: 6),
                     Expanded(
@@ -2721,10 +2722,14 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             '$status · ${manual ? "Manual" : "Auto"}',
                             style: TextStyle(fontSize: 12, color: AppColors.text2),
                           ),
-                          if (!success && errMsg != null && errMsg.isNotEmpty)
-                            Text(errMsg,
-                                style: TextStyle(
-                                    fontSize: 11, color: AppColors.danger)),
+                          if (outcome != SmsOutcome.sent &&
+                              errMsg != null && errMsg.isNotEmpty)
+                            Text(
+                              smsLogReason(errMsg),
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: smsOutcomeColor(outcome)),
+                            ),
                         ],
                       ),
                     ),
