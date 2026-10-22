@@ -677,6 +677,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: AppColors.border),
         ),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Text('Send SMS to $firstName?',
             style: TextStyle(
                 fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
@@ -897,6 +898,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Text('Verify Customer?',
                 style: TextStyle(color: AppColors.text, fontSize: 16,
                     fontWeight: FontWeight.bold)),
@@ -946,6 +948,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Row(children: [
               Icon(Icons.lock_open_outlined, color: AppColors.warn, size: 18),
               const SizedBox(width: 8),
@@ -1002,6 +1005,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Row(children: [
               Icon(Icons.flag_rounded, color: AppColors.danger, size: 18),
               const SizedBox(width: 8),
@@ -1082,6 +1086,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Text(title,
                 style: TextStyle(color: AppColors.text, fontSize: 16,
                     fontWeight: FontWeight.bold)),

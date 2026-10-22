@@ -211,6 +211,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: AppColors.border),
         ),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Text(title,
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600,
                 color: AppColors.text)),

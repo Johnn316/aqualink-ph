@@ -1035,7 +1035,9 @@ class _QrScreenState extends State<QrScreen> {
           builder: (ctx, setS) => Dialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            child: Padding(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text(g.gallonCode,
@@ -1054,48 +1056,44 @@ class _QrScreenState extends State<QrScreen> {
                 const SizedBox(height: 12),
                 _statusChip(g.status),
                 const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    onPressed: printing ? null : () async {
-                      setS(() => printing = true);
-                      final messenger = ScaffoldMessenger.of(context);
-                      try {
-                        await printGallonLabels([g]);
-                        if (ctx.mounted) {
-                          Navigator.pop(ctx);
-                          messenger.showSnackBar(SnackBar(
-                              content: const Text('Label sent to printer'),
-                              backgroundColor: AppColors.accent2));
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: printing ? null : () => Navigator.pop(ctx),
+                      child: const Text('Close'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton.icon(
+                      onPressed: printing ? null : () async {
+                        setS(() => printing = true);
+                        final messenger = ScaffoldMessenger.of(context);
+                        try {
+                          await printGallonLabels([g]);
+                          if (ctx.mounted) {
+                            Navigator.pop(ctx);
+                            messenger.showSnackBar(SnackBar(
+                                content: const Text('Label sent to printer'),
+                                backgroundColor: AppColors.accent2));
+                          }
+                        } catch (_) {
+                          if (ctx.mounted) setS(() => printing = false);
                         }
-                      } catch (_) {
-                        if (ctx.mounted) setS(() => printing = false);
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent2,
-                        foregroundColor: Colors.white),
-                    icon: printing
-                        ? const SizedBox(width: 16, height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2,
-                                color: Colors.white))
-                        : const Icon(Icons.print_outlined, size: 16),
-                    label: const Text('Print QR Label'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: printing ? null : () => Navigator.pop(ctx),
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.accent,
-                        foregroundColor: Colors.white),
-                    child: const Text('Close'),
-                  ),
+                      },
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.accent2,
+                          foregroundColor: Colors.white),
+                      icon: printing
+                          ? const SizedBox(width: 16, height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2,
+                                  color: Colors.white))
+                          : const Icon(Icons.print_outlined, size: 16),
+                      label: const Text('Print QR Label'),
+                    ),
+                  ],
                 ),
               ]),
-            ),
+              )),
           ),
         );
       },
@@ -1116,7 +1114,7 @@ class _QrScreenState extends State<QrScreen> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
+              constraints: const BoxConstraints(maxWidth: 420),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Text('Register New Gallon',
                     style: TextStyle(color: AppColors.text,

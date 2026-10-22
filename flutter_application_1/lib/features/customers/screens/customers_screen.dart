@@ -825,6 +825,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Text(
               willBlock ? 'Block Customer?' : 'Unblock Customer?',
               style: TextStyle(color: AppColors.text, fontSize: 16,
@@ -961,6 +962,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           builder: (ctx, setS) => AlertDialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            constraints: const BoxConstraints(maxWidth: 420),
             title: Text(willVerify ? 'Mark as Verified?' : 'Remove Verification?',
                 style: TextStyle(color: AppColors.text, fontSize: 16,
                     fontWeight: FontWeight.bold)),
@@ -1085,6 +1087,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                         backgroundColor: AppColors.surface,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12)),
+                        constraints: const BoxConstraints(maxWidth: 420),
                         title: Row(children: [
                           Icon(Icons.warning_amber,
                               color: AppColors.warn, size: 18),
@@ -1267,6 +1270,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       builder: (dCtx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Text('Migrate Phone Formats',
             style: TextStyle(color: AppColors.text, fontSize: 15,
                 fontWeight: FontWeight.bold)),
@@ -1341,6 +1345,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       builder: (dCtx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Row(children: [
           Icon(
             errorMsg != null ? Icons.error_outline : Icons.check_circle_outline,
@@ -1471,7 +1476,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
     showDialog(context: context, builder: (_) => Dialog(
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
@@ -1525,7 +1532,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             )),
           ]),
         ]),
-      ),
+      )),
     ));
   }
 }

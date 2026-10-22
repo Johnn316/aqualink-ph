@@ -159,6 +159,7 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          constraints: const BoxConstraints(maxWidth: 420),
           title: Text('Reset Password',
               style: TextStyle(color: AppColors.text, fontSize: 15,
                   fontWeight: FontWeight.bold)),

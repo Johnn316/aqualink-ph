@@ -104,6 +104,8 @@ Future<String?> _pickCancelReason(BuildContext context) async {
         builder: (ctx, setS) => Dialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -204,7 +206,7 @@ Future<String?> _pickCancelReason(BuildContext context) async {
                 ),
               ]),
             ]),
-          ),
+          )),
         ),
       );
     },
@@ -2171,6 +2173,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
         builder: (ctx, setS) => Dialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2229,7 +2233,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 )),
               ]),
             ]),
-          ),
+          )),
         ),
       ),
     );
@@ -2244,6 +2248,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
           builder: (ctx, setS) => Dialog(
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -2297,7 +2303,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   )),
                 ]),
               ]),
-            ),
+            )),
           ),
         );
       },
@@ -2319,6 +2325,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Row(children: [
           Icon(Icons.warning_amber, color: AppColors.danger, size: 22),
           const SizedBox(width: 8),
@@ -2507,6 +2514,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(color: AppColors.border),
         ),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Text('Send SMS to ${o.customerName.split(' ').first}?',
             style: TextStyle(
                 fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
@@ -2702,7 +2710,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 520),
+        constraints: const BoxConstraints(maxWidth: 640),
         child: SingleChildScrollView(
           child: Padding(
             padding: const EdgeInsets.all(28),
@@ -3469,6 +3477,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
           backgroundColor: AppColors.surface,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          constraints: const BoxConstraints(maxWidth: 420),
           title: Text('Cancel Order?',
               style: TextStyle(color: AppColors.text, fontSize: 16)),
           content: Column(

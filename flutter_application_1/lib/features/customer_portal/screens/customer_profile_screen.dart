@@ -508,6 +508,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 420),
         title: Text('Sign Out?',
             style: TextStyle(color: AppColors.text, fontSize: 16,
                 fontWeight: FontWeight.bold)),

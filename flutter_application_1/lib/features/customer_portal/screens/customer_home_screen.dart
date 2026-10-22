@@ -56,6 +56,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             backgroundColor: AppColors.surface,
             shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14)),
+            child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
             child: Padding(
               padding: const EdgeInsets.all(20),
               child: Column(
@@ -185,7 +187,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ]),
                 ],
               ),
-            ),
+            )),
           );
         },
       ),

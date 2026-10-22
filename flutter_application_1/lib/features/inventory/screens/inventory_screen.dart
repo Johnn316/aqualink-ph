@@ -700,6 +700,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
       builder: (_) => Dialog(
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -735,7 +737,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               )),
             ]),
           ]),
-        ),
+        )),
       ),
     );
   }
