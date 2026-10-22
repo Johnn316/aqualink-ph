@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/analytics/forecast.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class AnalyticsScreen extends StatefulWidget {
@@ -617,8 +618,19 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           final isPhone   = w < 600;
 
           // ── Header ────────────────────────────────────────────────────────
-          final exportBtn = GestureDetector(
-            onTap: isLoading
+          final periodExpenseDocs = _expenseDocs.where((d) {
+            final ts = d['date'] as Timestamp?;
+            return ts != null && _isInPeriod(ts.toDate());
+          }).toList();
+          final exportFilename = _selectedPeriod == 'month'
+              ? 'aqualink-sales-${_viewMonth.year}-${_csvPad(_viewMonth.month)}.csv'
+              : _selectedPeriod == 'week'
+                  ? 'aqualink-sales-week-${_viewWeekStart.year}-'
+                      '${_csvPad(_viewWeekStart.month)}-'
+                      '${_csvPad(_viewWeekStart.day)}.csv'
+                  : 'aqualink-sales-$_viewYear.csv';
+          final exportBtn = OutlinedButton.icon(
+            onPressed: isLoading
                 ? null
                 : () => _exportCsv(
                     periodOrders: thisPeriod,
@@ -628,22 +640,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     netProfit: netProfit,
                     transactions: transactions,
                     periodLabel: periodLabel,
+                    periodExpenseDocs: periodExpenseDocs,
+                    filename: exportFilename,
                   ),
-            child: Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                  color: AppColors.surface2,
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(6)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.download_outlined,
-                    size: 13, color: AppColors.muted),
-                const SizedBox(width: 4),
-                Text('Export CSV',
-                    style: TextStyle(
-                        fontSize: 12, color: AppColors.text2)),
-              ]),
+            icon: const Icon(Icons.download_outlined, size: 14),
+            label: const Text('Export CSV'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              shape: const StadiumBorder(),
+              side: BorderSide(color: AppColors.border),
+              foregroundColor: AppColors.text2,
             ),
           );
 
@@ -1455,6 +1461,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     required double netProfit,
     required int transactions,
     required String periodLabel,
+    required List<Map<String, dynamic>> periodExpenseDocs,
+    required String filename,
   }) {
     final now = DateTime.now();
     const months = [
@@ -1468,16 +1476,26 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         'Order ID,Date,Customer,Type,Category,Payment Method,'
         'Payment Status,Order Status,Qty,Amount (PHP)');
     for (final o in periodOrders) {
-      final date = o.createdAt != null
-          ? '${o.createdAt!.year}-${_csvPad(o.createdAt!.month)}'
-              '-${_csvPad(o.createdAt!.day)}'
-          : '';
       buf.writeln([
-        _csvField(o.displayId), date, _csvField(o.customerName),
+        _csvField(o.displayId), _csvField(fmtDateTime(o.createdAt)),
+        _csvField(o.customerName),
         _csvField(o.type), _csvField(o.orderCategory),
         _csvField(o.paymentMethod), _csvField(o.paymentStatus),
         _csvField(o.status), '${o.quantity}',
         o.amount.toStringAsFixed(2),
+      ].join(','));
+    }
+    buf.writeln();
+
+    buf.writeln('=== Expenses ($periodLabel) ===');
+    buf.writeln('Date,Category,Description,Amount (PHP)');
+    for (final d in periodExpenseDocs) {
+      final ts = d['date'] as Timestamp?;
+      buf.writeln([
+        _csvField(fmtDateTime(ts?.toDate())),
+        _csvField((d['category'] as String?) ?? ''),
+        _csvField((d['description'] as String?) ?? ''),
+        ((d['amount'] as num?) ?? 0).toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
@@ -1503,9 +1521,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       [csv.toJS].toJS,
       web.BlobPropertyBag(type: 'text/csv;charset=utf-8'),
     );
-    final url      = web.URL.createObjectURL(blob);
-    final filename =
-        'aqualink_report_${now.year}-${_csvPad(now.month)}-${_csvPad(now.day)}.csv';
+    final url = web.URL.createObjectURL(blob);
     web.HTMLAnchorElement()
       ..href = url
       ..setAttribute('download', filename)

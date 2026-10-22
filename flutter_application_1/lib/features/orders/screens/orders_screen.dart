@@ -1,4 +1,6 @@
 ﻿import 'dart:async';
+import 'dart:js_interop';
+import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -577,6 +579,50 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
+  // ── CSV export ────────────────────────────────────────────────────────────
+
+  void _exportOrdersCsv() {
+    final orders = _filteredCache;
+    final now = DateTime.now();
+    final buf = StringBuffer();
+    buf.writeln('Date,Order ID,Customer,Type,Category,Qty,Amount (PHP),'
+        'Payment Method,Payment Status,Status');
+    for (final o in orders) {
+      buf.writeln([
+        _csvField(fmtDateTime(o.createdAt)),
+        _csvField(o.displayId),
+        _csvField(o.customerName),
+        _csvField(o.type),
+        _csvField(o.orderCategory),
+        '${o.quantity}',
+        o.amount.toStringAsFixed(2),
+        _csvField(o.paymentMethod),
+        _csvField(o.paymentStatus),
+        _csvField(o.status),
+      ].join(','));
+    }
+    final csv = '\u{FEFF}${buf.toString()}';
+    final blob = web.Blob(
+      [csv.toJS].toJS,
+      web.BlobPropertyBag(type: 'text/csv;charset=utf-8'),
+    );
+    final url = web.URL.createObjectURL(blob);
+    final filename =
+        'aqualink-orders-${now.year}-${now.month.toString().padLeft(2, '0')}.csv';
+    web.HTMLAnchorElement()
+      ..href = url
+      ..setAttribute('download', filename)
+      ..click();
+    web.URL.revokeObjectURL(url);
+  }
+
+  String _csvField(String s) {
+    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
+      return '"${s.replaceAll('"', '""')}"';
+    }
+    return s;
+  }
+
   // ── Tablet card layout (600–768px): lazy CustomScrollView ────────────────
 
   Widget _buildTabletPage(BuildContext context, List<OrderModel> orders) {
@@ -630,6 +676,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           const Text('New Order', style: TextStyle(
                               fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
                         ]),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _exportOrdersCsv,
+                      icon: const Icon(Icons.download_outlined, size: 14),
+                      label: const Text('Export CSV'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        shape: const StadiumBorder(),
+                        side: BorderSide(color: AppColors.border),
+                        foregroundColor: AppColors.text2,
                       ),
                     ),
                   ]),
@@ -891,6 +949,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     const Text('New Order', style: TextStyle(
                         fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
                   ]),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _exportOrdersCsv,
+                icon: const Icon(Icons.download_outlined, size: 14),
+                label: const Text('Export CSV'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  shape: const StadiumBorder(),
+                  side: BorderSide(color: AppColors.border),
+                  foregroundColor: AppColors.text2,
                 ),
               ),
             ]),
@@ -1198,6 +1268,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       const Text('New Order', style: TextStyle(
                           fontSize: 12, color: Colors.white, fontWeight: FontWeight.w600)),
                     ]),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _exportOrdersCsv,
+                  icon: const Icon(Icons.download_outlined, size: 14),
+                  label: const Text('Export CSV'),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 44),
+                    shape: const StadiumBorder(),
+                    side: BorderSide(color: AppColors.border),
+                    foregroundColor: AppColors.text2,
                   ),
                 ),
               ]),
