@@ -842,10 +842,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
               ),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: willBlock ? AppColors.danger : AppColors.accent2,
-                  foregroundColor: Colors.white,
-                ),
+                style: willBlock
+                    ? ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                        foregroundColor: AppColors.danger,
+                        shadowColor: Colors.transparent,
+                        elevation: 0,
+                        shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
+                      )
+                    : ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                      ),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -968,12 +976,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
               ),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: willVerify
-                      ? AppColors.accent2
-                      : AppColors.warn,
-                  foregroundColor: willVerify ? AppColors.onAccent2 : AppColors.onWarn,
-                ),
+                style: willVerify
+                    ? ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                      )
+                    : ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.warn.withValues(alpha: 0.08),
+                        foregroundColor: AppColors.warn,
+                        shadowColor: Colors.transparent,
+                        elevation: 0,
+                        shape: StadiumBorder(side: BorderSide(color: AppColors.warn.withValues(alpha: 0.30))),
+                      ),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -1093,8 +1107,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           ),
                           ElevatedButton(
                             style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.warn,
-                                foregroundColor: Colors.white),
+                                backgroundColor: AppColors.warn.withValues(alpha: 0.08),
+                                foregroundColor: AppColors.warn,
+                                shadowColor: Colors.transparent,
+                                elevation: 0,
+                                shape: StadiumBorder(side: BorderSide(color: AppColors.warn.withValues(alpha: 0.30)))),
                             onPressed: () => Navigator.pop(wCtx, true),
                             child: const Text('Proceed Anyway'),
                           ),
@@ -1495,7 +1512,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
             const SizedBox(width: 12),
             Expanded(child: ElevatedButton(
               style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                  backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                  foregroundColor: AppColors.danger,
+                  shadowColor: Colors.transparent,
+                  elevation: 0,
+                  shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
               onPressed: () async {
                 await FirestoreService.customers.doc(c.id).delete();
                 if (context.mounted) Navigator.pop(context);

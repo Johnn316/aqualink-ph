@@ -2269,7 +2269,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(width: 12),
                   Expanded(child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger, foregroundColor: Colors.white),
+                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                        foregroundColor: AppColors.danger,
+                        shadowColor: Colors.transparent,
+                        elevation: 0,
+                        shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
                     onPressed: working ? null : () async {
                       setS(() => working = true);
                       try {
@@ -2349,8 +2353,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white),
+                backgroundColor: AppColors.danger.withValues(alpha: 0.08),
+                foregroundColor: AppColors.danger,
+                shadowColor: Colors.transparent,
+                elevation: 0,
+                shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Cancel Order'),
           ),
@@ -3313,9 +3320,8 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   Widget _statusTimeline() {
     return LayoutBuilder(builder: (context, constraints) {
       // Compact fallback: icon row + current step label, no text under each icon.
-      // Triggers when each step would get < 46 px (long label steps like refill).
-      final perStep = constraints.maxWidth / _statusSteps.length;
-      if (perStep < 46 && _statusSteps.length > 4) {
+      // Triggers below 380 px (phone dialogs / narrow panes).
+      if (constraints.maxWidth < 380) {
         return _statusTimelineCompact();
       }
       return Row(children: List.generate(_statusSteps.length, (i) {
@@ -3340,17 +3346,24 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(step,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                    fontSize: 9,
-                    color: active
-                        ? AppColors.text
-                        : (done ? AppColors.accent2 : AppColors.muted),
-                    fontWeight:
-                        active ? FontWeight.w600 : FontWeight.normal)),
+            SizedBox(
+              width: double.infinity,
+              height: 28,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  step,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      fontSize: 9,
+                      color: active
+                          ? AppColors.text
+                          : (done ? AppColors.accent2 : AppColors.muted),
+                      fontWeight:
+                          active ? FontWeight.w600 : FontWeight.normal),
+                ),
+              ),
+            ),
           ])),
           if (i < _statusSteps.length - 1)
             Expanded(child: Container(

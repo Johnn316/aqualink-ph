@@ -121,6 +121,18 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
                 fontWeight: FontWeight.w500, fontSize: 14, fontFamily: 'Inter'),
           ),
         ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
       ),
       darkTheme: ThemeData(
         brightness: Brightness.dark,
@@ -155,6 +167,18 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             textStyle: const TextStyle(
                 fontWeight: FontWeight.w500, fontSize: 14, fontFamily: 'Inter'),
+          ),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: AppColors.accent,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            shape: const StadiumBorder(),
+            minimumSize: const Size(0, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: const TextStyle(
+                fontWeight: FontWeight.w600, fontSize: 14, fontFamily: 'Inter'),
           ),
         ),
       ),
