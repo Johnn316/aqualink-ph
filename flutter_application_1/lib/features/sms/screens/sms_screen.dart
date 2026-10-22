@@ -323,35 +323,25 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             MediaQuery.sizeOf(context).width < 600;
 
         return Column(children: [
-          // Summary + filter chips
+          // Summary stat cards + filter chips
           Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             color: AppColors.bg,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Summary line
-                Wrap(spacing: 8, runSpacing: 6, children: [
-                  _summaryChip(
-                    label: 'Sent $countSent',
-                    icon: smsOutcomeIcon(SmsOutcome.sent),
-                    color: smsOutcomeColor(SmsOutcome.sent),
-                  ),
-                  _summaryChip(
-                    label: 'Not sent $countNotSent',
-                    icon: smsOutcomeIcon(SmsOutcome.notSent),
-                    color: smsOutcomeColor(SmsOutcome.notSent),
-                  ),
-                  _summaryChip(
-                    label: 'Failed $countFailed',
-                    icon: smsOutcomeIcon(SmsOutcome.failed),
-                    color: smsOutcomeColor(SmsOutcome.failed),
-                  ),
-                  Text('  last 30 days',
-                      style: AppTextStyles.micro),
+                // KPI stat cards (tap to filter)
+                Row(children: [
+                  _statCard(SmsOutcome.sent,    countSent),
+                  const SizedBox(width: 10),
+                  _statCard(SmsOutcome.notSent, countNotSent),
+                  const SizedBox(width: 10),
+                  _statCard(SmsOutcome.failed,  countFailed),
                 ]),
+                const SizedBox(height: 4),
+                Text('Last 30 days', style: AppTextStyles.micro),
                 const SizedBox(height: 10),
-                // Filter chips
+                // Filter chips (All + per-outcome)
                 Wrap(spacing: 6, children: [
                   _filterChip('All', null),
                   _filterChip('Sent',     SmsOutcome.sent),
@@ -384,20 +374,54 @@ class _SmsLogTabState extends State<_SmsLogTab> {
     );
   }
 
-  Widget _summaryChip({
-    required String label,
-    required IconData icon,
-    required Color color,
-  }) =>
-      Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 12, color: color),
-        const SizedBox(width: 4),
-        Text(label,
-            style: TextStyle(
-                fontSize: 12,
-                color: color,
-                fontWeight: FontWeight.w600)),
-      ]);
+  Widget _statCard(SmsOutcome outcome, int count) {
+    final color    = smsOutcomeColor(outcome);
+    final label    = smsOutcomeLabel(outcome);
+    final isActive = _filter == outcome;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() {
+          _filter      = isActive ? null : outcome;
+          _currentPage = 1;
+        }),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: isActive
+                ? color.withValues(alpha: 0.12)
+                : AppColors.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isActive
+                  ? color.withValues(alpha: 0.4)
+                  : AppColors.border,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Icon(smsOutcomeIcon(outcome), size: 14, color: color),
+                const SizedBox(width: 5),
+                Text(label,
+                    style: TextStyle(
+                        fontSize: 11, color: AppColors.muted)),
+              ]),
+              const SizedBox(height: 4),
+              Text(
+                count.toString(),
+                style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                    height: 1.1),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _filterChip(String label, SmsOutcome? value) {
     final isActive = _filter == value;
@@ -441,14 +465,13 @@ class _SmsLogTabState extends State<_SmsLogTab> {
       controller: _scrollCtrl,
       padding: const EdgeInsets.all(16),
       itemCount: docs.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 6),
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (_, i) {
         final doc  = docs[i];
         final d    = doc.data() as Map<String, dynamic>;
         final success      = d['success']      as bool?   ?? false;
         final errorMsg     = d['errorMessage'] as String?;
         final outcome      = smsOutcome(success, errorMsg);
-        final manual       = d['manual']       as bool?   ?? false;
         final customerName = d['customerName'] as String? ?? '—';
         final orderId      = d['orderId']      as String? ?? '';
         final status       = d['status']       as String? ?? '—';
@@ -456,72 +479,73 @@ class _SmsLogTabState extends State<_SmsLogTab> {
         final displayId    = orderId.length >= 6
             ? 'ORD-${orderId.substring(0, 6).toUpperCase()}'
             : orderId.toUpperCase();
+        final reason = (errorMsg != null && errorMsg.isNotEmpty)
+            ? smsLogReason(errorMsg)
+            : null;
 
         return GestureDetector(
           onTap: () => _showMessageDialog(context, d, outcome),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: AppColors.border),
             ),
-            child: Row(children: [
-              Container(
-                width: 32, height: 32,
-                decoration: BoxDecoration(
-                  color: smsOutcomeColor(outcome).withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Line 1: customer name + order ID
+                Row(children: [
+                  Expanded(
+                    child: Text(
+                      customerName,
+                      style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.text),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    displayId,
+                    style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.accent,
+                        fontFeatures: const [FontFeature('tnum')]),
+                  ),
+                ]),
+                const SizedBox(height: 3),
+                // Line 2: order status · sent time
+                Text(
+                  sentAt != null
+                      ? '$status · ${_fmtCompact(sentAt)}'
+                      : status,
+                  style: TextStyle(fontSize: 13, color: AppColors.text2),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                child: Icon(smsOutcomeIcon(outcome),
-                    size: 16, color: smsOutcomeColor(outcome)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(children: [
-                      Expanded(
-                        child: Text(customerName,
-                            style: AppTextStyles.cardTitle,
-                            overflow: TextOverflow.ellipsis),
-                      ),
-                      const SizedBox(width: 6),
-                      _outcomeBadge(outcome),
-                      const SizedBox(width: 4),
-                      _badge(
-                        manual ? 'Manual' : 'Auto',
-                        manual ? AppColors.accent : AppColors.muted,
-                      ),
-                    ]),
-                    const SizedBox(height: 2),
-                    Text('$displayId · $status',
-                        style: AppTextStyles.tableCell),
-                    if (outcome != SmsOutcome.sent &&
-                        errorMsg != null &&
-                        errorMsg.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        smsLogReason(errorMsg),
-                        style: AppTextStyles.micro
-                            .copyWith(color: smsOutcomeColor(outcome)),
+                const SizedBox(height: 7),
+                // Line 3: result chip + one-line reason
+                Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                  _outcomeBadge(outcome),
+                  if (outcome != SmsOutcome.sent && reason != null) ...[
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        reason,
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.text2),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                    ],
+                    ),
                   ],
-                ),
-              ),
-              if (sentAt != null) ...[
-                const SizedBox(width: 8),
-                Text(
-                  _fmtShort(sentAt),
-                  style: AppTextStyles.label,
-                  textAlign: TextAlign.right,
-                ),
+                ]),
               ],
-            ]),
+            ),
           ),
         );
       },
@@ -532,22 +556,27 @@ class _SmsLogTabState extends State<_SmsLogTab> {
   Widget _desktopTable(List<QueryDocumentSnapshot> docs) {
     if (docs.isEmpty) return _emptyFiltered();
 
-    final colDate     = const FlexColumnWidth(1.3);
-    final colCustomer = const FlexColumnWidth(1.6);
-    final colOrder    = const FlexColumnWidth(1.2);
-    final colStatus   = const FlexColumnWidth(1.4);
-    final colTrigger  = const FlexColumnWidth(0.8);
-    final colResult   = const FlexColumnWidth(1.0);
+    // Column widths: 16 / 20 / 14 / 16 / 10 / 24 %
+    const colWidths = <int, TableColumnWidth>{
+      0: FlexColumnWidth(1.6),
+      1: FlexColumnWidth(2.0),
+      2: FlexColumnWidth(1.4),
+      3: FlexColumnWidth(1.6),
+      4: FlexColumnWidth(1.0),
+      5: FlexColumnWidth(2.4),
+    };
 
     Widget headerCell(String label) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Text(label.toUpperCase(),
           style: TextStyle(
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: FontWeight.w600,
               color: AppColors.muted,
               letterSpacing: 0.8)),
     );
+
+    const hoverColor = Color(0x0A000000); // subtle tint in both themes
 
     return SingleChildScrollView(
       controller: _scrollCtrl,
@@ -560,14 +589,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             border: Border.all(color: AppColors.border),
           ),
           child: Table(
-            columnWidths: {
-              0: colDate,
-              1: colCustomer,
-              2: colOrder,
-              3: colStatus,
-              4: colTrigger,
-              5: colResult,
-            },
+            columnWidths: colWidths,
             children: [
               // Header row
               TableRow(
@@ -586,7 +608,9 @@ class _SmsLogTabState extends State<_SmsLogTab> {
                 ],
               ),
               // Data rows
-              ...docs.map((doc) {
+              ...docs.asMap().entries.map((entry) {
+                final i   = entry.key;
+                final doc = entry.value;
                 final d    = doc.data() as Map<String, dynamic>;
                 final success      = d['success']      as bool?   ?? false;
                 final errorMsg     = d['errorMessage'] as String?;
@@ -599,87 +623,97 @@ class _SmsLogTabState extends State<_SmsLogTab> {
                 final displayId    = orderId.length >= 6
                     ? 'ORD-${orderId.substring(0, 6).toUpperCase()}'
                     : orderId.toUpperCase();
+                final reason = (errorMsg != null && errorMsg.isNotEmpty)
+                    ? smsLogReason(errorMsg)
+                    : null;
+                final isLast   = i == docs.length - 1;
+                final zebraClr = i.isOdd
+                    ? AppColors.surface2.withValues(alpha: 0.45)
+                    : null;
+
+                InkWell cell(Widget child) => InkWell(
+                  onTap: () => _showMessageDialog(context, d, outcome),
+                  hoverColor: hoverColor,
+                  child: child,
+                );
 
                 return TableRow(
                   decoration: BoxDecoration(
-                    border: Border(
-                        bottom: BorderSide(
-                            color: AppColors.border.withValues(alpha: 0.5))),
+                    color: zebraClr,
+                    border: isLast
+                        ? null
+                        : Border(
+                            bottom: BorderSide(color: AppColors.border)),
                   ),
                   children: [
-                    // Date & Time
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
-                        child: Text(
-                          sentAt != null ? fmtDateTime(sentAt) : '—',
+                    // Date & Time — text2, tabular
+                    _tableCell(cell(
+                      Text(
+                        sentAt != null ? fmtDateTime(sentAt) : '—',
+                        style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.text2,
+                            fontFeatures: const [FontFeature('tnum')]),
+                      ),
+                    )),
+                    // Customer — primary text, bold
+                    _tableCell(cell(
+                      Text(customerName,
                           style: TextStyle(
-                              fontSize: 11,
-                              color: AppColors.text2,
-                              fontFeatures: const [FontFeature('tnum')]),
-                        ),
-                      ),
-                    ),
-                    // Customer
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
-                        child: Text(customerName,
-                            style: AppTextStyles.tableCell,
-                            overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                    // Order
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
-                        child: Text(displayId,
-                            style: AppTextStyles.tableCell),
-                      ),
-                    ),
-                    // Status
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
-                        child: Text(status,
-                            style: AppTextStyles.tableCell,
-                            overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                    // Trigger
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.text),
+                          overflow: TextOverflow.ellipsis),
+                    )),
+                    // Order ID — accent, bold, tabular
+                    _tableCell(cell(
+                      Text(displayId,
+                          style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.accent,
+                              fontFeatures: const [FontFeature('tnum')])),
+                    )),
+                    // Status — text2
+                    _tableCell(cell(
+                      Text(status,
+                          style: TextStyle(
+                              fontSize: 14, color: AppColors.text2),
+                          overflow: TextOverflow.ellipsis),
+                    )),
+                    // Trigger — sized pill, left-aligned
+                    _tableCell(cell(
+                      Align(
+                        alignment: Alignment.centerLeft,
                         child: _badge(
                           manual ? 'Manual' : 'Auto',
                           manual ? AppColors.accent : AppColors.muted,
                         ),
                       ),
-                    ),
-                    // Result
-                    _tableCell(
-                      InkWell(
-                        onTap: () => _showMessageDialog(context, d, outcome),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _outcomeBadge(outcome),
-                            if (outcome != SmsOutcome.sent &&
-                                errorMsg != null &&
-                                errorMsg.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(
-                                smsLogReason(errorMsg),
-                                style: AppTextStyles.micro.copyWith(
-                                    color: smsOutcomeColor(outcome)),
-                                maxLines: 2,
+                    )),
+                    // Result — chip + one-line reason with tooltip
+                    _tableCell(cell(
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _outcomeBadge(outcome),
+                          if (outcome != SmsOutcome.sent && reason != null) ...[
+                            const SizedBox(height: 3),
+                            Tooltip(
+                              message: reason,
+                              child: Text(
+                                reason,
+                                style: TextStyle(
+                                    fontSize: 13, color: AppColors.text2),
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
-                            ],
+                            ),
                           ],
-                        ),
+                        ],
                       ),
-                    ),
+                    )),
                   ],
                 );
               }),
@@ -691,8 +725,9 @@ class _SmsLogTabState extends State<_SmsLogTab> {
   }
 
   Widget _tableCell(Widget child) => TableCell(
+    verticalAlignment: TableCellVerticalAlignment.middle,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       child: child,
     ),
   );
@@ -740,13 +775,14 @@ class _SmsLogTabState extends State<_SmsLogTab> {
     ),
   );
 
-  String _fmtShort(DateTime dt) {
+  // Single-line compact date for phone cards: "Nov 3 · 2:30 PM"
+  String _fmtCompact(DateTime dt) {
     const months = ['Jan','Feb','Mar','Apr','May','Jun',
                     'Jul','Aug','Sep','Oct','Nov','Dec'];
     final h    = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
     final m    = dt.minute.toString().padLeft(2, '0');
     final ampm = dt.hour >= 12 ? 'PM' : 'AM';
-    return '${months[dt.month - 1]} ${dt.day}\n$h:$m $ampm';
+    return '${months[dt.month - 1]} ${dt.day} · $h:$m $ampm';
   }
 }
 
