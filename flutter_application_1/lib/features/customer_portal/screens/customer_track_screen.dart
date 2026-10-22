@@ -178,15 +178,12 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
                               }
                             : null,
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                          foregroundColor: AppColors.danger,
-                          shadowColor: Colors.transparent,
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
                           elevation: 0,
-                          side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)),
                           disabledBackgroundColor:
-                              AppColors.danger.withValues(alpha: 0.04),
-                          disabledForegroundColor:
-                              AppColors.danger.withValues(alpha: 0.4),
+                              AppColors.danger.withValues(alpha: 0.30),
+                          disabledForegroundColor: Colors.white54,
                         ),
                         child: const Text('Cancel Order',
                             style: TextStyle(fontWeight: FontWeight.w600)),

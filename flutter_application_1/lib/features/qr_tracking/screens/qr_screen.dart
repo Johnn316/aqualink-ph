@@ -704,11 +704,9 @@ class _QrScreenState extends State<QrScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                    foregroundColor: AppColors.danger,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -718,9 +716,9 @@ class _QrScreenState extends State<QrScreen> {
                   }
                 },
                 child: working
-                    ? SizedBox(width: 16, height: 16,
+                    ? const SizedBox(width: 16, height: 16,
                         child: CircularProgressIndicator(strokeWidth: 2,
-                            color: AppColors.danger))
+                            color: Colors.white))
                     : const Text('Delete'),
               ),
             ],

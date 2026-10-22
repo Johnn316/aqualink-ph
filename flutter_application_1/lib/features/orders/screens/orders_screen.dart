@@ -196,11 +196,9 @@ Future<String?> _pickCancelReason(BuildContext context) async {
                             Navigator.pop(ctx, r);
                           },
                     style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                        foregroundColor: AppColors.danger,
-                        shadowColor: Colors.transparent,
-                        elevation: 0,
-                        side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        elevation: 0),
                     child: const Text('Continue'),
                   ),
                 ),
@@ -2275,11 +2273,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(width: 12),
                   Expanded(child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                        foregroundColor: AppColors.danger,
-                        shadowColor: Colors.transparent,
-                        elevation: 0,
-                        shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
+                        backgroundColor: AppColors.danger,
+                        foregroundColor: Colors.white,
+                        elevation: 0),
                     onPressed: working ? null : () async {
                       setS(() => working = true);
                       try {
@@ -2360,11 +2356,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                foregroundColor: AppColors.danger,
-                shadowColor: Colors.transparent,
-                elevation: 0,
-                shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                elevation: 0),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Cancel Order'),
           ),
@@ -3506,11 +3500,9 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
             ),
             ElevatedButton(
               style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                  foregroundColor: AppColors.danger,
-                  shadowColor: Colors.transparent,
-                  elevation: 0,
-                  side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  elevation: 0),
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text('Cancel Order'),
             ),

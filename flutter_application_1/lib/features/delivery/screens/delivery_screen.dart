@@ -968,11 +968,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.warn.withValues(alpha: 0.08),
-                    foregroundColor: AppColors.warn,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    shape: StadiumBorder(side: BorderSide(color: AppColors.warn.withValues(alpha: 0.30)))),
+                    backgroundColor: AppColors.accent2,
+                    foregroundColor: Colors.white,
+                    elevation: 0),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -1042,11 +1040,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                    foregroundColor: AppColors.danger,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    shape: StadiumBorder(side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30)))),
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -1099,9 +1095,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: confirmColor.withValues(alpha: 0.10),
-                    foregroundColor: confirmColor,
-                    shadowColor: Colors.transparent,
+                    backgroundColor: confirmColor,
+                    foregroundColor: Colors.white,
                     elevation: 0),
                 onPressed: working ? null : () async {
                   setS(() => working = true);

@@ -240,7 +240,11 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Text('Cancel',
                         style: TextStyle(color: AppColors.muted)),
                   ),
-                  TextButton(
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        elevation: 0),
                     onPressed: loading
                         ? null
                         : () async {
@@ -273,15 +277,12 @@ class _LoginScreenState extends State<LoginScreen> {
                             }
                           },
                     child: loading
-                        ? SizedBox(
+                        ? const SizedBox(
                             width: 16, height: 16,
                             child: CircularProgressIndicator(
-                                strokeWidth: 2, color: AppColors.accent),
+                                strokeWidth: 2, color: Colors.white),
                           )
-                        : Text('Send Link',
-                            style: TextStyle(
-                                color: AppColors.accent,
-                                fontWeight: FontWeight.w600)),
+                        : const Text('Send Link'),
                   ),
                 ],
         ),

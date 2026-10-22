@@ -519,13 +519,16 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
             onPressed: () => Navigator.pop(ctx),
             child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
           ),
-          TextButton(
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                elevation: 0),
             onPressed: () {
               Navigator.pop(ctx);
               AuthService.signOut();
             },
-            child: Text('Sign Out',
-                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+            child: const Text('Sign Out'),
           ),
         ],
       ),

@@ -724,11 +724,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
               const SizedBox(width: 12),
               Expanded(child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger.withValues(alpha: 0.08),
-                    foregroundColor: AppColors.danger,
-                    shadowColor: Colors.transparent,
-                    elevation: 0,
-                    side: BorderSide(color: AppColors.danger.withValues(alpha: 0.30))),
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0),
                 onPressed: () async {
                   await FirestoreService.deleteInventoryItem(item.id!);
                   if (context.mounted) Navigator.pop(context);

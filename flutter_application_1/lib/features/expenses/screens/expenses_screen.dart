@@ -111,10 +111,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             onPressed: () => Navigator.pop(context, false),
             child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
           ),
-          TextButton(
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                elevation: 0),
             onPressed: () => Navigator.pop(context, true),
-            child: Text('Delete',
-                style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.w600)),
+            child: const Text('Delete'),
           ),
         ],
       ),
