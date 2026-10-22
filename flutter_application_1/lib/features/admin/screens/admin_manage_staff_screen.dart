@@ -82,9 +82,9 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           'First name, last name, email, and password are required.');
       return;
     }
-    if (pass.length < 6) {
+    if (pass.length < 8) {
       setState(() =>
-          _createError = 'Password must be at least 6 characters.');
+          _createError = 'Password must be at least 8 characters.');
       return;
     }
 
@@ -130,7 +130,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         'email-already-in-use' =>
             'That email is already registered to another account.',
         'invalid-email'  => 'Enter a valid email address.',
-        'weak-password'  => 'Password is too weak — use at least 6 characters.',
+        'weak-password'  => 'Password is too weak — use at least 8 characters.',
         _                => 'Auth error (${e.code}): ${e.message}',
       });
     } catch (e) {
