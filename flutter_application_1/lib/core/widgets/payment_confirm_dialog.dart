@@ -1,6 +1,7 @@
 ﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 /// Shows a confirmation dialog before any payment-status toggle.
@@ -80,7 +81,9 @@ class _GcashPayConfirmDialog extends StatefulWidget {
 
 class _GcashPayConfirmDialogState extends State<_GcashPayConfirmDialog> {
   final _refCtrl = TextEditingController();
-  bool _valid = false;
+  bool    _valid           = false;
+  bool    _checking        = false;
+  String? _duplicateOrderId;  // set when a duplicate ref is found
 
   @override
   void dispose() {
@@ -89,6 +92,20 @@ class _GcashPayConfirmDialogState extends State<_GcashPayConfirmDialog> {
   }
 
   bool _isValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
+
+  Future<void> _confirmWithDupCheck() async {
+    final ref = _refCtrl.text.trim();
+    setState(() => _checking = true);
+    final dup = await FirestoreService.findOrderByGcashRef(
+        ref, excludeOrderId: widget.order.id ?? '');
+    if (!mounted) return;
+    if (dup != null) {
+      setState(() { _checking = false; _duplicateOrderId = dup; });
+      return;
+    }
+    setState(() => _checking = false);
+    Navigator.pop(context, ref);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -156,6 +173,58 @@ class _GcashPayConfirmDialogState extends State<_GcashPayConfirmDialog> {
             child: Text('Must be 10–13 digits.',
                 style: TextStyle(fontSize: 11, color: AppColors.danger)),
           ),
+        if (_duplicateOrderId != null) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.1),
+              border: Border.all(
+                  color: AppColors.warn.withValues(alpha: 0.5)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This reference was already used on $_duplicateOrderId.',
+                  style: TextStyle(fontSize: 12, color: AppColors.warn,
+                      fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                          foregroundColor: AppColors.muted,
+                          padding: EdgeInsets.zero),
+                      onPressed: () =>
+                          setState(() => _duplicateOrderId = null),
+                      child: const Text('Go Back',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.warn,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                      onPressed: () => Navigator.pop(
+                          context, _refCtrl.text.trim()),
+                      child: const Text('Mark as Paid Anyway',
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ],
       ]),
       actions: [
         TextButton(
@@ -168,11 +237,16 @@ class _GcashPayConfirmDialogState extends State<_GcashPayConfirmDialog> {
               backgroundColor: _valid ? AppColors.accent2 : AppColors.border,
               foregroundColor: Colors.white,
               elevation: 0),
-          onPressed: _valid
-              ? () => Navigator.pop(context, _refCtrl.text.trim())
+          onPressed: (_valid && !_checking && _duplicateOrderId == null)
+              ? _confirmWithDupCheck
               : null,
-          child: const Text('Confirm Paid',
-              style: TextStyle(fontWeight: FontWeight.w600)),
+          child: _checking
+              ? const SizedBox(
+                  width: 14, height: 14,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white))
+              : const Text('Confirm Paid',
+                  style: TextStyle(fontWeight: FontWeight.w600)),
         ),
       ],
     );

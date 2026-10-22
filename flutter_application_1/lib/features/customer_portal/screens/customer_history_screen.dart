@@ -380,12 +380,23 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
             ])
           else if (status != 'Cancelled')
             Row(children: [
-              Icon(Icons.pending_outlined, size: 12,
-                  color: AppColors.warn),
+              Icon(
+                (payMethod == 'GCash' &&
+                    (status == 'Delivered' || status == 'Picked Up'))
+                    ? Icons.hourglass_top_rounded
+                    : Icons.pending_outlined,
+                size: 12,
+                color: AppColors.warn,
+              ),
               const SizedBox(width: 3),
-              Text('Unpaid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
-                  style: AppTextStyles.bodySmall.copyWith(
-                      color: AppColors.warn, fontWeight: FontWeight.w600)),
+              Text(
+                (payMethod == 'GCash' &&
+                    (status == 'Delivered' || status == 'Picked Up'))
+                    ? 'Payment being verified'
+                    : 'Unpaid${payMethod.isNotEmpty ? ' · $payMethod' : ''}',
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.warn, fontWeight: FontWeight.w600),
+              ),
             ]),
         ]),
 

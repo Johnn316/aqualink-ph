@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +21,11 @@ class AdminPaymentSettingsScreen extends StatefulWidget {
   @override
   State<AdminPaymentSettingsScreen> createState() =>
       _AdminPaymentSettingsScreenState();
+}
+
+Uint8List _dataUrlBytes(String dataUrl) {
+  final comma = dataUrl.indexOf(',');
+  return base64Decode(dataUrl.substring(comma + 1));
 }
 
 class _AdminPaymentSettingsScreenState
@@ -89,6 +95,12 @@ class _AdminPaymentSettingsScreenState
       // Final size guard: ~200 KB limit.
       if (processed.length * 0.75 / 1024 > 200) {
         setState(() => _qrError = 'Image is too large after compression. Please use a simpler QR image.');
+        return;
+      }
+      // Verify the stored data URL is a PNG or JPEG.
+      if (!processed.startsWith('data:image/png;base64,') &&
+          !processed.startsWith('data:image/jpeg;base64,')) {
+        setState(() => _qrError = 'Only PNG and JPEG images are accepted.');
         return;
       }
       setState(() { _pendingQr = processed; _removeQr = false; });
@@ -303,8 +315,8 @@ class _AdminPaymentSettingsScreenState
                 Center(
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.network(
-                      qrPreview,
+                    child: Image.memory(
+                      _dataUrlBytes(qrPreview),
                       width: 200, height: 200,
                       fit: BoxFit.contain,
                       errorBuilder: (ctx4, err, st) =>

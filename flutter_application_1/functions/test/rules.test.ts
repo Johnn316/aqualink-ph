@@ -718,6 +718,49 @@ describe('orders/{orderId}', () => {
       }),
     );
   });
+
+  // ── GCash payment verification ──────────────────────────────────────────────
+
+  // Exact payload FirestoreService.updateOrderPayment() writes when a staff
+  // member marks a GCash order as Paid (isAdminOrStaff() covers any field set).
+  it('allow: staff verifies GCash payment (exact updateOrderPayment payload)', async () => {
+    await seedOrder('ord-gcash', {
+      status: 'Delivered', paymentMethod: 'GCash', paymentStatus: 'Unpaid',
+    });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord-gcash'), {
+        paymentStatus:  'Paid',
+        paymentMethod:  'GCash',
+        gcashRefNumber: '12345678901',
+        paidBy:         UID.staff,
+        paidByName:     'Staff Member',
+        paidAt:         serverTimestamp(),
+        updatedAt:      serverTimestamp(),
+      }),
+    );
+  });
+
+  // Customer update rule: hasOnly([cancel fields]) — paymentStatus not in list.
+  it('deny: customer sets paymentStatus on own delivered order', async () => {
+    await seedOrder('ord1', {
+      customerId: UID.cust, status: 'Delivered', paymentStatus: 'Unpaid',
+    });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), {
+        paymentStatus: 'Paid', updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  // Customer update rule: gcashRefNumber not in the allowed cancel-field list.
+  it('deny: customer sets gcashRefNumber on own pending order', async () => {
+    await seedOrder('ord1', { customerId: UID.cust, status: 'Pending' });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), {
+        gcashRefNumber: '12345678901',
+      }),
+    );
+  });
 });
 
 // ══ inventory/{itemId} ═══════════════════════════════════════════════════════
@@ -998,6 +1041,62 @@ describe('config/{doc}', () => {
   it('allow: admin writes config', async () => {
     await assertSucceeds(
       setDoc(doc(asAdmin().firestore(), 'config', 'sms'), { enabled: true }),
+    );
+  });
+
+  // ── GCash config: config/gcashQr and config/app gcash fields ─────────────
+
+  it('allow: signed-in customer reads config/gcashQr', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'gcashQr'), {
+        image: 'data:image/jpeg;base64,abc', updatedAt: serverTimestamp(),
+      });
+    });
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', 'gcashQr')));
+  });
+
+  it('deny: anonymous reads config/gcashQr', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'gcashQr'), { image: 'data:...' });
+    });
+    await assertFails(getDoc(doc(anon().firestore(), 'config', 'gcashQr')));
+  });
+
+  it('allow: admin writes config/gcashQr (QR image save)', async () => {
+    await assertSucceeds(
+      setDoc(doc(asAdmin().firestore(), 'config', 'gcashQr'), {
+        image: 'data:image/jpeg;base64,abc',
+        updatedAt: serverTimestamp(), updatedBy: UID.admin,
+      }),
+    );
+  });
+
+  it('deny: staff writes config/gcashQr', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'config', 'gcashQr'), {
+        image: 'data:image/jpeg;base64,abc', updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer writes config/gcashQr', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'config', 'gcashQr'), {
+        image: 'data:image/jpeg;base64,abc',
+      }),
+    );
+  });
+
+  it('allow: admin writes GCash account fields to config/app', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'app'), { appName: 'AquaLink' });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'config', 'app'), {
+        gcashAccountName:   'Juan Santos',
+        gcashAccountNumber: '09171234567',
+        updatedAt:          serverTimestamp(),
+      }),
     );
   });
 });

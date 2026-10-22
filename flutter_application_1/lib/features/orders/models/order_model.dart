@@ -30,6 +30,10 @@ class OrderModel {
   final String? cancelledByName;
   final DateTime? cancelledAt;
   final bool refundDue;
+  // Written when paymentStatus is set to 'Paid' — read-only for display.
+  final String? paidBy;
+  final String? paidByName;
+  final DateTime? paidAt;
   // Written by Cloud Functions only — never included in toMap().
   final int smsTotal;
 
@@ -63,6 +67,9 @@ class OrderModel {
     this.cancelledByName,
     this.cancelledAt,
     this.refundDue = false,
+    this.paidBy,
+    this.paidByName,
+    this.paidAt,
     this.smsTotal = 0,
   });
 
@@ -96,6 +103,9 @@ class OrderModel {
     cancelledByName:     d['cancelledByName']     as String?,
     cancelledAt:         (d['cancelledAt'] as Timestamp?)?.toDate(),
     refundDue:           d['refundDue']           as bool?   ?? false,
+    paidBy:              d['paidBy']              as String?,
+    paidByName:          d['paidByName']          as String?,
+    paidAt:              (d['paidAt'] as Timestamp?)?.toDate(),
     smsTotal:            d['smsTotal']            as int?    ?? 0,
   );
 

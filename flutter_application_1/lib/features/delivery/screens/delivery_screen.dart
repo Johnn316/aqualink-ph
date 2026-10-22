@@ -611,7 +611,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             // Secondary row — Mark Paid / GCash QR + Receipt
             const SizedBox(height: 8),
             Row(children: [
-              if (!isPaid && o.paymentMethod != 'GCash')
+              if (!isPaid && o.paymentMethod != 'GCash') ...[
                 Expanded(child: _smallBtn(
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
@@ -635,7 +635,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     }
                   },
                 )),
-              if (!isPaid && o.paymentMethod == 'GCash')
+                const SizedBox(width: 8),
+              ],
+              // Show GCash QR for any unpaid order — customer may switch at door
+              if (!isPaid)
                 Expanded(child: _smallBtn(
                   label: 'Show GCash QR',
                   icon: Icons.qr_code_outlined,
@@ -654,7 +657,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ),
                 )),
             ]),
-            if (!isPaid && o.paymentMethod == 'GCash') ...[
+            // Verify GCash for any unpaid order — customer may switch to GCash at door
+            if (!isPaid) ...[
               const SizedBox(height: 8),
               _smallBtn(
                 label: 'Verify GCash',
@@ -792,6 +796,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       amount: o.amount,
       paidStatus: 'Delivered',
       paymentMethod: o.paymentMethod,
+      orderId: o.id ?? '',
       onPaid: () async {
         await FirestoreService.completeDeliveryAndPay(
           o.id!, 'Delivered',
@@ -809,7 +814,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         await FirestoreService.completeDeliveryAndPay(
           o.id!, 'Delivered',
           byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-          gcashRefNumber: ref);
+          gcashRefNumber: ref,
+          paymentMethod: 'GCash');
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {

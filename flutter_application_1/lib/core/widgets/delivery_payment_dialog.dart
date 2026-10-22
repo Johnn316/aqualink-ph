@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 
 /// Shows the "Order Delivered / Picked Up?" payment-choice dialog.
 ///
@@ -20,6 +21,7 @@ Future<void> showDeliveryPaymentDialog({
   required Future<void> Function() onPaid,
   required Future<void> Function() onPending,
   String paymentMethod = 'Cash',
+  String orderId = '',
   Future<void> Function(String gcashRef)? onPaidWithRef,
 }) async {
   final isPhone = MediaQuery.sizeOf(context).width < 600;
@@ -60,6 +62,7 @@ Future<void> showDeliveryPaymentDialog({
                   amount: amount,
                   paidStatus: paidStatus,
                   paymentMethod: paymentMethod,
+                  orderId: orderId,
                   onPaid: onPaid,
                   onPending: onPending,
                   onPaidWithRef: onPaidWithRef,
@@ -112,6 +115,7 @@ Future<void> showDeliveryPaymentDialog({
               amount: amount,
               paidStatus: paidStatus,
               paymentMethod: paymentMethod,
+              orderId: orderId,
               onPaid: onPaid,
               onPending: onPending,
               onPaidWithRef: onPaidWithRef,
@@ -130,6 +134,7 @@ class _DeliveryPaymentContent extends StatefulWidget {
   final double amount;
   final String paidStatus;
   final String paymentMethod;
+  final String orderId;
   final Future<void> Function() onPaid;
   final Future<void> Function() onPending;
   final Future<void> Function(String gcashRef)? onPaidWithRef;
@@ -139,6 +144,7 @@ class _DeliveryPaymentContent extends StatefulWidget {
     required this.amount,
     required this.paidStatus,
     this.paymentMethod = 'Cash',
+    this.orderId = '',
     required this.onPaid,
     required this.onPending,
     this.onPaidWithRef,
@@ -150,9 +156,11 @@ class _DeliveryPaymentContent extends StatefulWidget {
 }
 
 class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
-  bool _working = false;
-  final _refCtrl = TextEditingController();
-  bool _refValid = false;
+  bool    _working          = false;
+  bool    _checking         = false;
+  String? _duplicateOrderId;
+  final   _refCtrl          = TextEditingController();
+  bool    _refValid         = false;
 
   bool get _isGcash => widget.paymentMethod == 'GCash';
 
@@ -163,6 +171,26 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
   }
 
   bool _isRefValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
+
+  Future<void> _gcashPaidWithDupCheck() async {
+    final ref = _refCtrl.text.trim();
+    setState(() => _checking = true);
+    final dup = await FirestoreService.findOrderByGcashRef(
+        ref, excludeOrderId: widget.orderId);
+    if (!mounted) return;
+    if (dup != null) {
+      setState(() { _checking = false; _duplicateOrderId = dup; });
+      return;
+    }
+    setState(() => _checking = false);
+    _working = true;
+    final nav = Navigator.of(context);
+    try {
+      await widget.onPaidWithRef!(ref);
+    } finally {
+      nav.pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -291,6 +319,71 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
               child: Text('Must be 10–13 digits.',
                   style: TextStyle(fontSize: 11, color: AppColors.danger)),
             ),
+          if (_duplicateOrderId != null) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.warn.withValues(alpha: 0.1),
+                border: Border.all(
+                    color: AppColors.warn.withValues(alpha: 0.5)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'This reference was already used on $_duplicateOrderId.',
+                    style: TextStyle(fontSize: 12, color: AppColors.warn,
+                        fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor: AppColors.muted,
+                            padding: EdgeInsets.zero),
+                        onPressed: () =>
+                            setState(() => _duplicateOrderId = null),
+                        child: const Text('Go Back',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.warn,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding:
+                              const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                        onPressed: () async {
+                          setState(() {
+                            _duplicateOrderId = null;
+                            _working = true;
+                          });
+                          final nav = Navigator.of(context);
+                          try {
+                            await widget.onPaidWithRef!(
+                                _refCtrl.text.trim());
+                          } finally {
+                            nav.pop();
+                          }
+                        },
+                        child: const Text('Mark as Paid Anyway',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
         ],
 
@@ -305,7 +398,7 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
               shape: const StadiumBorder(),
               elevation: 0,
             ),
-            icon: _working
+            icon: (_working || _checking)
                 ? const SizedBox(
                     width: 16, height: 16,
                     child: CircularProgressIndicator(
@@ -316,9 +409,15 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
               'Payment Received — Paid + ${widget.paidStatus}',
               style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
             ),
-            onPressed: (_working || (_isGcash && !_refValid))
+            onPressed: (_working || _checking ||
+                    (_isGcash && !_refValid) ||
+                    _duplicateOrderId != null)
                 ? null
                 : () async {
+                    if (_isGcash && widget.onPaidWithRef != null) {
+                      await _gcashPaidWithDupCheck();
+                      return;
+                    }
                     setState(() => _working = true);
                     final nav = Navigator.of(context);
                     try {

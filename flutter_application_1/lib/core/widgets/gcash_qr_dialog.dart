@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -44,6 +46,11 @@ class _GcashQrDialogBody extends StatefulWidget {
 
   @override
   State<_GcashQrDialogBody> createState() => _GcashQrDialogBodyState();
+}
+
+Uint8List _dataUrlBytes(String dataUrl) {
+  final comma = dataUrl.indexOf(',');
+  return base64Decode(dataUrl.substring(comma + 1));
 }
 
 class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
@@ -191,8 +198,8 @@ class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
         const SizedBox(height: 16),
         ClipRRect(
           borderRadius: BorderRadius.circular(12),
-          child: Image.network(
-            _qrDataUrl!,
+          child: Image.memory(
+            _dataUrlBytes(_qrDataUrl!),
             width: 220, height: 220,
             fit: BoxFit.contain,
             errorBuilder: (ctx5, err5, st5) =>

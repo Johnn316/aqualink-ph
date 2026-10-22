@@ -406,6 +406,11 @@ class FirestoreService {
     if (paymentMethod != null && paymentMethod.isNotEmpty) {
       orderUpdate['paymentMethod'] = paymentMethod;
     }
+    if (paymentStatus == 'Paid') {
+      orderUpdate['paidBy']     = uid;
+      orderUpdate['paidByName'] = name;
+      orderUpdate['paidAt']     = FieldValue.serverTimestamp();
+    }
     batch.update(orders.doc(id), orderUpdate);
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
       'status': paymentStatus,
@@ -449,15 +454,22 @@ class FirestoreService {
       String id, String status, {
       required String byUid, required String byName,
       String? gcashRefNumber,
+      String? paymentMethod,
   }) async {
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
       'status':        status,
       'paymentStatus': 'Paid',
+      'paidBy':        byUid,
+      'paidByName':    byName,
+      'paidAt':        FieldValue.serverTimestamp(),
       'updatedAt':     FieldValue.serverTimestamp(),
     };
     if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
       orderUpdate['gcashRefNumber'] = gcashRefNumber;
+    }
+    if (paymentMethod != null && paymentMethod.isNotEmpty) {
+      orderUpdate['paymentMethod'] = paymentMethod;
     }
     batch.update(orders.doc(id), orderUpdate);
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
@@ -902,6 +914,25 @@ class FirestoreService {
   /// Removes the QR image from config/gcashQr.
   static Future<void> removeGcashQr() =>
       _db.doc('config/gcashQr').delete();
+
+  /// Checks whether [ref] has already been used on another order.
+  /// Returns the display ID ('ORD-XXXXXX') of the conflicting order,
+  /// or null if no duplicate exists.
+  /// Single-field equality queries are automatically indexed by Firestore.
+  static Future<String?> findOrderByGcashRef(
+      String ref, {String excludeOrderId = ''}) async {
+    if (ref.isEmpty) return null;
+    final snap = await orders
+        .where('gcashRefNumber', isEqualTo: ref)
+        .limit(2)
+        .get();
+    for (final d in snap.docs) {
+      if (d.id != excludeOrderId) {
+        return 'ORD-${d.id.substring(0, 6).toUpperCase()}';
+      }
+    }
+    return null;
+  }
 
   // ── SMS ────────────────────────────────────────────────────────────────────
 

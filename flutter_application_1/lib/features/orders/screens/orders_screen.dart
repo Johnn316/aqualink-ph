@@ -3431,6 +3431,18 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       const SizedBox(height: 10),
       _infoTile('GCash Ref #', o.gcashRefNumber!, icon: Icons.tag),
     ],
+    if (o.paymentStatus == 'Paid' &&
+        o.paidByName != null &&
+        o.paidByName!.isNotEmpty) ...[
+      const SizedBox(height: 10),
+      _infoTile(
+        'Payment Verified By',
+        o.paidAt != null
+            ? '${o.paidByName!} · ${_formatDate(o.paidAt!)}'
+            : o.paidByName!,
+        icon: Icons.verified_outlined,
+      ),
+    ],
   ]);
 
   Widget _infoTile(String label, String value, {required IconData icon}) =>

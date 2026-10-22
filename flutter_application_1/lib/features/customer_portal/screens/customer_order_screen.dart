@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:convert';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
@@ -33,6 +34,11 @@ class CustomerOrderScreen extends StatefulWidget {
   const CustomerOrderScreen({super.key, this.onTrackOrder, this.onGoHome});
   @override
   State<CustomerOrderScreen> createState() => _CustomerOrderScreenState();
+}
+
+Uint8List _dataUrlBytes(String dataUrl) {
+  final comma = dataUrl.indexOf(',');
+  return base64Decode(dataUrl.substring(comma + 1));
 }
 
 class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
@@ -272,6 +278,17 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
       if (!RegExp(r'^\d{10,13}$').hasMatch(ref)) {
         setState(() => _error = 'GCash reference number must be 10–13 digits.');
+        return;
+      }
+      // Duplicate ref check — new order has no ID to exclude yet.
+      setState(() { _loading = true; _error = null; _success = null; });
+      final dup = await FirestoreService.findOrderByGcashRef(ref);
+      if (!mounted) return;
+      if (dup != null) {
+        setState(() {
+          _loading = false;
+          _error = 'This reference number was already used. Please check your GCash receipt.';
+        });
         return;
       }
     }
@@ -1125,8 +1142,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     customerInstruction: true),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
-                    _gcashQrDataUrl!,
+                  child: Image.memory(
+                    _dataUrlBytes(_gcashQrDataUrl!),
                     width: 160, height: 160,
                     fit: BoxFit.contain,
                     errorBuilder: (ctx, err, st) => const Icon(
