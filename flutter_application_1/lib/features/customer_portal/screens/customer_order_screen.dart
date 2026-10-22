@@ -57,6 +57,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   bool   _showBillInput = false;
   double _cashTendered  = 0;
 
+  // GCash account info (loaded from config/app)
+  String _gcashAccountName   = '';
+  String _gcashAccountNumber = '';
+
   String _customerName    = '';
   String _customerContact = '';
 
@@ -79,6 +83,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _loadProfile();
     _loadStock();
     _loadMyGallons();
+    _loadAppConfig();
 
     _billCtrl.addListener(() {
       final v = double.tryParse(_billCtrl.text) ?? 0;
@@ -175,8 +180,32 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     }
   }
 
+  // ── Load station GCash account info ──────────────────────────────────────
+  Future<void> _loadAppConfig() async {
+    try {
+      final doc = await FirestoreService.getAppConfig();
+      if (doc.exists && mounted) {
+        final data = doc.data() as Map<String, dynamic>?;
+        setState(() {
+          _gcashAccountName   = data?['gcashAccountName']   as String? ?? '';
+          _gcashAccountNumber = data?['gcashAccountNumber'] as String? ?? '';
+        });
+      }
+    } catch (_) {}
+  }
+
   bool get _outOfStock =>
       _orderCategory == 'New Gallon' && !_stockLoading && _availableStock < _quantity;
+
+  bool get _gcashRefValid {
+    if (_paymentMethod != 'GCash') return true;
+    return RegExp(r'^\d{10,13}$').hasMatch(_gcashRefCtrl.text.trim());
+  }
+
+  bool get _canPlaceOrder =>
+      !_loading &&
+      !(_orderCategory == 'New Gallon' && _availableStock == 0) &&
+      !(_paymentMethod == 'GCash' && !_gcashRefValid);
   bool get _lowStock =>
       _orderCategory == 'New Gallon' && !_stockLoading &&
       _availableStock > 0 && _availableStock <= 5;
@@ -214,9 +243,16 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
     }
 
-    if (_paymentMethod == 'GCash' && _gcashRefCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Please enter your GCash reference number.');
-      return;
+    if (_paymentMethod == 'GCash') {
+      final ref = _gcashRefCtrl.text.trim();
+      if (ref.isEmpty) {
+        setState(() => _error = 'Please enter your GCash reference number.');
+        return;
+      }
+      if (!RegExp(r'^\d{10,13}$').hasMatch(ref)) {
+        setState(() => _error = 'GCash reference number must be 10–13 digits.');
+        return;
+      }
     }
 
     setState(() { _loading = true; _error = null; _success = null; });
@@ -804,7 +840,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   'Pay at station / on delivery'),
               const SizedBox(width: 8),
               _payBtn('GCash', Icons.phone_android_outlined,
-                  'Send screenshot to confirm'),
+                  'Pay first, then enter the reference no.'),
             ]),
             const SizedBox(height: 6),
             if (_paymentMethod == 'Cash')
@@ -825,19 +861,32 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               )
             else if (_paymentMethod == 'GCash')
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                _label('GCash Reference Number (optional)'),
+                _gcashInfoCard(),
+                const SizedBox(height: 12),
+                _label('GCash Reference Number'),
                 const SizedBox(height: 4),
                 TextField(
                   controller: _gcashRefCtrl,
                   style: TextStyle(fontSize: 13, color: AppColors.text),
                   keyboardType: TextInputType.number,
-                  decoration: _inputDeco('e.g. 1234567890'),
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: _inputDeco('e.g. 1234567890123'),
+                  onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  'Leave blank if you don\'t have the ref number yet.',
-                  style: AppTextStyles.labelMd,
-                ),
+                if (_gcashRefCtrl.text.isNotEmpty && !_gcashRefValid)
+                  Text(
+                    'Must be 10–13 digits.',
+                    style: AppTextStyles.labelMd.copyWith(
+                        color: AppColors.danger),
+                  )
+                else
+                  Text(
+                    'Found in your GCash receipt after sending the payment. '
+                    'Staff will verify it upon delivery.',
+                    style: AppTextStyles.labelMd.copyWith(
+                        color: AppColors.muted),
+                  ),
               ]),
             const SizedBox(height: 12),
 
@@ -980,20 +1029,16 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
             // ── Submit button ─────────────────────────────────────────────
             GestureDetector(
-              onTap: (_loading || (_orderCategory == 'New Gallon' && _availableStock == 0))
-                  ? null
-                  : _placeOrder,
+              onTap: _canPlaceOrder ? _placeOrder : null,
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 decoration: BoxDecoration(
-                  gradient: (_loading || (_orderCategory == 'New Gallon' && _availableStock == 0))
-                      ? null
-                      : LinearGradient(
-                          colors: [AppColors.accent, const Color(0xFF0B8CE0)]),
-                  color: (_loading || (_orderCategory == 'New Gallon' && _availableStock == 0))
-                      ? AppColors.surface2
+                  gradient: _canPlaceOrder
+                      ? LinearGradient(
+                          colors: [AppColors.accent, const Color(0xFF0B8CE0)])
                       : null,
+                  color: _canPlaceOrder ? null : AppColors.surface2,
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: _loading
@@ -1035,6 +1080,61 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               fontWeight: FontWeight.w600))),
     ]),
   );
+
+  Widget _gcashInfoCard() {
+    final name   = _gcashAccountName.isNotEmpty
+        ? _gcashAccountName
+        : 'AquaLink Station';
+    final number = _gcashAccountNumber.isNotEmpty
+        ? _gcashAccountNumber
+        : '09XX XXX XXXX';
+    final isPlaceholder =
+        _gcashAccountName.isEmpty || _gcashAccountNumber.isEmpty;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0D7A4E).withValues(alpha: 0.08),
+        border: Border.all(
+            color: const Color(0xFF0D7A4E).withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(children: [
+        Container(
+          width: 32, height: 32,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0D7A4E),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const Center(
+            child: Text('G',
+                style: TextStyle(color: Colors.white,
+                    fontWeight: FontWeight.w900, fontSize: 16)),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+            Text('Send payment to this GCash account:',
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+            const SizedBox(height: 2),
+            Text(name,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                    color: AppColors.text)),
+            Text(number,
+                style: TextStyle(fontSize: 12, color: AppColors.text2,
+                    fontFeatures: const [FontFeature('tnum')])),
+            if (isPlaceholder) ...[
+              const SizedBox(height: 2),
+              Text('(admin: set gcashAccountName & gcashAccountNumber in Firestore config/app)',
+                  style: TextStyle(fontSize: 9, color: AppColors.warn)),
+            ],
+          ]),
+        ),
+      ]),
+    );
+  }
 
   Widget _payBtn(String method, IconData icon, String sub) {
     final active = _paymentMethod == method;

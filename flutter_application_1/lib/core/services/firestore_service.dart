@@ -853,6 +853,13 @@ class FirestoreService {
     });
   }
 
+  // ── Config ─────────────────────────────────────────────────────────────────
+
+  /// One-shot read of config/app — holds station-level settings such as
+  /// gcashAccountName and gcashAccountNumber.
+  static Future<DocumentSnapshot> getAppConfig() =>
+      _db.doc('config/app').get();
+
   // ── SMS ────────────────────────────────────────────────────────────────────
 
   /// Live stream of the config/sms document — used to gate SMS UI everywhere.

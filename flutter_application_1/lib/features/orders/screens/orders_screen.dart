@@ -2886,10 +2886,33 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                       Text(o.paymentMethod,
                           style: TextStyle(fontSize: 13, color: AppColors.text,
                               fontWeight: FontWeight.w600)),
-                      if (o.gcashRefNumber != null && o.gcashRefNumber!.isNotEmpty)
-                        Text('Ref: ${o.gcashRefNumber}',
-                            style: TextStyle(fontSize: 11, color: AppColors.muted,
-                                fontFeatures: const [FontFeature('tnum')])),
+                      if (o.gcashRefNumber != null &&
+                          o.gcashRefNumber!.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: AppColors.accent.withValues(alpha: 0.10),
+                            border: Border.all(
+                                color: AppColors.accent.withValues(
+                                    alpha: 0.35)),
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(Icons.tag, size: 11, color: AppColors.accent),
+                            const SizedBox(width: 4),
+                            Text('Ref: ${o.gcashRefNumber}',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.accent,
+                                    fontFeatures: const [
+                                      FontFeature('tnum')
+                                    ])),
+                          ]),
+                        ),
+                      ],
                       Text(isPaid ? 'Payment received' : 'Payment pending',
                           style: TextStyle(fontSize: 11,
                               color: isPaid ? AppColors.accent2 : AppColors.danger)),
@@ -4008,7 +4031,7 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
                   Text(
                     _paymentMethod == 'Cash'
                         ? 'Cash orders are marked as Paid immediately.'
-                        : 'GCash orders start as Unpaid — mark paid after screenshot confirmation.',
+                        : 'GCash orders start as Unpaid — verify the reference number before marking paid.',
                     style: TextStyle(fontSize: 10, color: AppColors.muted),
                   ),
                 ]),
