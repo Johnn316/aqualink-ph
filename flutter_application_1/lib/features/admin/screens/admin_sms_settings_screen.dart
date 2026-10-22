@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
 
 class AdminSmsSettingsScreen extends StatefulWidget {
   const AdminSmsSettingsScreen({super.key});
@@ -547,12 +548,5 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
             borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
       );
 
-  String _formatDate(DateTime dt) {
-    final y = dt.year;
-    final mo = dt.month.toString().padLeft(2, '0');
-    final d  = dt.day.toString().padLeft(2, '0');
-    final h  = dt.hour.toString().padLeft(2, '0');
-    final m  = dt.minute.toString().padLeft(2, '0');
-    return '$y-$mo-$d $h:$m';
-  }
+  String _formatDate(DateTime dt) => fmtDateTime(dt);
 }

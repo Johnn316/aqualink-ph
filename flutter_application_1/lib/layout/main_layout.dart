@@ -73,7 +73,10 @@ class _MainLayoutState extends State<MainLayout> {
     // OrdersScreen is NOT in this list — it's built dynamically in
     // _currentScreen so it receives the live searchQuery each rebuild.
     _screens = [
-      const DashboardScreen(),
+      DashboardScreen(
+        onNavigateToOrders:   () => _selectScreen(1),
+        onNavigateToDelivery: () => _selectScreen(3),
+      ),
       const SizedBox.shrink(), // placeholder at index 1; never rendered
       const QrScreen(),
       const DeliveryScreen(),

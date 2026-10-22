@@ -14,6 +14,7 @@ import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
@@ -404,19 +405,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   void _onTheme() => setState(() {});
 
-  // Relative for ≤24 h ("5m ago", "2h ago"), absolute for older ("Oct 2, 3:45 PM").
+  // Relative for ≤24 h ("5m ago", "2h ago"), absolute for older via shared formatter.
   String _relTime(DateTime? dt) {
     if (dt == null) return '—';
     final diff = DateTime.now().difference(dt);
     if (diff.inMinutes < 1)  return 'Just now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours   < 24) return '${diff.inHours}h ago';
-    const mo = ['Jan','Feb','Mar','Apr','May','Jun',
-                 'Jul','Aug','Sep','Oct','Nov','Dec'];
-    final h    = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
-    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
-    final min  = dt.minute.toString().padLeft(2, '0');
-    return '${mo[dt.month - 1]} ${dt.day}, $h:$min $ampm';
+    return fmtDateTime(dt);
   }
 
   void _listenSmsConfig() {
@@ -2397,7 +2393,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void _showOrderDetail(BuildContext context, OrderModel o) {
     showDialog(
       context: context,
-      builder: (_) => _OrderDetailDialog(
+      builder: (_) => OrderDetailDialog(
         order: o,
         smsEnabled:    _smsEnabled,
         smsConfig:     _smsConfig,
@@ -2434,14 +2430,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
 // Order Detail Dialog
 // ═══════════════════════════════════════════════════════════════════════════
 
-class _OrderDetailDialog extends StatefulWidget {
+class OrderDetailDialog extends StatefulWidget {
   final OrderModel order;
   final bool smsEnabled;
   final Map<String, dynamic> smsConfig;
   final String cancellerUid;
   final String cancellerRole;
   final String cancellerName;
-  const _OrderDetailDialog({
+  const OrderDetailDialog({
+    super.key,
     required this.order,
     this.smsEnabled    = false,
     this.smsConfig     = const {},
@@ -2450,10 +2447,10 @@ class _OrderDetailDialog extends StatefulWidget {
     this.cancellerName = 'Staff',
   });
   @override
-  State<_OrderDetailDialog> createState() => _OrderDetailDialogState();
+  State<OrderDetailDialog> createState() => _OrderDetailDialogState();
 }
 
-class _OrderDetailDialogState extends State<_OrderDetailDialog> {
+class _OrderDetailDialogState extends State<OrderDetailDialog> {
   bool _updatingStatus  = false;
   bool _updatingPayment = false;
   bool _cancelling      = false;

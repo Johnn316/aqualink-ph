@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
@@ -2402,13 +2403,7 @@ class _OrderMiniDialog extends StatelessWidget {
   final OrderModel order;
   const _OrderMiniDialog({required this.order});
 
-  String _fmt(DateTime dt) {
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} '
-        '${dt.hour.toString().padLeft(2, '0')}:'
-        '${dt.minute.toString().padLeft(2, '0')}';
-  }
+  String _fmt(DateTime dt) => fmtDateTime(dt);
 
   Color _statusColor(String s) => switch (s) {
     'Pending'   => AppColors.warn,

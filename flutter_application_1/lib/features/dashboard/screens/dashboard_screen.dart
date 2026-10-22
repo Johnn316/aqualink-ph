@@ -1,16 +1,26 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:math';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/services/firestore_service.dart';
+import '../../../core/utils/date_format.dart';
 import '../../../core/widgets/kpi_card.dart';
 import '../../../core/widgets/wf_card.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../orders/models/order_model.dart';
+import '../../orders/screens/orders_screen.dart';
 import '../../inventory/models/inventory_model.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  final VoidCallback? onNavigateToOrders;
+  final VoidCallback? onNavigateToDelivery;
+  const DashboardScreen({
+    super.key,
+    this.onNavigateToOrders,
+    this.onNavigateToDelivery,
+  });
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -35,20 +45,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _onTheme() => setState(() {});
 
-  Widget _streamError(String label) => Container(
-    color: AppColors.bg,
-    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.cloud_off_outlined, size: 48,
-          color: AppColors.muted.withValues(alpha: 0.5)),
-      const SizedBox(height: 12),
-      Text('Could not load $label data.',
-          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
-      const SizedBox(height: 4),
-      Text('Check your connection and try refreshing.',
-          style: TextStyle(color: AppColors.muted, fontSize: 12)),
-    ])),
-  );
-
   // ── helpers ──────────────────────────────────────────────────────────────
   bool _isToday(DateTime? dt) {
     if (dt == null) return false;
@@ -56,7 +52,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return dt.year == now.year && dt.month == now.month && dt.day == now.day;
   }
 
-  // Returns gallons sold per day for the last 7 days (Sun=0 … Sat=6 from Mon to today)
   Map<int, int> _weeklySales(List<OrderModel> orders) {
     final now = DateTime.now();
     final Map<int, int> totals = {};
@@ -75,10 +70,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return totals;
   }
 
-  String _dayLabel(int offset) {
-    final d = DateTime.now().subtract(Duration(days: 6 - offset));
-    const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    return labels[d.weekday % 7];
+  String _headerDate() {
+    final now = DateTime.now();
+    const days = [
+      'Monday', 'Tuesday', 'Wednesday', 'Thursday',
+      'Friday', 'Saturday', 'Sunday',
+    ];
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return '${days[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}, ${now.year}'
+        ' — Edelycalie Water Station';
+  }
+
+  double _yInterval(double maxY) {
+    if (maxY <= 0) return 5;
+    final target = maxY / 4;
+    if (target < 1) return 1;
+    final exp  = (log(target) / log(10)).floor().toDouble();
+    final mag  = pow(10, exp).toDouble();
+    final norm = target / mag;
+    final double nice;
+    if (norm <= 1.5)    { nice = 1; }
+    else if (norm <= 3) { nice = 2; }
+    else if (norm <= 7) { nice = 5; }
+    else                { nice = 10; }
+    return nice * mag;
+  }
+
+  double _computeYMax(double rawMax) {
+    if (rawMax <= 0) return 10;
+    final iv = _yInterval(rawMax);
+    return ((rawMax / iv).ceil() + 1) * iv;
   }
 
   BadgeType _badge(String status) => switch (status) {
@@ -96,270 +120,419 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _                       => BadgeType.pending,
   };
 
+  TextStyle _colStyle() => AppTextStyles.labelMd.copyWith(
+      color: AppColors.muted, fontWeight: FontWeight.w600);
+
+  Widget _streamError(String label) => Container(
+    color: AppColors.bg,
+    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.cloud_off_outlined, size: 48,
+          color: AppColors.muted.withValues(alpha: 0.5)),
+      const SizedBox(height: 12),
+      Text('Could not load $label data.',
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
+      const SizedBox(height: 4),
+      Text('Check your connection and try refreshing.',
+          style: TextStyle(color: AppColors.muted, fontSize: 12)),
+    ])),
+  );
+
   // ── build ─────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: _ordersStream,
-      builder: (context, ordSnap) {
-        if (ordSnap.hasError) return _streamError('orders');
-        return StreamBuilder<QuerySnapshot>(
-          stream: _inventoryStream,
-          builder: (context, invSnap) {
-            if (invSnap.hasError) return _streamError('inventory');
-            final orders = (ordSnap.data?.docs ?? [])
-                .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-                .where((o) => !o.isHistorical)
-                .toList();
+    return LayoutBuilder(builder: (ctx, outer) {
+      return StreamBuilder<QuerySnapshot>(
+        stream: _ordersStream,
+        builder: (context, ordSnap) {
+          if (ordSnap.hasError) return _streamError('orders');
+          return StreamBuilder<QuerySnapshot>(
+            stream: _inventoryStream,
+            builder: (context, invSnap) {
+              if (invSnap.hasError) return _streamError('inventory');
 
-            final inventory = (invSnap.data?.docs ?? [])
-                .map((d) => InventoryModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-                .toList();
+              final orders = (ordSnap.data?.docs ?? [])
+                  .map((d) => OrderModel.fromMap(
+                      d.id, d.data() as Map<String, dynamic>))
+                  .where((o) => !o.isHistorical)
+                  .toList();
 
-            // ── KPI calculations ─────────────────────────────────────────
-            final todayOrders    = orders.where((o) => _isToday(o.createdAt)).toList();
-            final todayActive    = todayOrders.where((o) => o.status != 'Cancelled').toList();
-            final gallonsSoldToday = todayActive.fold(0, (s, o) => s + o.quantity);
-            final revenueToday   = todayActive
-                .where((o) => o.paymentStatus == 'Paid')
-                .fold(0.0, (s, o) => s + o.amount);
-            // Unpaid = delivered/completed today but not yet collected
-            final unpaidToday    = todayActive
-                .where((o) =>
-                    (o.status == 'Delivered' || o.status == 'Completed' ||
-                     o.status == 'Picked Up') &&
-                    o.paymentStatus == 'Unpaid')
-                .fold(0.0, (s, o) => s + o.amount);
+              final inventory = (invSnap.data?.docs ?? [])
+                  .map((d) => InventoryModel.fromMap(
+                      d.id, d.data() as Map<String, dynamic>))
+                  .toList();
 
-            // Needs Action = all statuses Pending (any type), non-historical
-            final needsAction    = orders.where((o) => o.status == 'Pending').length;
-            // Out for Delivery = delivery orders actively In Transit
-            final outForDelivery = orders
-                .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
-                .length;
+              // KPI calculations
+              final todayOrders    = orders.where((o) => _isToday(o.createdAt)).toList();
+              final todayActive    = todayOrders.where((o) => o.status != 'Cancelled').toList();
+              final gallonsSoldToday = todayActive.fold(0, (s, o) => s + o.quantity);
+              final revenueToday   = todayActive
+                  .where((o) => o.paymentStatus == 'Paid')
+                  .fold(0.0, (s, o) => s + o.amount);
+              final unpaidToday    = todayActive
+                  .where((o) =>
+                      (o.status == 'Delivered' ||
+                       o.status == 'Completed' ||
+                       o.status == 'Picked Up') &&
+                      o.paymentStatus == 'Unpaid')
+                  .fold(0.0, (s, o) => s + o.amount);
+              final needsAction    = orders.where((o) => o.status == 'Pending').length;
+              final outForDelivery = orders
+                  .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
+                  .length;
 
-            final lowStockItems = inventory.where((i) => i.isLowOrOut).toList();
+              final lowStockItems = inventory.where((i) => i.isLowOrOut).toList();
+              final weeklySales   = _weeklySales(orders);
+              final maxSales      = weeklySales.values.isEmpty
+                  ? 1
+                  : weeklySales.values.reduce((a, b) => a > b ? a : b);
 
-            final weeklySales = _weeklySales(orders);
-            final maxSales = weeklySales.values.isEmpty ? 1
-                : weeklySales.values.reduce((a, b) => a > b ? a : b);
+              final recentOrders = (orders.toList()
+                ..sort((a, b) {
+                  if (a.createdAt == null) return 1;
+                  if (b.createdAt == null) return -1;
+                  return b.createdAt!.compareTo(a.createdAt!);
+                })).take(8).toList();
 
-            final recentOrders = (orders.toList()
-              ..sort((a, b) {
-                if (a.createdAt == null) return 1;
-                if (b.createdAt == null) return -1;
-                return b.createdAt!.compareTo(a.createdAt!);
-              })).take(6).toList();
+              final isPhone  = outer.maxWidth < 600;
+              final isNarrow = outer.maxWidth < 700;
 
-            return Container(
-              color: AppColors.bg,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              return Container(
+                color: AppColors.bg,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
 
-                  // ── Header ───────────────────────────────────────────────
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      // ── Header ────────────────────────────────────────
                       Text('Dashboard', style: AppTextStyles.pageTitle),
-                      Text("Today's snapshot — Edelycalie Water Station",
+                      const SizedBox(height: 2),
+                      Text(_headerDate(),
                           style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                    ])),
-                  ]),
-                  const SizedBox(height: 12),
+                      const SizedBox(height: 12),
 
-                  // ── Low-stock alert ──────────────────────────────────────
-                  if (lowStockItems.isNotEmpty)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: AppColors.warn.withValues(alpha: 0.08),
-                        border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
-                        borderRadius: BorderRadius.circular(8),
+                      // ── Low-stock banner ──────────────────────────────
+                      if (lowStockItems.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: AppColors.warn.withValues(alpha: 0.08),
+                            border: Border.all(
+                                color: AppColors.warn.withValues(alpha: 0.3)),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(children: [
+                            Icon(Icons.warning_amber_rounded,
+                                size: 16, color: AppColors.warn),
+                            const SizedBox(width: 8),
+                            Expanded(child: Text(
+                              'Low Stock: ${lowStockItems.map((i) => '${i.name} (${i.available})').join(', ')}',
+                              style: TextStyle(fontSize: 12, color: AppColors.warn),
+                            )),
+                          ]),
+                        ),
+
+                      // ── KPI row ───────────────────────────────────────
+                      _kpiRow(
+                        todayActive: todayActive.length,
+                        gallonsSold: gallonsSoldToday,
+                        revenue: revenueToday,
+                        unpaid: unpaidToday,
+                        needsAction: needsAction,
+                        outForDelivery: outForDelivery,
+                        isPhone: isPhone,
                       ),
-                      child: Row(children: [
-                        Icon(Icons.warning_amber_rounded,
-                            size: 16, color: AppColors.warn),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(
-                          'Low Stock: ${lowStockItems.map((i) => '${i.name} (${i.available})').join(', ')}',
-                          style: TextStyle(fontSize: 12, color: AppColors.warn),
+                      const SizedBox(height: 16),
+
+                      // ── Charts row ────────────────────────────────────
+                      if (isNarrow)
+                        Column(children: [
+                          WfCard(
+                            title: 'Weekly Gallons Sold',
+                            child: _gallonsChart(weeklySales, maxSales),
+                          ),
+                          const SizedBox(height: 12),
+                          WfCard(
+                            title: 'Order Summary — This Month',
+                            child: _summary(orders),
+                          ),
+                        ])
+                      else
+                        IntrinsicHeight(child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(flex: 2, child: WfCard(
+                              title: 'Weekly Gallons Sold',
+                              child: _gallonsChart(weeklySales, maxSales),
+                            )),
+                            const SizedBox(width: 12),
+                            Expanded(child: WfCard(
+                              title: 'Order Summary — This Month',
+                              child: _summary(orders),
+                            )),
+                          ],
                         )),
-                      ]),
-                    ),
+                      const SizedBox(height: 16),
 
-                  // ── KPI row ──────────────────────────────────────────────
-                  LayoutBuilder(builder: (_, c) {
-                    final isNarrow = c.maxWidth < 600;
-                    final cards = [
-                      KpiCard(
-                        label: "Today's Orders",
-                        value: '${todayActive.length}',
-                        sub: todayActive.isEmpty
-                            ? 'No orders today'
-                            : '$gallonsSoldToday gallons sold',
-                        accentColor: AppColors.accent2,
-                        subType: todayActive.isNotEmpty ? SubType.up : SubType.neutral,
+                      // ── Recent Orders ─────────────────────────────────
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: isPhone
+                              ? 0
+                              : (outer.maxHeight - 540).clamp(200.0, 800.0),
+                        ),
+                        child: WfCard(
+                          title: 'Recent Orders',
+                          action: widget.onNavigateToOrders != null
+                              ? TextButton(
+                                  style: TextButton.styleFrom(
+                                    minimumSize: Size.zero,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: widget.onNavigateToOrders,
+                                  child: Text('View all',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppColors.accent)),
+                                )
+                              : Text('Live data',
+                                  style: TextStyle(
+                                      fontSize: 11, color: AppColors.accent2)),
+                          child: recentOrders.isEmpty
+                              ? Padding(
+                                  padding: const EdgeInsets.all(20),
+                                  child: Center(child: Text('No orders yet.',
+                                      style: TextStyle(
+                                          color: AppColors.muted,
+                                          fontSize: 13))))
+                              : _ordersTable(recentOrders, isPhone),
+                        ),
                       ),
-                      KpiCard(
-                        label: 'Revenue Today',
-                        value: '₱${revenueToday.toStringAsFixed(0)}',
-                        sub: unpaidToday > 0
-                            ? '₱${unpaidToday.toStringAsFixed(0)} unpaid'
-                            : 'All collected',
-                        subType: unpaidToday > 0 ? SubType.down : SubType.up,
-                      ),
-                      KpiCard(
-                        label: 'Needs Action',
-                        value: '$needsAction',
-                        sub: needsAction > 0
-                            ? 'Confirm pending orders'
-                            : 'All clear',
-                        accentColor: needsAction > 0 ? AppColors.warn : AppColors.accent2,
-                        subType: needsAction > 0 ? SubType.down : SubType.up,
-                      ),
-                      KpiCard(
-                        label: 'Out for Delivery',
-                        value: '$outForDelivery',
-                        sub: outForDelivery > 0 ? 'Delivering now' : 'None out',
-                        accentColor: outForDelivery > 0 ? AppColors.accent : AppColors.accent2,
-                        subType: outForDelivery > 0 ? SubType.neutral : SubType.up,
-                      ),
-                    ];
-
-                    if (isNarrow) {
-                      return Column(children: [
-                        Row(children: [
-                          Expanded(child: cards[0]),
-                          const SizedBox(width: 10),
-                          Expanded(child: cards[1]),
-                        ]),
-                        const SizedBox(height: 10),
-                        Row(children: [
-                          Expanded(child: cards[2]),
-                          const SizedBox(width: 10),
-                          Expanded(child: cards[3]),
-                        ]),
-                      ]);
-                    }
-
-                    return Row(children: [
-                      for (int i = 0; i < cards.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 12),
-                        Expanded(child: cards[i]),
-                      ],
-                    ]);
-                  }),
-                  const SizedBox(height: 16),
-
-                  // ── Charts row ───────────────────────────────────────────
-                  LayoutBuilder(builder: (_, c) {
-                    final isNarrow = c.maxWidth < 700;
-                    if (isNarrow) {
-                      return Column(children: [
-                        WfCard(title: 'Weekly Gallons Sold',
-                            child: _bars(weeklySales, maxSales)),
-                        const SizedBox(height: 12),
-                        WfCard(title: 'Order Summary — This Month', child: _summary(orders)),
-                      ]);
-                    }
-                    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Expanded(flex: 2, child: WfCard(
-                          title: 'Weekly Gallons Sold',
-                          child: _bars(weeklySales, maxSales))),
-                      const SizedBox(width: 12),
-                      Expanded(child: WfCard(
-                          title: 'Order Summary — This Month', child: _summary(orders))),
-                    ]);
-                  }),
-                  const SizedBox(height: 16),
-
-                  // ── Recent Orders ────────────────────────────────────────
-                  WfCard(
-                    title: 'Recent Orders',
-                    action: Text('Live data', style: TextStyle(
-                        fontSize: 11, color: AppColors.accent2)),
-                    child: recentOrders.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Center(child: Text('No orders yet.',
-                                style: TextStyle(color: AppColors.muted, fontSize: 13))))
-                        : _ordersTable(recentOrders),
+                    ],
                   ),
-                ]),
-              ),
-            );
-          },
-        );
-      },
-    );
+                ),
+              );
+            },
+          );
+        },
+      );
+    });
   }
 
-  // ── Widgets ───────────────────────────────────────────────────────────────
+  // ── KPI row ───────────────────────────────────────────────────────────────
+  Widget _kpiRow({
+    required int todayActive,
+    required int gallonsSold,
+    required double revenue,
+    required double unpaid,
+    required int needsAction,
+    required int outForDelivery,
+    required bool isPhone,
+  }) {
+    Widget needsActionCard = KpiCard(
+      label: 'Needs Action',
+      value: '$needsAction',
+      sub: needsAction > 0 ? 'Confirm pending orders' : 'All clear',
+      accentColor: needsAction > 0 ? AppColors.warn : AppColors.accent2,
+      subType: needsAction > 0 ? SubType.down : SubType.up,
+    );
+    Widget outCard = KpiCard(
+      label: 'Out for Delivery',
+      value: '$outForDelivery',
+      sub: outForDelivery > 0 ? 'Delivering now' : 'None out',
+      accentColor: outForDelivery > 0 ? AppColors.accent : AppColors.accent2,
+      subType: outForDelivery > 0 ? SubType.neutral : SubType.up,
+    );
 
+    if (widget.onNavigateToOrders != null) {
+      needsActionCard = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: widget.onNavigateToOrders,
+          child: needsActionCard,
+        ),
+      );
+    }
+    if (widget.onNavigateToDelivery != null) {
+      outCard = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: widget.onNavigateToDelivery,
+          child: outCard,
+        ),
+      );
+    }
 
-  Widget _bars(Map<int, int> data, int maxVal) {
-    final safeMax = maxVal == 0 ? 1 : maxVal;
-    // bar drawing area height; day labels + count labels sit outside this
-    const double barArea = 116.0;
+    final cards = [
+      KpiCard(
+        label: "Today's Orders",
+        value: '$todayActive',
+        sub: todayActive == 0
+            ? 'No orders today'
+            : '$gallonsSold gallons sold',
+        accentColor: AppColors.accent2,
+        subType: todayActive > 0 ? SubType.up : SubType.neutral,
+      ),
+      KpiCard(
+        label: 'Revenue Today',
+        value: '₱${revenue.toStringAsFixed(0)}',
+        sub: unpaid > 0
+            ? '₱${unpaid.toStringAsFixed(0)} unpaid'
+            : 'All collected',
+        subType: unpaid > 0 ? SubType.down : SubType.up,
+      ),
+      needsActionCard,
+      outCard,
+    ];
+
+    if (isPhone) {
+      return Column(children: [
+        Row(children: [
+          Expanded(child: cards[0]),
+          const SizedBox(width: 10),
+          Expanded(child: cards[1]),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: cards[2]),
+          const SizedBox(width: 10),
+          Expanded(child: cards[3]),
+        ]),
+      ]);
+    }
+    return Row(children: [
+      for (int i = 0; i < cards.length; i++) ...[
+        if (i > 0) const SizedBox(width: 12),
+        Expanded(child: cards[i]),
+      ],
+    ]);
+  }
+
+  // ── fl_chart weekly gallons bar chart ─────────────────────────────────────
+  Widget _gallonsChart(Map<int, int> data, int maxVal) {
+    final values  = List.generate(7, (i) => (data[i] ?? 0).toDouble());
+    final safeMax = maxVal <= 0 ? 10.0 : maxVal.toDouble();
+    final yMax    = _computeYMax(safeMax);
+    final iv      = _yInterval(yMax);
+
     return SizedBox(
-      height: 140,
-      child: Stack(children: [
-        // Grid lines at 33% and 66%
-        Positioned.fill(
-          bottom: 20, // leave room for day labels
-          child: Column(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            const SizedBox(),
-            Divider(height: 1, color: AppColors.border.withValues(alpha: 0.5)),
-            Divider(height: 1, color: AppColors.border.withValues(alpha: 0.5)),
-            const SizedBox(height: 4),
-          ]),
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: List.generate(7, (i) {
-            final count = data[i] ?? 0;
-            final ratio = count / safeMax;
-            final isToday = i == 6;
-            final barColor = isToday
-                ? AppColors.accent
-                : ratio >= 0.7
-                    ? AppColors.accent2
-                    : AppColors.surface2;
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  if (count > 0)
-                    Text('$count',
-                        style: TextStyle(fontSize: 9, color: AppColors.muted)),
-                  const SizedBox(height: 2),
-                  Container(
-                    height: (barArea * ratio).clamp(4.0, barArea),
-                    decoration: BoxDecoration(
-                      color: barColor,
-                      borderRadius:
-                          const BorderRadius.vertical(top: Radius.circular(3)),
-                    ),
+      height: 180,
+      child: LayoutBuilder(builder: (_, c) {
+        final barW = ((c.maxWidth / 7) * 0.55).clamp(6.0, 24.0);
+        return BarChart(
+          BarChartData(
+            maxY: yMax,
+            barGroups: List.generate(7, (i) {
+              final v       = values[i];
+              final isToday = i == 6;
+              return BarChartGroupData(
+                x: i,
+                barRods: [
+                  BarChartRodData(
+                    toY: v <= 0 ? 0.3 : v,
+                    color: v <= 0
+                        ? AppColors.border
+                        : isToday
+                            ? AppColors.accent
+                            : AppColors.accent.withValues(alpha: 0.55),
+                    width: barW,
+                    borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(4)),
                   ),
-                  const SizedBox(height: 4),
-                  Text(_dayLabel(i),
-                      style: TextStyle(fontSize: 9, color: AppColors.muted)),
-                ]),
+                ],
+              );
+            }),
+            titlesData: FlTitlesData(
+              leftTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 28,
+                  interval: iv,
+                  getTitlesWidget: (val, meta) {
+                    if (val == 0) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: Text('${val.toInt()}',
+                          style: AppTextStyles.micro
+                              .copyWith(color: AppColors.text2),
+                          textAlign: TextAlign.right),
+                    );
+                  },
+                ),
               ),
-            );
-          }),
-        ),
-      ]),
+              bottomTitles: AxisTitles(
+                sideTitles: SideTitles(
+                  showTitles: true,
+                  reservedSize: 30,
+                  getTitlesWidget: (val, meta) {
+                    final i = val.toInt();
+                    if (i < 0 || i >= 7) return const SizedBox.shrink();
+                    final d = DateTime.now().subtract(Duration(days: 6 - i));
+                    const abbrevs = [
+                      'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat',
+                    ];
+                    final isToday = i == 6;
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Text(abbrevs[d.weekday % 7],
+                            style: AppTextStyles.micro.copyWith(
+                                color: isToday
+                                    ? AppColors.accent
+                                    : AppColors.muted)),
+                        Text('${d.day}',
+                            style: AppTextStyles.micro
+                                .copyWith(color: AppColors.muted)),
+                      ]),
+                    );
+                  },
+                ),
+              ),
+              rightTitles: const AxisTitles(
+                  sideTitles: SideTitles(showTitles: false)),
+              topTitles:   const AxisTitles(
+                  sideTitles: SideTitles(showTitles: false)),
+            ),
+            gridData: FlGridData(
+              show: true,
+              drawVerticalLine: false,
+              horizontalInterval: iv,
+              getDrawingHorizontalLine: (_) =>
+                  FlLine(color: AppColors.border, strokeWidth: 0.5),
+            ),
+            borderData: FlBorderData(show: false),
+            barTouchData: BarTouchData(
+              touchTooltipData: BarTouchTooltipData(
+                getTooltipColor: (_) => AppColors.surface2,
+                getTooltipItem: (group, _, rod, rodIdx) => BarTooltipItem(
+                  '${rod.toY.toInt()} gal',
+                  TextStyle(
+                      color: AppColors.text,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600),
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
     );
   }
 
+  // ── Order Summary ─────────────────────────────────────────────────────────
   Widget _summary(List<OrderModel> allOrders) {
     final now = DateTime.now();
-    final orders = allOrders.where((o) =>
-        o.createdAt != null &&
-        o.createdAt!.year  == now.year &&
-        o.createdAt!.month == now.month).toList();
+    final orders = allOrders
+        .where((o) =>
+            o.createdAt != null &&
+            o.createdAt!.year  == now.year &&
+            o.createdAt!.month == now.month)
+        .toList();
     int pending = 0, confirmed = 0, transit = 0, done = 0, cancelled = 0;
     for (final o in orders) {
       switch (o.status) {
@@ -378,128 +551,133 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     final total = pending + confirmed + transit + done + cancelled;
     return Column(children: [
-      _summaryRow('Pending',             '$pending',   AppColors.warn,    total: total),
-      _summaryRow('Confirmed',           '$confirmed', AppColors.accent,   total: total),
-      _summaryRow('In Transit',          '$transit',   AppColors.accent2,  total: total),
-      _summaryRow('Completed/Delivered', '$done',      AppColors.accent2,  total: total),
-      _summaryRow('Cancelled',           '$cancelled', AppColors.danger,   total: total),
+      _summaryRow('Pending',             '$pending',   AppColors.warn,   total: total),
+      _summaryRow('Confirmed',           '$confirmed', AppColors.accent,  total: total),
+      _summaryRow('In Progress',         '$transit',   AppColors.accent2, total: total),
+      _summaryRow('Completed/Delivered', '$done',      AppColors.accent2, total: total),
+      _summaryRow('Cancelled',           '$cancelled', AppColors.danger,  total: total),
     ]);
   }
 
-  Widget _summaryRow(String label, String val, Color color, {required int total}) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: Column(children: [
-      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        Text(label, style: TextStyle(fontSize: 11, color: AppColors.muted)),
-        Text(val, style: TextStyle(
-            fontSize: 11, color: color,
-            fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
-      ]),
-      const SizedBox(height: 4),
-      LinearProgressIndicator(
-        value: total == 0 ? 0.0 : (int.tryParse(val) ?? 0) / total,
-        backgroundColor: AppColors.surface2,
-        valueColor: AlwaysStoppedAnimation<Color>(color),
-        minHeight: 4,
-        borderRadius: BorderRadius.circular(3),
-      ),
-    ]),
-  );
+  Widget _summaryRow(String label, String val, Color color,
+      {required int total}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(children: [
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text(label, style: TextStyle(fontSize: 11, color: AppColors.muted)),
+            Text(val,
+                style: TextStyle(
+                    fontSize: 11,
+                    color: color,
+                    fontFeatures: const [FontFeature('tnum')],
+                    fontWeight: FontWeight.w600)),
+          ]),
+          const SizedBox(height: 4),
+          LinearProgressIndicator(
+            value: total == 0 ? 0.0 : (int.tryParse(val) ?? 0) / total,
+            backgroundColor: AppColors.surface2,
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(3),
+          ),
+        ]),
+      );
 
-  Widget _ordersTable(List<OrderModel> orders) {
-    return LayoutBuilder(builder: (_, c) {
-      final isNarrow = c.maxWidth < 640;
-
-      if (isNarrow) {
-        return Column(
-          children: orders.map((o) => Container(
+  // ── Recent Orders table ───────────────────────────────────────────────────
+  Widget _ordersTable(List<OrderModel> orders, bool isPhone) {
+    if (isPhone) {
+      return Column(
+        children: orders.map((o) => GestureDetector(
+          onTap: () => showDialog(
+            context: context,
+            builder: (_) => OrderDetailDialog(order: o),
+          ),
+          child: Container(
             margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               border: Border.all(color: AppColors.border),
               borderRadius: BorderRadius.circular(6),
             ),
             child: Row(children: [
-              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(o.displayId,
-                    style: TextStyle(fontSize: 11, fontFeatures: const [FontFeature('tnum')],
-                        color: AppColors.accent, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(o.customerName,
-                    style: TextStyle(fontSize: 12, color: AppColors.text)),
-                Text('${o.quantity} gal • ₱${o.amount.toStringAsFixed(0)}',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
-              ])),
-              StatusBadge(
-                label: o.status,
-                type: _badge(o.status),
-              ),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(o.displayId,
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontFeatures: const [FontFeature('tnum')],
+                          color: AppColors.accent,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(o.customerName,
+                      style: TextStyle(fontSize: 12, color: AppColors.text)),
+                  Text('${o.quantity} gal • ${fmtDateTime(o.createdAt)}',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                ],
+              )),
+              StatusBadge(label: o.status, type: _badge(o.status)),
             ]),
-          )).toList(),
-        );
-      }
-
-      return Table(
-        columnWidths: const {
-          0: FixedColumnWidth(100),
-          1: FlexColumnWidth(2),
-          2: FixedColumnWidth(40),
-          3: FlexColumnWidth(2),
-          4: FixedColumnWidth(65),
-          5: FixedColumnWidth(110),
-          6: FixedColumnWidth(55),
-        },
-        children: [
-          TableRow(
-            decoration: BoxDecoration(color: AppColors.surface2),
-            children: ['Order ID', 'Customer', 'Qty', 'Address', 'Payment', 'Status', 'Time']
-                .map((h) => Padding(
-                      padding: const EdgeInsets.all(8),
-                      child: Text(h,
-                          style: TextStyle(
-                              fontSize: 10,
-                              color: AppColors.muted,
-                              fontWeight: FontWeight.w600)),
-                    ))
-                .toList(),
           ),
-          ...orders.map((o) {
-            final time = o.createdAt != null
-                ? '${o.createdAt!.hour.toString().padLeft(2, '0')}:${o.createdAt!.minute.toString().padLeft(2, '0')}'
-                : '--:--';
-            return TableRow(children: [
-              _tc(o.displayId, mono: true, color: AppColors.accent),
-              _tc(o.customerName),
-              _tc('${o.quantity}'),
-              _tc(o.address),
-              _tc(o.paymentStatus,
-                  color: o.paymentStatus == 'Paid'
-                      ? AppColors.accent2
-                      : AppColors.warn),
-              Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: StatusBadge(label: o.status, type: _badge(o.status))),
-              _tc(time, mono: true, muted: true),
-            ]);
-          }),
-        ],
+        )).toList(),
       );
-    });
-  }
+    }
 
-  Widget _tc(String t,
-      {bool mono = false,
-      bool muted = false,
-      Color? color}) =>
-      Padding(
-        padding: const EdgeInsets.all(8),
-        child: Text(t,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontFeatures: mono ? const [FontFeature('tnum')] : null,
-              color: color ??
-                  (muted ? AppColors.muted : AppColors.text2),
-            )),
-      );
+    return LayoutBuilder(builder: (_, c) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minWidth: c.maxWidth),
+        child: DataTable(
+          headingRowColor: WidgetStateProperty.all(AppColors.surface2),
+          dataRowColor:    WidgetStateProperty.all(AppColors.surface),
+          columnSpacing:   16,
+          dataRowMinHeight: 48,
+          dataRowMaxHeight: 60,
+          columns: [
+            DataColumn(label: Text('Order ID',    style: _colStyle())),
+            DataColumn(label: Text('Customer',    style: _colStyle())),
+            DataColumn(label: Text('Qty',         style: _colStyle())),
+            DataColumn(label: Text('Payment',     style: _colStyle())),
+            DataColumn(label: Text('Status',      style: _colStyle())),
+            DataColumn(label: Text('Date & Time', style: _colStyle())),
+          ],
+          rows: orders.map((o) => DataRow(
+            onSelectChanged: (_) => showDialog(
+              context: context,
+              builder: (_) => OrderDetailDialog(order: o),
+            ),
+            cells: [
+              DataCell(Text(o.displayId,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.accent,
+                      fontFeatures: const [FontFeature('tnum')],
+                      fontWeight: FontWeight.w600))),
+              DataCell(Text(o.customerName,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.text,
+                      fontWeight: FontWeight.w500))),
+              DataCell(Text('${o.quantity}',
+                  style: TextStyle(fontSize: 12, color: AppColors.text2))),
+              DataCell(Text(o.paymentStatus,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: o.paymentStatus == 'Paid'
+                          ? AppColors.accent2
+                          : AppColors.warn,
+                      fontWeight: FontWeight.w500))),
+              DataCell(StatusBadge(label: o.status, type: _badge(o.status))),
+              DataCell(Text(fmtDateTime(o.createdAt),
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: AppColors.muted,
+                      fontFeatures: const [FontFeature('tnum')]))),
+            ],
+          )).toList(),
+        ),
+      ),
+    ));
+  }
 }
