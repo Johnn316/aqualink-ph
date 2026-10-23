@@ -3,7 +3,6 @@ import 'dart:js_interop';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
-import 'firestore_service.dart';
 import '../../features/orders/models/order_model.dart';
 
 @JS('playNewOrderBeep')
@@ -14,8 +13,10 @@ external void _jsPlayBeep();
 /// - [soundEnabled]: per-browser notification sound toggle
 /// - [onNewOrder]: fires for each brand-new order that appears while running
 ///
-/// Call [init] after login and [dispose] on logout. Reuses the shared
-/// [FirestoreService.streamOrders] broadcast — no extra Firestore listener.
+/// Call [init] after login and [dispose] on logout. Maintains its own
+/// lightweight listener: isHistorical==false AND status=='Pending',
+/// ordered by createdAt desc, limit 50. Index [isHistorical ASC, status ASC,
+/// createdAt DESC] must be deployed (already present in firestore.indexes.json).
 class NewOrderService {
   NewOrderService._();
   static final NewOrderService instance = NewOrderService._();
@@ -32,7 +33,7 @@ class NewOrderService {
   final Set<String> _knownIds = {};
   bool _firstSnap = true;
 
-  static const _finished = {'Delivered', 'Picked Up', 'Completed', 'Cancelled'};
+  static final _db = FirebaseFirestore.instance;
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
@@ -43,7 +44,14 @@ class NewOrderService {
     _firstSnap = true;
     _knownIds.clear();
     _loadPrefs();
-    _sub = FirestoreService.streamOrders().listen(_onSnap);
+    _sub = _db
+        .collection('orders')
+        .where('isHistorical', isEqualTo: false)
+        .where('status', isEqualTo: 'Pending')
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .listen(_onSnap);
   }
 
   void dispose() {
@@ -94,10 +102,9 @@ class NewOrderService {
   }
 
   void _onSnap(QuerySnapshot snap) {
+    // Query guarantees isHistorical==false and status=='Pending' — no client filter needed.
     final actives = snap.docs
-        .map((d) => OrderModel.fromMap(
-            d.id, d.data() as Map<String, dynamic>))
-        .where((o) => !o.isHistorical && !_finished.contains(o.status))
+        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
         .toList();
 
     if (_firstSnap) {
@@ -121,10 +128,7 @@ class NewOrderService {
     final lsa = _lastSeenAt;
     if (lsa != null) {
       unseenCount.value = actives
-          .where((o) =>
-              o.status == 'Pending' &&
-              o.createdAt != null &&
-              o.createdAt!.isAfter(lsa))
+          .where((o) => o.createdAt != null && o.createdAt!.isAfter(lsa))
           .length;
     }
   }
