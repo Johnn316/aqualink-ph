@@ -414,7 +414,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   style: TextStyle(fontSize: 15, color: AppColors.text,
                       fontWeight: FontWeight.bold)),
               if (!isPhone)
-                Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                Text(CustomerModel.subLine(
+                        o.customerId,
+                        (_customerMap[o.customerId]?['contact'] as String?) ?? o.customerContact),
                     style: AppTextStyles.labelMd.copyWith(
                         color: AppColors.text2)),
               Text('Placed ${_relTime(o.createdAt)}',

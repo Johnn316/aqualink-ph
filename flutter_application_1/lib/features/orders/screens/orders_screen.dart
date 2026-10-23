@@ -586,13 +586,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final q = _searchQuery.trim().toLowerCase();
     if (q.isNotEmpty) {
       tabFiltered = tabFiltered.where((o) {
-        final digits = o.customerContact.replaceAll(RegExp(r'[^\d]'), '');
+        final contact = (_customerMap[o.customerId]?['contact'] as String?)
+            ?? o.customerContact;
+        final digits = contact.replaceAll(RegExp(r'[^\d]'), '');
         final l4 = digits.length >= 4
             ? digits.substring(digits.length - 4)
             : digits;
         return o.customerName.toLowerCase().contains(q) ||
                (o.id ?? '').toLowerCase().contains(q) ||
-               o.customerContact.toLowerCase().contains(q) ||
+               contact.toLowerCase().contains(q) ||
                CustomerModel.codeFromId(o.customerId).toLowerCase().contains(q) ||
                l4.contains(q);
       }).toList();
@@ -1269,7 +1271,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     fontSize: 12, color: AppColors.text,
                                     fontWeight: FontWeight.w500)),
                                 Text(CustomerModel.subLine(
-                                        o.customerId, o.customerContact),
+                                        o.customerId,
+                                        (_customerMap[o.customerId]?['contact'] as String?) ?? o.customerContact),
                                     style: TextStyle(
                                         fontSize: 10, color: AppColors.text2)),
                                 _customerStatusChip(o.customerId),
@@ -1663,7 +1666,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         color: AppColors.text,
                         fontWeight: FontWeight.bold)),
                 if (!isPhone)
-                  Text(CustomerModel.subLine(o.customerId, o.customerContact),
+                  Text(CustomerModel.subLine(
+                          o.customerId,
+                          (_customerMap[o.customerId]?['contact'] as String?) ?? o.customerContact),
                       style: AppTextStyles.labelMd.copyWith(
                           color: AppColors.text2)),
                 _customerStatusChip(o.customerId),
@@ -2605,11 +2610,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
       context: context,
       builder: (_) => OrderDetailDialog(
         order: o,
-        smsEnabled:    _smsEnabled,
-        smsConfig:     _smsConfig,
-        cancellerUid:  _currentUid      ?? '',
-        cancellerRole: _currentRole     ?? 'staff',
-        cancellerName: _currentUserName ?? 'Staff',
+        smsEnabled:     _smsEnabled,
+        smsConfig:      _smsConfig,
+        cancellerUid:   _currentUid      ?? '',
+        cancellerRole:  _currentRole     ?? 'staff',
+        cancellerName:  _currentUserName ?? 'Staff',
+        currentContact: _customerMap[o.customerId]?['contact'] as String?,
       ),
     );
   }
@@ -2647,6 +2653,8 @@ class OrderDetailDialog extends StatefulWidget {
   final String cancellerUid;
   final String cancellerRole;
   final String cancellerName;
+  // Current contact from the live customer doc; overrides the order snapshot when provided.
+  final String? currentContact;
   const OrderDetailDialog({
     super.key,
     required this.order,
@@ -2655,6 +2663,7 @@ class OrderDetailDialog extends StatefulWidget {
     this.cancellerUid  = '',
     this.cancellerRole = 'staff',
     this.cancellerName = 'Staff',
+    this.currentContact,
   });
   @override
   State<OrderDetailDialog> createState() => _OrderDetailDialogState();
@@ -3510,10 +3519,10 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     Row(children: [
       Expanded(child: _infoTile(
           'Customer',
-          '${o.customerName}\n${CustomerModel.subLine(o.customerId, o.customerContact)}',
+          '${o.customerName}\n${CustomerModel.subLine(o.customerId, widget.currentContact ?? o.customerContact)}',
           icon: Icons.person_outline)),
       const SizedBox(width: 12),
-      Expanded(child: _infoTile('Contact', o.customerContact,
+      Expanded(child: _infoTile('Contact', widget.currentContact ?? o.customerContact,
           icon: Icons.phone_outlined)),
     ]),
     const SizedBox(height: 10),

@@ -137,38 +137,102 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         return;
       }
     }
-    final contact = normalizePHPhone(_contactCtrl.text.trim());
+    final newNorm = normalizePHPhone(_contactCtrl.text.trim());
     setState(() { _saving = true; _error = null; _success = null; });
+
+    final db   = FirebaseFirestore.instance;
+    final user = AuthService.currentUser;
+    if (user == null) {
+      setState(() { _saving = false; _error = 'Not logged in.'; });
+      return;
+    }
+
     try {
-      final user = AuthService.currentUser;
-      if (user == null) throw Exception('Not logged in.');
+      // Detect whether the phone number changed; atomically swap phoneIndex entries.
+      bool contactChanged = false;
 
-      await FirebaseFirestore.instance
-          .collection('customers')
-          .doc(user.uid)
-          .set({
-            'fullName':  fullName,
-            'firstName': firstName,
-            'lastName':  lastName,
-            'contact':   contact,
-            'address':   address,
-            'email':     user.email ?? '',
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+      await db.runTransaction((tx) async {
+        final customerSnap = await tx.get(
+            db.collection('customers').doc(user.uid));
+        final oldContact = customerSnap.data()?['contact'] as String? ?? '';
+        final oldNorm = normalizePHPhone(oldContact);
+        contactChanged = newNorm != oldNorm;
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(user.uid)
-          .set({
-            'name':      fullName,
-            'contact':   contact,
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
+        if (contactChanged && newNorm.isNotEmpty) {
+          // Verify the new number isn't registered to a different account.
+          final newIndexSnap = await tx.get(
+              db.collection('phoneIndex').doc(newNorm));
+          if (newIndexSnap.exists &&
+              newIndexSnap.data()?['uid'] != user.uid) {
+            throw Exception('__phone_taken__');
+          }
+          // Delete old phoneIndex entry.
+          if (oldNorm.isNotEmpty) {
+            tx.delete(db.collection('phoneIndex').doc(oldNorm));
+          }
+          // Create new phoneIndex entry.
+          tx.set(db.collection('phoneIndex').doc(newNorm), {
+            'uid':       user.uid,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        }
 
-      if (mounted) setState(() => _success = 'Profile updated successfully!');
+        tx.set(db.collection('customers').doc(user.uid), {
+          'fullName':  fullName,
+          'firstName': firstName,
+          'lastName':  lastName,
+          'contact':   newNorm.isNotEmpty ? newNorm : oldContact,
+          'address':   address,
+          'email':     user.email ?? '',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+
+        tx.set(db.collection('users').doc(user.uid), {
+          'name':      fullName,
+          'contact':   newNorm.isNotEmpty ? newNorm : oldContact,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      });
+
+      // Propagate new contact to the customer's active orders (not completed/cancelled).
+      if (contactChanged && newNorm.isNotEmpty) {
+        const notActive = {
+          'Delivered', 'Picked Up', 'Completed', 'Cancelled',
+        };
+        final activeSnap = await db
+            .collection('orders')
+            .where('customerId', isEqualTo: user.uid)
+            .where('isHistorical', isEqualTo: false)
+            .get();
+        if (activeSnap.docs.isNotEmpty) {
+          final batch = db.batch();
+          for (final doc in activeSnap.docs) {
+            final status = (doc.data()['status'] as String?) ?? '';
+            if (!notActive.contains(status)) {
+              batch.update(doc.reference, {
+                'customerContact': newNorm,
+                'updatedAt':       FieldValue.serverTimestamp(),
+              });
+            }
+          }
+          await batch.commit();
+        }
+      }
+
+      if (mounted) {
+        final msg = (contactChanged && newNorm.isNotEmpty)
+            ? 'Number updated. SMS updates will go to +63 ${PhPhone.mask(newNorm).replaceFirst('•••• ', '•••• ')}.'
+            : 'Profile updated successfully!';
+        setState(() => _success = msg);
+      }
     } catch (e) {
       if (mounted) {
-        setState(() => _error = friendlyError(e));
+        if (e.toString().contains('__phone_taken__')) {
+          setState(() => _error =
+              'This number is already registered to another account.');
+        } else {
+          setState(() => _error = friendlyError(e));
+        }
       }
     } finally {
       if (mounted) setState(() => _saving = false);

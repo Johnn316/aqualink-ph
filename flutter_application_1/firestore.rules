@@ -193,7 +193,16 @@ service cloud.firestore {
            .hasOnly(['status', 'cancelledBy', 'cancelledByRole',
                      'cancelReason', 'cancelledAt', 'updatedAt']) &&
          request.resource.data.cancelledBy == request.auth.uid &&
-         request.resource.data.cancelledByRole == 'customer');
+         request.resource.data.cancelledByRole == 'customer') ||
+        // Customer may update only customerContact (+updatedAt) on their own
+        // active (non-completed) orders — used when they change their phone number.
+        (isCustomer() &&
+         resource.data.customerId == request.auth.uid &&
+         !(resource.data.status in ['Delivered', 'Picked Up', 'Completed', 'Cancelled']) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['customerContact', 'updatedAt']) &&
+         request.resource.data.customerContact is string &&
+         request.resource.data.customerContact.size() <= 15);
       allow delete: if isAdmin();
 
       // ── Payment log — append-only audit trail ───────────────────────────
@@ -267,7 +276,9 @@ service cloud.firestore {
                        (isSignedIn() &&
                         request.resource.data.uid == request.auth.uid);
       allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() ||
+                       // Customer may delete their OWN entry when swapping numbers.
+                       (isSignedIn() && resource.data.uid == request.auth.uid);
     }
 
     // ── Config ────────────────────────────────────────────────────────────────

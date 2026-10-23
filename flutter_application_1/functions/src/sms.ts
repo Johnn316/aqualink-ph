@@ -128,8 +128,19 @@ export async function sendSms(
     manual:       options.manual,
   });
 
-  // 3. Normalize phone number; abort on invalid.
-  const rawPhone = (orderData['customerContact'] as string) ?? '';
+  // 3. Resolve phone number: prefer customer's CURRENT contact over the order snapshot.
+  //    Falls back to the snapshot for walk-in / manual orders that have no customerId.
+  const customerId = (orderData['customerId'] as string) ?? '';
+  let rawPhone = (orderData['customerContact'] as string) ?? '';
+  if (customerId) {
+    try {
+      const customerSnap = await db.collection('customers').doc(customerId).get();
+      const currentContact = (customerSnap.data()?.['contact'] as string | undefined) ?? '';
+      if (currentContact) rawPhone = currentContact;
+    } catch {
+      // keep rawPhone from order snapshot
+    }
+  }
   const phone    = normalizePhone(rawPhone);
   if (!phone) {
     logger.warn('sendSms: skip — invalid/missing phone', {
