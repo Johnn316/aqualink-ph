@@ -666,6 +666,17 @@ describe('orders/{orderId}', () => {
     );
   });
 
+  it('pricing: deny: customer creates order with unknown orderCategory', async () => {
+    // amount=250 matches the else-branch of officialUnitPrice — deny is from category allowlist
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validNewGallonOrder(UID.cust),
+        orderCategory: 'FreeWater',
+        amount: 250,
+      }),
+    );
+  });
+
   it('pricing: allow: staff creates order with any amount (no price check on staff path)', async () => {
     await assertSucceeds(
       addDoc(collection(asStaff().firestore(), 'orders'), {

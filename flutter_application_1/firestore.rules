@@ -168,6 +168,7 @@ service cloud.firestore {
          request.resource.data.quantity is int &&
          request.resource.data.quantity >= 1 &&
          request.resource.data.quantity <= 50 &&
+         request.resource.data.orderCategory in ['Refill', 'New Gallon'] &&
          request.resource.data.amount is number &&
          isValidOrderAmount(request.resource.data.quantity,
                             request.resource.data.amount,
