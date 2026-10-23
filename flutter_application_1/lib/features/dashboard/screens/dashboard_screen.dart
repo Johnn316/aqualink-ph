@@ -1,4 +1,5 @@
-﻿import 'dart:math';
+﻿import 'dart:async';
+import 'dart:math';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,6 +10,7 @@ import '../../../core/utils/date_format.dart';
 import '../../../core/widgets/kpi_card.dart';
 import '../../../core/widgets/wf_card.dart';
 import '../../../core/widgets/status_badge.dart';
+import '../../../core/services/new_order_service.dart';
 import '../../orders/models/order_model.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../inventory/models/inventory_model.dart';
@@ -25,9 +27,12 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with SingleTickerProviderStateMixin {
   late final Stream<QuerySnapshot> _ordersStream;
   late final Stream<QuerySnapshot> _inventoryStream;
+  late final AnimationController _pulseCtrl;
+  StreamSubscription<OrderModel>? _newOrderSub;
 
   @override
   void initState() {
@@ -35,10 +40,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
     themeNotifier.addListener(_onTheme);
     _ordersStream    = FirestoreService.streamLiveOrders();
     _inventoryStream = FirestoreService.streamInventory();
+    _pulseCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 500),
+    );
+    _newOrderSub = NewOrderService.instance.onNewOrder.listen((_) {
+      if (!mounted) return;
+      _pulseCtrl.forward().then((_) {
+        if (mounted) _pulseCtrl.reverse();
+      });
+    });
   }
 
   @override
   void dispose() {
+    _pulseCtrl.dispose();
+    _newOrderSub?.cancel();
     themeNotifier.removeListener(_onTheme);
     super.dispose();
   }
@@ -339,12 +356,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required int outForDelivery,
     required bool isPhone,
   }) {
-    Widget needsActionCard = KpiCard(
-      label: 'Needs Action',
-      value: '$needsAction',
-      sub: needsAction > 0 ? 'Confirm pending orders' : 'All clear',
-      accentColor: needsAction > 0 ? AppColors.warn : AppColors.accent2,
-      subType: needsAction > 0 ? SubType.down : SubType.up,
+    Widget needsActionCard = AnimatedBuilder(
+      animation: _pulseCtrl,
+      builder: (_, child) => Transform.scale(
+        scale: 1.0 + _pulseCtrl.value * 0.03,
+        child: child,
+      ),
+      child: KpiCard(
+        label: 'Needs Action',
+        value: '$needsAction',
+        sub: needsAction > 0 ? 'Confirm pending orders' : 'All clear',
+        accentColor: needsAction > 0 ? AppColors.warn : AppColors.accent2,
+        subType: needsAction > 0 ? SubType.down : SubType.up,
+      ),
     );
     Widget outCard = KpiCard(
       label: 'Out for Delivery',

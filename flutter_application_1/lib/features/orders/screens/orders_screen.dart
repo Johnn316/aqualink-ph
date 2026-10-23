@@ -17,6 +17,7 @@ import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
+import 'package:flutter_application_1/core/services/new_order_service.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) {
@@ -226,6 +227,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   static const _finishedStatuses = {'Delivered', 'Picked Up', 'Completed', 'Cancelled'};
 
+  // ── Sort order ────────────────────────────────────────────────────────────
+  bool _sortNewest = true;
+
   // ── Search ────────────────────────────────────────────────────────────────
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
@@ -279,6 +283,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    try {
+      final s = web.window.localStorage.getItem('aq_ord_sort');
+      if (s == 'oldest') _sortNewest = false;
+    } catch (_) {}
     _searchCtrl.addListener(() {
       _debounce?.cancel();
       _debounce = Timer(const Duration(milliseconds: 250), () {
@@ -465,6 +473,62 @@ class _OrdersScreenState extends State<OrdersScreen> {
     ]),
   );
 
+  Widget _newPill() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.accent,
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: const Text('NEW',
+        style: TextStyle(fontSize: 9, color: Colors.white,
+            fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+  );
+
+  Widget _waitingTag() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.warn.withValues(alpha: 0.12),
+      border: Border.all(color: AppColors.warn.withValues(alpha: 0.4)),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text('Waiting 15+ min',
+        style: TextStyle(fontSize: 9, color: AppColors.warn,
+            fontWeight: FontWeight.w700)),
+  );
+
+  bool _isWaiting(OrderModel o) =>
+      o.status == 'Pending' &&
+      o.createdAt != null &&
+      DateTime.now().difference(o.createdAt!).inMinutes >= 15;
+
+  Widget _sortToggleBtn() => GestureDetector(
+    onTap: () {
+      setState(() {
+        _sortNewest = !_sortNewest;
+        _cacheKey = null;
+      });
+      try {
+        web.window.localStorage.setItem(
+            'aq_ord_sort', _sortNewest ? 'newest' : 'oldest');
+      } catch (_) {}
+    },
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.surface2,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(_sortNewest ? Icons.arrow_downward : Icons.arrow_upward,
+            size: 12, color: AppColors.muted),
+        const SizedBox(width: 4),
+        Text(_sortNewest ? 'Newest' : 'Oldest',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      ]),
+    ),
+  );
+
   // Returns true for statuses that have an SMS template.
   bool _hasNotifyableStatus(OrderModel o) =>
       const {'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up'}
@@ -550,9 +614,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
       ..sort((a, b) {
         final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
         final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
-        return tb.compareTo(ta);
+        return _sortNewest ? tb.compareTo(ta) : ta.compareTo(tb);
       });
-    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery';
+    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest';
     if (cacheKey != _cacheKey) {
       _cacheKey = cacheKey;
       _filteredCache = _filter(orders);
@@ -688,6 +752,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ])),
                   const SizedBox(width: 8),
                   Row(mainAxisSize: MainAxisSize.min, children: [
+                    _sortToggleBtn(),
+                    const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () => _showQuickSaleDialog(context),
                       child: Container(
@@ -951,6 +1017,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ])),
             const SizedBox(width: 8),
             Row(mainAxisSize: MainAxisSize.min, children: [
+              _sortToggleBtn(),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: () => _showQuickSaleDialog(context),
                 child: Container(
@@ -1163,18 +1231,32 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     rows: pagedOrders.map((o) {
                       final hasUnpaidWarning =
                           o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+                      final isNew = NewOrderService.instance.isNew(o);
                       return DataRow(
-                        color: hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
+                        color: isNew
                             ? WidgetStateProperty.all(
-                                AppColors.danger.withValues(alpha: 0.04))
-                            : null,
+                                AppColors.accent.withValues(alpha: 0.05))
+                            : hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
+                                ? WidgetStateProperty.all(
+                                    AppColors.danger.withValues(alpha: 0.04))
+                                : null,
                         cells: [
                           // Order ID
                           DataCell(GestureDetector(
                             onTap: () => _showOrderDetail(context, o),
-                            child: Text(o.displayId, style: TextStyle(
-                                fontSize: 12, color: AppColors.accent,
-                                fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(o.displayId, style: TextStyle(
+                                    fontSize: 12, color: AppColors.accent,
+                                    fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
+                                if (isNew) ...[
+                                  const SizedBox(height: 2),
+                                  _newPill(),
+                                ],
+                              ],
+                            ),
                           )),
                           // Customer
                           DataCell(GestureDetector(
@@ -1206,7 +1288,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           // Payment — always visible including for delivered
                           DataCell(_paymentCell(o)),
                           // Status
-                          DataCell(_statusBadge(o.status)),
+                          DataCell(Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _statusBadge(o.status),
+                              if (_isWaiting(o)) ...[
+                                const SizedBox(height: 2),
+                                _waitingTag(),
+                              ],
+                            ],
+                          )),
                           // Time placed
                           DataCell(Text(
                             _relTime(o.createdAt),
@@ -1261,6 +1353,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   style: TextStyle(fontSize: 12, color: AppColors.muted)),
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
+                _sortToggleBtn(),
                 GestureDetector(
                   onTap: () => _showQuickSaleDialog(context),
                   child: Container(
@@ -1536,11 +1629,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
       _                       => AppColors.muted,
     };
 
+    final isNew = NewOrderService.instance.isNew(o);
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(
-            color: statusColor.withValues(alpha: 0.35), width: 1.5),
+        color: isNew ? AppColors.accent.withValues(alpha: 0.03) : AppColors.surface,
+        border: isNew
+            ? Border(
+                left:   BorderSide(color: AppColors.accent, width: 3),
+                right:  BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+                top:    BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+                bottom: BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+              )
+            : Border.all(color: statusColor.withValues(alpha: 0.35), width: 1.5),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1581,7 +1681,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                if (isNew) ...[
+                  _newPill(),
+                  const SizedBox(height: 3),
+                ],
                 _statusBadge(o.status),
+                if (_isWaiting(o)) ...[
+                  const SizedBox(height: 3),
+                  _waitingTag(),
+                ],
                 if (o.status == 'Cancelled' &&
                     o.cancelledByRole == 'customer') ...[
                   const SizedBox(height: 3),
@@ -2492,6 +2600,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _showOrderDetail(BuildContext context, OrderModel o) {
+    NewOrderService.instance.markSeen();
     showDialog(
       context: context,
       builder: (_) => OrderDetailDialog(

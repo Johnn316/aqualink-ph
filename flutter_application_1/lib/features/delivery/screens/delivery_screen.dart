@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -28,6 +30,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
 
+  bool _sortNewest = true;
+
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
@@ -39,6 +43,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    try {
+      final s = web.window.localStorage.getItem('aq_del_sort');
+      if (s == 'oldest') _sortNewest = false;
+    } catch (_) {}
     _ordersStream = FirestoreService.streamLiveOrders();
     _listenCustomers();
     _listenSmsConfig();
@@ -103,6 +111,42 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     return '${mo[dt.month - 1]} ${dt.day}, $h:$min $ampm';
   }
 
+  Widget _newPill() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.accent,
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: const Text('NEW',
+        style: TextStyle(fontSize: 9, color: Colors.white,
+            fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+  );
+
+  Widget _sortToggleBtn() => GestureDetector(
+    onTap: () {
+      setState(() => _sortNewest = !_sortNewest);
+      try {
+        web.window.localStorage.setItem(
+            'aq_del_sort', _sortNewest ? 'newest' : 'oldest');
+      } catch (_) {}
+    },
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.surface2,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(_sortNewest ? Icons.arrow_downward : Icons.arrow_upward,
+            size: 12, color: AppColors.muted),
+        const SizedBox(width: 4),
+        Text(_sortNewest ? 'Newest' : 'Oldest',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      ]),
+    ),
+  );
+
   Widget _streamError() => Container(
     color: AppColors.bg,
     child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -130,7 +174,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           ..sort((a, b) {
             final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
             final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
-            return ta.compareTo(tb); // oldest first — longest-waiting order dispatched first
+            return _sortNewest ? tb.compareTo(ta) : ta.compareTo(tb);
           });
 
         final active = allOrders
@@ -185,6 +229,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                               style: TextStyle(
                                   fontSize: 12, color: AppColors.muted)),
                         ]),
+                        _sortToggleBtn(),
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 7),
@@ -310,6 +355,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // ── Delivery card — simplified, big-button design for staff ───────────────
 
   Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o) {
+    final isNew       = NewOrderService.instance.isNew(o);
     final isPhone     = MediaQuery.sizeOf(context).width < 600;
     final isRefill    = o.isRefill;
     final isInTransit = o.status == 'In Transit';
@@ -327,8 +373,15 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        border: Border.all(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+        color: isNew ? AppColors.accent.withValues(alpha: 0.03) : AppColors.surface,
+        border: isNew
+            ? Border(
+                left:   BorderSide(color: AppColors.accent, width: 3),
+                right:  BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+                top:    BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+                bottom: BorderSide(color: statusColor.withValues(alpha: 0.35), width: 1.5),
+              )
+            : Border.all(color: statusColor.withValues(alpha: 0.35), width: 1.5),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -369,18 +422,24 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       fontSize: 11,
                       color: statusColor.withValues(alpha: 0.8))),
             ])),
-            // Status pill
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: statusColor.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+            // Status pill + NEW badge
+            Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (isNew) ...[
+                _newPill(),
+                const SizedBox(height: 4),
+              ],
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+                ),
+                child: Text(o.status,
+                    style: TextStyle(fontSize: 11, color: statusColor,
+                        fontWeight: FontWeight.w700)),
               ),
-              child: Text(o.status,
-                  style: TextStyle(fontSize: 11, color: statusColor,
-                      fontWeight: FontWeight.w700)),
-            ),
+            ]),
           ]),
         ),
 

@@ -1,6 +1,10 @@
+import 'dart:async';
+import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/new_order_service.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/dashboard/screens/dashboard_screen.dart';
 import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
 import 'package:flutter_application_1/features/qr_tracking/screens/qr_screen.dart';
@@ -33,6 +37,9 @@ class _MainLayoutState extends State<MainLayout> {
   // Orders screen is always at nav index 1.
   static const _ordersIdx = 1;
 
+  StreamSubscription<OrderModel>? _newOrderSub;
+  Timer? _markSeenTimer;
+
   void _loadUserName() async {
     final name = await AuthService.getDisplayName();
     if (mounted) setState(() => _userName = name ?? '');
@@ -40,6 +47,12 @@ class _MainLayoutState extends State<MainLayout> {
 
   void _selectScreen(int index) {
     setState(() => _selectedIndex = index);
+    _markSeenTimer?.cancel();
+    if (index == 1 || index == 3) {
+      _markSeenTimer = Timer(const Duration(seconds: 5), () {
+        NewOrderService.instance.markSeen();
+      });
+    }
   }
 
   @override
@@ -47,6 +60,10 @@ class _MainLayoutState extends State<MainLayout> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     _loadUserName();
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) NewOrderService.instance.init(uid);
+    NewOrderService.instance.unseenCount.addListener(_onUnseenCountChanged);
+    _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
     final isAdmin = widget.role == 'admin';
     _navItems = [
       _NavItem(icon: Icons.dashboard_rounded,      label: 'Dashboard'),
@@ -102,10 +119,41 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    NewOrderService.instance.unseenCount.removeListener(_onUnseenCountChanged);
+    _newOrderSub?.cancel();
+    _markSeenTimer?.cancel();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
+
+  void _onUnseenCountChanged() {
+    if (!mounted) return;
+    setState(() {});
+    final n = NewOrderService.instance.unseenCount.value;
+    try {
+      web.document.title = n > 0 ? '($n) AquaLink PH' : 'AquaLink PH';
+    } catch (_) {}
+  }
+
+  void _onNewOrder(OrderModel o) {
+    if (!mounted) return;
+    final qty = '${o.quantity} gal ${o.isRefill ? 'Refill' : 'New'}';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('New order: ${o.customerName} · $qty · ${o.type}',
+            style: const TextStyle(fontWeight: FontWeight.w500)),
+        backgroundColor: AppColors.accent,
+        duration: const Duration(seconds: 6),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'View',
+          textColor: Colors.white,
+          onPressed: () => _selectScreen(_ordersIdx),
+        ),
+      ),
+    );
+  }
 
   Widget get _currentScreen {
     if (_selectedIndex == _ordersIdx) return const OrdersScreen();
@@ -249,6 +297,11 @@ class _MainLayoutState extends State<MainLayout> {
           onSelected: (val) {
             if (val == 'logout') _logout();
             if (val == 'profile') _showProfileDialog(context);
+            if (val == 'sound') {
+              NewOrderService.instance.setSoundEnabled(
+                  !NewOrderService.instance.soundEnabled.value);
+              setState(() {});
+            }
           },
           itemBuilder: (_) => [
             PopupMenuItem(
@@ -258,6 +311,24 @@ class _MainLayoutState extends State<MainLayout> {
                 const SizedBox(width: 8),
                 Text('View Profile',
                     style: TextStyle(fontSize: 12, color: AppColors.text)),
+              ]),
+            ),
+            PopupMenuItem(
+              value: 'sound',
+              child: Row(children: [
+                Icon(
+                  NewOrderService.instance.soundEnabled.value
+                      ? Icons.volume_up_outlined
+                      : Icons.volume_off_outlined,
+                  size: 15, color: AppColors.text2,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  NewOrderService.instance.soundEnabled.value
+                      ? 'Sound Alerts: ON'
+                      : 'Sound Alerts: OFF',
+                  style: TextStyle(fontSize: 12, color: AppColors.text),
+                ),
               ]),
             ),
             PopupMenuItem(
@@ -382,8 +453,10 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget _sidebarItem(int index) {
-    final item = _navItems[index];
+    final item    = _navItems[index];
     final isActive = _selectedIndex == index;
+    final count   = NewOrderService.instance.unseenCount.value;
+    final hasBadge = (index == 1 || index == 3) && count > 0;
     return GestureDetector(
       onTap: () => _selectScreen(index),
       child: Container(
@@ -396,7 +469,25 @@ class _MainLayoutState extends State<MainLayout> {
               : Border.all(color: Colors.transparent),
         ),
         child: Row(children: [
-          Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+          Stack(clipBehavior: Clip.none, children: [
+            Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+            if (hasBadge)
+              Positioned(
+                top: -5, right: -7,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                  constraints: const BoxConstraints(minWidth: 14),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text('$count',
+                      style: const TextStyle(fontSize: 9, color: Colors.white,
+                          fontWeight: FontWeight.bold),
+                      textAlign: TextAlign.center),
+                ),
+              ),
+          ]),
           const SizedBox(width: 10),
           Text(item.label, style: TextStyle(
               fontSize: 12,
@@ -447,8 +538,10 @@ class _MainLayoutState extends State<MainLayout> {
         ),
         const SizedBox(height: 8),
         ...List.generate(_navItems.length, (i) {
-          final item = _navItems[i];
+          final item     = _navItems[i];
           final isActive = _selectedIndex == i;
+          final count    = NewOrderService.instance.unseenCount.value;
+          final hasBadge = (i == 1 || i == 3) && count > 0;
           return GestureDetector(
             onTap: () {
               _selectScreen(i);
@@ -462,7 +555,25 @@ class _MainLayoutState extends State<MainLayout> {
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Row(children: [
-                Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+                Stack(clipBehavior: Clip.none, children: [
+                  Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
+                  if (hasBadge)
+                    Positioned(
+                      top: -5, right: -7,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                        constraints: const BoxConstraints(minWidth: 14),
+                        decoration: BoxDecoration(
+                          color: AppColors.accent,
+                          borderRadius: BorderRadius.circular(7),
+                        ),
+                        child: Text('$count',
+                            style: const TextStyle(fontSize: 9, color: Colors.white,
+                                fontWeight: FontWeight.bold),
+                            textAlign: TextAlign.center),
+                      ),
+                    ),
+                ]),
                 const SizedBox(width: 10),
                 Text(item.label, style: TextStyle(fontSize: 13,
                     color: isActive ? AppColors.accent : AppColors.muted,
@@ -521,10 +632,18 @@ class _MainLayoutState extends State<MainLayout> {
         selectedFontSize: 10,
         unselectedFontSize: 10,
         elevation: 0,
-        items: _navItems.map((item) => BottomNavigationBarItem(
-          icon: Icon(item.icon, size: 20),
-          label: item.label,
-        )).toList(),
+        items: _navItems.asMap().entries.map((e) {
+          final i    = e.key;
+          final item = e.value;
+          final count    = NewOrderService.instance.unseenCount.value;
+          final hasBadge = (i == 1 || i == 3) && count > 0;
+          return BottomNavigationBarItem(
+            icon: hasBadge
+                ? Badge.count(count: count, child: Icon(item.icon, size: 20))
+                : Icon(item.icon, size: 20),
+            label: item.label,
+          );
+        }).toList(),
       ),
     );
   }

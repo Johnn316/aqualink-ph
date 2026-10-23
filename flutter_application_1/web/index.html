@@ -459,6 +459,25 @@
     function setThermalFormat(v) {
       try { localStorage.setItem('thermal_print_format', v); } catch(_) {}
     }
+
+    // Short 880 Hz beep via Web Audio API. Silently fails before the user
+    // has interacted with the page (browser autoplay policy blocks AudioContext).
+    function playNewOrderBeep() {
+      try {
+        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        gain.gain.setValueAtTime(0.18, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.start(ctx.currentTime);
+        osc.stop(ctx.currentTime + 0.35);
+        osc.onended = function() { ctx.close(); };
+      } catch(_) {}
+    }
   </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
