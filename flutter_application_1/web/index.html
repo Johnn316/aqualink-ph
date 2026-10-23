@@ -203,6 +203,262 @@
       el.style.opacity = '0';                    // CSS already: transition: opacity 0.15s ease
       setTimeout(function() { el.remove(); }, 160);
     }
+
+    // ── Thermal printing helpers ──────────────────────────────────────────────
+
+    // Builds an 800×1200 receipt PNG on a canvas and resolves with a base64
+    // PNG data URL (without the data:image/png;base64, prefix).
+    // dataJson: JSON string with fields {orderId, date, type, customerName,
+    //   contact, address, items:[{desc,qty,unitPrice,total}], total, paymentMethod,
+    //   isPaid, gcashRef, paidByName, paidAt}.
+    function buildThermalReceiptPng(dataJson) {
+      return new Promise(function(resolve, reject) {
+        try {
+          var d = JSON.parse(dataJson);
+          var W = 800, H = 1200, M = 24;   // 3 mm safe margin at 8 px/mm
+          var canvas = document.createElement('canvas');
+          canvas.width = W; canvas.height = H;
+          var ctx = canvas.getContext('2d');
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, W, H);
+          ctx.fillStyle = '#000000';
+
+          var y = M;
+          function ctext(text, fontSize, bold, align) {
+            ctx.font = (bold ? 'bold ' : '') + fontSize + 'px "Courier New", monospace';
+            ctx.textAlign = align || 'center';
+            ctx.fillText(text, align === 'left' ? M : (align === 'right' ? W - M : W / 2), y);
+            y += fontSize * 1.35;
+          }
+          function ltext(text, fontSize, bold) { ctext(text, fontSize, bold, 'left'); }
+          function rtext(text, fontSize, bold) { ctext(text, fontSize, bold, 'right'); }
+          function kv(label, value, fontSize) {
+            ctx.font = (fontSize || 22) + 'px "Courier New", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillStyle = '#555555';
+            ctx.fillText(label, M, y);
+            ctx.fillStyle = '#000000';
+            ctx.textAlign = 'right';
+            ctx.fillText(value, W - M, y);
+            y += (fontSize || 22) * 1.35;
+          }
+          function dash() {
+            y += 6;
+            ctx.setLineDash([8, 8]);
+            ctx.strokeStyle = '#aaaaaa';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(M, y); ctx.lineTo(W - M, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            y += 12;
+          }
+          function box(text, fontSize, borderColor) {
+            ctx.font = 'bold ' + fontSize + 'px "Courier New", monospace';
+            var tw = ctx.measureText(text).width;
+            var bx = (W - tw) / 2 - 20, bw = tw + 40, bh = fontSize * 1.6;
+            ctx.strokeStyle = borderColor || '#000000';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(bx, y - fontSize * 0.85, bw, bh);
+            ctx.fillStyle = borderColor || '#000000';
+            ctx.textAlign = 'center';
+            ctx.fillText(text, W / 2, y);
+            y += bh + 4;
+            ctx.fillStyle = '#000000';
+          }
+
+          // Header
+          ctext('AquaLink PH', 48, true);
+          ctx.fillStyle = '#555555';
+          ctext('Edelycalie Water Refilling Station', 22, false);
+          ctext('Esguerra St., Caloocan City', 20, false);
+          ctx.fillStyle = '#000000';
+          dash();
+
+          ctext('OFFICIAL RECEIPT', 30, true);
+          y += 8;
+          var paidColor = d.isPaid ? '#388e3c' : '#b71c1c';
+          box(d.isPaid ? '★ PAID ★' : '□ UNPAID', 28, paidColor);
+          dash();
+
+          kv('Order', d.orderId);
+          kv('Date',  d.date);
+          kv('Type',  d.type);
+          dash();
+
+          kv('Customer', d.customerName);
+          kv('Contact',  d.contact);
+          if (d.address && d.type === 'Delivery') { kv('Address', d.address, 20); }
+          dash();
+
+          // Items
+          ltext('ITEMS', 22, true);
+          y += 4;
+          for (var i = 0; i < d.items.length; i++) {
+            var item = d.items[i];
+            ctx.font = 'bold 22px "Courier New", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText(item.desc, M, y);
+            ctx.textAlign = 'right';
+            ctx.fillText('₱' + item.total, W - M, y);
+            ctx.fillStyle = '#555555';
+            ctx.font = '19px "Courier New", monospace';
+            ctx.textAlign = 'left';
+            ctx.fillText('×' + item.qty + ' @ ₱' + item.unitPrice + ' each', M + 20, y + 26);
+            ctx.fillStyle = '#000000';
+            y += 52;
+          }
+          dash();
+
+          // Total box
+          ctx.font = 'bold 32px "Courier New", monospace';
+          var totalStr = 'TOTAL  ₱' + d.total;
+          var tw2 = ctx.measureText(totalStr).width;
+          var bx2 = M, bw2 = W - 2 * M, bh2 = 56;
+          ctx.strokeStyle = '#000000'; ctx.lineWidth = 3;
+          ctx.strokeRect(bx2, y - 36, bw2, bh2);
+          ctx.textAlign = 'center';
+          ctx.fillText(totalStr, W / 2, y);
+          y += bh2 + 4;
+          dash();
+
+          // Payment
+          kv('Method', d.paymentMethod);
+          if (d.gcashRef) { kv('GCash Ref', d.gcashRef); }
+          if (d.paidByName) { kv('Verified by', d.paidByName); }
+          if (d.paidAt) { kv('Paid at', d.paidAt, 20); }
+          dash();
+
+          // Footer
+          ctx.fillStyle = '#777777';
+          ctext('Thank you for choosing Edelycalie!', 20, false);
+          ctext('Mon–Fri  8:00 AM – 5:00 PM', 19, false);
+          ctext('This receipt serves as proof of purchase.', 18, false);
+
+          var full = canvas.toDataURL('image/png');
+          resolve(full.replace('data:image/png;base64,', ''));
+        } catch(e) { reject(String(e)); }
+      });
+    }
+
+    // Builds an 800×1200 2×3 label-sheet PNG.
+    // labelsJson: JSON array of {qrBase64, gallonCode, customerName, aqCode}.
+    function buildThermalLabelSheetPng(labelsJson) {
+      return new Promise(function(resolve, reject) {
+        try {
+          var labels = JSON.parse(labelsJson);
+          var W = 800, H = 1200;
+          var cols = 2, rows = 3;
+          var cw = W / cols, ch = H / rows;
+          var qrSize = 280;
+
+          var canvas = document.createElement('canvas');
+          canvas.width = W; canvas.height = H;
+          var ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+
+          // Draw cut lines
+          ctx.strokeStyle = '#bbbbbb'; ctx.lineWidth = 1; ctx.setLineDash([6, 6]);
+          ctx.beginPath();
+          ctx.moveTo(cw, 0); ctx.lineTo(cw, H);
+          for (var r = 1; r < rows; r++) {
+            ctx.moveTo(0, r * ch); ctx.lineTo(W, r * ch);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          var loaded = 0;
+          if (labels.length === 0) { resolve(canvas.toDataURL('image/png').replace('data:image/png;base64,','')); return; }
+
+          function drawLabel(idx) {
+            var lbl = labels[idx];
+            var col = idx % cols, row = Math.floor(idx / cols);
+            var ox = col * cw, oy = row * ch;
+            var cx = ox + cw / 2;
+
+            // QR image
+            var img = new Image();
+            img.onload = function() {
+              var qx = cx - qrSize / 2, qy = oy + 20;
+              ctx.drawImage(img, qx, qy, qrSize, qrSize);
+
+              // Text below QR
+              ctx.fillStyle = '#000000';
+              ctx.font = 'bold 28px Arial, sans-serif';
+              ctx.textAlign = 'center';
+              ctx.fillText(lbl.gallonCode, cx, qy + qrSize + 36);
+
+              ctx.font = '600 24px Arial, sans-serif';
+              var name = lbl.customerName.length > 22 ? lbl.customerName.substring(0,21) + '…' : lbl.customerName;
+              ctx.fillText(name, cx, qy + qrSize + 64);
+
+              ctx.fillStyle = '#555555';
+              ctx.font = '20px Arial, sans-serif';
+              ctx.fillText(lbl.aqCode, cx, qy + qrSize + 90);
+
+              loaded++;
+              if (loaded === labels.length) {
+                resolve(canvas.toDataURL('image/png').replace('data:image/png;base64,',''));
+              }
+            };
+            img.onerror = function() {
+              loaded++;
+              if (loaded === labels.length) {
+                resolve(canvas.toDataURL('image/png').replace('data:image/png;base64,',''));
+              }
+            };
+            img.src = 'data:image/png;base64,' + lbl.qrBase64;
+          }
+
+          for (var j = 0; j < Math.min(labels.length, 6); j++) { drawLabel(j); }
+        } catch(e) { reject(String(e)); }
+      });
+    }
+
+    // Shares or downloads a PNG.  base64 is a raw base64 string (no data: prefix).
+    // filename is the suggested save name (e.g. "receipt-ORD-ABCDEF.png").
+    // Returns a Promise that resolves after the share/download is initiated.
+    function shareOrDownloadPng(base64, filename) {
+      return new Promise(function(resolve, reject) {
+        try {
+          var byteStr = atob(base64);
+          var ab = new ArrayBuffer(byteStr.length);
+          var ia = new Uint8Array(ab);
+          for (var i = 0; i < byteStr.length; i++) { ia[i] = byteStr.charCodeAt(i); }
+          var blob = new Blob([ab], { type: 'image/png' });
+          var file = new File([blob], filename, { type: 'image/png' });
+
+          if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+            navigator.share({ files: [file], title: filename })
+              .then(function() { resolve(null); })
+              .catch(function(e) {
+                // User cancelled is not an error; other errors fall through to download.
+                if (e && e.name === 'AbortError') { resolve(null); return; }
+                _downloadPng(blob, filename); resolve(null);
+              });
+          } else {
+            _downloadPng(blob, filename); resolve(null);
+          }
+        } catch(e) { reject(String(e)); }
+      });
+    }
+
+    function _downloadPng(blob, filename) {
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(function() { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+    }
+
+    // Reads/writes the preferred thermal print format in localStorage.
+    function getThermalFormat() {
+      try { return localStorage.getItem('thermal_print_format'); } catch(_) { return null; }
+    }
+    function setThermalFormat(v) {
+      try { localStorage.setItem('thermal_print_format', v); } catch(_) {}
+    }
   </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>

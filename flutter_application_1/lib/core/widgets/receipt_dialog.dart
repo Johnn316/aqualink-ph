@@ -1,6 +1,7 @@
 ﻿import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/widgets/thermal_print.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 // Calls printReceiptHtml() defined in web/index.html.
@@ -216,6 +217,23 @@ class ReceiptDialog extends StatelessWidget {
                         style: TextStyle(fontWeight: FontWeight.w600)),
                   )),
                 ]),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(context);
+                      showThermalReceiptDialog(context, order);
+                    },
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        side: BorderSide(color: AppColors.border),
+                        padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.receipt_long_outlined, size: 15),
+                    label: const Text('Thermal 4×6  (Vozy U9)',
+                        style: TextStyle(fontWeight: FontWeight.w500)),
+                  ),
+                ),
               ],
             ),
           ),

@@ -15,7 +15,7 @@ import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
-import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
+import 'package:flutter_application_1/core/widgets/thermal_label_print.dart';
 
 class CustomersScreen extends StatefulWidget {
   final String role;
@@ -1572,13 +1572,13 @@ class _GallonsDialogState extends State<_GallonsDialog> {
 
   Future<void> _printAll() async {
     if (_gallons.isEmpty) return;
-    await printGallonLabels(_gallons);
+    await showLabelFormatPicker(context, _gallons);
   }
 
   Future<void> _printUnprinted() async {
     final unprinted = _gallons.where((g) => !g.printed).toList();
     if (unprinted.isEmpty) return;
-    await printGallonLabels(unprinted);
+    await showLabelFormatPicker(context, unprinted);
   }
 
   @override
@@ -1665,7 +1665,7 @@ class _GallonsDialogState extends State<_GallonsDialog> {
                           tooltip: 'Print Label',
                           padding: EdgeInsets.zero,
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => printGallonLabels([g]),
+                          onPressed: () => showLabelFormatPicker(context, [g]),
                         ),
                       ]),
                     );

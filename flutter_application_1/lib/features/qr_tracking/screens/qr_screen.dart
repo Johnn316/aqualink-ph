@@ -8,7 +8,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
-import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
+import 'package:flutter_application_1/core/widgets/thermal_label_print.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 
 class QrScreen extends StatefulWidget {
@@ -605,7 +605,7 @@ class _QrScreenState extends State<QrScreen> {
                                           try {
                                             final messenger =
                                                 ScaffoldMessenger.of(context);
-                                            await printGallonLabels([g]);
+                                            await showLabelFormatPicker(context, [g]);
                                             if (mounted) {
                                               messenger.showSnackBar(SnackBar(
                                                   content: const Text(
@@ -778,7 +778,7 @@ class _QrScreenState extends State<QrScreen> {
                 setState(() => _busyPrintIds.add(g.id!));
                 try {
                   final messenger = ScaffoldMessenger.of(context);
-                  await printGallonLabels([g]);
+                  await showLabelFormatPicker(context, [g]);
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
                         content: const Text('Label sent to printer'),
@@ -927,7 +927,7 @@ class _QrScreenState extends State<QrScreen> {
             setState(() => _busyPrintIds.add(g.id!));
             try {
               final messenger = ScaffoldMessenger.of(context);
-              await printGallonLabels([g]);
+              await showLabelFormatPicker(context, [g]);
               if (mounted) {
                 messenger.showSnackBar(SnackBar(
                     content: const Text('Label sent to printer'),
@@ -1067,7 +1067,7 @@ class _QrScreenState extends State<QrScreen> {
                         setS(() => printing = true);
                         final messenger = ScaffoldMessenger.of(context);
                         try {
-                          await printGallonLabels([g]);
+                          await showLabelFormatPicker(context, [g]);
                           if (ctx.mounted) {
                             Navigator.pop(ctx);
                             messenger.showSnackBar(SnackBar(
