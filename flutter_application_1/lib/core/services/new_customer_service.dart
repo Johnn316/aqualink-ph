@@ -2,14 +2,18 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
-import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 
+// Tracks new unverified customers for the sidebar/nav badge.
+// Uses a bounded query (last 3 days, limit 50) so it never streams the
+// full customers collection — only the handful of recent docs that matter.
 class NewCustomerService {
   NewCustomerService._();
   static final instance = NewCustomerService._();
 
   final unseenCount = ValueNotifier<int>(0);
+
+  static final _db = FirebaseFirestore.instance;
 
   StreamSubscription<QuerySnapshot>? _sub;
   String? _uid;
@@ -22,7 +26,15 @@ class NewCustomerService {
     _cancel();
     _uid = uid;
     _loadPrefs();
-    _sub = FirestoreService.streamCustomers().listen(_onSnap);
+    final cutoff = DateTime.now().subtract(const Duration(days: 3));
+    _sub = _db
+        .collection('customers')
+        .where('createdAt',
+            isGreaterThanOrEqualTo: Timestamp.fromDate(cutoff))
+        .orderBy('createdAt', descending: true)
+        .limit(50)
+        .snapshots()
+        .listen(_onSnap);
   }
 
   void _cancel() {
@@ -49,19 +61,20 @@ class NewCustomerService {
   }
 
   void _onSnap(QuerySnapshot snap) {
+    // Firestore already filtered to createdAt >= now-3d (at query init).
+    // Apply "unseen" client-side: if lastSeenAt is within the 3-day window,
+    // only count customers registered after lastSeenAt; otherwise count all.
     final now = DateTime.now();
     final threeDaysAgo = now.subtract(const Duration(days: 3));
-    final threshold =
-        _lastSeenAt != null && _lastSeenAt!.isBefore(threeDaysAgo)
-            ? _lastSeenAt!
-            : threeDaysAgo;
     unseenCount.value = snap.docs
         .map((d) =>
             CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
         .where((c) =>
             !c.verified &&
             c.createdAt != null &&
-            c.createdAt!.isAfter(threshold))
+            (_lastSeenAt == null ||
+             _lastSeenAt!.isBefore(threeDaysAgo) ||
+             c.createdAt!.isAfter(_lastSeenAt!)))
         .length;
   }
 }
