@@ -6,7 +6,9 @@ import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/new_customer_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
@@ -31,6 +33,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
   Timer? _debounce;
   late final Stream<QuerySnapshot> _customersStream;
   bool _seederRunning = false;
+
+  // ── Sort & NEW badge ──────────────────────────────────────────────────────
+  String _sort = 'newest';
+  DateTime? _lastSeenAt;
+  final Set<String> _openedIds = {};
+  Timer? _clearNewTimer;
 
   // ── Pagination ────────────────────────────────────────────────────────────
   int _currentPage = 1;
@@ -61,12 +69,31 @@ class _CustomersScreenState extends State<CustomersScreen> {
         }
       });
     });
+    // Sort preference (not per-user — it's a display pref)
+    try {
+      final s = web.window.localStorage.getItem('aq_cust_sort');
+      if (s == 'oldest' || s == 'name') _sort = s!;
+    } catch (_) {}
+    // Load last-seen-at for NEW badge; start auto-clear timer
+    final uid = AuthService.currentUser?.uid;
+    if (uid != null) {
+      try {
+        final ts = web.window.localStorage.getItem('aq_cust_seen_$uid');
+        _lastSeenAt = ts != null ? DateTime.tryParse(ts) : null;
+      } catch (_) {}
+      _clearNewTimer = Timer(const Duration(seconds: 4), () {
+        if (!mounted) return;
+        setState(() => _lastSeenAt = DateTime.now());
+        NewCustomerService.instance.markSeen();
+      });
+    }
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     _debounce?.cancel();
+    _clearNewTimer?.cancel();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -120,11 +147,24 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       l4.contains(q);
                 }).toList())
             ..sort((a, b) {
-              final ln = a.lastName.toLowerCase()
-                  .compareTo(b.lastName.toLowerCase());
-              if (ln != 0) return ln;
-              return a.firstName.toLowerCase()
-                  .compareTo(b.firstName.toLowerCase());
+              switch (_sort) {
+                case 'newest':
+                  if (a.createdAt == null && b.createdAt == null) return 0;
+                  if (a.createdAt == null) return 1;
+                  if (b.createdAt == null) return -1;
+                  return b.createdAt!.compareTo(a.createdAt!);
+                case 'oldest':
+                  if (a.createdAt == null && b.createdAt == null) return 0;
+                  if (a.createdAt == null) return 1;
+                  if (b.createdAt == null) return -1;
+                  return a.createdAt!.compareTo(b.createdAt!);
+                default:
+                  final ln = a.lastName.toLowerCase()
+                      .compareTo(b.lastName.toLowerCase());
+                  if (ln != 0) return ln;
+                  return a.firstName.toLowerCase()
+                      .compareTo(b.firstName.toLowerCase());
+              }
             });
 
           // Use the content-area width (window minus sidebar) so landscape
@@ -228,11 +268,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text('Customer List', style: AppTextStyles.cardTitle),
-                            Text(
-                              _searchQuery.isNotEmpty
-                                  ? '${displayedCustomers.length} of $total'
-                                  : '$total record${total == 1 ? "" : "s"}',
-                              style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                            Row(mainAxisSize: MainAxisSize.min, children: [
+                              _sortChip('Newest', 'newest'),
+                              const SizedBox(width: 4),
+                              _sortChip('Oldest', 'oldest'),
+                              const SizedBox(width: 4),
+                              _sortChip('Name A–Z', 'name'),
+                              const SizedBox(width: 12),
+                              Text(
+                                _searchQuery.isNotEmpty
+                                    ? '${displayedCustomers.length} of $total'
+                                    : '$total record${total == 1 ? "" : "s"}',
+                                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                            ]),
                           ],
                         ),
                         const SizedBox(height: 10),
@@ -320,18 +368,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           .take(_pageSize)
                           .toList();
                       // Overhead = 2×horizontalMargin + (cols-1)×columnSpacing
-                      //          = 2×16 + 5×8 = 72px
-                      // Each column label/cell is sized to its share of the remainder
-                      // so DataTable fills exactly lc.maxWidth with no dead space.
-                      const double hMargin   = 16;
-                      const double colGap    = 8;
-                      final double colsWidth = lc.maxWidth - (2 * hMargin + 5 * colGap);
-                      final double wCustomer = colsWidth * 0.20;
-                      final double wContact  = colsWidth * 0.14;
-                      final double wAddress  = colsWidth * 0.28;
-                      final double wType     = colsWidth * 0.10;
-                      final double wVerified = colsWidth * 0.14;
-                      final double wActions  = colsWidth * 0.14;
+                      //          = 2×16 + 6×8 = 80px (7 cols)
+                      const double hMargin    = 16;
+                      const double colGap     = 8;
+                      final double colsWidth  = lc.maxWidth - (2 * hMargin + 6 * colGap);
+                      final double wCustomer  = colsWidth * 0.18;
+                      final double wContact   = colsWidth * 0.12;
+                      final double wAddress   = colsWidth * 0.20;
+                      final double wType      = colsWidth * 0.08;
+                      final double wVerified  = colsWidth * 0.12;
+                      final double wRegistered = colsWidth * 0.16;
+                      final double wActions   = colsWidth * 0.14;
 
                       return SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -343,12 +390,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             columnSpacing: colGap,
                             horizontalMargin: hMargin,
                             columns: [
-                              DataColumn(label: SizedBox(width: wCustomer, child: Text('Customer', style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wContact,  child: Text('Contact',  style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wAddress,  child: Text('Address',  style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wType,     child: Text('Type',     style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wVerified, child: Text('Verified', style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wActions,  child: Text('Actions',  style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wCustomer,   child: Text('Customer',   style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wContact,    child: Text('Contact',    style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wAddress,    child: Text('Address',    style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wType,       child: Text('Type',       style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wVerified,   child: Text('Verified',   style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wRegistered, child: Text('Registered', style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wActions,    child: Text('Actions',    style: _colStyle()))),
                             ],
                             rows: pagedC.map((c) => DataRow(cells: [
                               // Customer name + avatar — Expanded clips long names gracefully
@@ -367,14 +415,26 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Text(c.fullName,
-                                        style: TextStyle(color: AppColors.text,
-                                            fontSize: 13, fontWeight: FontWeight.w500),
-                                        overflow: TextOverflow.ellipsis, maxLines: 1),
-                                    Text(CustomerModel.subLine(c.id, c.contact),
-                                        style: AppTextStyles.labelMd.copyWith(
-                                            color: AppColors.text2),
-                                        overflow: TextOverflow.ellipsis, maxLines: 1),
+                                    Row(children: [
+                                      Flexible(child: Text(c.fullName,
+                                          style: TextStyle(color: AppColors.text,
+                                              fontSize: 13, fontWeight: FontWeight.w500),
+                                          overflow: TextOverflow.ellipsis, maxLines: 1)),
+                                      if (_isNew(c)) ...[
+                                        const SizedBox(width: 4),
+                                        _newPill(),
+                                      ],
+                                    ]),
+                                    Wrap(spacing: 4,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        children: [
+                                      Text(CustomerModel.subLine(c.id, c.contact),
+                                          style: AppTextStyles.labelMd.copyWith(
+                                              color: AppColors.text2),
+                                          overflow: TextOverflow.ellipsis, maxLines: 1),
+                                      if (_isNew(c) && !c.verified)
+                                        _needsVerifChip(),
+                                    ]),
                                   ],
                                 )),
                               ]))),
@@ -422,6 +482,25 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                     ),
                                   ]),
                                 ),
+                              ))),
+                              // Registered timestamp + source label
+                              DataCell(SizedBox(width: wRegistered, child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    c.createdAt != null ? fmtDateTime(c.createdAt) : '—',
+                                    style: TextStyle(color: AppColors.text2, fontSize: 11),
+                                    overflow: TextOverflow.ellipsis, maxLines: 1),
+                                  if (c.createdAt != null)
+                                    Text(
+                                      c.termsAcceptedAt != null
+                                          ? 'Self-registered'
+                                          : 'Added by staff',
+                                      style: TextStyle(
+                                          color: AppColors.muted, fontSize: 10),
+                                      overflow: TextOverflow.ellipsis, maxLines: 1),
+                                ],
                               ))),
                               // Actions — compact, stays right-sized
                               DataCell(SizedBox(width: wActions, child: Row(
@@ -601,6 +680,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 ),
               ),
               const SizedBox(height: 8),
+              Wrap(spacing: 4, children: [
+                _sortChip('Newest', 'newest'),
+                _sortChip('Oldest', 'oldest'),
+                _sortChip('Name A–Z', 'name'),
+              ]),
+              const SizedBox(height: 8),
 
               // ── Empty states ────────────────────────────────────────────
               if (all.isEmpty)
@@ -664,16 +749,29 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   Widget _listRow(BuildContext context, CustomerModel c,
       bool showCode, bool isPhone) {
+    final isNew = _isNew(c);
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: InkWell(
-        onTap: () => _showDetailCard(context, c, isPhone),
+        onTap: () {
+          _markOpened(c);
+          _showDetailCard(context, c, isPhone);
+        },
         borderRadius: BorderRadius.circular(10),
         child: Container(
           constraints: const BoxConstraints(minHeight: 64),
           decoration: BoxDecoration(
-            color: AppColors.surface,
-            border: Border.all(color: AppColors.border),
+            color: isNew
+                ? AppColors.accent.withValues(alpha: 0.04)
+                : AppColors.surface,
+            border: isNew
+                ? Border(
+                    left:   BorderSide(color: AppColors.accent, width: 3),
+                    right:  BorderSide(color: AppColors.border),
+                    top:    BorderSide(color: AppColors.border),
+                    bottom: BorderSide(color: AppColors.border),
+                  )
+                : Border.all(color: AppColors.border),
             borderRadius: BorderRadius.circular(10),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -701,6 +799,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   if (showCode)
                     Text(CustomerModel.codeFromId(c.id),
                         style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                  if (isNew) ...[
+                    const SizedBox(height: 3),
+                    Wrap(spacing: 4, children: [
+                      _newPill(),
+                      if (!c.verified) _needsVerifChip(),
+                    ]),
+                  ],
                 ],
               ),
             ),
@@ -880,6 +985,77 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   static String _displayType(String type) =>
       type == 'Subscribed' ? 'Regular' : type;
+
+  // ── NEW badge helpers ─────────────────────────────────────────────────────
+
+  bool _isNew(CustomerModel c) {
+    if (c.createdAt == null) return false;
+    if (_openedIds.contains(c.id ?? '')) return false;
+    final now = DateTime.now();
+    final threeDaysAgo = now.subtract(const Duration(days: 3));
+    final threshold =
+        _lastSeenAt != null && _lastSeenAt!.isBefore(threeDaysAgo)
+            ? _lastSeenAt!
+            : threeDaysAgo;
+    return c.createdAt!.isAfter(threshold);
+  }
+
+  void _markOpened(CustomerModel c) {
+    if (c.id == null) return;
+    if (mounted) setState(() => _openedIds.add(c.id!));
+  }
+
+  Widget _newPill() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+    decoration: BoxDecoration(
+      color: AppColors.accent,
+      borderRadius: BorderRadius.circular(3),
+    ),
+    child: const Text('NEW',
+        style: TextStyle(fontSize: 8, color: Colors.white,
+            fontWeight: FontWeight.bold, letterSpacing: 0.5)),
+  );
+
+  Widget _needsVerifChip() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+    decoration: BoxDecoration(
+      color: AppColors.warn.withValues(alpha: 0.12),
+      border: Border.all(color: AppColors.warn.withValues(alpha: 0.4)),
+      borderRadius: BorderRadius.circular(3),
+    ),
+    child: Text('Needs verification',
+        style: TextStyle(fontSize: 8, color: AppColors.warn,
+            fontWeight: FontWeight.w600)),
+  );
+
+  Widget _sortChip(String label, String value) {
+    final active = _sort == value;
+    return GestureDetector(
+      onTap: () {
+        setState(() { _sort = value; _currentPage = 1; });
+        try {
+          web.window.localStorage.setItem('aq_cust_sort', value);
+        } catch (_) {}
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active
+              ? AppColors.accent.withValues(alpha: 0.12)
+              : AppColors.surface2,
+          border: Border.all(
+              color: active
+                  ? AppColors.accent.withValues(alpha: 0.4)
+                  : AppColors.border),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(label, style: TextStyle(
+            fontSize: 11,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            color: active ? AppColors.accent : AppColors.muted)),
+      ),
+    );
+  }
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
@@ -2136,13 +2312,15 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
             c.address.isNotEmpty ? c.address : '—'),
         if (c.createdAt != null) ...[
           const SizedBox(height: 8),
-          _infoRow(Icons.calendar_today_outlined, 'Joined',
-              _formatDate(c.createdAt!)),
-        ],
-        if (c.termsAcceptedAt != null) ...[
-          const SizedBox(height: 8),
-          _infoRow(Icons.gavel_outlined, 'Terms',
-              _formatDate(c.termsAcceptedAt!)),
+          _infoRow(Icons.calendar_today_outlined, 'Registered',
+              fmtDateTime(c.createdAt!)),
+          Padding(
+            padding: const EdgeInsets.only(left: 76),
+            child: Text(
+              c.termsAcceptedAt != null ? 'Self-registered' : 'Added by staff',
+              style: TextStyle(fontSize: 10, color: AppColors.muted),
+            ),
+          ),
         ],
 
         const SizedBox(height: 16),

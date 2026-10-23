@@ -3,6 +3,7 @@ import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/new_customer_service.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/dashboard/screens/dashboard_screen.dart';
@@ -61,8 +62,12 @@ class _MainLayoutState extends State<MainLayout> {
     themeNotifier.addListener(_onTheme);
     _loadUserName();
     final uid = AuthService.currentUser?.uid;
-    if (uid != null) NewOrderService.instance.init(uid);
+    if (uid != null) {
+      NewOrderService.instance.init(uid);
+      NewCustomerService.instance.init(uid);
+    }
     NewOrderService.instance.unseenCount.addListener(_onUnseenCountChanged);
+    NewCustomerService.instance.unseenCount.addListener(_onUnseenCountChanged);
     _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
     final isAdmin = widget.role == 'admin';
     _navItems = [
@@ -120,6 +125,7 @@ class _MainLayoutState extends State<MainLayout> {
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     NewOrderService.instance.unseenCount.removeListener(_onUnseenCountChanged);
+    NewCustomerService.instance.unseenCount.removeListener(_onUnseenCountChanged);
     _newOrderSub?.cancel();
     _markSeenTimer?.cancel();
     super.dispose();
@@ -456,10 +462,14 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget _sidebarItem(int index) {
-    final item    = _navItems[index];
-    final isActive = _selectedIndex == index;
-    final count   = NewOrderService.instance.unseenCount.value;
-    final hasBadge = (index == 1 || index == 3) && count > 0;
+    final item       = _navItems[index];
+    final isActive   = _selectedIndex == index;
+    final orderCount = NewOrderService.instance.unseenCount.value;
+    final custCount  = NewCustomerService.instance.unseenCount.value;
+    final hasBadge   =
+        ((index == 1 || index == 3) && orderCount > 0) ||
+        (index == 5 && custCount > 0);
+    final badgeCount = index == 5 ? custCount : orderCount;
     return GestureDetector(
       onTap: () => _selectScreen(index),
       child: Container(
@@ -484,7 +494,7 @@ class _MainLayoutState extends State<MainLayout> {
                     color: AppColors.accent,
                     borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Text('$count',
+                  child: Text('$badgeCount',
                       style: const TextStyle(fontSize: 9, color: Colors.white,
                           fontWeight: FontWeight.bold),
                       textAlign: TextAlign.center),
@@ -518,10 +528,14 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget _drawerItem(int index) {
-    final item     = _navItems[index];
-    final isActive = _selectedIndex == index;
-    final count    = NewOrderService.instance.unseenCount.value;
-    final hasBadge = (index == 1 || index == 3) && count > 0;
+    final item       = _navItems[index];
+    final isActive   = _selectedIndex == index;
+    final orderCount = NewOrderService.instance.unseenCount.value;
+    final custCount  = NewCustomerService.instance.unseenCount.value;
+    final hasBadge   =
+        ((index == 1 || index == 3) && orderCount > 0) ||
+        (index == 5 && custCount > 0);
+    final badgeCount = index == 5 ? custCount : orderCount;
     return GestureDetector(
       onTap: () {
         _selectScreen(index);
@@ -550,7 +564,7 @@ class _MainLayoutState extends State<MainLayout> {
                     color: AppColors.accent,
                     borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Text('$count',
+                  child: Text('$badgeCount',
                       style: const TextStyle(fontSize: 9, color: Colors.white,
                           fontWeight: FontWeight.bold),
                       textAlign: TextAlign.center),
@@ -714,10 +728,14 @@ class _MainLayoutState extends State<MainLayout> {
           child: Row(
             children: _bottomNavIndices.map((navIdx) {
               if (navIdx >= _navItems.length) return const SizedBox.shrink();
-              final item     = _navItems[navIdx];
-              final isActive = _selectedIndex == navIdx;
-              final count    = NewOrderService.instance.unseenCount.value;
-              final hasBadge = (navIdx == 1 || navIdx == 3) && count > 0;
+              final item       = _navItems[navIdx];
+              final isActive   = _selectedIndex == navIdx;
+              final orderCount = NewOrderService.instance.unseenCount.value;
+              final custCount  = NewCustomerService.instance.unseenCount.value;
+              final hasBadge   =
+                  ((navIdx == 1 || navIdx == 3) && orderCount > 0) ||
+                  (navIdx == 5 && custCount > 0);
+              final badgeCount = navIdx == 5 ? custCount : orderCount;
               return Expanded(
                 child: Semantics(
                   label: item.label,
@@ -741,7 +759,7 @@ class _MainLayoutState extends State<MainLayout> {
                           ),
                           child: hasBadge
                               ? Badge.count(
-                                  count: count,
+                                  count: badgeCount,
                                   child: Icon(item.icon, size: 22,
                                       color: isActive
                                           ? AppColors.accent
