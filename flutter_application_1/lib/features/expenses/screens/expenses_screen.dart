@@ -1,10 +1,12 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 
@@ -16,11 +18,15 @@ class ExpensesScreen extends StatefulWidget {
 
 class _ExpensesScreenState extends State<ExpensesScreen> {
   // Month navigation
-  DateTime _month = DateTime.now();
+  DateTime  _month = DateTime.now();
+  DateTime? _earliestExpenseMonth;
   late Stream<QuerySnapshot> _expenseStream;
 
-  // Previous month total for vs-last-month chip
+  // Previous month total for vs-last-month KPI
   double? _prevMonthTotal;
+
+  // Last 6 months expense totals for bar chart (index 0 = oldest)
+  List<double> _last6MonthsAmounts = [];
 
   // Fallback expenses: docs where 'date' is null, shown via createdAt
   List<ExpenseModel> _fallbackExpenses = [];
@@ -38,6 +44,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     _expenseStream = FirestoreService.streamExpensesByMonth(_month);
     _loadPrevMonthTotal();
     _loadFallbackExpenses();
+    _initEarliestExpenseMonth();
+    _loadLast6MonthsAmounts();
   }
 
   @override
@@ -129,9 +137,46 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     }
   }
 
+  Future<void> _initEarliestExpenseMonth() async {
+    try {
+      final snap = await FirestoreService.expenses
+          .orderBy('date', descending: false)
+          .limit(1)
+          .get();
+      if (snap.docs.isEmpty || !mounted) return;
+      final data = snap.docs.first.data() as Map<String, dynamic>;
+      final ts   = data['date'] as Timestamp?;
+      if (ts == null) return;
+      final d = ts.toDate();
+      if (mounted) setState(() => _earliestExpenseMonth = DateTime(d.year, d.month));
+    } catch (_) {}
+  }
+
+  Future<void> _loadLast6MonthsAmounts() async {
+    final now    = DateTime.now();
+    final months = List.generate(6, (i) => DateTime(now.year, now.month - 5 + i));
+    final amounts = List<double>.filled(6, 0);
+    await Future.wait(List.generate(6, (i) async {
+      final m     = months[i];
+      final start = Timestamp.fromDate(DateTime(m.year, m.month, 1));
+      final end   = Timestamp.fromDate(DateTime(m.year, m.month + 1, 1));
+      try {
+        final snap = await FirestoreService.expenses
+            .where('date', isGreaterThanOrEqualTo: start)
+            .where('date', isLessThan: end)
+            .get();
+        amounts[i] = snap.docs.fold(0.0, (s, d) {
+          final data = d.data() as Map<String, dynamic>;
+          return s + ((data['amount'] as num?)?.toDouble() ?? 0.0);
+        });
+      } catch (_) {}
+    }));
+    if (mounted) setState(() => _last6MonthsAmounts = List.of(amounts));
+  }
+
   void _showMonthPicker(BuildContext ctx) {
     final now      = DateTime.now();
-    final earliest = DateTime(now.year - 3, 1);
+    final earliest = _earliestExpenseMonth ?? DateTime(now.year - 1, now.month);
     final ceiling  = DateTime(now.year, now.month);
     const abbr     = ['Jan','Feb','Mar','Apr','May','Jun',
                       'Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -431,23 +476,38 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     ];
     final monthLabel = '${monthNames[_month.month - 1]} ${_month.year}';
 
-    // vs last month comparison
-    String? vsLabel;
-    Color?  vsColor;
-    if (_prevMonthTotal != null) {
-      if (_prevMonthTotal! > 0) {
-        final pct = (totalAmt - _prevMonthTotal!) / _prevMonthTotal! * 100;
-        vsLabel = pct >= 0
-            ? '+${pct.toStringAsFixed(1)}%'
-            : '${pct.toStringAsFixed(1)}%';
-        vsColor = pct >= 0 ? AppColors.danger : AppColors.accent2;
-      } else if (_prevMonthTotal! == 0 && totalAmt > 0) {
-        vsLabel = 'New';
-        vsColor = AppColors.muted;
+    // vs last month KPI values
+    final String vsValue;
+    final SubType vsSubType;
+    final Color vsAccent;
+    final String vsSub;
+
+    if (_prevMonthTotal == null || _prevMonthTotal! <= 0) {
+      vsValue   = '—';
+      vsSubType = SubType.neutral;
+      vsAccent  = AppColors.muted;
+      vsSub     = 'No data last month';
+    } else {
+      final pct = (totalAmt - _prevMonthTotal!) / _prevMonthTotal! * 100;
+      if (pct > 0) {
+        vsValue   = '▲ +${pct.toStringAsFixed(1)}%';
+        vsSubType = SubType.down;
+        vsAccent  = AppColors.danger;
+        vsSub     = 'vs last month';
+      } else if (pct < 0) {
+        vsValue   = '▼ ${(-pct).toStringAsFixed(1)}%';
+        vsSubType = SubType.up;
+        vsAccent  = AppColors.accent2;
+        vsSub     = 'vs last month';
+      } else {
+        vsValue   = '0.0%';
+        vsSubType = SubType.neutral;
+        vsAccent  = AppColors.muted;
+        vsSub     = 'vs last month';
       }
     }
 
-    // Category breakdown amounts
+    // Category amounts for charts
     final catAmounts = <String, double>{};
     for (final e in allExpenses) {
       catAmounts[e.category] = (catAmounts[e.category] ?? 0) + e.amount;
@@ -461,11 +521,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-        // ── Header: title + month nav ───────────────────────────────────────
+        // ── Header: month nav only (title removed) ──────────────────────────
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
+          padding: const EdgeInsets.fromLTRB(16, 12, 14, 12),
           child: Row(children: [
-            Text('Expenses', style: AppTextStyles.cardTitle),
             const Spacer(),
             _NavArrow(
               icon: Icons.chevron_left_rounded,
@@ -510,32 +569,22 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ]),
         ),
 
-        // ── Summary stat chips ──────────────────────────────────────────────
+        // ── KPI cards ────────────────────────────────────────────────────────
         if (!isLoading)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              _statChip('Total', '₱${_fmtAmt(totalAmt)}', AppColors.text),
-              _statChip('Entries', '${allExpenses.length}', AppColors.text),
-              if (topCat != null)
-                _statChip('Top Category', topCat, _categoryColor(topCat)),
-              if (vsLabel != null && vsColor != null)
-                _statChip('vs Last Month', vsLabel, vsColor),
-            ]),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: _kpiRow(
+              totalAmt:  totalAmt,
+              count:     allExpenses.length,
+              topCat:    topCat,
+              vsValue:   vsValue,
+              vsSub:     vsSub,
+              vsSubType: vsSubType,
+              vsAccent:  vsAccent,
+            ),
           ),
 
-        // ── Category stacked bar ────────────────────────────────────────────
-        if (!isLoading && allExpenses.isNotEmpty) ...[
-          const SizedBox(height: 14),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-            child: _categoryBar(catAmounts),
-          ),
-        ],
-
-        const SizedBox(height: 12),
-
-        // ── Category filter chips ───────────────────────────────────────────
+        // ── Category filter chips ────────────────────────────────────────────
         if (!isLoading && presentCats.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -544,243 +593,189 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
         Divider(color: AppColors.border, height: 1),
 
-        // ── Body ────────────────────────────────────────────────────────────
+        // ── Body ─────────────────────────────────────────────────────────────
         Expanded(
           child: isLoading
               ? const Center(child: CircularProgressIndicator())
               : allExpenses.isEmpty
                   ? _emptyState(monthLabel)
                   : LayoutBuilder(builder: (_, c) {
-                      if (c.maxWidth < 640) {
-                        return _cardScrollView(visible, filtered.length);
+                      if (c.maxWidth >= 1024) {
+                        return _desktopBody(
+                          availWidth:    c.maxWidth,
+                          visible:       visible,
+                          filteredCount: filtered.length,
+                          catAmounts:    catAmounts,
+                          totalAmt:      totalAmt,
+                        );
                       }
-                      return _tableView(visible, filtered.length, c.maxWidth);
+                      return _stackedBody(
+                        availWidth:    c.maxWidth,
+                        visible:       visible,
+                        filteredCount: filtered.length,
+                        catAmounts:    catAmounts,
+                        totalAmt:      totalAmt,
+                      );
                     }),
         ),
       ]),
     );
   }
 
-  // ── Summary stat chip ─────────────────────────────────────────────────────
+  // ── KPI row ───────────────────────────────────────────────────────────────
 
-  Widget _statChip(String label, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: AppColors.surface2,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(8),
+  Widget _kpiRow({
+    required double  totalAmt,
+    required int     count,
+    required String? topCat,
+    required String  vsValue,
+    required String  vsSub,
+    required SubType vsSubType,
+    required Color   vsAccent,
+  }) {
+    final cards = [
+      KpiCard(
+        iconData:    Icons.receipt_long_outlined,
+        label:       'Total',
+        value:       '₱${_fmtAmt(totalAmt)}',
+        accentColor: AppColors.accent,
       ),
-      child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-        Text(value,
-            style: AppTextStyles.heading2.copyWith(color: color)),
-        const SizedBox(height: 2),
-        Text(label,
-            style: AppTextStyles.labelMd.copyWith(color: AppColors.muted)),
-      ]),
-    );
+      KpiCard(
+        iconData:    Icons.format_list_numbered_rounded,
+        label:       'Entries',
+        value:       '$count',
+        accentColor: AppColors.text,
+      ),
+      KpiCard(
+        iconData:    Icons.label_outline_rounded,
+        label:       'Top Category',
+        value:       topCat ?? '—',
+        accentColor: topCat != null ? _categoryColor(topCat) : AppColors.muted,
+      ),
+      KpiCard(
+        iconData:    Icons.trending_up_rounded,
+        label:       'vs Last Month',
+        value:       vsValue,
+        sub:         vsSub,
+        accentColor: vsAccent,
+        subType:     vsSubType,
+      ),
+    ];
+
+    return LayoutBuilder(builder: (_, c) {
+      if (c.maxWidth < 600) {
+        return GridView.count(
+          crossAxisCount:  2,
+          shrinkWrap:      true,
+          physics:         const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 8,
+          mainAxisSpacing:  8,
+          childAspectRatio: 1.6,
+          children: cards,
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(child: cards[0]),
+          const SizedBox(width: 8),
+          Expanded(child: cards[1]),
+          const SizedBox(width: 8),
+          Expanded(child: cards[2]),
+          const SizedBox(width: 8),
+          Expanded(child: cards[3]),
+        ]),
+      );
+    });
   }
 
-  // ── Category stacked bar ──────────────────────────────────────────────────
+  // ── Desktop two-column body ───────────────────────────────────────────────
 
-  Widget _categoryBar(Map<String, double> catAmounts) {
-    final total   = catAmounts.values.fold(0.0, (a, b) => a + b);
-    final present = kExpenseCategories
-        .where((c) => (catAmounts[c] ?? 0) > 0)
-        .toList();
-    if (present.isEmpty) return const SizedBox.shrink();
+  Widget _desktopBody({
+    required double              availWidth,
+    required List<ExpenseModel>  visible,
+    required int                 filteredCount,
+    required Map<String, double> catAmounts,
+    required double              totalAmt,
+  }) {
+    const hPad    = 16.0;
+    final leftW   = availWidth * 0.65;
+    final cols    = _ExpenseCols.from(leftW - hPad * 2);
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('BREAKDOWN BY CATEGORY', style: TextStyle(
-          fontSize: 10,
-          color: AppColors.muted,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.5)),
-      const SizedBox(height: 6),
-      ClipRRect(
-        borderRadius: BorderRadius.circular(4),
-        child: Row(children: [
-          for (final cat in present)
-            Flexible(
-              flex: ((catAmounts[cat]! / total) * 1000).round(),
-              child: Container(
-                  height: 8, color: _categoryColor(cat)),
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Left: table
+      SizedBox(
+        width: leftW,
+        child: Column(children: [
+          _tableHeader(cols, hPad),
+          Container(height: 1, color: AppColors.border),
+          Expanded(
+            child: CustomScrollView(
+              controller: _pageScrollCtrl,
+              slivers: [
+                SliverList.builder(
+                  itemCount: visible.length,
+                  itemBuilder: (ctx, i) =>
+                      _tableRow(visible[i], i.isOdd, cols, hPad),
+                ),
+                SliverToBoxAdapter(
+                    child: _buildPaginationBar(filteredCount)),
+              ],
             ),
+          ),
         ]),
       ),
-      const SizedBox(height: 6),
-      Wrap(spacing: 10, runSpacing: 4, children: [
-        for (final cat in present)
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 8, height: 8,
-              decoration: BoxDecoration(
-                color: _categoryColor(cat),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 4),
-            Text('$cat (₱${_fmtAmt(catAmounts[cat] ?? 0.0)})',
-                style: TextStyle(fontSize: 11, color: AppColors.text2)),
+      // Vertical divider
+      Container(width: 1, color: AppColors.border),
+      // Right: charts
+      Expanded(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _byCategoryCard(catAmounts, totalAmt),
+            const SizedBox(height: 12),
+            _last6MonthsCard(),
           ]),
-      ]),
+        ),
+      ),
     ]);
   }
 
-  // ── Category filter chips ─────────────────────────────────────────────────
+  // ── Stacked body (tablet / phone) ─────────────────────────────────────────
 
-  Widget _filterChips(List<String> presentCats) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        _filterChip('All', _filterCategory == null, () {
-          setState(() { _filterCategory = null; _currentPage = 1; });
-        }),
-        ...presentCats.map((cat) => Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: _filterChip(cat, _filterCategory == cat, () {
-            setState(() {
-              _filterCategory = _filterCategory == cat ? null : cat;
-              _currentPage    = 1;
-            });
-          }),
-        )),
+  Widget _stackedBody({
+    required double              availWidth,
+    required List<ExpenseModel>  visible,
+    required int                 filteredCount,
+    required Map<String, double> catAmounts,
+    required double              totalAmt,
+  }) {
+    final chartSection = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _byCategoryCard(catAmounts, totalAmt),
+        const SizedBox(height: 12),
+        _last6MonthsCard(),
       ]),
     );
-  }
 
-  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accent : AppColors.surface2,
-          border: Border.all(
-              color: selected ? AppColors.accent : AppColors.border),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 12,
-                color: selected ? Colors.white : AppColors.text2,
-                fontWeight: FontWeight.w500)),
-      ),
-    );
-  }
+    if (availWidth < 640) {
+      // Phone: expense cards
+      return CustomScrollView(
+        controller: _pageScrollCtrl,
+        slivers: [
+          SliverList.builder(
+            itemCount: visible.length,
+            itemBuilder: (ctx, i) => _phoneCardItem(visible[i]),
+          ),
+          SliverToBoxAdapter(child: _buildPaginationBar(filteredCount)),
+          SliverToBoxAdapter(child: chartSection),
+        ],
+      );
+    }
 
-  // ── Card view (phone / narrow) ────────────────────────────────────────────
-
-  Widget _cardScrollView(List<ExpenseModel> visible, int total) {
-    return CustomScrollView(
-      controller: _pageScrollCtrl,
-      slivers: [
-        SliverList.builder(
-          itemCount: visible.length,
-          itemBuilder: (ctx, i) {
-            final e = visible[i];
-            return Container(
-              margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border.all(color: AppColors.border),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Expanded(
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                    Text(
-                      e.description.isNotEmpty
-                          ? e.description
-                          : e.category,
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.text,
-                          fontWeight: FontWeight.w600),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: 5),
-                    Row(children: [
-                      _catChip(e.category),
-                      if (_isAutoExpense(e)) ...[
-                        const SizedBox(width: 4),
-                        _autoChip(),
-                      ],
-                      const SizedBox(width: 8),
-                      Text(_fmtDateShort(e.date),
-                          style: TextStyle(
-                              fontSize: 11,
-                              color: AppColors.muted,
-                              fontFeatures: const [FontFeature('tnum')])),
-                    ]),
-                  ]),
-                ),
-                const SizedBox(width: 12),
-                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  Text('₱${_fmtAmt(e.amount)}',
-                      style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.text,
-                          fontFeatures: const [FontFeature('tnum')])),
-                  const SizedBox(height: 8),
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    GestureDetector(
-                      onTap: () => _showAddEditDialog(e),
-                      child: Container(
-                        width: 32, height: 32,
-                        decoration: BoxDecoration(
-                          color: AppColors.surface2,
-                          border: Border.all(color: AppColors.border),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Icon(Icons.edit_outlined,
-                            size: 14, color: AppColors.text2),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      onTap: () => _confirmDelete(e),
-                      child: Container(
-                        width: 32, height: 32,
-                        decoration: BoxDecoration(
-                          color: AppColors.danger.withValues(alpha: 0.08),
-                          border: Border.all(
-                              color: AppColors.danger.withValues(
-                                  alpha: 0.35)),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Icon(Icons.delete_outline,
-                            size: 14, color: AppColors.danger),
-                      ),
-                    ),
-                  ]),
-                ]),
-              ]),
-            );
-          },
-        ),
-        SliverToBoxAdapter(child: _buildPaginationBar(total)),
-      ],
-    );
-  }
-
-  // ── Table view (desktop / wide) ───────────────────────────────────────────
-
-  Widget _tableView(
-      List<ExpenseModel> visible, int total, double availWidth) {
+    // Tablet: table rows
     const hPad = 16.0;
-    final cols  = _ExpenseCols.from(availWidth - hPad * 2);
-
+    final cols = _ExpenseCols.from(availWidth - hPad * 2);
     return Column(children: [
       _tableHeader(cols, hPad),
       Container(height: 1, color: AppColors.border),
@@ -793,12 +788,95 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               itemBuilder: (ctx, i) =>
                   _tableRow(visible[i], i.isOdd, cols, hPad),
             ),
-            SliverToBoxAdapter(child: _buildPaginationBar(total)),
+            SliverToBoxAdapter(child: _buildPaginationBar(filteredCount)),
+            SliverToBoxAdapter(child: chartSection),
           ],
         ),
       ),
     ]);
   }
+
+  // ── Phone expense card ────────────────────────────────────────────────────
+
+  Widget _phoneCardItem(ExpenseModel e) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(
+              e.description.isNotEmpty ? e.description : e.category,
+              style: TextStyle(
+                  fontSize: 13, color: AppColors.text,
+                  fontWeight: FontWeight.w600),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 5),
+            Row(children: [
+              _catChip(e.category),
+              if (_isAutoExpense(e)) ...[
+                const SizedBox(width: 4),
+                _autoChip(),
+              ],
+              const SizedBox(width: 8),
+              Text(_fmtDateShort(e.date),
+                  style: TextStyle(
+                      fontSize: 11, color: AppColors.muted,
+                      fontFeatures: const [FontFeature('tnum')])),
+            ]),
+          ]),
+        ),
+        const SizedBox(width: 12),
+        Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          Text('₱${_fmtAmt(e.amount)}',
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700,
+                  color: AppColors.text,
+                  fontFeatures: const [FontFeature('tnum')])),
+          const SizedBox(height: 8),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            GestureDetector(
+              onTap: () => _showAddEditDialog(e),
+              child: Container(
+                width: 32, height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(Icons.edit_outlined,
+                    size: 14, color: AppColors.text2),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () => _confirmDelete(e),
+              child: Container(
+                width: 32, height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.08),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.35)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Icon(Icons.delete_outline,
+                    size: 14, color: AppColors.danger),
+              ),
+            ),
+          ]),
+        ]),
+      ]),
+    );
+  }
+
+  // ── Table ─────────────────────────────────────────────────────────────────
 
   Widget _tableHeader(_ExpenseCols w, double hPad) {
     return Container(
@@ -821,30 +899,48 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
   Widget _tableRow(
       ExpenseModel e, bool odd, _ExpenseCols w, double hPad) {
+    final hasDesc = e.description.isNotEmpty;
     return _HoverRow(
       odd: odd,
       height: 52,
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: hPad),
         child: Row(children: [
+          // Date
           SizedBox(
             width: w.date,
             child: Text(_fmtDateShort(e.date),
                 style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     color: AppColors.text2,
                     fontFeatures: const [FontFeature('tnum')])),
           ),
-          SizedBox(width: w.cat, child: _catChip(e.category)),
+          // Category chip — sized to text, left-aligned
+          SizedBox(
+            width: w.cat,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _catChip(e.category),
+            ),
+          ),
+          // Description
           SizedBox(
             width: w.desc,
             child: Row(children: [
               Expanded(
-                child: Text(
-                  e.description.isNotEmpty ? e.description : '—',
-                  style: TextStyle(fontSize: 14, color: AppColors.text),
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: hasDesc
+                    ? Text(
+                        e.description,
+                        style: TextStyle(fontSize: 14, color: AppColors.text),
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : Text(
+                        'No description',
+                        style: TextStyle(
+                            fontSize: 14,
+                            color: AppColors.muted,
+                            fontStyle: FontStyle.italic),
+                      ),
               ),
               if (_isAutoExpense(e)) ...[
                 const SizedBox(width: 6),
@@ -852,16 +948,18 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               ],
             ]),
           ),
+          // Amount
           SizedBox(
             width: w.amount,
             child: Text('₱${_fmtAmt(e.amount)}',
                 style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
                     color: AppColors.text,
                     fontFeatures: const [FontFeature('tnum')]),
                 textAlign: TextAlign.right),
           ),
+          // Actions
           SizedBox(
             width: w.action,
             child: Align(
@@ -933,6 +1031,48 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         setState(() { _pageSize = s; _currentPage = 1; }),
   );
 
+  // ── Category filter chips ─────────────────────────────────────────────────
+
+  Widget _filterChips(List<String> presentCats) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(children: [
+        _filterChip('All', _filterCategory == null, () {
+          setState(() { _filterCategory = null; _currentPage = 1; });
+        }),
+        ...presentCats.map((cat) => Padding(
+          padding: const EdgeInsets.only(left: 6),
+          child: _filterChip(cat, _filterCategory == cat, () {
+            setState(() {
+              _filterCategory = _filterCategory == cat ? null : cat;
+              _currentPage    = 1;
+            });
+          }),
+        )),
+      ]),
+    );
+  }
+
+  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.accent : AppColors.surface2,
+          border: Border.all(
+              color: selected ? AppColors.accent : AppColors.border),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 12,
+                color: selected ? Colors.white : AppColors.text2,
+                fontWeight: FontWeight.w500)),
+      ),
+    );
+  }
+
   // ── Category chip ─────────────────────────────────────────────────────────
 
   Widget _catChip(String category) {
@@ -947,6 +1087,173 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       child: Text(category,
           style: TextStyle(
               fontSize: 10, color: color, fontWeight: FontWeight.w600)),
+    );
+  }
+
+  // ── By Category chart card ────────────────────────────────────────────────
+
+  Widget _byCategoryCard(Map<String, double> catAmounts, double totalAmt) {
+    final present = kExpenseCategories
+        .where((c) => (catAmounts[c] ?? 0) > 0)
+        .toList();
+    if (present.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('BY CATEGORY', style: _hdrStyle()),
+        const SizedBox(height: 12),
+        ...present.map((cat) {
+          final amt   = catAmounts[cat] ?? 0;
+          final frac  = totalAmt > 0 ? (amt / totalAmt).clamp(0.0, 1.0) : 0.0;
+          final color = _categoryColor(cat);
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                _catChip(cat),
+                const Spacer(),
+                Text('₱${_fmtAmt(amt)}',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
+                        fontFeatures: const [FontFeature('tnum')])),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 42,
+                  child: Text('${(frac * 100).toStringAsFixed(1)}%',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                      textAlign: TextAlign.right),
+                ),
+              ]),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: LayoutBuilder(builder: (_, c) => SizedBox(
+                  height: 6,
+                  child: Stack(children: [
+                    Container(
+                      width: c.maxWidth,
+                      color: color.withValues(alpha: 0.12),
+                    ),
+                    Container(
+                      width: c.maxWidth * frac,
+                      color: color,
+                    ),
+                  ]),
+                )),
+              ),
+            ]),
+          );
+        }),
+      ]),
+    );
+  }
+
+  // ── Last 6 Months chart card ──────────────────────────────────────────────
+
+  Widget _last6MonthsCard() {
+    const abbr = ['Jan','Feb','Mar','Apr','May','Jun',
+                  'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final now    = DateTime.now();
+    final months = List.generate(6, (i) => DateTime(now.year, now.month - 5 + i));
+
+    final amounts = _last6MonthsAmounts.length == 6
+        ? _last6MonthsAmounts
+        : List<double>.filled(6, 0);
+    final maxVal  = amounts.fold(0.0, (m, v) => v > m ? v : m);
+    final yMax    = maxVal > 0 ? maxVal * 1.25 : 100.0;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('LAST 6 MONTHS', style: _hdrStyle()),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 140,
+          child: BarChart(
+            BarChartData(
+              maxY: yMax,
+              barGroups: List.generate(6, (i) {
+                final isCurrent = i == 5;
+                return BarChartGroupData(
+                  x: i,
+                  barRods: [
+                    BarChartRodData(
+                      toY: amounts[i] <= 0 ? 0.5 : amounts[i],
+                      color: amounts[i] <= 0
+                          ? AppColors.border
+                          : isCurrent
+                              ? AppColors.accent
+                              : AppColors.accent.withValues(alpha: 0.45),
+                      width: 18,
+                      borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(3)),
+                    ),
+                  ],
+                );
+              }),
+              titlesData: FlTitlesData(
+                leftTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false)),
+                rightTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false)),
+                topTitles: const AxisTitles(
+                    sideTitles: SideTitles(showTitles: false)),
+                bottomTitles: AxisTitles(
+                  sideTitles: SideTitles(
+                    showTitles: true,
+                    reservedSize: 22,
+                    getTitlesWidget: (val, meta) {
+                      final i = val.toInt();
+                      if (i < 0 || i >= 6) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(abbr[months[i].month - 1],
+                            style: AppTextStyles.micro
+                                .copyWith(color: AppColors.muted)),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              gridData: FlGridData(
+                show: true,
+                drawVerticalLine: false,
+                horizontalInterval: yMax / 4,
+                getDrawingHorizontalLine: (_) => FlLine(
+                  color: AppColors.border,
+                  strokeWidth: 0.5,
+                ),
+              ),
+              borderData: FlBorderData(show: false),
+              barTouchData: BarTouchData(
+                touchTooltipData: BarTouchTooltipData(
+                  getTooltipColor: (_) => AppColors.surface2,
+                  getTooltipItem: (group, _, rod, _) => BarTooltipItem(
+                    '₱${_fmtAmt(rod.toY)}',
+                    TextStyle(
+                        color: AppColors.text,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -1017,7 +1324,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     'Maintenance' => AppColors.accent2,
     'Labor'       => AppColors.danger,
     'Rent'        => AppColors.text2,
-    _             => AppColors.muted,
+    _             => const Color(0xFF9B59B6), // visible purple for Other
   };
 
   String _fmtDateShort(DateTime dt) {
@@ -1293,7 +1600,7 @@ class _AddEditDialogState extends State<_AddEditDialog> {
             ],
             const SizedBox(height: 24),
 
-            // Action buttons (pill)
+            // Action buttons
             Row(mainAxisAlignment: MainAxisAlignment.end, children: [
               TextButton(
                 onPressed: _saving ? null : () => Navigator.pop(context),
@@ -1368,10 +1675,10 @@ class _ExpenseCols {
 
   factory _ExpenseCols.from(double w) => _ExpenseCols(
     date:   w * 0.14,
-    cat:    w * 0.18,
-    desc:   w * 0.40,
+    cat:    w * 0.16,
+    desc:   w * 0.46,
     amount: w * 0.16,
-    action: w * 0.12,
+    action: w * 0.08,
   );
 }
 
