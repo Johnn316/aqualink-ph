@@ -76,14 +76,31 @@ class _SmsScreenState extends State<SmsScreen>
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Padding(
         padding: EdgeInsets.fromLTRB(24, 20, 24, showTabs ? 0 : 16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('SMS', style: AppTextStyles.pageTitle),
-          const SizedBox(height: 2),
-          Text(
-            showTabs
-                ? 'SMS notifications · Last 30 days'
-                : 'SMS notifications sent to customers · Last 30 days',
-            style: AppTextStyles.pageSub,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('SMS', style: AppTextStyles.pageTitle),
+              const SizedBox(height: 2),
+              Text(
+                'Text notifications sent to customers',
+                style: TextStyle(fontSize: 12, color: AppColors.text2),
+              ),
+            ]),
+          ),
+          // Period chip — moved here from below the cards
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text('Last 30 days',
+                style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.text2,
+                    fontWeight: FontWeight.w500)),
           ),
         ]),
       ),
@@ -91,12 +108,17 @@ class _SmsScreenState extends State<SmsScreen>
         const SizedBox(height: 8),
         TabBar(
           controller: _tabCtrl,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
           indicatorColor: AppColors.accent,
+          indicatorSize: TabBarIndicatorSize.label,
           labelColor: AppColors.accent,
-          unselectedLabelColor: AppColors.muted,
+          unselectedLabelColor: AppColors.text2,
           labelStyle: const TextStyle(
-              fontSize: 12, fontWeight: FontWeight.w600),
-          unselectedLabelStyle: const TextStyle(fontSize: 12),
+              fontSize: 13, fontWeight: FontWeight.w600),
+          unselectedLabelStyle: const TextStyle(
+              fontSize: 13, fontWeight: FontWeight.w500),
+          padding: const EdgeInsets.only(left: 24),
           tabs: const [
             Tab(text: 'Log'),
             Tab(text: 'Settings'),
@@ -323,31 +345,25 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             MediaQuery.sizeOf(context).width < 600;
 
         return Column(children: [
-          // Summary stat cards + filter chips
+          // Summary stat cards — tap to filter
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
             color: AppColors.bg,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // KPI stat cards (tap to filter)
                 Row(children: [
-                  _statCard(SmsOutcome.sent,    countSent),
-                  const SizedBox(width: 10),
-                  _statCard(SmsOutcome.notSent, countNotSent),
-                  const SizedBox(width: 10),
-                  _statCard(SmsOutcome.failed,  countFailed),
+                  _statCard(SmsOutcome.sent,    countSent,    isPhone),
+                  SizedBox(width: isPhone ? 6 : 10),
+                  _statCard(SmsOutcome.notSent, countNotSent, isPhone),
+                  SizedBox(width: isPhone ? 6 : 10),
+                  _statCard(SmsOutcome.failed,  countFailed,  isPhone),
                 ]),
-                const SizedBox(height: 4),
-                Text('Last 30 days', style: AppTextStyles.micro),
-                const SizedBox(height: 10),
-                // Filter chips (All + per-outcome)
-                Wrap(spacing: 6, children: [
-                  _filterChip('All', null),
-                  _filterChip('Sent',     SmsOutcome.sent),
-                  _filterChip('Not sent', SmsOutcome.notSent),
-                  _filterChip('Failed',   SmsOutcome.failed),
-                ]),
+                // Active filter pill — replaces the old filter chip row
+                if (_filter != null) ...[
+                  const SizedBox(height: 10),
+                  _activeFilterChip(),
+                ],
               ],
             ),
           ),
@@ -374,86 +390,137 @@ class _SmsLogTabState extends State<_SmsLogTab> {
     );
   }
 
-  Widget _statCard(SmsOutcome outcome, int count) {
+  // compact = true on phone: smaller vertical layout, smaller number
+  Widget _statCard(SmsOutcome outcome, int count, bool compact) {
     final color    = smsOutcomeColor(outcome);
-    final label    = smsOutcomeLabel(outcome);
     final isActive = _filter == outcome;
+
     return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() {
-          _filter      = isActive ? null : outcome;
-          _currentPage = 1;
-        }),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: isActive
-                ? color.withValues(alpha: 0.12)
-                : AppColors.surface,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: () => setState(() {
+            _filter      = isActive ? null : outcome;
+            _currentPage = 1;
+          }),
+          child: Container(
+            height: compact ? 80 : 88,
+            padding: EdgeInsets.all(compact ? 10 : 14),
+            decoration: BoxDecoration(
               color: isActive
-                  ? color.withValues(alpha: 0.4)
-                  : AppColors.border,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Icon(smsOutcomeIcon(outcome), size: 14, color: color),
-                const SizedBox(width: 5),
-                Text(label,
-                    style: TextStyle(
-                        fontSize: 11, color: AppColors.muted)),
-              ]),
-              const SizedBox(height: 4),
-              Text(
-                count.toString(),
-                style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text,
-                    height: 1.1),
+                  ? color.withValues(alpha: 0.08)
+                  : AppColors.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: isActive ? color : AppColors.border,
+                width: isActive ? 1.5 : 1.0,
               ),
-            ],
+            ),
+            child: compact
+                // Phone: stacked layout (icon → number → label)
+                ? Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 28, height: 28,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(smsOutcomeIcon(outcome),
+                            size: 13, color: color),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(count.toString(),
+                          style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: color,
+                              height: 1.0,
+                              fontFeatures: const [FontFeature('tnum')])),
+                      const SizedBox(height: 2),
+                      Text(
+                        smsOutcomeLabel(outcome),
+                        style: TextStyle(
+                            fontSize: 9, color: AppColors.text2),
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                      ),
+                    ],
+                  )
+                // Desktop/tablet: horizontal layout (icon + number/label)
+                : Row(children: [
+                    Container(
+                      width: 36, height: 36,
+                      decoration: BoxDecoration(
+                        color: color.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(smsOutcomeIcon(outcome),
+                          size: 16, color: color),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(count.toString(),
+                              style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w700,
+                                  color: color,
+                                  height: 1.0,
+                                  fontFeatures: const [
+                                    FontFeature('tnum')
+                                  ])),
+                          const SizedBox(height: 2),
+                          Text(
+                            _outcomeFullLabel(outcome),
+                            style: TextStyle(
+                                fontSize: 12, color: AppColors.text2),
+                            maxLines: 2,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ]),
           ),
         ),
       ),
     );
   }
 
-  Widget _filterChip(String label, SmsOutcome? value) {
-    final isActive = _filter == value;
+  String _outcomeFullLabel(SmsOutcome outcome) => switch (outcome) {
+    SmsOutcome.sent    => 'Sent',
+    SmsOutcome.notSent => 'Not sent (skipped by limits)',
+    SmsOutcome.failed  => 'Failed',
+  };
+
+  // "Showing: X ✕" chip that replaces the old filter chip row
+  Widget _activeFilterChip() {
+    final outcome = _filter!;
+    final color   = smsOutcomeColor(outcome);
     return GestureDetector(
-      onTap: () {
-        setState(() {
-          _filter      = value;
-          _currentPage = 1;
-        });
-      },
+      onTap: () => setState(() { _filter = null; _currentPage = 1; }),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: isActive
-              ? AppColors.accent.withValues(alpha: 0.15)
-              : AppColors.surface,
+          color: color.withValues(alpha: 0.10),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isActive
-                ? AppColors.accent.withValues(alpha: 0.4)
-                : AppColors.border,
-          ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: isActive ? AppColors.accent : AppColors.text2,
-            fontWeight:
-                isActive ? FontWeight.w600 : FontWeight.normal,
-          ),
-        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(smsOutcomeIcon(outcome), size: 11, color: color),
+          const SizedBox(width: 4),
+          Text('Showing: ${smsOutcomeLabel(outcome)}',
+              style: TextStyle(
+                  fontSize: 11,
+                  color: color,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(width: 6),
+          Icon(Icons.close_rounded, size: 12, color: color),
+        ]),
       ),
     );
   }
