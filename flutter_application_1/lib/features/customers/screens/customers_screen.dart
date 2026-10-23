@@ -1139,7 +1139,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   void _showEditDialog(BuildContext context, CustomerModel c) {
     final firstNameCtrl = TextEditingController(text: c.firstName);
     final lastNameCtrl  = TextEditingController(text: c.lastName);
-    final contactCtrl   = TextEditingController(text: phPhoneSuffix(c.contact));
+    final contactCtrl   = TextEditingController(text: phPhoneSuffixFormatted(c.contact));
     final addressCtrl   = TextEditingController(text: c.address);
     String type = c.type;
     String phoneErr = '';

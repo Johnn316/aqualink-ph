@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 // Same project, separate Auth instance — admin stays signed in on primary app
 // while we create the new user's Auth account here.
@@ -905,21 +906,31 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
 
             // Email / Contact row
             wide
-                ? Row(children: [
+                ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Expanded(child: _tf(_emailCtrl,
                         'Email *', Icons.email_outlined,
                         type: TextInputType.emailAddress)),
                     const SizedBox(width: 12),
-                    Expanded(child: _tf(_contactCtrl,
-                        'Contact (optional)', Icons.phone_outlined,
-                        type: TextInputType.phone)),
+                    Expanded(child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Contact (optional)',
+                            style: TextStyle(color: AppColors.text2, fontSize: 12)),
+                        const SizedBox(height: 6),
+                        PhoneField(controller: _contactCtrl, borderRadius: 8),
+                      ],
+                    )),
                   ])
                 : Column(children: [
                     _tf(_emailCtrl, 'Email *', Icons.email_outlined,
                         type: TextInputType.emailAddress),
                     const SizedBox(height: 12),
-                    _tf(_contactCtrl, 'Contact (optional)',
-                        Icons.phone_outlined, type: TextInputType.phone),
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Contact (optional)',
+                          style: TextStyle(color: AppColors.text2, fontSize: 12)),
+                      const SizedBox(height: 6),
+                      PhoneField(controller: _contactCtrl, borderRadius: 8),
+                    ]),
                   ]),
             const SizedBox(height: 12),
 

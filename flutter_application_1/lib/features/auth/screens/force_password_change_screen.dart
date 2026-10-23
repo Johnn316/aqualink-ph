@@ -21,7 +21,21 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  void _onTheme() => setState(() {});
+
+  void _toggleTheme() {
+    themeNotifier.value =
+        themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+  }
+
+  @override
   void dispose() {
+    themeNotifier.removeListener(_onTheme);
     _newPassCtrl.dispose();
     _confirmPassCtrl.dispose();
     super.dispose();
@@ -71,10 +85,26 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = themeNotifier.value == ThemeMode.dark;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      body: Center(
-        child: SingleChildScrollView(
+      body: Stack(
+        children: [
+          Positioned(
+            top: 16, right: 16,
+            child: Tooltip(
+              message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+              child: IconButton(
+                onPressed: _toggleTheme,
+                icon: Icon(
+                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  color: AppColors.muted, size: 22,
+                ),
+              ),
+            ),
+          ),
+          Center(
+            child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 400),
@@ -168,6 +198,8 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
             ),
           ),
         ),
+      ),
+        ],
       ),
     );
   }

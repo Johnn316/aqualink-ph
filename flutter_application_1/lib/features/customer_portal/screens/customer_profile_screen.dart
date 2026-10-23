@@ -57,7 +57,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final incomingFirst = fn.isNotEmpty ? fn : _splitFirst(full);
       final incomingLast  = ln.isNotEmpty ? ln : _splitLast(full);
       final raw             = (data['contact'] ?? '') as String;
-      final incomingContact = phPhoneSuffix(raw);
+      final incomingContact = phPhoneSuffixFormatted(raw);
       final incomingAddress = (data['address'] ?? '') as String;
       if (_firstNameCtrl.text != incomingFirst) _firstNameCtrl.text = incomingFirst;
       if (_lastNameCtrl.text  != incomingLast)  _lastNameCtrl.text  = incomingLast;
@@ -112,7 +112,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         _firstNameCtrl.text = fn.isNotEmpty ? fn : _splitFirst(full);
         _lastNameCtrl.text  = ln.isNotEmpty ? ln : _splitLast(full);
         final savedContact  = (data['contact'] ?? '') as String;
-        _contactCtrl.text   = phPhoneSuffix(savedContact);
+        _contactCtrl.text   = phPhoneSuffixFormatted(savedContact);
         _addressCtrl.text   = (data['address'] ?? '') as String;
         _verified           = data['verified'] as bool? ?? false;
       }

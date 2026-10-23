@@ -29,12 +29,22 @@ String formatPHPhone(String stored) {
   return stored;
 }
 
-/// Validates the 10-digit suffix held by a PhoneField controller.
+/// Validates the suffix held by a PhoneField controller (may include spaces).
 /// Returns null (valid) for empty input — the field is optional.
-String? validatePHPhone(String suffix) {
-  if (suffix.isEmpty) return null;
-  if (suffix.length == 10 && suffix.startsWith('9')) return null;
-  return 'Enter a valid PH mobile number (e.g. 917 123 4567)';
+String? validatePHPhone(String raw) {
+  if (raw.isEmpty) return null;
+  final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
+  if (digits.isEmpty) return null;
+  if (digits.length == 10 && digits.startsWith('9')) return null;
+  return 'Enter a valid mobile number (e.g. 917 123 4567)';
+}
+
+/// Returns the 10-digit suffix pre-formatted with spaces ("917 123 4567").
+/// Use this to initialise a PhoneField controller from a stored E.164 value.
+String phPhoneSuffixFormatted(String stored) {
+  final s = phPhoneSuffix(stored);
+  if (s.length != 10) return s;
+  return '${s.substring(0, 3)} ${s.substring(3, 6)} ${s.substring(6)}';
 }
 
 /// Convenience class for display helpers.
@@ -49,28 +59,35 @@ class PhPhone {
   }
 }
 
-/// Digits-only formatter for the 10-character suffix field.
-/// Normalizes pasted "09…" (11 digits) and "+639…" / "639…" (12 digits) to the
-/// 10-digit subscriber suffix automatically.
+/// Digits-only formatter for the subscriber suffix field.
+/// Auto-formats as "XXX XXX XXXX" while typing.
+/// Normalizes pasted "09…" / "+639…" / "639…" to the 10-digit suffix.
 class PHPhoneSuffixFormatter extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    var text = newValue.text.replaceAll(RegExp(r'[^\d]'), '');
-    if (text.length > 10) {
-      if (text.startsWith('0') && text.length == 11) {
-        text = text.substring(1);         // 09X… → 9X…
-      } else if (text.startsWith('63') && text.length == 12) {
-        text = text.substring(2);         // 639X… → 9X…
+    var digits = newValue.text.replaceAll(RegExp(r'[^\d]'), '');
+    if (digits.length > 10) {
+      if (digits.startsWith('0') && digits.length == 11) {
+        digits = digits.substring(1);
+      } else if (digits.startsWith('63') && digits.length == 12) {
+        digits = digits.substring(2);
       } else {
-        text = text.substring(0, 10);
+        digits = digits.substring(0, 10);
       }
     }
+    // Format as "XXX XXX XXXX"
+    final buf = StringBuffer();
+    for (int i = 0; i < digits.length; i++) {
+      if (i == 3 || i == 6) buf.write(' ');
+      buf.write(digits[i]);
+    }
+    final formatted = buf.toString();
     return TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
+      text: formatted,
+      selection: TextSelection.collapsed(offset: formatted.length),
     );
   }
 }

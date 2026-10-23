@@ -211,15 +211,18 @@ class _MainLayoutState extends State<MainLayout> {
             overflow: TextOverflow.ellipsis)),
       ]);
 
+  // Indices of items shown in the bottom nav (Dashboard, Orders, Delivery, QR, Customers)
+  static const _bottomNavIndices = [0, 1, 3, 2, 5];
+
   @override
   Widget build(BuildContext context) {
-    final isMobile = MediaQuery.of(context).size.width < 768;
+    final isNarrow = MediaQuery.of(context).size.width <= 1024;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      bottomNavigationBar: isMobile ? _buildBottomNav() : null,
-      drawer: isMobile ? _buildDrawer() : null,
+      bottomNavigationBar: isNarrow ? _buildBottomNav() : null,
+      drawer: isNarrow ? _buildDrawer() : null,
       body: SafeArea(
-        child: isMobile ? _buildMobileBody() : _buildDesktopBody(),
+        child: isNarrow ? _buildMobileBody() : _buildDesktopBody(),
       ),
     );
   }
@@ -514,105 +517,181 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
+  Widget _drawerItem(int index) {
+    final item     = _navItems[index];
+    final isActive = _selectedIndex == index;
+    final count    = NewOrderService.instance.unseenCount.value;
+    final hasBadge = (index == 1 || index == 3) && count > 0;
+    return GestureDetector(
+      onTap: () {
+        _selectScreen(index);
+        Navigator.pop(context);
+      },
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: isActive
+              ? AppColors.accent.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(children: [
+          Stack(clipBehavior: Clip.none, children: [
+            Icon(item.icon, size: 16,
+                color: isActive ? AppColors.accent : AppColors.muted),
+            if (hasBadge)
+              Positioned(
+                top: -5, right: -7,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                  constraints: const BoxConstraints(minWidth: 14),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                  child: Text('$count',
+                      style: const TextStyle(fontSize: 9, color: Colors.white,
+                          fontWeight: FontWeight.bold),
+                      textAlign: TextAlign.center),
+                ),
+              ),
+          ]),
+          const SizedBox(width: 10),
+          Text(item.label, style: TextStyle(
+              fontSize: 13,
+              color: isActive ? AppColors.accent : AppColors.muted,
+              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+        ]),
+      ),
+    );
+  }
+
   Widget _buildDrawer() {
+    final isAdmin   = widget.role == 'admin';
+    final mainCount = isAdmin ? _navItems.length - 2 : _navItems.length;
     return Drawer(
       backgroundColor: AppColors.surface,
-      child: SafeArea(child: Column(children: [
-        Container(
-          height: 64,
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          alignment: Alignment.centerLeft,
-          child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            AppLogo(size: 28, iconSize: 14),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
+      child: SafeArea(
+        child: Column(children: [
+          // Logo
+          Container(
+            height: 64,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.centerLeft,
+            child: Row(children: [
+              AppLogo(size: 28, iconSize: 14),
+              const SizedBox(width: 8),
+              Column(crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min, children: [
                 Text('AquaLink PH', style: TextStyle(color: AppColors.text,
                     fontSize: 13, fontWeight: FontWeight.bold)),
-                Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+                Text('Water Station',
+                    style: TextStyle(color: AppColors.muted, fontSize: 10)),
+              ]),
+            ]),
+          ),
+          // User card
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(children: [
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: AppColors.accent.withValues(alpha: 0.2),
+                child: Text(
+                  _userName.isNotEmpty ? _userName[0].toUpperCase() : '?',
+                  style: TextStyle(color: AppColors.accent,
+                      fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_userName.isNotEmpty ? _userName : '—',
+                    style: TextStyle(fontSize: 13, color: AppColors.text,
+                        fontWeight: FontWeight.w500),
+                    overflow: TextOverflow.ellipsis),
+                Text(widget.role[0].toUpperCase() + widget.role.substring(1),
+                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              ])),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          // MAIN section label
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('MAIN', style: TextStyle(fontSize: 9,
+                  color: AppColors.muted, letterSpacing: 1.5,
+                  fontWeight: FontWeight.w600)),
+            ),
+          ),
+          // Scrollable items
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                ...List.generate(mainCount, (i) => _drawerItem(i)),
+                if (isAdmin) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 4),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('SYSTEM', style: TextStyle(fontSize: 9,
+                          color: AppColors.muted, letterSpacing: 1.5,
+                          fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                  _drawerItem(_navItems.length - 2),
+                  _drawerItem(_navItems.length - 1),
+                ],
               ],
             ),
-          ]),
-        ),
-        const SizedBox(height: 8),
-        ...List.generate(_navItems.length, (i) {
-          final item     = _navItems[i];
-          final isActive = _selectedIndex == i;
-          final count    = NewOrderService.instance.unseenCount.value;
-          final hasBadge = (i == 1 || i == 3) && count > 0;
-          return GestureDetector(
-            onTap: () {
-              _selectScreen(i);
-              Navigator.pop(context);
-            },
+          ),
+          // Dark Mode toggle
+          GestureDetector(
+            onTap: _toggleTheme,
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-              decoration: BoxDecoration(
-                color: isActive ? AppColors.accent.withValues(alpha: 0.15) : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-              ),
               child: Row(children: [
-                Stack(clipBehavior: Clip.none, children: [
-                  Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
-                  if (hasBadge)
-                    Positioned(
-                      top: -5, right: -7,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                        constraints: const BoxConstraints(minWidth: 14),
-                        decoration: BoxDecoration(
-                          color: AppColors.accent,
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                        child: Text('$count',
-                            style: const TextStyle(fontSize: 9, color: Colors.white,
-                                fontWeight: FontWeight.bold),
-                            textAlign: TextAlign.center),
-                      ),
-                    ),
-                ]),
+                Icon(
+                  AppColors.isDark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  size: 16, color: AppColors.muted,
+                ),
                 const SizedBox(width: 10),
-                Text(item.label, style: TextStyle(fontSize: 13,
-                    color: isActive ? AppColors.accent : AppColors.muted,
-                    fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+                Text(AppColors.isDark ? 'Light Mode' : 'Dark Mode',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
               ]),
             ),
-          );
-        }),
-        const Spacer(),
-        GestureDetector(
-          onTap: _toggleTheme,
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            child: Row(children: [
-              Icon(
-                AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-                size: 16, color: AppColors.muted,
-              ),
-              const SizedBox(width: 10),
-              Text(AppColors.isDark ? 'Light Mode' : 'Dark Mode',
-                  style: TextStyle(fontSize: 13, color: AppColors.muted)),
-            ]),
           ),
-        ),
-        GestureDetector(
-          onTap: _logout,
-          child: Container(
-            margin: const EdgeInsets.all(8),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-            child: Row(children: [
-              Icon(Icons.logout, size: 16, color: AppColors.danger),
-              const SizedBox(width: 10),
-              Text('Logout', style: TextStyle(fontSize: 13, color: AppColors.danger)),
-            ]),
+          // Logout
+          GestureDetector(
+            onTap: _logout,
+            child: Container(
+              margin: const EdgeInsets.all(8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              child: Row(children: [
+                Icon(Icons.logout, size: 16, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Text('Logout',
+                    style: TextStyle(fontSize: 13, color: AppColors.danger)),
+              ]),
+            ),
           ),
-        ),
-        const SizedBox(height: 12),
-      ])),
+          const SizedBox(height: 12),
+        ]),
+      ),
     );
   }
 
@@ -620,30 +699,74 @@ class _MainLayoutState extends State<MainLayout> {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.border)),
+        border: Border(top: BorderSide(color: AppColors.border, width: 0.5)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 12, offset: const Offset(0, -2),
+          ),
+        ],
       ),
-      child: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        onTap: _selectScreen,
-        backgroundColor: Colors.transparent,
-        selectedItemColor: AppColors.accent,
-        unselectedItemColor: AppColors.muted,
-        type: BottomNavigationBarType.fixed,
-        selectedFontSize: 10,
-        unselectedFontSize: 10,
-        elevation: 0,
-        items: _navItems.asMap().entries.map((e) {
-          final i    = e.key;
-          final item = e.value;
-          final count    = NewOrderService.instance.unseenCount.value;
-          final hasBadge = (i == 1 || i == 3) && count > 0;
-          return BottomNavigationBarItem(
-            icon: hasBadge
-                ? Badge.count(count: count, child: Icon(item.icon, size: 20))
-                : Icon(item.icon, size: 20),
-            label: item.label,
-          );
-        }).toList(),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 62,
+          child: Row(
+            children: _bottomNavIndices.map((navIdx) {
+              if (navIdx >= _navItems.length) return const SizedBox.shrink();
+              final item     = _navItems[navIdx];
+              final isActive = _selectedIndex == navIdx;
+              final count    = NewOrderService.instance.unseenCount.value;
+              final hasBadge = (navIdx == 1 || navIdx == 3) && count > 0;
+              return Expanded(
+                child: Semantics(
+                  label: item.label,
+                  button: true,
+                  child: GestureDetector(
+                    onTap: () => _selectScreen(navIdx),
+                    behavior: HitTestBehavior.opaque,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: isActive
+                                ? AppColors.accent.withValues(alpha: 0.12)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: hasBadge
+                              ? Badge.count(
+                                  count: count,
+                                  child: Icon(item.icon, size: 22,
+                                      color: isActive
+                                          ? AppColors.accent
+                                          : AppColors.muted))
+                              : Icon(item.icon, size: 22,
+                                  color: isActive
+                                      ? AppColors.accent
+                                      : AppColors.muted),
+                        ),
+                        if (isActive) ...[
+                          const SizedBox(height: 2),
+                          Text(item.label,
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: AppColors.accent,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
       ),
     );
   }

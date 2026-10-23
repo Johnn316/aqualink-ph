@@ -45,6 +45,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
   String? _successMsg;
   String? _errorMsg;
 
+  @override
+  void initState() {
+    super.initState();
+    themeNotifier.addListener(_onTheme);
+  }
+
+  void _onTheme() => setState(() {});
+
+  void _toggleTheme() {
+    themeNotifier.value =
+        themeNotifier.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+  }
+
   void _checkCode() {
     if (_codeCtrl.text.trim() == _accessCode) {
       setState(() { _accessGranted = true; _codeError = null; });
@@ -102,6 +115,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   void dispose() {
+    themeNotifier.removeListener(_onTheme);
     _codeCtrl.dispose();
     _firstNameCtrl.dispose();
     _lastNameCtrl.dispose();
@@ -115,31 +129,49 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = themeNotifier.value == ThemeMode.dark;
     return Scaffold(
       backgroundColor: AppColors.bg,
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Column(
-              children: [
-                const SizedBox(height: 16),
-                Icon(Icons.water_drop_rounded, color: AppColors.accent, size: 48),
-                const SizedBox(height: 12),
-                Text('AquaLink PH',
-                    style: TextStyle(color: AppColors.text,
-                        fontSize: 26, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 4),
-                Text('Customer Registration',
-                    style: TextStyle(color: AppColors.text2, fontSize: 14)),
-                const SizedBox(height: 32),
-
-                if (!_accessGranted) _buildCodeGate() else _buildForm(context),
-              ],
+      body: Stack(
+        children: [
+          Positioned(
+            top: 16, right: 16,
+            child: Tooltip(
+              message: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+              child: IconButton(
+                onPressed: _toggleTheme,
+                icon: Icon(
+                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  color: AppColors.muted, size: 22,
+                ),
+              ),
             ),
           ),
-        ),
+          Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Column(
+                  children: [
+                    const SizedBox(height: 16),
+                    Icon(Icons.water_drop_rounded, color: AppColors.accent, size: 48),
+                    const SizedBox(height: 12),
+                    Text('AquaLink PH',
+                        style: TextStyle(color: AppColors.text,
+                            fontSize: 26, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    Text('Customer Registration',
+                        style: TextStyle(color: AppColors.text2, fontSize: 14)),
+                    const SizedBox(height: 32),
+
+                    if (!_accessGranted) _buildCodeGate() else _buildForm(context),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

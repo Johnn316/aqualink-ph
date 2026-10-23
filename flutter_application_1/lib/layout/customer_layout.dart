@@ -115,16 +115,24 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     );
   }
 
+  // Bottom nav items: Home, Order, Track, Rewards, Messages
+  static const _bottomNavIndices = [0, 1, 4, 5, 6];
+  // Drawer order: Home, Order, Track, History, My Gallons, Rewards, Messages, Profile
+  static const _drawerOrder = [0, 1, 4, 3, 2, 5, 6, 7];
+
   Widget _buildPortal(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final isMobile = width < 768;
+    final width    = MediaQuery.of(context).size.width;
+    final isNarrow = width <= 1024;
 
     return Scaffold(
       backgroundColor: AppColors.bg,
-      bottomNavigationBar: isMobile ? _buildBottomNav() : null,
+      bottomNavigationBar: isNarrow ? _buildBottomNav() : null,
+      drawer: isNarrow ? _buildCustomerDrawer() : null,
       body: SafeArea(
         child: Column(children: [
-          isMobile ? _buildMobileTopBar() : _buildDesktopTopNav(),
+          isNarrow
+              ? Builder(builder: (ctx) => _buildMobileTopBar(ctx))
+              : _buildDesktopTopNav(),
           Expanded(child: _screens[_selectedIndex]),
         ]),
       ),
@@ -235,37 +243,186 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     );
   }
 
-  // ── Mobile: minimal top bar (logo + avatar only) ───────────────────────────
+  // ── Mobile: top bar with ☰ drawer button ─────────────────────────────────
 
-  Widget _buildMobileTopBar() {
+  Widget _buildMobileTopBar(BuildContext ctx) {
     return Container(
       height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
       child: Row(children: [
+        // Hamburger
+        IconButton(
+          icon: Icon(Icons.menu, color: AppColors.text, size: 22),
+          onPressed: () => Scaffold.of(ctx).openDrawer(),
+          tooltip: 'Menu',
+        ),
         // Logo
-        AppLogo(size: 28, iconSize: 14),
-        const SizedBox(width: 8),
+        AppLogo(size: 26, iconSize: 13),
+        const SizedBox(width: 6),
         Text('AquaLink PH',
-            style: TextStyle(color: AppColors.text, fontSize: 15,
+            style: TextStyle(color: AppColors.text, fontSize: 14,
                 fontWeight: FontWeight.bold)),
 
         const Spacer(),
 
-        // Theme toggle (subtle)
-        GestureDetector(
-          onTap: _toggleTheme,
-          child: Icon(
+        // Theme toggle
+        IconButton(
+          icon: Icon(
             AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
             color: AppColors.muted, size: 18,
           ),
+          onPressed: _toggleTheme,
+          tooltip: AppColors.isDark ? 'Light Mode' : 'Dark Mode',
         ),
-        const SizedBox(width: 12),
         _avatarButton(),
+        const SizedBox(width: 4),
       ]),
+    );
+  }
+
+  // ── Customer drawer ────────────────────────────────────────────────────────
+
+  Widget _buildCustomerDrawer() {
+    return Drawer(
+      backgroundColor: AppColors.surface,
+      child: SafeArea(
+        child: Column(children: [
+          // Logo header
+          Container(
+            height: 64,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.centerLeft,
+            child: Row(children: [
+              AppLogo(size: 28, iconSize: 14),
+              const SizedBox(width: 8),
+              Column(crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min, children: [
+                Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                    fontSize: 13, fontWeight: FontWeight.bold)),
+                Text('Water Station',
+                    style: TextStyle(color: AppColors.muted, fontSize: 10)),
+              ]),
+            ]),
+          ),
+          // User name card
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(children: [
+              Container(
+                width: 28, height: 28,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [AppColors.accent, AppColors.accent2],
+                    begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  ),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(
+                  child: Text(_initials,
+                      style: TextStyle(color: AppColors.onAccent,
+                          fontSize: 12, fontWeight: FontWeight.bold)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(_displayName ?? '—',
+                    style: TextStyle(fontSize: 13, color: AppColors.text,
+                        fontWeight: FontWeight.w500),
+                    overflow: TextOverflow.ellipsis),
+                Text('Customer',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              ])),
+            ]),
+          ),
+          const SizedBox(height: 4),
+          // Nav items in spec order
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: _drawerOrder.map((idx) {
+                final item     = _navItems[idx];
+                final isActive = _selectedIndex == idx;
+                return GestureDetector(
+                  onTap: () {
+                    setState(() => _selectedIndex = idx);
+                    Navigator.pop(context);
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? AppColors.accent.withValues(alpha: 0.15)
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      Icon(item.icon, size: 16,
+                          color: isActive ? AppColors.accent : AppColors.muted),
+                      const SizedBox(width: 10),
+                      Text(item.label, style: TextStyle(
+                          fontSize: 13,
+                          color: isActive ? AppColors.accent : AppColors.muted,
+                          fontWeight:
+                              isActive ? FontWeight.w600 : FontWeight.normal)),
+                    ]),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          // Dark Mode toggle
+          GestureDetector(
+            onTap: _toggleTheme,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              child: Row(children: [
+                Icon(
+                  AppColors.isDark
+                      ? Icons.light_mode_outlined
+                      : Icons.dark_mode_outlined,
+                  size: 16, color: AppColors.muted,
+                ),
+                const SizedBox(width: 10),
+                Text(AppColors.isDark ? 'Light Mode' : 'Dark Mode',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+              ]),
+            ),
+          ),
+          // Logout
+          GestureDetector(
+            onTap: () async {
+              Navigator.pop(context);
+              await AuthService.signOut();
+            },
+            child: Container(
+              margin: const EdgeInsets.all(8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              child: Row(children: [
+                Icon(Icons.logout, size: 16, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Text('Logout',
+                    style: TextStyle(fontSize: 13, color: AppColors.danger)),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ]),
+      ),
     );
   }
 
@@ -307,7 +464,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     );
   }
 
-  // ── Mobile: pill-style bottom navigation ───────────────────────────────────
+  // ── Mobile: pill-style bottom navigation (5 most-used items) ─────────────
 
   Widget _buildBottomNav() {
     return Container(
@@ -327,47 +484,49 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         child: SizedBox(
           height: 62,
           child: Row(
-            children: List.generate(7, (i) {
-              final item = _navItems[i];
-              final isActive = _selectedIndex == i;
+            children: _bottomNavIndices.map((navIdx) {
+              final item     = _navItems[navIdx];
+              final isActive = _selectedIndex == navIdx;
               return Expanded(
-                child: GestureDetector(
-                  onTap: () => setState(() => _selectedIndex = i),
-                  behavior: HitTestBehavior.opaque,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // Pill indicator behind icon
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        curve: Curves.easeOutCubic,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isActive
-                              ? AppColors.accent.withValues(alpha: 0.12)
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(20),
+                child: Semantics(
+                  label: item.label,
+                  button: true,
+                  child: GestureDetector(
+                    onTap: () => setState(() => _selectedIndex = navIdx),
+                    behavior: HitTestBehavior.opaque,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          curve: Curves.easeOutCubic,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: isActive
+                                ? AppColors.accent.withValues(alpha: 0.12)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Icon(item.icon, size: 22,
+                              color: isActive
+                                  ? AppColors.accent
+                                  : AppColors.muted),
                         ),
-                        child: Icon(item.icon, size: 22,
-                            color: isActive ? AppColors.accent : AppColors.muted),
-                      ),
-                      const SizedBox(height: 2),
-                      AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 150),
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: isActive ? AppColors.accent : AppColors.muted,
-                            fontWeight: isActive
-                                ? FontWeight.w700
-                                : FontWeight.normal),
-                        child: Text(item.shortLabel),
-                      ),
-                    ],
+                        if (isActive) ...[
+                          const SizedBox(height: 2),
+                          Text(item.shortLabel,
+                              style: TextStyle(
+                                  fontSize: 10,
+                                  color: AppColors.accent,
+                                  fontWeight: FontWeight.w700)),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               );
-            }),
+            }).toList(),
           ),
         ),
       ),
