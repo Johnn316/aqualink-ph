@@ -5,7 +5,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
-import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
@@ -83,13 +82,14 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   Set<String>                _selectedGallonIds = {};
   bool                       _gallonsLoading  = true;
 
-  static const _refillPrice    = kPriceRefill;
-  static const _newGallonPrice = kPriceNewGallon;
+  double get _refillPrice    => FirestoreService.pricingNotifier.value.refillPrice;
+  double get _newGallonPrice => FirestoreService.pricingNotifier.value.newGallonPrice;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    FirestoreService.pricingNotifier.addListener(_onPricing);
     _loadProfile();
     _loadStock();
     _loadMyGallons();
@@ -104,6 +104,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
     _addressCtrl.dispose();
     _notesCtrl.dispose();
     _billCtrl.dispose();
@@ -111,7 +112,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     super.dispose();
   }
 
-  void _onTheme() => setState(() {});
+  void _onTheme()   => setState(() {});
+  void _onPricing() => setState(() {});
 
   // ── Load customer profile + saved address ─────────────────────────────────
   Future<void> _loadProfile() async {

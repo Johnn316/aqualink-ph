@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
+import 'core/services/firestore_service.dart';
 import 'core/widgets/app_logo.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
@@ -48,6 +49,7 @@ void main() async {
       appId: '1:128246091405:web:30ce802a12500c807edcc4',
     ),
   );
+  FirestoreService.initPricing();
   runApp(AquaLinkApp(portal: _getPortal()));
 }
 

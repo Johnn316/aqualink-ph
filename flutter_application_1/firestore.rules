@@ -18,6 +18,25 @@ service cloud.firestore {
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
+    // Returns the official unit price for a customer order category from
+    // config/pricing, falling back to hardcoded defaults when the doc is absent.
+    function officialUnitPrice(orderCategory) {
+      let pricingRef = /databases/$(database)/documents/config/pricing;
+      let pricing = exists(pricingRef)
+          ? get(pricingRef).data
+          : {'refillPrice': 35.0, 'newGallonPrice': 250.0};
+      return orderCategory == 'Refill'
+          ? pricing.get('refillPrice',    35.0)
+          : pricing.get('newGallonPrice', 250.0);
+    }
+
+    // Validates that the order amount equals qty × official unit price (±0.005
+    // to absorb floating-point rounding in the client).
+    function isValidOrderAmount(qty, amount, category) {
+      let expected = qty * officialUnitPrice(category);
+      return amount > expected - 0.005 && amount < expected + 0.005;
+    }
+
     // Verifies (via getAfter) that the inventory restore in a customer cancel
     // transaction is paired with a genuine same-transaction order cancellation.
     function canCustomerRestoreInventory(orderId, restoreQty) {
@@ -150,8 +169,9 @@ service cloud.firestore {
          request.resource.data.quantity >= 1 &&
          request.resource.data.quantity <= 50 &&
          request.resource.data.amount is number &&
-         request.resource.data.amount >= 0 &&
-         request.resource.data.amount <= 100000 &&
+         isValidOrderAmount(request.resource.data.quantity,
+                            request.resource.data.amount,
+                            request.resource.data.orderCategory) &&
          request.resource.data.address is string &&
          request.resource.data.address.size() <= 300 &&
          request.resource.data.customerName is string &&

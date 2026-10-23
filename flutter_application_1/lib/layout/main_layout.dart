@@ -80,7 +80,13 @@ class _MainLayoutState extends State<MainLayout> {
       const SizedBox.shrink(), // placeholder at index 1; never rendered
       const QrScreen(),
       const DeliveryScreen(),
-      InventoryScreen(role: widget.role),
+      InventoryScreen(
+        role: widget.role,
+        onEditPrices: isAdmin ? () {
+          final idx = _navItems.indexWhere((n) => n.label == 'Payment Settings');
+          if (idx >= 0) _selectScreen(idx);
+        } : null,
+      ),
       CustomersScreen(role: widget.role),
       StaffConversationsScreen(role: widget.role),
       SmsScreen(role: widget.role),

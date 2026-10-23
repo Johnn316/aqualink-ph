@@ -8,7 +8,8 @@ import 'package:flutter_application_1/features/inventory/models/inventory_model.
 
 class InventoryScreen extends StatefulWidget {
   final String role;
-  const InventoryScreen({super.key, this.role = 'staff'});
+  final VoidCallback? onEditPrices;
+  const InventoryScreen({super.key, this.role = 'staff', this.onEditPrices});
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
 }
@@ -71,6 +72,24 @@ class _InventoryScreenState extends State<InventoryScreen> {
               Builder(builder: (context) {
                 final isPhone = MediaQuery.sizeOf(context).width < 600;
                 final actionButtons = Wrap(spacing: 8, runSpacing: 8, children: [
+                  if (widget.role == 'admin' && widget.onEditPrices != null)
+                    GestureDetector(
+                      onTap: widget.onEditPrices,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                        decoration: BoxDecoration(
+                            color: AppColors.accent2.withValues(alpha: 0.12),
+                            border: Border.all(color: AppColors.accent2.withValues(alpha: 0.4)),
+                            borderRadius: BorderRadius.circular(6)),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.sell_outlined, size: 13, color: AppColors.accent2),
+                          const SizedBox(width: 5),
+                          Text('Edit Prices', style: TextStyle(
+                              fontSize: 12, color: AppColors.accent2,
+                              fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
                   GestureDetector(
                     onTap: () => _seedDefaults(context),
                     child: Container(

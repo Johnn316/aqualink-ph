@@ -27,6 +27,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    FirestoreService.pricingNotifier.addListener(_onPricing);
     final uid = AuthService.currentUser?.uid;
     if (uid != null) {
       _pointsLogStream = FirebaseFirestore.instance
@@ -44,10 +45,12 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   void dispose() {
     _customerSub?.cancel();
     themeNotifier.removeListener(_onTheme);
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
     super.dispose();
   }
 
-  void _onTheme() => setState(() {});
+  void _onTheme()   => setState(() {});
+  void _onPricing() => setState(() {});
 
   void _listenCustomer() {
     final user = AuthService.currentUser;
@@ -253,7 +256,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                                 fontWeight: FontWeight.w700)),
                         const SizedBox(width: 6),
                         Text(
-                            '· ₱${reward.price.toStringAsFixed(0)} value',
+                            '· ₱${FirestoreService.pricingNotifier.value.priceForReward(reward.name).toStringAsFixed(0)} value',
                             style: AppTextStyles.bodySmall),
                       ]),
                       if (!_verified && _loaded) ...[

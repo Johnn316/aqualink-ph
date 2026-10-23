@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
-import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -3687,21 +3686,25 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
   final _addressCtrl = TextEditingController();
   final _notesCtrl   = TextEditingController();
 
-  static const _refillPrice    = kPriceRefill;
-  static const _newGallonPrice = kPriceNewGallon;
+  double get _refillPrice    => FirestoreService.pricingNotifier.value.refillPrice;
+  double get _newGallonPrice => FirestoreService.pricingNotifier.value.newGallonPrice;
 
   @override
   void initState() {
     super.initState();
+    FirestoreService.pricingNotifier.addListener(_onPricing);
     _loadCustomers();
   }
 
   @override
   void dispose() {
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
     _addressCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
+
+  void _onPricing() => setState(() {});
 
   Future<void> _loadCustomers() async {
     setState(() => _loading = true);
@@ -4189,20 +4192,24 @@ class _QuickSaleDialog extends StatefulWidget {
 class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   // ── Products ────────────────────────────────────────────────────────────
+  // Prices read from pricingNotifier so they update when admin changes them.
   // Refill products (customer brings own gallon) → inventoryName: null so no
   // container is deducted.  New Gallon products deduct a container from stock.
-  static const _products = [
-    _PosProduct('5-Gal Refill',      'refill',     kPriceRefill,      Icons.water,
-        isGallon: true, inventoryName: null),
-    _PosProduct('Slim Refill',       'refill',     kPriceHalfRefill,  Icons.water_drop,
-        isGallon: true, inventoryName: null),
-    _PosProduct('5-Gal (New)',       'new gallon', kPriceNewGallon,   Icons.add_circle_outline,
-        isGallon: true, inventoryName: '5-Gallon Container'),
-    _PosProduct('Small Bottle 500ml','500ml',      kPriceSmallBottle, Icons.local_drink_outlined,
-        inventoryName: 'Small Bottle 500ml'),
-    _PosProduct('Large Bottle 1L',   '1L',         kPriceLargeBottle, Icons.water_outlined,
-        inventoryName: 'Large Bottle 1L'),
-  ];
+  List<_PosProduct> get _products {
+    final p = FirestoreService.pricingNotifier.value;
+    return [
+      _PosProduct('5-Gal Refill',      'refill',     p.refillPrice,      Icons.water,
+          isGallon: true, inventoryName: null),
+      _PosProduct('Slim Refill',       'refill',     p.halfRefillPrice,  Icons.water_drop,
+          isGallon: true, inventoryName: null),
+      _PosProduct('5-Gal (New)',       'new gallon', p.newGallonPrice,   Icons.add_circle_outline,
+          isGallon: true, inventoryName: '5-Gallon Container'),
+      _PosProduct('Small Bottle 500ml','500ml',      p.smallBottlePrice, Icons.local_drink_outlined,
+          inventoryName: 'Small Bottle 500ml'),
+      _PosProduct('Large Bottle 1L',   '1L',         p.largeBottlePrice, Icons.water_outlined,
+          inventoryName: 'Large Bottle 1L'),
+    ];
+  }
 
   final Map<int, int> _cart = {};   // product index → quantity
   String  _paymentMethod = 'Cash';
@@ -4219,6 +4226,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   @override
   void initState() {
     super.initState();
+    FirestoreService.pricingNotifier.addListener(_onPricing);
     _inventorySub = FirestoreService.streamInventory().listen((snap) {
       if (mounted) {
         setState(() {
@@ -4234,11 +4242,14 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   @override
   void dispose() {
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
     _inventorySub?.cancel();
     _nameCtrl.dispose();
     _tenderCtrl.dispose();
     super.dispose();
   }
+
+  void _onPricing() => setState(() {});
 
   double get _total   => _cart.entries.fold(0.0, (s, e) => s + _products[e.key].price * e.value);
   double get _change  => (_cashTendered - _total).clamp(0.0, double.infinity);

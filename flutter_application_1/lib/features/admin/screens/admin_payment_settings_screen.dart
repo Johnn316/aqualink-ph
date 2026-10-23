@@ -7,6 +7,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 
 // JS interop for the canvas resize helper defined in web/index.html.
@@ -30,6 +31,16 @@ Uint8List _dataUrlBytes(String dataUrl) {
 
 class _AdminPaymentSettingsScreenState
     extends State<AdminPaymentSettingsScreen> {
+  // ── Pricing state ──────────────────────────────────────────────────────────
+  final _refillCtrl      = TextEditingController();
+  final _halfRefillCtrl  = TextEditingController();
+  final _newGallonCtrl   = TextEditingController();
+  final _largeBottleCtrl = TextEditingController();
+  final _smallBottleCtrl = TextEditingController();
+  bool    _pricingSaving = false;
+  String? _pricingError;
+
+  // ── GCash state ────────────────────────────────────────────────────────────
   final _nameCtrl   = TextEditingController();
   final _numberCtrl = TextEditingController();
 
@@ -46,18 +57,132 @@ class _AdminPaymentSettingsScreenState
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    FirestoreService.pricingNotifier.addListener(_onPricing);
+    _initPricingControllers();
     _load();
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
+    _refillCtrl.dispose();
+    _halfRefillCtrl.dispose();
+    _newGallonCtrl.dispose();
+    _largeBottleCtrl.dispose();
+    _smallBottleCtrl.dispose();
     _nameCtrl.dispose();
     _numberCtrl.dispose();
     super.dispose();
   }
 
-  void _onTheme() => setState(() {});
+  void _onTheme()   => setState(() {});
+  void _onPricing() => setState(() {});
+
+  void _initPricingControllers() {
+    final p = FirestoreService.pricingNotifier.value;
+    _refillCtrl.text      = p.refillPrice.toStringAsFixed(2);
+    _halfRefillCtrl.text  = p.halfRefillPrice.toStringAsFixed(2);
+    _newGallonCtrl.text   = p.newGallonPrice.toStringAsFixed(2);
+    _largeBottleCtrl.text = p.largeBottlePrice.toStringAsFixed(2);
+    _smallBottleCtrl.text = p.smallBottlePrice.toStringAsFixed(2);
+  }
+
+  double? _parsePrice(String s) {
+    final v = double.tryParse(s.trim());
+    if (v == null || v <= 0 || v > 10000) return null;
+    return v;
+  }
+
+  bool get _pricingValid =>
+      _parsePrice(_refillCtrl.text) != null &&
+      _parsePrice(_halfRefillCtrl.text) != null &&
+      _parsePrice(_newGallonCtrl.text) != null &&
+      _parsePrice(_largeBottleCtrl.text) != null &&
+      _parsePrice(_smallBottleCtrl.text) != null;
+
+  Future<void> _savePricing() async {
+    if (!_pricingValid) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Update Prices?',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                color: AppColors.text)),
+        content: Text(
+          'New prices apply to new orders only.\n'
+          'Existing orders keep their recorded price.',
+          style: TextStyle(fontSize: 13, color: AppColors.text2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent2,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('Save Prices',
+                style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() { _pricingSaving = true; _pricingError = null; });
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      final uid  = user?.uid ?? '';
+      final name = user?.displayName ?? 'Admin';
+      await FirestoreService.savePricing(
+        PricingModel(
+          refillPrice:      _parsePrice(_refillCtrl.text)!,
+          halfRefillPrice:  _parsePrice(_halfRefillCtrl.text)!,
+          newGallonPrice:   _parsePrice(_newGallonCtrl.text)!,
+          largeBottlePrice: _parsePrice(_largeBottleCtrl.text)!,
+          smallBottlePrice: _parsePrice(_smallBottleCtrl.text)!,
+        ),
+        uid,
+        name,
+      );
+      if (mounted) {
+        setState(() => _pricingSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Prices updated.'),
+            backgroundColor: AppColors.accent2,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _pricingSaving = false;
+          _pricingError  = 'Save failed: $e';
+        });
+      }
+    }
+  }
+
+  String _formatPricingDate(DateTime dt) {
+    final now  = DateTime.now();
+    final diff = now.difference(dt);
+    if (diff.inDays == 0) return 'today';
+    if (diff.inDays == 1) return 'yesterday';
+    return '${dt.day}/${dt.month}/${dt.year}';
+  }
 
   Future<void> _load() async {
     try {
@@ -213,7 +338,93 @@ class _AdminPaymentSettingsScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ── Header ──────────────────────────────────────────────────
+            // ── Pricing header ───────────────────────────────────────────
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.accent2.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.sell_outlined,
+                    color: AppColors.accent2, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Product Pricing',
+                    style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
+                Text('Unit prices for new orders — existing orders are unaffected',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ])),
+            ]),
+
+            const SizedBox(height: 16),
+
+            // ── Pricing card ─────────────────────────────────────────────
+            _card(children: [
+              _priceField('5-Gal Refill',       _refillCtrl),
+              const SizedBox(height: 12),
+              _priceField('Slim Refill (Half)',  _halfRefillCtrl),
+              const SizedBox(height: 12),
+              _priceField('5-Gal New Gallon',   _newGallonCtrl),
+              const SizedBox(height: 12),
+              _priceField('Large Bottle 1L',    _largeBottleCtrl),
+              const SizedBox(height: 12),
+              _priceField('Small Bottle 500ml', _smallBottleCtrl),
+              if (FirestoreService.pricingNotifier.value.updatedAt != null) ...[
+                const SizedBox(height: 14),
+                Row(children: [
+                  Icon(Icons.history_rounded, size: 12, color: AppColors.muted),
+                  const SizedBox(width: 4),
+                  Expanded(child: Text(
+                    'Last changed by '
+                    '${FirestoreService.pricingNotifier.value.updatedByName ?? 'Admin'}'
+                    ' · ${_formatPricingDate(FirestoreService.pricingNotifier.value.updatedAt!)}',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    overflow: TextOverflow.ellipsis,
+                  )),
+                ]),
+              ],
+              if (_pricingError != null) ...[
+                const SizedBox(height: 8),
+                Text(_pricingError!,
+                    style: TextStyle(fontSize: 11, color: AppColors.danger)),
+              ],
+            ]),
+
+            const SizedBox(height: 16),
+
+            // ── Save Prices button ───────────────────────────────────────
+            SizedBox(
+              height: 44,
+              child: ElevatedButton(
+                onPressed: _pricingValid && !_pricingSaving ? _savePricing : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent2,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.accent2.withValues(alpha: 0.4),
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                ),
+                child: _pricingSaving
+                    ? const SizedBox(
+                        width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Text('Save Prices',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+            ),
+
+            const SizedBox(height: 32),
+            Divider(color: AppColors.border),
+            const SizedBox(height: 24),
+
+            // ── GCash header ─────────────────────────────────────────────
             Row(children: [
               Container(
                 padding: const EdgeInsets.all(8),
@@ -432,6 +643,33 @@ class _AdminPaymentSettingsScreenState
       borderRadius: BorderRadius.circular(10),
     ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+  );
+
+  Widget _priceField(String label, TextEditingController ctrl) => Row(
+    children: [
+      Expanded(
+        flex: 3,
+        child: Text(label,
+            style: TextStyle(fontSize: 12, color: AppColors.text2)),
+      ),
+      Expanded(
+        flex: 2,
+        child: TextField(
+          controller: ctrl,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
+          ],
+          style: TextStyle(fontSize: 14, color: AppColors.text,
+              fontFeatures: const [FontFeature('tnum')]),
+          onChanged: (_) => setState(() {}),
+          decoration: _inputDecor('0.00').copyWith(
+            prefixText: '₱ ',
+            prefixStyle: TextStyle(fontSize: 13, color: AppColors.muted),
+          ),
+        ),
+      ),
+    ],
   );
 
   Widget _label(String text) => Text(text,

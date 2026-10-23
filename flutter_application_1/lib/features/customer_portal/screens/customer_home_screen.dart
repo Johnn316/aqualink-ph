@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
-import 'package:flutter_application_1/core/constants/product_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
@@ -226,6 +225,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    FirestoreService.pricingNotifier.addListener(_onPricing);
     final uid = AuthService.currentUser?.uid;
     if (uid != null) {
       _ordersStream = FirebaseFirestore.instance
@@ -242,10 +242,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _nameSub?.cancel();
     _customerSub?.cancel();
     themeNotifier.removeListener(_onTheme);
+    FirestoreService.pricingNotifier.removeListener(_onPricing);
     super.dispose();
   }
 
-  void _onTheme() => setState(() {});
+  void _onTheme()   => setState(() {});
+  void _onPricing() => setState(() {});
 
   void _listenName() {
     final user = AuthService.currentUser;
@@ -389,7 +391,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '₱${kPriceRefill.toStringAsFixed(0)} per gallon · Caloocan City',
+                              '₱${FirestoreService.pricingNotifier.value.refillPrice.toStringAsFixed(0)} per gallon · Caloocan City',
                               style: const TextStyle(
                                   fontSize: 13,
                                   color: Colors.white60,
@@ -665,7 +667,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         fontWeight: FontWeight.bold,
                         color: Colors.white)),
                 const SizedBox(height: 2),
-                Text('Delivery or pick-up · ₱${kPriceRefill.toStringAsFixed(0)}/gallon',
+                Text('Delivery or pick-up · ₱${FirestoreService.pricingNotifier.value.refillPrice.toStringAsFixed(0)}/gallon',
                     style:
                         const TextStyle(fontSize: 13, color: Colors.white70)),
               ]),

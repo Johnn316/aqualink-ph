@@ -85,6 +85,12 @@ async function seed() {
       verified: true, points: 0, type: 'New',
       termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
     });
+    // Seed default pricing so the isValidOrderAmount rule reads real data.
+    await setDoc(doc(db, 'config', 'pricing'), {
+      refillPrice: 35.0, halfRefillPrice: 20.0,
+      newGallonPrice: 250.0, largeBottlePrice: 17.0, smallBottlePrice: 12.0,
+      updatedAt: serverTimestamp(), updatedBy: UID.admin, updatedByName: 'Admin',
+    });
   });
 }
 
@@ -619,6 +625,57 @@ describe('orders/{orderId}', () => {
     );
   });
 
+  // ── Server-side price check (config/pricing) ─────────────────────────────
+
+  it('pricing: allow: customer creates refill order with correct amount at default price', async () => {
+    // seed() already seeds config/pricing with refillPrice=35.0
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), quantity: 3, amount: 105, // 3 × 35
+        gallonIds: ['g1', 'g2', 'g3'],
+      }),
+    );
+  });
+
+  it('pricing: allow: customer creates new-gallon order with correct amount at custom price', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 300.0,
+      });
+    });
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validNewGallonOrder(UID.cust), quantity: 2, amount: 600, // 2 × 300
+      }),
+    );
+  });
+
+  it('pricing: deny: customer tampers refill order amount (too low)', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), amount: 1,
+      }),
+    );
+  });
+
+  it('pricing: deny: customer tampers new-gallon order amount (inflated)', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validNewGallonOrder(UID.cust), amount: 99999,
+      }),
+    );
+  });
+
+  it('pricing: allow: staff creates order with any amount (no price check on staff path)', async () => {
+    await assertSucceeds(
+      addDoc(collection(asStaff().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust),
+        isHistorical: false,
+        amount: 9999, // staff path has no price check
+      }),
+    );
+  });
+
   // Customer cancel
   it('allow: customer cancels own pending order', async () => {
     await seedOrder('ord1');
@@ -1137,6 +1194,38 @@ describe('config/{doc}', () => {
         updatedAt:          serverTimestamp(),
       }),
     );
+  });
+
+  // ── config/pricing ────────────────────────────────────────────────────────
+
+  it('allow: admin writes config/pricing', async () => {
+    await assertSucceeds(
+      setDoc(doc(asAdmin().firestore(), 'config', 'pricing'), {
+        refillPrice: 40.0, halfRefillPrice: 22.0,
+        newGallonPrice: 280.0, largeBottlePrice: 18.0, smallBottlePrice: 13.0,
+        updatedAt: serverTimestamp(), updatedBy: UID.admin, updatedByName: 'Admin',
+      }),
+    );
+  });
+
+  it('deny: staff writes config/pricing', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'config', 'pricing'), { refillPrice: 40.0 }),
+    );
+  });
+
+  it('deny: customer writes config/pricing', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'config', 'pricing'), { refillPrice: 40.0 }),
+    );
+  });
+
+  it('allow: customer reads config/pricing', async () => {
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', 'pricing')));
+  });
+
+  it('deny: anonymous reads config/pricing', async () => {
+    await assertFails(getDoc(doc(anon().firestore(), 'config', 'pricing')));
   });
 });
 

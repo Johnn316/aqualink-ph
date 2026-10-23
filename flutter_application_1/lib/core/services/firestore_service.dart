@@ -2,6 +2,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_application_1/core/models/pricing_model.dart';
 
 class FirestoreService {
   static final _db = FirebaseFirestore.instance;
@@ -1082,4 +1084,34 @@ class FirestoreService {
 
   static Future<void> updateExpense(String id, Map<String, dynamic> data) =>
       expenses.doc(id).update(data);
+
+  // ── Pricing ────────────────────────────────────────────────────────────────
+
+  /// Live current pricing; initialized to defaults, updated by initPricing().
+  static final ValueNotifier<PricingModel> pricingNotifier =
+      ValueNotifier(PricingModel.defaults());
+  static StreamSubscription<DocumentSnapshot>? _pricingSub;
+
+  /// Starts a live stream of config/pricing. Call once after Firebase.initializeApp().
+  /// Falls back silently to default constants if the doc is missing or unreadable.
+  static void initPricing() {
+    _pricingSub?.cancel();
+    _pricingSub = _db.doc('config/pricing').snapshots().listen((snap) {
+      final data = snap.data();
+      if (data != null) pricingNotifier.value = PricingModel.fromMap(data);
+    }, onError: (_) {});
+  }
+
+  static Future<void> savePricing(
+      PricingModel pricing, String uid, String? byName) =>
+      _db.doc('config/pricing').set({
+        'refillPrice':      pricing.refillPrice,
+        'halfRefillPrice':  pricing.halfRefillPrice,
+        'newGallonPrice':   pricing.newGallonPrice,
+        'largeBottlePrice': pricing.largeBottlePrice,
+        'smallBottlePrice': pricing.smallBottlePrice,
+        'updatedAt':        FieldValue.serverTimestamp(),
+        'updatedBy':        uid,
+        'updatedByName':    byName ?? 'Admin',
+      });
 }
