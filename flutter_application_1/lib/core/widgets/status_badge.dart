@@ -14,11 +14,16 @@ class StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = _c(type);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(color: c.bg, border: Border.all(color: c.bd), borderRadius: BorderRadius.circular(4)),
-      child: Text(label, style: AppTextStyles.badge.copyWith(color: c.fg)),
-    );
+    // Row(min) lets the Container size to its content even when placed inside
+    // an Expanded or flex table cell (the Row spans full width, the Container
+    // takes only its text + padding, and stays left-aligned).
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: c.bg, border: Border.all(color: c.bd), borderRadius: BorderRadius.circular(4)),
+        child: Text(label, style: AppTextStyles.badge.copyWith(color: c.fg)),
+      ),
+    ]);
   }
 
   _BC _c(BadgeType t) {

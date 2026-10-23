@@ -374,12 +374,12 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                     bottom: BorderSide(color: AppColors.border)),
               ),
               child: Row(children: [
-                _colHdr('Name', flex: 3),
-                _colHdr('Email', flex: 3),
-                _colHdr('Role', flex: 2),
-                _colHdr('Status', flex: 2),
-                _colHdr('Added', flex: 2),
-                const SizedBox(width: 40), // actions column
+                _colHdr('Name', flex: 24),
+                _colHdr('Email', flex: 28),
+                _colHdr('Role', flex: 12),
+                _colHdr('Status', flex: 12),
+                _colHdr('Added', flex: 16),
+                Expanded(flex: 8, child: const SizedBox()), // actions column
               ]),
             ),
             // Data rows
@@ -432,7 +432,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         role == 'admin' ? AppColors.accent : AppColors.accent2;
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: isLast
           ? null
           : BoxDecoration(
@@ -440,9 +440,9 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                   bottom: BorderSide(
                       color: AppColors.border.withValues(alpha: 0.5)))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-        // Name
+        // Name (24 %)
         Expanded(
-          flex: 3,
+          flex: 24,
           child: Row(children: [
             _avatar(initials, avatarColor),
             const SizedBox(width: 10),
@@ -454,55 +454,57 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                   Flexible(
                     child: Text(name,
                         style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
                             color: AppColors.text),
                         overflow: TextOverflow.ellipsis),
                   ),
                   if (isSelf) ...[
                     const SizedBox(width: 5),
-                    _badge('you', AppColors.accent),
+                    _badge('You', AppColors.accent),
                   ],
                 ]),
               ]),
             ),
           ]),
         ),
-        // Email
+        // Email (28 %)
         Expanded(
-          flex: 3,
+          flex: 28,
           child: Text(email,
-              style: TextStyle(fontSize: 12, color: AppColors.text2),
+              style: TextStyle(fontSize: 14, color: AppColors.text2),
               overflow: TextOverflow.ellipsis),
         ),
-        // Role chip
+        // Role chip (12 %)
         Expanded(
-          flex: 2,
+          flex: 12,
           child: _roleBadge(role),
         ),
-        // Status chip
+        // Status chip (12 %)
         Expanded(
-          flex: 2,
+          flex: 12,
           child: _statusBadge(active),
         ),
-        // Added date
+        // Added date (16 %)
         Expanded(
-          flex: 2,
+          flex: 16,
           child: Text(_fmtDate(ts),
-              style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              style: TextStyle(fontSize: 14, color: AppColors.text2)),
         ),
-        // Actions ⋮
-        SizedBox(
-          width: 40,
-          child: isBusy
-              ? SizedBox(
-                  width: 18, height: 18,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: AppColors.accent))
-              : _actionsMenu(
-                  uid: uid, name: name, role: role,
-                  active: active, isSelf: isSelf,
-                  isOnlyActiveAdmin: isOnlyActiveAdmin),
+        // Actions ⋮ (8 %)
+        Expanded(
+          flex: 8,
+          child: Center(
+            child: isBusy
+                ? SizedBox(
+                    width: 18, height: 18,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: AppColors.accent))
+                : _actionsMenu(
+                    uid: uid, name: name, role: role,
+                    active: active, isSelf: isSelf,
+                    isOnlyActiveAdmin: isOnlyActiveAdmin),
+          ),
         ),
       ]),
     );
@@ -563,7 +565,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                       ),
                       if (isSelf) ...[
                         const SizedBox(width: 5),
-                        _badge('you', AppColors.accent),
+                        _badge('You', AppColors.accent),
                       ],
                     ]),
                     const SizedBox(height: 2),
@@ -678,33 +680,38 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   // ── Chip / badge helpers ───────────────────────────────────────────────────
 
   Widget _roleBadge(String role) {
-    final color = role == 'admin' ? AppColors.accent : AppColors.accent2;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-        borderRadius: BorderRadius.circular(20),
+    // Admin = accent (blue/teal); Staff = text2 (neutral slate) — distinct from green status chip
+    final color = role == 'admin' ? AppColors.accent : AppColors.text2;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(_cap(role),
+            style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       ),
-      child: Text(_cap(role),
-          style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w600, color: color)),
-    );
+    ]);
   }
 
   Widget _statusBadge(bool active) {
     final color = active ? AppColors.accent2 : AppColors.muted;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-        borderRadius: BorderRadius.circular(20),
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(active ? 'Active' : 'Deactivated',
+            style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       ),
-      child: Text(active ? 'Active' : 'Deactivated',
-          style: TextStyle(
-              fontSize: 11, fontWeight: FontWeight.w600, color: color)),
-    );
+    ]);
   }
 
   Widget _badge(String text, Color color) => Container(
