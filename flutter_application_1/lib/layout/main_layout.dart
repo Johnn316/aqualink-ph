@@ -138,7 +138,9 @@ class _MainLayoutState extends State<MainLayout> {
     setState(() {});
     final n = NewOrderService.instance.unseenCount.value;
     try {
-      web.document.title = n > 0 ? '($n) AquaLink PH' : 'AquaLink PH';
+      web.document.title = n > 0
+          ? '($n) Edelycalie · AquaLink PH'
+          : 'Edelycalie Water Station · AquaLink PH';
     } catch (_) {}
   }
 
@@ -389,9 +391,17 @@ class _MainLayoutState extends State<MainLayout> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                Text('Edelycalie', style: TextStyle(color: AppColors.text,
                     fontSize: 13, fontWeight: FontWeight.bold)),
-                Text('Water Station', style: TextStyle(color: AppColors.muted, fontSize: 10)),
+                RichText(text: TextSpan(
+                  style: TextStyle(fontSize: 9, color: AppColors.muted),
+                  children: [
+                    const TextSpan(text: 'by '),
+                    TextSpan(text: 'AquaLink PH',
+                        style: TextStyle(color: AppColors.accent,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                )),
               ],
             ),
           ]),
@@ -598,10 +608,17 @@ class _MainLayoutState extends State<MainLayout> {
               const SizedBox(width: 8),
               Column(crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min, children: [
-                Text('AquaLink PH', style: TextStyle(color: AppColors.text,
+                Text('Edelycalie', style: TextStyle(color: AppColors.text,
                     fontSize: 13, fontWeight: FontWeight.bold)),
-                Text('Water Station',
-                    style: TextStyle(color: AppColors.muted, fontSize: 10)),
+                RichText(text: TextSpan(
+                  style: TextStyle(fontSize: 9, color: AppColors.muted),
+                  children: [
+                    const TextSpan(text: 'by '),
+                    TextSpan(text: 'AquaLink PH',
+                        style: TextStyle(color: AppColors.accent,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                )),
               ]),
             ]),
           ),

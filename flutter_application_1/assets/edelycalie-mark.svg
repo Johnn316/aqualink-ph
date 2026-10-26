@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="200" height="240">
+  <defs>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2E86D6"/>
+      <stop offset="1" stop-color="#3B3A9E"/>
+    </linearGradient>
+  </defs>
+  <!-- ripples -->
+  <ellipse cx="100" cy="212" rx="92" ry="17" fill="none" stroke="#5BA7E0" stroke-width="4"/>
+  <ellipse cx="100" cy="208" rx="66" ry="11" fill="none" stroke="#2E86D6" stroke-width="4"/>
+  <!-- water drop outline -->
+  <path d="M100 8 C 92 22, 32 98, 32 146 A 68 68 0 0 0 168 146 C 168 98, 108 22, 100 8 Z"
+        fill="#FFFFFF" stroke="url(#drop)" stroke-width="11" stroke-linejoin="round"/>
+  <!-- leaf -->
+  <path d="M100 58 C 70 88, 58 122, 62 150 C 66 176, 84 192, 100 198 C 116 192, 134 176, 138 150 C 142 122, 130 88, 100 58 Z"
+        fill="none" stroke="#4E9A3E" stroke-width="8" stroke-linejoin="round"/>
+  <!-- veins -->
+  <g fill="none" stroke="#4E9A3E" stroke-width="5" stroke-linecap="round">
+    <path d="M100 104 L100 196"/>
+    <path d="M100 150 C 92 140, 86 132, 82 120"/>
+    <path d="M100 150 C 108 140, 114 132, 118 120"/>
+    <path d="M100 176 C 92 170, 86 164, 82 156"/>
+    <path d="M100 176 C 108 170, 114 164, 118 156"/>
+  </g>
+</svg>

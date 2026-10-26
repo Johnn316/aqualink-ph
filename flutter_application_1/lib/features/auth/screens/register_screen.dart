@@ -3,6 +3,8 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/utils/ph_phone.dart';
+import '../../../core/widgets/app_logo.dart';
+import '../../../core/widgets/edelycalie_wordmark.dart';
 import '../../../core/widgets/phone_field.dart';
 
 /// In-store customer registration — accessible at /register.
@@ -155,11 +157,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 child: Column(
                   children: [
                     const SizedBox(height: 16),
-                    Icon(Icons.water_drop_rounded, color: AppColors.accent, size: 48),
+                    const AppLogo(size: 56, iconSize: 28),
                     const SizedBox(height: 12),
-                    Text('AquaLink PH',
-                        style: TextStyle(color: AppColors.text,
-                            fontSize: 26, fontWeight: FontWeight.bold)),
+                    const EdelycalieWordmark(titleSize: 22),
                     const SizedBox(height: 4),
                     Text('Customer Registration',
                         style: TextStyle(color: AppColors.text2, fontSize: 14)),

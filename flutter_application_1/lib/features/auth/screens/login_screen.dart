@@ -7,6 +7,7 @@ import '../../../core/utils/errors.dart';
 import '../../../core/utils/ph_phone.dart';
 import '../../../core/widgets/phone_field.dart';
 import '../../../core/widgets/app_logo.dart';
+import '../../../core/widgets/edelycalie_wordmark.dart';
 
 class LoginScreen extends StatefulWidget {
   /// Which portal this login screen belongs to: 'admin', 'staff', or 'customer'.
@@ -71,13 +72,6 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  IconData get _portalIcon {
-    switch (widget.portal) {
-      case 'admin':  return Icons.admin_panel_settings_outlined;
-      case 'staff':  return Icons.badge_outlined;
-      default:       return Icons.water_drop;
-    }
-  }
 
   @override
   void initState() {
@@ -470,28 +464,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
 
-                  // Portal icon / logo
-                  if (widget.portal == 'customer')
-                    const AppLogo(size: 52, iconSize: 26)
-                  else
-                    Container(
-                      width: 52, height: 52,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [accent, accent.withValues(alpha: 0.7)],
-                          begin: Alignment.topLeft, end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Center(
-                        child: Icon(_portalIcon, color: Colors.white, size: 26),
-                      ),
-                    ),
+                  // Brand mark
+                  const AppLogo(size: 52, iconSize: 26),
                   const SizedBox(height: 12),
-
-                  Text('AquaLink PH',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                          color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
+                  const EdelycalieWordmark(titleSize: 20),
+                  const SizedBox(height: 8),
                   Text(_portalTitle,
                       style: TextStyle(fontSize: 12, color: accent,
                           fontWeight: FontWeight.w600)),
@@ -499,10 +476,6 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text(_portalSubtitle,
                       style: TextStyle(fontSize: 11, color: AppColors.muted),
                       textAlign: TextAlign.center),
-                  const SizedBox(height: 4),
-                  Text('Edelycalie Water Refilling Station',
-                      style: TextStyle(fontSize: 11, color: AppColors.accent2,
-                          fontWeight: FontWeight.w500)),
                   const SizedBox(height: 20),
 
                   // Sign In / Register tabs — customer only

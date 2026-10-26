@@ -43,16 +43,30 @@ class ReceiptDialog extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Column(children: [
-                    Icon(Icons.water_drop, color: AppColors.onAccent, size: 28),
-                    const SizedBox(height: 4),
-                    Text('AquaLink PH',
-                        style: TextStyle(color: AppColors.onAccent, fontSize: 16,
-                            fontWeight: FontWeight.bold)),
-                    Text('Edelycalie Water Refilling Station',
-                        style: TextStyle(color: AppColors.onAccent.withValues(alpha: 0.7), fontSize: 11)),
+                    Container(
+                      width: 44, height: 44,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      padding: const EdgeInsets.all(5),
+                      child: Image.asset('assets/edelycalie-mark.png',
+                          fit: BoxFit.contain),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text('EDELYCALIE',
+                        style: TextStyle(color: Colors.white, fontSize: 15,
+                            fontWeight: FontWeight.w800, letterSpacing: 2.0)),
+                    Text('WATER REFILLING STATION',
+                        style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.8),
+                            fontSize: 8, letterSpacing: 1.5,
+                            fontWeight: FontWeight.w600)),
                     const SizedBox(height: 2),
                     Text('Esguerra St., Caloocan City',
-                        style: TextStyle(color: AppColors.onAccent.withValues(alpha: 0.6), fontSize: 10)),
+                        style: TextStyle(
+                            color: AppColors.onAccent.withValues(alpha: 0.6),
+                            fontSize: 10)),
                   ]),
                 ),
                 const SizedBox(height: 16),
@@ -287,9 +301,10 @@ class ReceiptDialog extends StatelessWidget {
   .footer{text-align:center;font-size:10px;color:#9e9e9e;margin-top:14px;}
 </style></head><body>
 <div class="hdr">
-  <div style="font-size:16px;font-weight:700;">AquaLink PH</div>
-  <div style="font-size:11px;opacity:.8;">Edelycalie Water Refilling Station</div>
-  <div style="font-size:10px;opacity:.6;">Esguerra St., Caloocan City</div>
+  <div style="background:#fff;border-radius:8px;width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;margin-bottom:6px;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="30" height="36"><defs><linearGradient id="dg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E86D6"/><stop offset="1" stop-color="#3B3A9E"/></linearGradient></defs><ellipse cx="100" cy="212" rx="92" ry="17" fill="none" stroke="#5BA7E0" stroke-width="4"/><ellipse cx="100" cy="208" rx="66" ry="11" fill="none" stroke="#2E86D6" stroke-width="4"/><path d="M100 8 C 92 22,32 98,32 146 A 68 68 0 0 0 168 146 C 168 98,108 22,100 8 Z" fill="#FFF" stroke="url(#dg)" stroke-width="11" stroke-linejoin="round"/><path d="M100 58 C 70 88,58 122,62 150 C 66 176,84 192,100 198 C 116 192,134 176,138 150 C 142 122,130 88,100 58 Z" fill="none" stroke="#4E9A3E" stroke-width="8" stroke-linejoin="round"/><g fill="none" stroke="#4E9A3E" stroke-width="5" stroke-linecap="round"><path d="M100 104 L100 196"/><path d="M100 150 C 92 140,86 132,82 120"/><path d="M100 150 C 108 140,114 132,118 120"/><path d="M100 176 C 92 170,86 164,82 156"/><path d="M100 176 C 108 170,114 164,118 156"/></g></svg></div>
+  <div style="font-size:16px;font-weight:800;letter-spacing:2px;">EDELYCALIE</div>
+  <div style="font-size:9px;letter-spacing:1.5px;opacity:.85;">WATER REFILLING STATION</div>
+  <div style="font-size:10px;opacity:.6;margin-top:2px;">Esguerra St., Caloocan City</div>
 </div>
 <div style="display:flex;justify-content:space-between;align-items:center;">
   <span style="font-size:13px;font-weight:800;letter-spacing:1px;">OFFICIAL RECEIPT</span>
@@ -325,6 +340,7 @@ $tendered
   <p>Thank you for choosing Edelycalie!</p>
   <p>Business Hours: Mon–Fri  8:00 AM – 5:00 PM</p>
   <p>This receipt serves as proof of purchase.</p>
+  <p style="margin-top:6px;">Powered by <strong>AquaLink PH</strong></p>
 </div>
 </body></html>''';
   }

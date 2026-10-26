@@ -194,11 +194,12 @@ class _ThermalReceiptPreview extends StatelessWidget {
           style: const TextStyle(fontFamily: 'monospace', color: Colors.black),
           child: Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min,
             children: [
-            Text('AquaLink PH',
-                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900),
+            Text('EDELYCALIE',
+                style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900,
+                    letterSpacing: 1.0),
                 textAlign: TextAlign.center),
-            Text('Edelycalie Water Refilling Station',
-                style: const TextStyle(fontSize: 5.5, color: Colors.black54),
+            Text('Water Refilling Station',
+                style: const TextStyle(fontSize: 5.0, color: Colors.black54),
                 textAlign: TextAlign.center),
             _dash(),
             Text('OFFICIAL RECEIPT',
@@ -405,8 +406,9 @@ td{padding:.8mm 0;font-size:7.5pt;vertical-align:top}
 .foot{text-align:center;font-size:6.5pt;color:#666;margin-top:1.5mm}
 @media print{body{background:#fff!important}}
 </style></head><body>
-<div class="c big">AquaLink PH</div>
-<div class="c" style="font-size:6.5pt;">Edelycalie Water Refilling Station</div>
+<div class="c" style="margin-bottom:1.5mm;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="12mm" height="14.4mm"><path d="M100 8 C 92 22,32 98,32 146 A 68 68 0 0 0 168 146 C 168 98,108 22,100 8 Z" fill="#FFF" stroke="#000" stroke-width="11" stroke-linejoin="round"/><path d="M100 58 C 70 88,58 122,62 150 C 66 176,84 192,100 198 C 116 192,134 176,138 150 C 142 122,130 88,100 58 Z" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="round"/><g fill="none" stroke="#000" stroke-width="5" stroke-linecap="round"><path d="M100 104 L100 196"/><path d="M100 150 C 92 140,86 132,82 120"/><path d="M100 150 C 108 140,114 132,118 120"/><path d="M100 176 C 92 170,86 164,82 156"/><path d="M100 176 C 108 170,114 164,118 156"/></g></svg></div>
+<div class="c big">EDELYCALIE</div>
+<div class="c" style="font-size:6pt;letter-spacing:1.5pt;">WATER REFILLING STATION</div>
 <div class="c" style="font-size:6pt;">Esguerra St., Caloocan City</div>
 <hr class="dash">
 <div class="c med">OFFICIAL RECEIPT</div>
@@ -433,6 +435,7 @@ $tendered$gcash$verified
 <div>Thank you for choosing Edelycalie!</div>
 <div>Mon–Fri  8:00 AM – 5:00 PM</div>
 <div>This receipt serves as proof of purchase.</div>
+<div style="margin-top:1mm;">Powered by <b>AquaLink PH</b></div>
 </div>
 </body></html>''';
 }

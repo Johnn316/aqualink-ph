@@ -28,6 +28,7 @@ flutter:
   assets:
     - assets/historical_orders.json
     - assets/images/
+    - assets/edelycalie-mark.png
   fonts:
     - family: Inter
       fonts:

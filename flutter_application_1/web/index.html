@@ -17,14 +17,13 @@
   <base href="/">
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="AquaLink PH">
+  <meta name="description" content="Edelycalie Water Refilling Station · Powered by AquaLink PH">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="AquaLink PH">
+  <meta name="apple-mobile-web-app-title" content="Edelycalie">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
-  <link rel="icon" type="image/svg+xml" href="aqualink_logo.svg">
   <link rel="icon" type="image/png" href="favicon.png"/>
-  <title>AquaLink PH</title>
+  <title>Edelycalie Water Station · AquaLink PH</title>
   <link rel="manifest" href="manifest.json">
   <!--
     Preload Inter-Medium (weight 500) — used for the splash subtitle.
@@ -88,34 +87,42 @@
     }
     #_al_splash .al-logo {
       width: 64px; height: 64px;
-      border-radius: 18px;
-      background: linear-gradient(135deg, #00D4FF, rgba(0,212,255,0.7));
+      border-radius: 14px;
+      background: #ffffff;
       display: flex; align-items: center; justify-content: center;
       margin-bottom: 20px;
+      padding: 8px;
     }
     #_al_splash .al-title {
-      /* Inter 700 @ 20px.  line-height:1.21 = Inter's (ascender+descender)/UPM
-         = 2478/2048 ≈ 1.21, matching Flutter's paragraph height exactly so the
-         HTML and Flutter stacks are the same total height → zero Y-shift on
-         handoff. */
       font-family: 'Inter', sans-serif;
       font-size: 20px;
-      font-weight: 700;
+      font-weight: 800;
       line-height: 1.21;
+      letter-spacing: 3px;
       color: #E0F0FF;
-      margin: 0 0 6px;
+      margin: 0 0 4px;
       -webkit-font-smoothing: antialiased;
     }
     #_al_splash .al-sub {
-      /* Inter 500 @ 12px — same line-height ratio as the title. */
       font-family: 'Inter', sans-serif;
-      font-size: 12px;
-      font-weight: 500;
+      font-size: 10px;
+      font-weight: 600;
       line-height: 1.21;
-      color: #00C49A;
+      letter-spacing: 2px;
+      color: #8BA8C8;
+      margin: 0 0 4px;
+      -webkit-font-smoothing: antialiased;
+    }
+    #_al_splash .al-powered {
+      font-family: 'Inter', sans-serif;
+      font-size: 10px;
+      font-weight: 400;
+      line-height: 1.21;
+      color: rgba(224,240,255,0.5);
       margin: 0 0 28px;
       -webkit-font-smoothing: antialiased;
     }
+    #_al_splash .al-powered span { color: #00C49A; font-weight: 600; }
     #_al_splash .al-ring {
       /* No track: matches Flutter's CircularProgressIndicator (Material 2, no background arc) */
       width: 24px; height: 24px;
@@ -127,9 +134,11 @@
     /* Light palette overrides — applied when data-aql-theme="light" is stamped
        by the inline script above (reads 'aqualink_theme' from localStorage).    */
     html[data-aql-theme="light"] #_al_splash         { background: #F0F4F8; }
-    html[data-aql-theme="light"] #_al_splash .al-logo { background: linear-gradient(135deg, #186880, rgba(24,104,128,0.7)); }
+    html[data-aql-theme="light"] #_al_splash .al-logo { background: #ffffff; border: 1px solid #d8e4ef; }
     html[data-aql-theme="light"] #_al_splash .al-title { color: #1C2B35; }
-    html[data-aql-theme="light"] #_al_splash .al-sub  { color: #0F6A4E; }
+    html[data-aql-theme="light"] #_al_splash .al-sub  { color: #3B3A9E; }
+    html[data-aql-theme="light"] #_al_splash .al-powered { color: rgba(28,43,53,0.45); }
+    html[data-aql-theme="light"] #_al_splash .al-powered span { color: #0F6A4E; }
     html[data-aql-theme="light"] #_al_splash .al-ring { border-top-color: #186880; }
     @keyframes _al_spin { to { transform: rotate(360deg); } }
   </style>
@@ -138,12 +147,20 @@
   <!-- HTML splash: shown until Flutter signals ready via _alReady(); 15 s safety timeout removes it regardless -->
   <div id="_al_splash">
     <div class="al-logo">
-      <svg width="32" height="32" viewBox="0 0 24 24" fill="white" aria-hidden="true">
-        <path d="M12,2c-5.33,4.55-8,8.48-8,11.8c0,4.98,3.8,8.2,8,8.2s8-3.22,8-8.2C20,10.48,17.33,6.55,12,2z M7.83,14c0.37,0,0.67,0.26,0.74,0.62c0.41,2.22,2.28,2.98,3.64,2.87c0.43-0.02,0.79,0.32,0.79,0.75c0,0.4-0.32,0.73-0.72,0.75c-2.13,0.13-4.62-1.09-5.19-4.12C7.01,14.42,7.37,14,7.83,14z"/>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="38" height="46" aria-hidden="true">
+        <defs><linearGradient id="dsp" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E86D6"/><stop offset="1" stop-color="#3B3A9E"/></linearGradient></defs>
+        <ellipse cx="100" cy="212" rx="92" ry="17" fill="none" stroke="#5BA7E0" stroke-width="4"/>
+        <ellipse cx="100" cy="208" rx="66" ry="11" fill="none" stroke="#2E86D6" stroke-width="4"/>
+        <path d="M100 8 C 92 22,32 98,32 146 A 68 68 0 0 0 168 146 C 168 98,108 22,100 8 Z" fill="#FFFFFF" stroke="url(#dsp)" stroke-width="11" stroke-linejoin="round"/>
+        <path d="M100 58 C 70 88,58 122,62 150 C 66 176,84 192,100 198 C 116 192,134 176,138 150 C 142 122,130 88,100 58 Z" fill="none" stroke="#4E9A3E" stroke-width="8" stroke-linejoin="round"/>
+        <g fill="none" stroke="#4E9A3E" stroke-width="5" stroke-linecap="round">
+          <path d="M100 104 L100 196"/><path d="M100 150 C 92 140,86 132,82 120"/><path d="M100 150 C 108 140,114 132,118 120"/><path d="M100 176 C 92 170,86 164,82 156"/><path d="M100 176 C 108 170,114 164,118 156"/>
+        </g>
       </svg>
     </div>
-    <div class="al-title">AquaLink PH</div>
-    <div class="al-sub">Edelycalie Water Refilling Station</div>
+    <div class="al-title">EDELYCALIE</div>
+    <div class="al-sub">WATER REFILLING STATION</div>
+    <div class="al-powered">Powered by <span>AquaLink PH</span></div>
     <div class="al-ring"></div>
   </div>
 
@@ -269,9 +286,10 @@
           }
 
           // Header
-          ctext('AquaLink PH', 48, true);
+          ctext('EDELYCALIE', 48, true);
           ctx.fillStyle = '#555555';
-          ctext('Edelycalie Water Refilling Station', 22, false);
+          ctext('Water Refilling Station', 22, false);
+          ctext('Powered by AquaLink PH', 20, false);
           ctext('Esguerra St., Caloocan City', 20, false);
           ctx.fillStyle = '#000000';
           dash();

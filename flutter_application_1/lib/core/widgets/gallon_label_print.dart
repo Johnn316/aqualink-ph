@@ -30,7 +30,7 @@ Future<void> printGallonLabels(List<GallonModel> gallons) async {
   <div class="code">${_esc(g.gallonCode)}</div>
   <div class="name">${_esc(g.customerName)}</div>
   <div class="cust">${_esc(aqCode)}</div>
-  <div class="brand">AquaLink PH &middot; Edelycalie Water Refilling Station</div>
+  <div class="brand">Edelycalie Water Refilling Station &middot; AquaLink PH</div>
 </div>
 ''');
   }
