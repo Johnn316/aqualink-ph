@@ -141,14 +141,18 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       setState(() => _error = 'First name cannot be empty.');
       return;
     }
-    if (_contactCtrl.text.isNotEmpty) {
-      final phoneErr = validatePHPhone(_contactCtrl.text.trim());
+
+    // PhoneField shows "XXX XXX XXXX" (with spaces) — normalize before save.
+    final rawContact = _contactCtrl.text.trim();
+    if (rawContact.isNotEmpty) {
+      final phoneErr = validatePHPhone(rawContact);
       if (phoneErr != null) {
         setState(() => _error = phoneErr);
         return;
       }
     }
-    final newNorm = normalizePHPhone(_contactCtrl.text.trim());
+    final newNorm = normalizePHPhone(rawContact);
+
     setState(() { _saving = true; _error = null; _success = null; });
 
     final db   = FirebaseFirestore.instance;
@@ -158,81 +162,121 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       return;
     }
 
-    try {
-      // Detect whether the phone number changed; atomically swap phoneIndex entries.
-      bool contactChanged = false;
+    bool contactChanged = false;
 
+    try {
       await db.runTransaction((tx) async {
+        // ── Read current state ──────────────────────────────────────────────
         final customerSnap = await tx.get(
             db.collection('customers').doc(user.uid));
-        final oldContact = customerSnap.data()?['contact'] as String? ?? '';
-        final oldNorm = normalizePHPhone(oldContact);
-        contactChanged = newNorm != oldNorm;
+        final oldData    = customerSnap.data() ?? {};
+        final oldContact = (oldData['contact'] as String?) ?? '';
+        final oldNorm    = normalizePHPhone(oldContact);
+        // Only mark changed if user actually entered a new number (non-empty).
+        contactChanged   = newNorm.isNotEmpty && newNorm != oldNorm;
 
-        if (contactChanged && newNorm.isNotEmpty) {
-          // Verify the new number isn't registered to a different account.
+        debugPrint('[_save] rawContact="$rawContact" len=${rawContact.length} '
+                   'newNorm="$newNorm" oldContact="$oldContact" '
+                   'len=${oldContact.length} oldNorm="$oldNorm" '
+                   'contactChanged=$contactChanged');
+
+        // ── Phone index swap (only when number actually changed) ────────────
+        if (contactChanged) {
+          // Check the new number isn't already owned by another account.
           final newIndexSnap = await tx.get(
               db.collection('phoneIndex').doc(newNorm));
-          if (newIndexSnap.exists &&
-              newIndexSnap.data()?['uid'] != user.uid) {
+          final newIndexUid = newIndexSnap.data()?['uid'] as String?;
+          debugPrint('[_save:phoneIndex:new] exists=${newIndexSnap.exists} '
+                     'uid=$newIndexUid');
+          if (newIndexSnap.exists && newIndexUid != user.uid) {
             throw Exception('__phone_taken__');
           }
-          // Delete old phoneIndex entry.
+
+          // Delete old entry ONLY if it exists AND belongs to this user.
+          // For legacy accounts the index may be missing or use a different key
+          // format — skip silently rather than blocking the number change.
           if (oldNorm.isNotEmpty) {
-            tx.delete(db.collection('phoneIndex').doc(oldNorm));
+            final oldIndexSnap = await tx.get(
+                db.collection('phoneIndex').doc(oldNorm));
+            final oldIndexUid = oldIndexSnap.data()?['uid'] as String?;
+            debugPrint('[_save:phoneIndex:old] key="$oldNorm" '
+                       'exists=${oldIndexSnap.exists} uid=$oldIndexUid');
+            if (oldIndexSnap.exists && oldIndexUid == user.uid) {
+              tx.delete(db.collection('phoneIndex').doc(oldNorm));
+            } else {
+              debugPrint('[_save:phoneIndex:old] skipped (missing or '
+                         'different uid) — legacy account');
+            }
           }
-          // Create new phoneIndex entry.
+
+          // Write the new phoneIndex entry.
+          debugPrint('[_save:phoneIndex:create] key="$newNorm"');
           tx.set(db.collection('phoneIndex').doc(newNorm), {
             'uid':       user.uid,
             'createdAt': FieldValue.serverTimestamp(),
           });
         }
 
-        tx.set(db.collection('customers').doc(user.uid), {
+        // ── Customers update — ONLY the fields that are actually changing ───
+        // Do NOT send contact when unchanged: avoids triggering the contact-size
+        // rule against any legacy format stored in the doc.
+        // Do NOT send email: adding it to the diff triggers email-format check.
+        final customerFields = <String, dynamic>{
           'fullName':  fullName,
           'firstName': firstName,
           'lastName':  lastName,
-          'contact':   newNorm.isNotEmpty ? newNorm : oldContact,
           'address':   address,
-          'email':     user.email ?? '',
           'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        };
+        if (contactChanged) customerFields['contact'] = newNorm;
+        debugPrint('[_save:customers] fields=${customerFields.keys.toList()} '
+                   'contact=${customerFields['contact']}');
+        tx.update(db.collection('customers').doc(user.uid), customerFields);
 
-        tx.set(db.collection('users').doc(user.uid), {
+        // ── Users update — name always; contact only when it changed ─────────
+        final usersFields = <String, dynamic>{
           'name':      fullName,
-          'contact':   newNorm.isNotEmpty ? newNorm : oldContact,
           'updatedAt': FieldValue.serverTimestamp(),
-        }, SetOptions(merge: true));
+        };
+        if (contactChanged) usersFields['contact'] = newNorm;
+        debugPrint('[_save:users] fields=${usersFields.keys.toList()} '
+                   'contact=${usersFields['contact']}');
+        tx.update(db.collection('users').doc(user.uid), usersFields);
       });
 
-      // Propagate new contact to the customer's active orders (not completed/cancelled).
-      if (contactChanged && newNorm.isNotEmpty) {
-        const notActive = {
-          'Delivered', 'Picked Up', 'Completed', 'Cancelled',
-        };
-        final activeSnap = await db
-            .collection('orders')
-            .where('customerId', isEqualTo: user.uid)
-            .where('isHistorical', isEqualTo: false)
-            .get();
-        if (activeSnap.docs.isNotEmpty) {
-          final batch = db.batch();
-          for (final doc in activeSnap.docs) {
-            final status = (doc.data()['status'] as String?) ?? '';
-            if (!notActive.contains(status)) {
-              batch.update(doc.reference, {
-                'customerContact': newNorm,
-                'updatedAt':       FieldValue.serverTimestamp(),
-              });
+      // ── Propagate new contact to active orders — NON-BLOCKING ─────────────
+      // Runs after the profile save so a profile failure doesn't leave orders
+      // with a stale number. SMS already reads from the customer doc anyway,
+      // so failure here is non-critical and is only logged.
+      if (contactChanged) {
+        try {
+          const notActive = {'Delivered', 'Picked Up', 'Completed', 'Cancelled'};
+          final activeSnap = await db
+              .collection('orders')
+              .where('customerId', isEqualTo: user.uid)
+              .where('isHistorical', isEqualTo: false)
+              .get();
+          if (activeSnap.docs.isNotEmpty) {
+            final batch = db.batch();
+            for (final doc in activeSnap.docs) {
+              final status = (doc.data()['status'] as String?) ?? '';
+              if (!notActive.contains(status)) {
+                batch.update(doc.reference, {
+                  'customerContact': newNorm,
+                  'updatedAt':       FieldValue.serverTimestamp(),
+                });
+              }
             }
+            await batch.commit();
           }
-          await batch.commit();
+        } catch (e) {
+          debugPrint('[_save:orders] contact propagation failed (ignored): $e');
         }
       }
 
       if (mounted) {
-        final msg = (contactChanged && newNorm.isNotEmpty)
-            ? 'Number updated. SMS updates will go to +63 ${PhPhone.mask(newNorm).replaceFirst('•••• ', '•••• ')}.'
+        final msg = contactChanged
+            ? 'Number updated. SMS updates will go to +63 ${PhPhone.mask(newNorm)}.'
             : 'Profile updated successfully!';
         setState(() => _success = msg);
       }
@@ -471,7 +515,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       child: Row(mainAxisSize: MainAxisSize.min, children: [
                         const Icon(Icons.verified_user, size: 12, color: Color(0xFF10B981)),
                         const SizedBox(width: 5),
-                        const Text('Verified',
+                        const Text('Verified customer',
                             style: TextStyle(fontSize: 12,
                                 color: Color(0xFF10B981),
                                 fontWeight: FontWeight.w700)),
