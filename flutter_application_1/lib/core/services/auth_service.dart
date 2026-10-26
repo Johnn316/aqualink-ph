@@ -222,6 +222,16 @@ class AuthService {
       }
     }
 
+    // ── Step 6: Email verification (customer only, errors silently ignored) ──
+    if (role.toLowerCase() == 'customer') {
+      try {
+        await cred.user!.sendEmailVerification();
+        debugPrint('[registerUser:verify] email sent uid=$uid');
+      } catch (e) {
+        debugPrint('[registerUser:verify] failed (ignored): $e');
+      }
+    }
+
     // Stay signed in — _AuthGate will call getRole() and route to CustomerLayout.
     return uid;
     } finally {

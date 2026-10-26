@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
@@ -21,12 +22,18 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   final _contactCtrl   = TextEditingController();
   final _addressCtrl   = TextEditingController();
 
-  bool    _loading  = true;
-  bool    _saving   = false;
-  bool    _verified = false;
+  bool    _loading       = true;
+  bool    _saving        = false;
+  bool    _verified      = false;
+  bool    _emailVerified = false;
+  bool    _resending     = false;
   String? _error;
   String? _success;
-  String  _email    = '';
+  String? _resendMsg;
+  String  _email         = '';
+
+  DateTime? _lastResendAt;
+  Timer?    _resendTimer;
 
   StreamSubscription<DocumentSnapshot>? _sub;
 
@@ -84,6 +91,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   @override
   void dispose() {
     _sub?.cancel();
+    _resendTimer?.cancel();
     themeNotifier.removeListener(_onTheme);
     _firstNameCtrl.dispose();
     _lastNameCtrl.dispose();
@@ -99,7 +107,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     try {
       final user = AuthService.currentUser;
       if (user == null) return;
-      _email = user.email ?? '';
+      // Refresh so emailVerified reflects any recent click of the link.
+      try { await user.reload(); } catch (_) {}
+      _email         = AuthService.currentUser?.email ?? user.email ?? '';
+      _emailVerified = AuthService.currentUser?.emailVerified ?? user.emailVerified;
       final doc = await FirebaseFirestore.instance
           .collection('customers')
           .doc(user.uid)
@@ -237,6 +248,102 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  Future<void> _resendVerificationEmail() async {
+    final user = AuthService.currentUser;
+    if (user == null) return;
+    setState(() { _resending = true; _resendMsg = null; });
+    try {
+      await user.sendEmailVerification();
+      _lastResendAt = DateTime.now();
+      _resendTimer?.cancel();
+      _resendTimer = Timer(const Duration(seconds: 60), () {
+        if (mounted) setState(() {});
+      });
+      if (mounted) {
+        setState(() {
+          _resending = false;
+          _resendMsg = 'Verification email sent! Check your inbox and spam folder.';
+        });
+      }
+    } on FirebaseAuthException catch (e) {
+      if (mounted) {
+        setState(() {
+          _resending = false;
+          _resendMsg = e.message ?? 'Failed to send — try again later.';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _resending = false;
+          _resendMsg = friendlyError(e);
+        });
+      }
+    }
+  }
+
+  Widget _emailVerifiedRow() {
+    if (_emailVerified) {
+      return Row(children: [
+        const Icon(Icons.verified_outlined, size: 14, color: Color(0xFF10B981)),
+        const SizedBox(width: 6),
+        Text('Email verified',
+            style: AppTextStyles.bodySmall.copyWith(
+                color: const Color(0xFF10B981), fontWeight: FontWeight.w600)),
+      ]);
+    }
+
+    final canResend = _lastResendAt == null ||
+        DateTime.now().difference(_lastResendAt!) >= const Duration(seconds: 60);
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Icon(Icons.warning_amber_outlined, size: 14, color: AppColors.warn),
+        const SizedBox(width: 6),
+        Text('Email not verified',
+            style: AppTextStyles.bodySmall.copyWith(
+                color: AppColors.warn, fontWeight: FontWeight.w600)),
+      ]),
+      const SizedBox(height: 6),
+      GestureDetector(
+        onTap: (canResend && !_resending) ? _resendVerificationEmail : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.warn.withValues(alpha: 0.08),
+            border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (_resending)
+              SizedBox(width: 12, height: 12,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 1.5, color: AppColors.warn))
+            else
+              Icon(Icons.send_outlined, size: 12, color: AppColors.warn),
+            const SizedBox(width: 5),
+            Text(
+              canResend
+                  ? 'Resend verification email'
+                  : 'Sent — wait 60 s to resend',
+              style: AppTextStyles.labelMd.copyWith(
+                  color: AppColors.warn,
+                  fontWeight: canResend ? FontWeight.w600 : FontWeight.w400),
+            ),
+          ]),
+        ),
+      ),
+      if (_resendMsg != null) ...[
+        const SizedBox(height: 6),
+        Text(_resendMsg!,
+            style: AppTextStyles.labelMd.copyWith(
+                color: _resendMsg!.toLowerCase().contains('sent')
+                    ? AppColors.accent2
+                    : AppColors.danger)),
+      ],
+    ]);
   }
 
   String get _initials {
@@ -521,6 +628,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                         style: AppTextStyles.bodySmall.copyWith(color: AppColors.text))),
                     Text('Email (cannot change)', style: AppTextStyles.labelMd),
                   ]),
+                  const SizedBox(height: 8),
+                  _emailVerifiedRow(),
                   const SizedBox(height: 10),
                   GestureDetector(
                     onTap: () => _confirmLogout(context),

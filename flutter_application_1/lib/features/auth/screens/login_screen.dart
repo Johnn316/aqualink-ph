@@ -216,6 +216,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: TextStyle(fontSize: 11,
                               color: AppColors.danger)),
                     ],
+                    const SizedBox(height: 10),
+                    Text(
+                      'No access to your email? Visit or call the station '
+                      'to reset your password.',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                    ),
                   ]),
           ),
           actions: sent
