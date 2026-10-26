@@ -272,7 +272,7 @@ service cloud.firestore {
     match /phoneIndex/{phone} {
       allow get:    if isSignedIn();
       allow list:   if isAdminOrStaff();
-      allow create: if isAdmin() ||
+      allow create: if isAdminOrStaff() ||
                        (isSignedIn() &&
                         request.resource.data.uid == request.auth.uid);
       allow update: if isAdmin();

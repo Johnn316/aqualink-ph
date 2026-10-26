@@ -159,11 +159,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   if (b.createdAt == null) return -1;
                   return a.createdAt!.compareTo(b.createdAt!);
                 default:
-                  final ln = a.lastName.toLowerCase()
-                      .compareTo(b.lastName.toLowerCase());
-                  if (ln != 0) return ln;
-                  return a.firstName.toLowerCase()
-                      .compareTo(b.firstName.toLowerCase());
+                  final cmp = a.fullName.trim().toLowerCase()
+                      .compareTo(b.fullName.trim().toLowerCase());
+                  if (cmp != 0) return cmp;
+                  if (a.createdAt == null && b.createdAt == null) return 0;
+                  if (a.createdAt == null) return 1;
+                  if (b.createdAt == null) return -1;
+                  return b.createdAt!.compareTo(a.createdAt!);
               }
             });
 
@@ -205,6 +207,16 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () => _showDuplicatesReport(context, customers),
+                    icon: const Icon(Icons.content_copy, size: 16),
+                    label: const Text('Duplicates'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.warn,
+                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.4)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                 ],
                 ElevatedButton.icon(
                   onPressed: () => _showAddDialog(context),
@@ -222,7 +234,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 const SizedBox(width: 12),
                 Expanded(child: KpiCard(label: 'REGULAR',  value: regular.toString(),  accentColor: AppColors.accent2, iconData: Icons.person,           horizontal: true)),
                 const SizedBox(width: 12),
-                Expanded(child: KpiCard(label: 'NEW',      value: newCount.toString(), accentColor: AppColors.warn,    iconData: Icons.person_add,       horizontal: true)),
+                Expanded(child: KpiCard(label: 'NEW TYPE', value: newCount.toString(), accentColor: AppColors.warn,    iconData: Icons.person_add,       horizontal: true)),
                 const SizedBox(width: 12),
                 Expanded(child: KpiCard(label: 'VERIFIED', value: verified.toString(), accentColor: AppColors.accent2, iconData: Icons.verified_user,    horizontal: true)),
               ]),
@@ -447,40 +459,46 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               DataCell(SizedBox(width: wAddress, child: Text(c.address,
                                   style: TextStyle(color: AppColors.text2, fontSize: 12),
                                   overflow: TextOverflow.ellipsis))),
-                              // Type chip
-                              DataCell(SizedBox(width: wType, child: _typeChip(c.type))),
-                              // Verified badge — tap to toggle
-                              DataCell(SizedBox(width: wVerified, child: GestureDetector(
-                                onTap: () => _toggleVerify(context, c),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: c.verified
-                                        ? AppColors.accent2.withValues(alpha: 0.12)
-                                        : AppColors.surface2,
-                                    border: Border.all(
-                                        color: c.verified
-                                            ? AppColors.accent2.withValues(alpha: 0.4)
-                                            : AppColors.border),
-                                    borderRadius: BorderRadius.circular(6),
+                              // Type chip — Align prevents Container from stretching to column width
+                              DataCell(SizedBox(width: wType, child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: _typeChip(c.type),
+                              ))),
+                              // Verified badge — Align keeps it content-wide; tap to toggle
+                              DataCell(SizedBox(width: wVerified, child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: GestureDetector(
+                                  onTap: () => _toggleVerify(context, c),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: c.verified
+                                          ? AppColors.accent2.withValues(alpha: 0.12)
+                                          : AppColors.surface2,
+                                      border: Border.all(
+                                          color: c.verified
+                                              ? AppColors.accent2.withValues(alpha: 0.4)
+                                              : AppColors.border),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      Icon(
+                                        c.verified
+                                            ? Icons.verified_user
+                                            : Icons.radio_button_unchecked,
+                                        size: 12,
+                                        color: c.verified ? AppColors.accent2 : AppColors.muted,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        c.verified ? 'Verified' : 'Unverified',
+                                        style: TextStyle(
+                                            fontSize: 10, fontWeight: FontWeight.w600,
+                                            color: c.verified ? AppColors.accent2 : AppColors.muted),
+                                      ),
+                                    ]),
                                   ),
-                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Icon(
-                                      c.verified
-                                          ? Icons.verified_user
-                                          : Icons.radio_button_unchecked,
-                                      size: 12,
-                                      color: c.verified ? AppColors.accent2 : AppColors.muted,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      c.verified ? 'Verified' : 'Unverified',
-                                      style: TextStyle(
-                                          fontSize: 10, fontWeight: FontWeight.w600,
-                                          color: c.verified ? AppColors.accent2 : AppColors.muted),
-                                    ),
-                                  ]),
                                 ),
                               ))),
                               // Registered timestamp + source label
@@ -569,7 +587,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   style: TextStyle(fontSize: 12, color: AppColors.muted)),
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
-                if (widget.role == 'admin')
+                if (widget.role == 'admin') ...[
                   OutlinedButton.icon(
                     onPressed: _seederRunning ? null : () => _normalizePhones(context),
                     icon: _seederRunning
@@ -583,6 +601,16 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       side: BorderSide(color: AppColors.border),
                     ),
                   ),
+                  OutlinedButton.icon(
+                    onPressed: () => _showDuplicatesReport(context, all),
+                    icon: const Icon(Icons.content_copy, size: 16),
+                    label: const Text('Duplicates'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.warn,
+                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.4)),
+                    ),
+                  ),
+                ],
                 ElevatedButton.icon(
                   onPressed: () => _showAddDialog(context),
                   icon: const Icon(Icons.person_add, size: 16),
@@ -603,7 +631,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 ]),
                 const SizedBox(height: 10),
                 Row(children: [
-                  Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
+                  Expanded(child: KpiCard(label: 'New type', value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
                   const SizedBox(width: 10),
                   Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
                 ]),
@@ -613,7 +641,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   const SizedBox(width: 12),
                   Expanded(child: KpiCard(label: 'Regular',  value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person,        horizontal: true)),
                   const SizedBox(width: 12),
-                  Expanded(child: KpiCard(label: 'New',      value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add,    horizontal: true)),
+                  Expanded(child: KpiCard(label: 'New type', value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add,    horizontal: true)),
                   const SizedBox(width: 12),
                   Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user, horizontal: true)),
                 ]),
@@ -1190,6 +1218,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final addressCtrl   = TextEditingController();
     String type = 'Regular';
     String phoneErr = '';
+    CustomerModel? duplicateCustomer;
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
         backgroundColor: AppColors.surface,
@@ -1212,6 +1241,41 @@ class _CustomersScreenState extends State<CustomersScreen> {
             if (phoneErr.isNotEmpty) ...[
               const SizedBox(height: 4),
               Text(phoneErr, style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ],
+            if (duplicateCustomer != null) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.06),
+                  border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Icon(Icons.block, color: AppColors.danger, size: 13),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(
+                      'This number is already registered to '
+                      '${duplicateCustomer!.fullName} '
+                      '(${duplicateCustomer!.customerCode}).',
+                      style: TextStyle(fontSize: 11, color: AppColors.danger),
+                    )),
+                  ]),
+                  const SizedBox(height: 4),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showDetailCard(context, duplicateCustomer!,
+                          MediaQuery.sizeOf(context).width < 600);
+                    },
+                    child: Text('View existing customer →',
+                        style: TextStyle(fontSize: 11, color: AppColors.accent,
+                            decoration: TextDecoration.underline,
+                            decorationColor: AppColors.accent)),
+                  ),
+                ]),
+              ),
             ],
             const SizedBox(height: 12),
             _field(addressCtrl, 'Address', Icons.location_on),
@@ -1246,61 +1310,36 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     final ve = validatePHPhone(suffix);
                     if (ve != null) { setS(() => phoneErr = ve); return; }
                   }
-                  setS(() => phoneErr = '');
+                  setS(() { phoneErr = ''; duplicateCustomer = null; });
                   final contact = normalizePHPhone(suffix);
-                  // Phone duplicate check — advisory only, admin can still proceed.
-                  final existing = contact.isNotEmpty
-                      ? await _findCustomerByPhone(contact)
-                      : null;
-                  if (existing != null && ctx.mounted) {
-                    final proceed = await showDialog<bool>(
-                      context: ctx,
-                      builder: (wCtx) => AlertDialog(
-                        backgroundColor: AppColors.surface,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                        constraints: const BoxConstraints(maxWidth: 420),
-                        title: Row(children: [
-                          Icon(Icons.warning_amber,
-                              color: AppColors.warn, size: 18),
-                          const SizedBox(width: 8),
-                          Text('Phone Already Registered',
-                              style: TextStyle(color: AppColors.text,
-                                  fontSize: 15, fontWeight: FontWeight.bold)),
-                        ]),
-                        content: Text(
-                          'This number is already linked to:\n'
-                          '${existing.fullName}  (${existing.customerCode})\n\n'
-                          'You can still add this customer.',
-                          style: TextStyle(color: AppColors.muted, fontSize: 13),
-                        ),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(wCtx, false),
-                            child: Text('Cancel',
-                                style: TextStyle(color: AppColors.muted)),
-                          ),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.warn,
-                                foregroundColor: Colors.white,
-                                elevation: 0),
-                            onPressed: () => Navigator.pop(wCtx, true),
-                            child: const Text('Proceed Anyway'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (proceed != true) return;
+                  // Block if phone is already registered — no "proceed anyway".
+                  if (contact.isNotEmpty) {
+                    final existing = await _findCustomerByPhone(contact);
+                    if (existing != null) {
+                      if (ctx.mounted) setS(() => duplicateCustomer = existing);
+                      return;
+                    }
                   }
-                  await FirestoreService.addCustomer({
+                  // Add customer + phoneIndex in one batch.
+                  final db     = FirebaseFirestore.instance;
+                  final batch  = db.batch();
+                  final newRef = FirestoreService.customers.doc();
+                  batch.set(newRef, {
                     'fullName':  '$fn $ln'.trim(),
                     'firstName': fn,
                     'lastName':  ln,
                     'contact':   contact,
                     'address':   addressCtrl.text.trim(),
                     'type':      type,
+                    'createdAt': FieldValue.serverTimestamp(),
                   });
+                  if (contact.isNotEmpty) {
+                    batch.set(db.collection('phoneIndex').doc(contact), {
+                      'uid':       newRef.id,
+                      'createdAt': FieldValue.serverTimestamp(),
+                    });
+                  }
+                  await batch.commit();
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
                 child: const Text('Add Customer'),
@@ -1430,6 +1469,181 @@ class _CustomersScreenState extends State<CustomersScreen> {
     } catch (_) {
       return null;
     }
+  }
+
+  // ── Duplicate customers report ────────────────────────────────────────────
+
+  Future<void> _showDuplicatesReport(
+      BuildContext context, List<CustomerModel> all) async {
+    // Group by normalised phone number.
+    final phoneGroups = <String, List<CustomerModel>>{};
+    for (final c in all) {
+      final norm = normalizePHPhone(c.contact);
+      if (norm.isEmpty) continue;
+      (phoneGroups[norm] ??= []).add(c);
+    }
+    // Group by full name + address (both trimmed, case-insensitive).
+    final nameGroups = <String, List<CustomerModel>>{};
+    for (final c in all) {
+      final key = '${c.fullName.trim().toLowerCase()}|${c.address.trim().toLowerCase()}';
+      if (c.fullName.trim().isEmpty) continue;
+      (nameGroups[key] ??= []).add(c);
+    }
+
+    final dupePhoneGroups = phoneGroups.values.where((g) => g.length > 1).toList();
+    final dupeNameGroups  = nameGroups.values.where((g) => g.length > 1).toList();
+
+    if (dupePhoneGroups.isEmpty && dupeNameGroups.isEmpty) {
+      if (!context.mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          constraints: const BoxConstraints(maxWidth: 360),
+          title: Row(children: [
+            Icon(Icons.check_circle_outline, color: AppColors.accent2, size: 18),
+            const SizedBox(width: 8),
+            Text('No Duplicates Found',
+                style: TextStyle(color: AppColors.text, fontSize: 15,
+                    fontWeight: FontWeight.bold)),
+          ]),
+          content: Text(
+            'No customers share the same phone number, or the same name and address.',
+            style: TextStyle(color: AppColors.text2, fontSize: 13)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('OK', style: TextStyle(color: AppColors.accent)),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    // Collect duplicate customer IDs and fetch order counts.
+    final allDupeIds = <String>{
+      for (final g in dupePhoneGroups) for (final c in g) if (c.id != null) c.id!,
+      for (final g in dupeNameGroups)  for (final c in g) if (c.id != null) c.id!,
+    };
+    final orderCounts = <String, int>{};
+    for (final id in allDupeIds) {
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('orders').where('customerId', isEqualTo: id).get();
+        orderCounts[id] = snap.docs.length;
+      } catch (_) {
+        orderCounts[id] = -1;
+      }
+    }
+
+    if (!context.mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 560),
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 12, 0),
+              child: Row(children: [
+                Icon(Icons.content_copy, color: AppColors.warn, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Duplicate Customers Report',
+                      style: TextStyle(color: AppColors.text, fontSize: 14,
+                          fontWeight: FontWeight.bold)),
+                  Text('Read-only — clean up duplicates manually in the list.',
+                      style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                ])),
+                IconButton(
+                  icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                  onPressed: () => Navigator.pop(ctx),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ]),
+            ),
+            const SizedBox(height: 8),
+            Divider(color: AppColors.border, height: 1),
+            Expanded(child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (dupePhoneGroups.isNotEmpty) ...[
+                  Text('SAME PHONE NUMBER',
+                      style: TextStyle(color: AppColors.warn, fontSize: 10,
+                          fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+                  const SizedBox(height: 8),
+                  ...dupePhoneGroups.map((g) => _dupeGroup(g, orderCounts)),
+                  const SizedBox(height: 16),
+                ],
+                if (dupeNameGroups.isNotEmpty) ...[
+                  Text('SAME NAME + ADDRESS',
+                      style: TextStyle(color: AppColors.warn, fontSize: 10,
+                          fontWeight: FontWeight.w700, letterSpacing: 0.6)),
+                  const SizedBox(height: 8),
+                  ...dupeNameGroups.map((g) => _dupeGroup(g, orderCounts)),
+                ],
+              ],
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _dupeGroup(List<CustomerModel> group, Map<String, int> orderCounts) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.warn.withValues(alpha: 0.04),
+        border: Border.all(color: AppColors.warn.withValues(alpha: 0.25)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(children: group.map((c) {
+        final orders = orderCounts[c.id ?? ''];
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(c.fullName, style: TextStyle(color: AppColors.text,
+                  fontSize: 13, fontWeight: FontWeight.w600)),
+              Row(children: [
+                Text(c.customerCode,
+                    style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                if (c.contact.isNotEmpty) ...[
+                  Text(' · ', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                  Text(formatPHPhone(c.contact),
+                      style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                ],
+              ]),
+              if (c.address.trim().isNotEmpty)
+                Text(c.address,
+                    style: TextStyle(color: AppColors.muted, fontSize: 11),
+                    overflow: TextOverflow.ellipsis, maxLines: 1),
+            ])),
+            const SizedBox(width: 8),
+            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+              if (c.createdAt != null)
+                Text(fmtDateTime(c.createdAt),
+                    style: TextStyle(color: AppColors.text2, fontSize: 10)),
+              const SizedBox(height: 2),
+              Text(
+                orders == null ? '— orders'
+                    : orders < 0 ? 'err'
+                    : '$orders order${orders == 1 ? '' : 's'}',
+                style: TextStyle(
+                    color: (orders != null && orders > 0)
+                        ? AppColors.accent : AppColors.muted,
+                    fontSize: 10, fontWeight: FontWeight.w600)),
+            ]),
+          ]),
+        );
+      }).toList()),
+    );
   }
 
   // ── Phone migration seeder ────────────────────────────────────────────────

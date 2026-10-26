@@ -269,3 +269,42 @@ describe('phoneIndex — ownership checks', () => {
     );
   });
 });
+
+// ── Staff Add-Customer: phoneIndex create permission ─────────────────────────
+
+describe('phoneIndex — staff create for customer uid', () => {
+  const staffUid    = 'staff-add-cust';
+  const customerUid = 'new-cust-added-by-staff';
+  const newPhone    = '+639181234567';
+
+  beforeEach(async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', staffUid), {
+        role: 'staff', name: 'Staff User', active: true,
+      });
+    });
+  });
+
+  it('staff creating phoneIndex for a different (customer) uid → ALLOW', async () => {
+    const db = testEnv.authenticatedContext(staffUid).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'phoneIndex', newPhone), {
+        uid: customerUid,   // staff's uid ≠ customerUid
+        createdAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  it('customer creating phoneIndex for a different uid → DENY', async () => {
+    // Seed a regular customer account.
+    await seedCustomer('cust-dupe-deny');
+    const db = testEnv.authenticatedContext('cust-dupe-deny').firestore();
+    await assertFails(
+      setDoc(doc(db, 'phoneIndex', '+639189999999'), {
+        uid: customerUid,   // different from auth.uid → still denied for customers
+        createdAt: serverTimestamp(),
+      }),
+    );
+  });
+});
