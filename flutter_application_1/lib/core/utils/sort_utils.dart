@@ -8,3 +8,15 @@ int sortOrdersNewestFirst(OrderModel a, OrderModel b) {
   if (cb == null) return -1;
   return cb.compareTo(ca);
 }
+
+// Generic in-place sort — missing dates sort last.
+void sortNewestFirst<T>(List<T> list, DateTime? Function(T) getDate) {
+  list.sort((a, b) {
+    final da = getDate(a);
+    final db = getDate(b);
+    if (da == null && db == null) return 0;
+    if (da == null) return 1;
+    if (db == null) return -1;
+    return db.compareTo(da);
+  });
+}

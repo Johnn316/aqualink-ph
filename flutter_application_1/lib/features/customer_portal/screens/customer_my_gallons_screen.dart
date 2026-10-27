@@ -22,6 +22,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
       _gallonsStream = FirebaseFirestore.instance
           .collection('gallons')
           .where('customerId', isEqualTo: uid)
+          .orderBy('createdAt', descending: true)
           .snapshots();
     }
   }

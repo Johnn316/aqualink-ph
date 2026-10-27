@@ -71,7 +71,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
     });
     // Sort preference (not per-user — it's a display pref)
     try {
-      final s = web.window.localStorage.getItem('aq_cust_sort');
+      final s = web.window.localStorage.getItem('aq_cust_sort_v2');
       if (s == 'oldest' || s == 'name') _sort = s!;
     } catch (_) {}
     // Load last-seen-at for NEW badge; start auto-clear timer
@@ -1062,7 +1062,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       onTap: () {
         setState(() { _sort = value; _currentPage = 1; });
         try {
-          web.window.localStorage.setItem('aq_cust_sort', value);
+          web.window.localStorage.setItem('aq_cust_sort_v2', value);
         } catch (_) {}
       },
       child: Container(

@@ -41,7 +41,7 @@ String _orderNextLabelShort(OrderModel o, String nextStatus) => switch (nextStat
   'On the Way to Pick Up' => 'Head Out',
   'Gallons Collected'     => 'Collected',
   'Refilling'             => o.isRefill ? 'Refilling' : 'Preparing',
-  'In Transit'            => 'Dispatch',
+  'In Transit'            => 'Out for Delivery',
   'Ready for Pickup'      => 'Ready',
   'Delivered'             => 'Deliver',
   'Picked Up'             => 'Picked Up',
@@ -253,7 +253,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     try {
-      final s = web.window.localStorage.getItem('aq_ord_sort');
+      final s = web.window.localStorage.getItem('aq_ord_sort_v2');
       if (s == 'oldest') _sortNewest = false;
     } catch (_) {}
     _searchCtrl.addListener(() {
@@ -478,7 +478,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       });
       try {
         web.window.localStorage.setItem(
-            'aq_ord_sort', _sortNewest ? 'newest' : 'oldest');
+            'aq_ord_sort_v2', _sortNewest ? 'newest' : 'oldest');
       } catch (_) {}
     },
     child: Container(
