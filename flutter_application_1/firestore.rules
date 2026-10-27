@@ -233,7 +233,10 @@ service cloud.firestore {
       );
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded is written only by the awardStampsForOrder CF.
-                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded'])) ||
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded']) &&
+                        // Staff may only set handledBy to their own uid.
+                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
+                          request.resource.data.handledBy == request.auth.uid)) ||
         // Customer may cancel their own order while it is still Pending.
         // Only the cancel fields may change; no other fields are touched.
         (isCustomer() &&

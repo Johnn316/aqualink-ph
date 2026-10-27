@@ -2524,3 +2524,89 @@ describe('collect payment — staff marks order paid with collectedLater', () =>
     );
   });
 });
+
+// ══ orders — handledBy concurrency field ══════════════════════════════════════
+
+describe('orders — handledBy concurrency field', () => {
+  const staffUid  = 'handled-staff-uid';
+  const staff2Uid = 'handled-staff2-uid';
+  const custUid   = 'handled-cust-uid';
+
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', staffUid),  { role: 'staff',    active: true });
+      await setDoc(doc(db, 'users', staff2Uid), { role: 'staff',    active: true });
+      await setDoc(doc(db, 'users', custUid),   { role: 'customer' });
+      await setDoc(doc(db, 'customers', custUid), {
+        fullName: 'Handled Customer', contact: '+639171111111',
+        verified: true, points: 0, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'orders', 'ord-handled-1'), {
+        customerId: custUid, customerName: 'Handled Customer',
+        customerContact: '+639171111111',
+        address: '1 Test St', quantity: 2, amount: 70,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Unpaid',
+        status: 'Confirmed',
+        notes: '', isHistorical: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+  });
+
+  it('allow: staff writes handledBy == own uid', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'ord-handled-1'),
+        {
+          status:        'On the Way to Pick Up',
+          handledBy:     staffUid,
+          handledByName: 'Staff Member',
+          updatedAt:     serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: staff writes handledBy == another uid', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'ord-handled-1'),
+        {
+          status:        'On the Way to Pick Up',
+          handledBy:     staff2Uid,
+          handledByName: 'Other Staff',
+          updatedAt:     serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer cannot write handledBy on own order', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-handled-1'),
+        {
+          handledBy:     custUid,
+          handledByName: 'Customer',
+          updatedAt:     serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('allow: status update without touching handledBy is unaffected', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'ord-handled-1'),
+        {
+          status:    'On the Way to Pick Up',
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+});

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class FirestoreService {
   static final _db = FirebaseFirestore.instance;
@@ -391,6 +392,62 @@ class FirestoreService {
     }
   }
 
+  /// Transactional status update with optimistic concurrency check.
+  ///
+  /// Re-reads the order inside the transaction; if its current status no longer
+  /// matches [expectedStatus], throws [StaleOrderException] so the caller can
+  /// show "Already updated to X by Y" instead of overwriting a concurrent write.
+  /// Writes [handledBy] / [handledByName] atomically with the status change.
+  static Future<void> updateOrderStatusTx(
+    String id,
+    String newStatus, {
+    required String expectedStatus,
+    required String byUid,
+    required String byName,
+  }) async {
+    final orderRef = orders.doc(id);
+    String? staleStatus;
+    String? staleHandledByName;
+
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(orderRef);
+      if (!snap.exists) return;
+      final d = snap.data() as Map<String, dynamic>;
+      final current = d['status'] as String? ?? '';
+      if (current != expectedStatus) {
+        staleStatus        = current;
+        staleHandledByName = d['handledByName'] as String? ?? 'someone';
+        throw Exception('stale');
+      }
+      tx.update(orderRef, {
+        'status':        newStatus,
+        'handledBy':     byUid,
+        'handledByName': byName,
+        'updatedAt':     FieldValue.serverTimestamp(),
+      });
+    }).catchError((e) {
+      if (staleStatus != null) {
+        throw StaleOrderException(staleStatus!, staleHandledByName!);
+      }
+      throw e;
+    });
+
+    // Write statusHistory with FieldPath outside the transaction
+    // (WriteBatch/Transaction.update doesn't support FieldPath keys in Dart SDK).
+    await orderRef.update(<Object, Object?>{
+      FieldPath(['statusHistory', newStatus]):          FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', '${newStatus}_by']): byName,
+    });
+
+    if (newStatus == 'Delivered' || newStatus == 'Picked Up') {
+      final snap = await orderRef.get();
+      final d    = snap.data() as Map<String, dynamic>? ?? {};
+      if ((d['paymentStatus'] as String? ?? '') == 'Paid') {
+        await awardPointsForOrder(id);
+      }
+    }
+  }
+
   /// Called by the customer to confirm they received their order.
   /// Sets [customerConfirmedAt] which removes the order from the Track
   /// "awaiting confirmation" view.
@@ -478,6 +535,8 @@ class FirestoreService {
     final batch = _db.batch();
     final orderUpdate = <String, Object?>{
       'status':        status,
+      'handledBy':     byUid,
+      'handledByName': byName,
       'paymentStatus': 'Paid',
       'paidBy':        byUid,
       'paidByName':    byName,
@@ -514,8 +573,10 @@ class FirestoreService {
   }) async {
     final batch = _db.batch();
     batch.update(orders.doc(id), {
-      'status':    status,
-      'updatedAt': FieldValue.serverTimestamp(),
+      'status':        status,
+      'handledBy':     byUid,
+      'handledByName': byName,
+      'updatedAt':     FieldValue.serverTimestamp(),
     });
     batch.set(orders.doc(id).collection('paymentLog').doc(), {
       'status': 'PendingAcknowledged',

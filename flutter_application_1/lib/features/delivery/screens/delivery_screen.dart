@@ -32,6 +32,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   late final Stream<QuerySnapshot> _ordersStream;
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
+  final Set<String> _busyStatus   = {};
 
   String _activeFilter = 'All';
 
@@ -476,6 +477,26 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ),
               ],
             ]),
+            // "Handled by Ana" chip — shown when another staff acted last
+            if (o.handledByName.isNotEmpty && o.handledBy != _currentUid)
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface2,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.person_outline, size: 11, color: AppColors.muted),
+                    const SizedBox(width: 3),
+                    Text(o.handledByName,
+                        style: TextStyle(fontSize: 10, color: AppColors.muted,
+                            fontWeight: FontWeight.w600)),
+                  ]),
+                ),
+              ),
             if (OrderFlow.prevStatus(o) != null)
               PopupMenuButton<String>(
                 icon: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
@@ -631,15 +652,73 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           child: Column(children: [
             // Primary action — driven by OrderFlow
             Builder(builder: (_) {
-              final nextSt = OrderFlow.nextStatus(o);
+              final nextSt  = OrderFlow.nextStatus(o);
               if (nextSt == null) return const SizedBox.shrink();
+              final isBusy  = _busyStatus.contains(o.id);
+              final othersHandled = o.handledBy.isNotEmpty && o.handledBy != _currentUid;
+
+              Future<void> runStatusTx(Future<void> Function() action) async {
+                if (isBusy) return;
+                final messenger = ScaffoldMessenger.of(context);
+                setState(() => _busyStatus.add(o.id!));
+                try {
+                  await action();
+                } on StaleOrderException catch (e) {
+                  if (mounted) {
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(e.toString()),
+                      backgroundColor: AppColors.warn,
+                    ));
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(friendlyError(e)),
+                      backgroundColor: AppColors.danger,
+                    ));
+                  }
+                } finally {
+                  if (mounted) setState(() => _busyStatus.remove(o.id!));
+                }
+              }
+
+              void launchAction({
+                required String title,
+                required String message,
+                required String confirmLabel,
+                required Color confirmColor,
+                required Future<void> Function() onConfirm,
+              }) {
+                if (othersHandled) {
+                  // Pre-confirm: another staff member last acted on this order.
+                  _confirmAction(
+                    context, o,
+                    title: '${o.handledByName} is handling this order. Continue anyway?',
+                    message: message,
+                    confirmLabel: confirmLabel,
+                    confirmColor: confirmColor,
+                    onConfirm: () => runStatusTx(onConfirm),
+                  );
+                } else {
+                  _confirmAction(
+                    context, o,
+                    title: title,
+                    message: message,
+                    confirmLabel: confirmLabel,
+                    confirmColor: confirmColor,
+                    onConfirm: () => runStatusTx(onConfirm),
+                  );
+                }
+              }
+
               if (nextSt == 'Delivered') {
                 return _bigBtn(
                   label: 'Mark as Delivered',
                   icon: Icons.check_circle_rounded,
                   color: AppColors.accent2,
+                  busy: isBusy,
                   onTap: isPaid
-                      ? () => _confirmAction(context, o,
+                      ? () => launchAction(
                             title: 'Order Delivered?',
                             message: isRefill
                                 ? 'Confirm delivery of refilled gallons to ${o.customerName}?'
@@ -647,8 +726,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                             confirmLabel: 'Delivered',
                             confirmColor: AppColors.accent2,
                             onConfirm: () async {
-                              await FirestoreService.updateOrderStatus(
+                              await FirestoreService.updateOrderStatusTx(
                                   o.id!, 'Delivered',
+                                  expectedStatus: o.status,
+                                  byUid: _currentUid ?? '',
                                   byName: _currentUserName ?? 'Staff');
                               if (isRefill) {
                                 await FirestoreService.refillGallons(o.gallonIds);
@@ -677,14 +758,18 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 label: label,
                 icon: icon,
                 color: color,
-                onTap: () => _confirmAction(context, o,
+                busy: isBusy,
+                onTap: () => launchAction(
                   title: '$label?',
                   message: 'Advance ${o.displayId} to "$nextSt" for ${o.customerName}?',
                   confirmLabel: label,
                   confirmColor: color,
                   onConfirm: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, nextSt, byName: _currentUserName ?? 'Staff');
+                    await FirestoreService.updateOrderStatusTx(
+                        o.id!, nextSt,
+                        expectedStatus: o.status,
+                        byUid: _currentUid ?? '',
+                        byName: _currentUserName ?? 'Staff');
                     if (nextSt == 'Gallons Collected' && o.gallonIds.isNotEmpty) {
                       await FirestoreService.updateGallonsAtStation(o.gallonIds);
                     }
@@ -966,30 +1051,39 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     required IconData icon,
     required Color color,
     required VoidCallback onTap,
+    bool busy = false,
   }) =>
       GestureDetector(
-        onTap: onTap,
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(8),
-            boxShadow: [
-              BoxShadow(
-                color: color.withValues(alpha: 0.3),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
+        onTap: busy ? null : onTap,
+        child: Opacity(
+          opacity: busy ? 0.7 : 1.0,
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(8),
+              boxShadow: [
+                BoxShadow(
+                  color: color.withValues(alpha: 0.3),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              if (busy)
+                const SizedBox(width: 20, height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2,
+                        color: Colors.white))
+              else
+                Icon(icon, size: 20, color: Colors.white),
+              const SizedBox(width: 10),
+              Text(label,
+                  style: const TextStyle(fontSize: 14, color: Colors.white,
+                      fontWeight: FontWeight.bold)),
+            ]),
           ),
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon, size: 20, color: Colors.white),
-            const SizedBox(width: 10),
-            Text(label,
-                style: const TextStyle(fontSize: 14, color: Colors.white,
-                    fontWeight: FontWeight.bold)),
-          ]),
         ),
       );
 
@@ -1268,9 +1362,28 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   setS(() => working = true);
                   try {
                     await onConfirm();
+                  } on StaleOrderException catch (e) {
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                        content: Text(e.toString()),
+                        backgroundColor: AppColors.warn,
+                      ));
+                    }
+                    return;
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+                        content: Text(friendlyError(e)),
+                        backgroundColor: AppColors.danger,
+                      ));
+                    }
+                    return;
                   } finally {
-                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (ctx.mounted) setS(() => working = false);
                   }
+                  if (ctx.mounted) Navigator.pop(ctx);
                 },
                 child: working
                     ? const SizedBox(width: 16, height: 16,
@@ -1296,8 +1409,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       confirmLabel: 'Step Back',
       confirmColor: AppColors.warn,
       onConfirm: () async {
-        await FirestoreService.updateOrderStatus(
-            o.id!, prev, byName: _currentUserName ?? 'Staff');
+        await FirestoreService.updateOrderStatusTx(
+            o.id!, prev,
+            expectedStatus: o.status,
+            byUid: _currentUid ?? '',
+            byName: _currentUserName ?? 'Staff');
       },
     );
   }

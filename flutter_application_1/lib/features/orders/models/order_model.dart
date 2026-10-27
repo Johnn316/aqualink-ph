@@ -43,6 +43,9 @@ class OrderModel {
   // Per-step timestamps written alongside each status change.
   // Keys: status string + optional '_by' suffix for the actor name.
   final Map<String, dynamic> statusHistory;
+  // Written on every staff status transition for concurrency attribution.
+  final String handledBy;      // uid of the last staff member to act
+  final String handledByName;  // display name for UI chips
 
   const OrderModel({
     this.id,
@@ -81,6 +84,8 @@ class OrderModel {
     this.smsTotal = 0,
     this.customerConfirmedAt,
     this.statusHistory = const {},
+    this.handledBy = '',
+    this.handledByName = '',
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -121,6 +126,8 @@ class OrderModel {
     customerConfirmedAt: (d['customerConfirmedAt'] as Timestamp?)?.toDate(),
     statusHistory:       Map<String, dynamic>.from(
                            d['statusHistory'] as Map? ?? {}),
+    handledBy:           d['handledBy']     as String? ?? '',
+    handledByName:       d['handledByName'] as String? ?? '',
   );
 
   Map<String, dynamic> toMap() => {

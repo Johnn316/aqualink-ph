@@ -2462,8 +2462,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     final nav       = Navigator.of(ctx);
                     final messenger = ScaffoldMessenger.of(ctx);
                     try {
-                      await FirestoreService.updateOrderStatus(
-                          o.id!, nextStatus, byName: _currentUserName ?? 'Staff');
+                      await FirestoreService.updateOrderStatusTx(
+                          o.id!, nextStatus,
+                          expectedStatus: o.status,
+                          byUid: _currentUid ?? '',
+                          byName: _currentUserName ?? 'Staff');
                       if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
                         await FirestoreService.updateGallonsAtStation(o.gallonIds);
                       }
@@ -2480,6 +2483,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         }
                       }
                       if (ctx.mounted) nav.pop();
+                    } on StaleOrderException catch (e) {
+                      if (ctx.mounted) {
+                        nav.pop();
+                        messenger.showSnackBar(SnackBar(
+                          content: Text(e.toString()),
+                          backgroundColor: AppColors.warn,
+                        ));
+                      }
                     } catch (e) {
                       if (ctx.mounted) {
                         nav.pop();
@@ -3329,27 +3340,49 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             ? null
                             : () async {
                                 setState(() => _updatingStatus = true);
-                                final nav = Navigator.of(context);
-                                await FirestoreService.updateOrderStatus(
-                                    o.id!, nextStatus, byName: widget.cancellerName);
-                                if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                                if (nextStatus == 'Delivered' ||
-                                    nextStatus == 'Picked Up') {
-                                  if (o.isRefill) {
-                                    await FirestoreService.refillGallons(
-                                        o.gallonIds);
-                                  } else {
-                                    await FirestoreService.autoRegisterGallons(
-                                      orderId:      o.id!,
-                                      customerId:   o.customerId,
-                                      customerName: o.customerName,
-                                      quantity:     o.quantity,
-                                    );
+                                final nav       = Navigator.of(context);
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  await FirestoreService.updateOrderStatusTx(
+                                      o.id!, nextStatus,
+                                      expectedStatus: o.status,
+                                      byUid: widget.cancellerUid,
+                                      byName: widget.cancellerName);
+                                  if (gallonsToStation && o.gallonIds.isNotEmpty) {
+                                    await FirestoreService.updateGallonsAtStation(o.gallonIds);
                                   }
-                                }
-                                if (mounted) {
-                                  setState(() => _updatingStatus = false);
-                                  nav.pop();
+                                  if (nextStatus == 'Delivered' ||
+                                      nextStatus == 'Picked Up') {
+                                    if (o.isRefill) {
+                                      await FirestoreService.refillGallons(
+                                          o.gallonIds);
+                                    } else {
+                                      await FirestoreService.autoRegisterGallons(
+                                        orderId:      o.id!,
+                                        customerId:   o.customerId,
+                                        customerName: o.customerName,
+                                        quantity:     o.quantity,
+                                      );
+                                    }
+                                  }
+                                  if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
+                                } on StaleOrderException catch (e) {
+                                  if (mounted) {
+                                    setState(() => _updatingStatus = false);
+                                    nav.pop();
+                                    messenger.showSnackBar(SnackBar(
+                                      content: Text(e.toString()),
+                                      backgroundColor: AppColors.warn,
+                                    ));
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    setState(() => _updatingStatus = false);
+                                    messenger.showSnackBar(SnackBar(
+                                      content: Text(friendlyError(e)),
+                                      backgroundColor: AppColors.danger,
+                                    ));
+                                  }
                                 }
                               },
                         style: ElevatedButton.styleFrom(

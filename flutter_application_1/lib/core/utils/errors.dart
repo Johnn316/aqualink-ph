@@ -1,3 +1,13 @@
+/// Thrown when a Firestore transaction finds the order's status has changed
+/// before our write could land.
+class StaleOrderException implements Exception {
+  final String currentStatus;
+  final String handledByName;
+  const StaleOrderException(this.currentStatus, this.handledByName);
+  @override
+  String toString() => 'Already updated to "$currentStatus" by $handledByName';
+}
+
 /// Unwraps boxed web errors into a human-readable string.
 ///
 /// Flutter web wraps JS-Promise rejections as:
