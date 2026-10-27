@@ -6,6 +6,11 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 
 class CustomerMessagesScreen extends StatefulWidget {
+  static String _pendingDraft = '';
+
+  /// Queue a draft message to be pre-filled the next time the screen is shown.
+  static void enqueueDraft(String text) => _pendingDraft = text;
+
   const CustomerMessagesScreen({super.key});
   @override
   State<CustomerMessagesScreen> createState() => _CustomerMessagesScreenState();
@@ -104,6 +109,20 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Apply a draft queued by the over-limit dialog before navigating here.
+    if (CustomerMessagesScreen._pendingDraft.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _ctrl.text.isEmpty) {
+          setState(() {
+            _ctrl.text = CustomerMessagesScreen._pendingDraft;
+            CustomerMessagesScreen._pendingDraft = '';
+            _ctrl.selection = TextSelection.fromPosition(
+                TextPosition(offset: _ctrl.text.length));
+          });
+        }
+      });
+    }
+
     if (!_ready) {
       return Scaffold(
         backgroundColor: AppColors.bg,

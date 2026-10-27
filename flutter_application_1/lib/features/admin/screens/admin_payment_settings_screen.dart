@@ -40,9 +40,10 @@ class _AdminPaymentSettingsScreenState
   bool    _pricingSaving = false;
   String? _pricingError;
 
-  // ── GCash state ────────────────────────────────────────────────────────────
-  final _nameCtrl   = TextEditingController();
-  final _numberCtrl = TextEditingController();
+  // ── GCash / station contact state ─────────────────────────────────────────
+  final _nameCtrl           = TextEditingController();
+  final _numberCtrl         = TextEditingController();
+  final _stationContactCtrl = TextEditingController();
 
   String? _qrDataUrl;   // currently saved QR (dataUrl from Firestore)
   String? _pendingQr;   // newly picked/processed QR (not yet saved)
@@ -73,6 +74,7 @@ class _AdminPaymentSettingsScreenState
     _smallBottleCtrl.dispose();
     _nameCtrl.dispose();
     _numberCtrl.dispose();
+    _stationContactCtrl.dispose();
     super.dispose();
   }
 
@@ -194,8 +196,9 @@ class _AdminPaymentSettingsScreenState
       final qrData  = results[1].data() as Map<String, dynamic>?;
       if (mounted) {
         setState(() {
-          _nameCtrl.text   = appData?['gcashAccountName']   as String? ?? '';
-          _numberCtrl.text = appData?['gcashAccountNumber'] as String? ?? '';
+          _nameCtrl.text           = appData?['gcashAccountName']     as String? ?? '';
+          _numberCtrl.text         = appData?['gcashAccountNumber']   as String? ?? '';
+          _stationContactCtrl.text = appData?['stationContactNumber'] as String? ?? '';
           _qrDataUrl       = qrData?['image']               as String?;
           _loading         = false;
         });
@@ -276,7 +279,13 @@ class _AdminPaymentSettingsScreenState
   bool get _numberValid =>
       RegExp(r'^09\d{9}$').hasMatch(_numberCtrl.text.trim());
 
-  bool get _canSave => !_saving && _nameValid && _numberValid;
+  bool get _stationContactValid {
+    final v = _stationContactCtrl.text.trim();
+    if (v.isEmpty) return true;
+    return RegExp(r'^0\d{9,10}$').hasMatch(v);
+  }
+
+  bool get _canSave => !_saving && _nameValid && _numberValid && _stationContactValid;
 
   Future<void> _save() async {
     if (!_canSave) return;
@@ -284,9 +293,10 @@ class _AdminPaymentSettingsScreenState
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       await FirestoreService.saveGcashAccount(
-        name:      _nameCtrl.text.trim(),
-        number:    _numberCtrl.text.trim(),
-        updatedBy: uid,
+        name:                 _nameCtrl.text.trim(),
+        number:               _numberCtrl.text.trim(),
+        updatedBy:            uid,
+        stationContactNumber: _stationContactCtrl.text.trim(),
       );
       if (_removeQr) {
         await FirestoreService.removeGcashQr();
@@ -437,7 +447,7 @@ class _AdminPaymentSettingsScreenState
               ),
               const SizedBox(width: 12),
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Payment Settings',
+                Text('Station & Payment Settings',
                     style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
                 Text('GCash account details shown to customers at checkout',
                     style: TextStyle(fontSize: 12, color: AppColors.muted)),
@@ -492,6 +502,34 @@ class _AdminPaymentSettingsScreenState
                   child: Text('Must be 09XXXXXXXXX (11 digits).',
                       style: TextStyle(fontSize: 11, color: AppColors.danger)),
                 ),
+              const SizedBox(height: 14),
+              _label('Station Contact Number (optional)'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _stationContactCtrl,
+                keyboardType: TextInputType.phone,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(11),
+                ],
+                style: TextStyle(fontSize: 14, color: AppColors.text,
+                    fontFeatures: const [FontFeature('tnum')]),
+                onChanged: (_) => setState(() {}),
+                decoration: _inputDecor('09XXXXXXXXX or 02XXXXXXXX'),
+              ),
+              if (_stationContactCtrl.text.isNotEmpty && !_stationContactValid)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Enter a valid PH mobile (09XX…) or landline (02X…).',
+                      style: TextStyle(fontSize: 11, color: AppColors.danger)),
+                ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Shown to customers when ordering more than 10 gallons.',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              ),
             ]),
 
             const SizedBox(height: 16),

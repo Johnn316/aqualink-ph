@@ -921,17 +921,20 @@ class FirestoreService {
   static Future<DocumentSnapshot> getGcashQr() =>
       _db.doc('config/gcashQr').get();
 
-  /// Saves GCash account name + number to config/app (merge so other fields survive).
+  /// Saves GCash account name + number (and optional station contact) to
+  /// config/app (merge so other fields survive).
   static Future<void> saveGcashAccount({
     required String name,
     required String number,
     required String updatedBy,
+    String stationContactNumber = '',
   }) =>
       _db.doc('config/app').set({
-        'gcashAccountName':   name,
-        'gcashAccountNumber': number,
-        'updatedAt':          FieldValue.serverTimestamp(),
-        'updatedBy':          updatedBy,
+        'gcashAccountName':      name,
+        'gcashAccountNumber':    number,
+        'stationContactNumber':  stationContactNumber,
+        'updatedAt':             FieldValue.serverTimestamp(),
+        'updatedBy':             updatedBy,
       }, SetOptions(merge: true));
 
   /// Stores the QR base64 data URL in config/gcashQr (separate doc keeps config/app small).

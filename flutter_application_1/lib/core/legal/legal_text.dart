@@ -16,7 +16,7 @@ Edelycalie Water Refilling Station ("we", "the station") provides purified drink
 You are responsible for keeping your login credentials confidential. You must provide accurate information (name, address, contact number) when registering. Notify us immediately if you suspect unauthorised use of your account.
 
 3. ORDERING & CANCELLATION
-Orders may be placed through the app for delivery or pick-up. Once an order is confirmed by staff, cancellation requests must be communicated directly to the station. We reserve the right to cancel orders due to stock unavailability or delivery constraints.
+Orders may be placed through the app for delivery or pick-up. Online orders are limited to a maximum of 10 gallons per order; for orders of 11 gallons or more, please contact the station directly. Once an order is confirmed by staff, cancellation requests must be communicated directly to the station. We reserve the right to cancel orders due to stock unavailability or delivery constraints.
 
 4. PAYMENT
 Accepted payment methods are Cash and GCash. GCash payments must include a valid reference number, which our staff will verify before releasing the order. Payment is due upon delivery or pick-up unless otherwise agreed.

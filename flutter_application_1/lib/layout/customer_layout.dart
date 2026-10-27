@@ -60,6 +60,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       CustomerOrderScreen(
         onTrackOrder: () => setState(() => _selectedIndex = 4),
         onGoHome:     () => setState(() => _selectedIndex = 0),
+        onMessage:    () => setState(() => _selectedIndex = 6),
       ),
       const CustomerMyGallonsScreen(),
       CustomerHistoryScreen(

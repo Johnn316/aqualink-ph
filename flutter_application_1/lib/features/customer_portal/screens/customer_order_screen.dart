@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
+import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
 
 // Caps numeric input at [max] — blocks any digit that would exceed it.
 class _MaxValueFormatter extends TextInputFormatter {
@@ -29,8 +30,10 @@ class CustomerOrderScreen extends StatefulWidget {
   final VoidCallback? onTrackOrder;
   /// Called after "Back to Home" on the confirmation screen.
   final VoidCallback? onGoHome;
+  /// Called when the over-limit dialog routes the customer to Messages.
+  final VoidCallback? onMessage;
 
-  const CustomerOrderScreen({super.key, this.onTrackOrder, this.onGoHome});
+  const CustomerOrderScreen({super.key, this.onTrackOrder, this.onGoHome, this.onMessage});
   @override
   State<CustomerOrderScreen> createState() => _CustomerOrderScreenState();
 }
@@ -64,9 +67,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   bool   _showBillInput = false;
   double _cashTendered  = 0;
 
-  // GCash account info (loaded from config/app)
-  String  _gcashAccountName   = '';
-  String  _gcashAccountNumber = '';
+  // GCash account info and station contact (loaded from config/app)
+  String  _gcashAccountName      = '';
+  String  _gcashAccountNumber    = '';
+  String  _stationContactNumber  = '';
   String? _gcashQrDataUrl;       // loaded lazily on first GCash selection
   bool    _gcashQrLoaded = false;
 
@@ -199,8 +203,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       if (doc.exists && mounted) {
         final data = doc.data() as Map<String, dynamic>?;
         setState(() {
-          _gcashAccountName   = data?['gcashAccountName']   as String? ?? '';
-          _gcashAccountNumber = data?['gcashAccountNumber'] as String? ?? '';
+          _gcashAccountName     = data?['gcashAccountName']     as String? ?? '';
+          _gcashAccountNumber   = data?['gcashAccountNumber']   as String? ?? '';
+          _stationContactNumber = data?['stationContactNumber'] as String? ?? '';
         });
       }
     } catch (_) {}
@@ -218,6 +223,69 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         });
       }
     } catch (_) {}
+  }
+
+  String _formatPhoneDisplay(String number) {
+    if (number.length == 11) {
+      return '${number.substring(0, 4)} ${number.substring(4, 7)} ${number.substring(7)}';
+    }
+    if (number.length == 10) {
+      return '${number.substring(0, 3)} ${number.substring(3, 7)} ${number.substring(7)}';
+    }
+    return number;
+  }
+
+  void _showOverLimitDialog() {
+    final contact   = _stationContactNumber.trim();
+    final formatted = _formatPhoneDisplay(contact);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Ordering more than 10 gallons?',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                color: AppColors.text)),
+        content: Text(
+          'For orders of 11 gallons or more, please contact the station '
+          'so we can prepare your order.',
+          style: TextStyle(fontSize: 13, color: AppColors.text2),
+        ),
+        actions: [
+          if (contact.isNotEmpty)
+            TextButton.icon(
+              icon: Icon(Icons.phone_outlined, size: 14,
+                  color: AppColors.accent),
+              label: Text('Call $formatted',
+                  style: TextStyle(fontSize: 12, color: AppColors.accent)),
+              onPressed: () {
+                Navigator.pop(ctx);
+                web.window.location.href = 'tel:$contact';
+              },
+            ),
+          TextButton.icon(
+            icon: Icon(Icons.chat_bubble_outline_rounded, size: 14,
+                color: AppColors.accent),
+            label: Text('Message the station',
+                style: TextStyle(fontSize: 12, color: AppColors.accent)),
+            onPressed: () {
+              Navigator.pop(ctx);
+              CustomerMessagesScreen.enqueueDraft(
+                  'Hi, I\'d like to order $_quantity gallons.');
+              widget.onMessage?.call();
+            },
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('OK',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+        ],
+      ),
+    );
   }
 
   bool get _outOfStock =>
@@ -817,6 +885,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                         color: AppColors.text)),
                     const SizedBox(width: 16),
                     _qtyBtn(Icons.add, () {
+                      if (_quantity >= 10) {
+                        _showOverLimitDialog();
+                        return;
+                      }
                       if (!_stockLoading && _quantity < _availableStock) {
                         setState(() => _quantity++);
                       } else if (_availableStock == 999) {
@@ -830,6 +902,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   const SizedBox(height: 4),
                   Text('₱${_newGallonPrice.toStringAsFixed(0)} per gallon (container + fill)',
                       style: AppTextStyles.bodySmall),
+                  const SizedBox(height: 2),
+                  Text('Max 10 gallons per online order.',
+                      style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted)),
                 ]),
               ),
               const SizedBox(height: 16),

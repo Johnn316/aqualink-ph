@@ -308,3 +308,66 @@ describe('phoneIndex — staff create for customer uid', () => {
     );
   });
 });
+
+// ── Order quantity limits ─────────────────────────────────────────────────────
+
+describe('orders — customer quantity limit (max 10)', () => {
+  const customerUid = 'order-qty-cust';
+  const staffUid    = 'order-qty-staff';
+
+  // Default new-gallon price from rules fallback = 250.0
+  const validOrder = (qty: number) => ({
+    customerId:    customerUid,
+    status:        'Pending',
+    isHistorical:  false,
+    paymentStatus: 'Unpaid',
+    quantity:      qty,
+    orderCategory: 'New Gallon',
+    amount:        qty * 250.0,
+    address:       '123 Test St',
+    customerName:  'Test User',
+    paymentMethod: 'Cash',
+    createdAt:     serverTimestamp(),
+  });
+
+  beforeEach(async () => {
+    await seedCustomer(customerUid);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', staffUid), {
+        role: 'staff', name: 'Staff User', active: true,
+      });
+    });
+  });
+
+  it('customer qty 10 → ALLOW', async () => {
+    const db = testEnv.authenticatedContext(customerUid).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'orders', 'ord-qty-10'), validOrder(10)),
+    );
+  });
+
+  it('customer qty 11 → DENY', async () => {
+    const db = testEnv.authenticatedContext(customerUid).firestore();
+    await assertFails(
+      setDoc(doc(db, 'orders', 'ord-qty-11'), validOrder(11)),
+    );
+  });
+
+  it('customer qty 0 → DENY', async () => {
+    const db = testEnv.authenticatedContext(customerUid).firestore();
+    await assertFails(
+      setDoc(doc(db, 'orders', 'ord-qty-0'), validOrder(0)),
+    );
+  });
+
+  it('staff qty 20 → ALLOW (no quantity cap for staff)', async () => {
+    const db = testEnv.authenticatedContext(staffUid).firestore();
+    await assertSucceeds(
+      setDoc(doc(db, 'orders', 'ord-staff-20'), {
+        isHistorical: false,
+        quantity:     20,
+        createdAt:    serverTimestamp(),
+      }),
+    );
+  });
+});

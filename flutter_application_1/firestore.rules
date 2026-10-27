@@ -153,7 +153,7 @@ service cloud.firestore {
       // Customer creates must be for themselves and start as Pending;
       //   regular orders start Unpaid; reward redemptions are created server-side
       //   by the redeemRewardOrder Cloud Function — clients may not set Paid.
-      //   H-4: quantity 1–50, amount 0–100000, address/customerName length-capped.
+      //   H-4: quantity 1–10, amount 0–100000, address/customerName length-capped.
       allow create: if isSignedIn() && (
         isAdmin() ||
         (isStaff() &&
@@ -167,7 +167,7 @@ service cloud.firestore {
          request.resource.data.paymentStatus == 'Unpaid' &&
          request.resource.data.quantity is int &&
          request.resource.data.quantity >= 1 &&
-         request.resource.data.quantity <= 50 &&
+         request.resource.data.quantity <= 10 &&
          request.resource.data.orderCategory in ['Refill', 'New Gallon'] &&
          request.resource.data.amount is number &&
          isValidOrderAmount(request.resource.data.quantity,
