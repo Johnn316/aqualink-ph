@@ -31,6 +31,18 @@ service cloud.firestore {
              isValidQty(data.reorderLevel);
     }
 
+    // Returns true if the customer is below their credit limit.
+    // Reads config/credit (defaults if missing) and the customer's current unpaid counts.
+    function isBelowCreditLimit() {
+      let creditRef = /databases/$(database)/documents/config/credit;
+      let credit = exists(creditRef)
+          ? get(creditRef).data
+          : {'maxUnpaidOrders': 2, 'maxUnpaidAmount': 500};
+      let custData = get(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
+      return custData.get('unpaidCount', 0)   < credit.get('maxUnpaidOrders', 2) &&
+             custData.get('unpaidBalance', 0.0) < credit.get('maxUnpaidAmount', 500.0);
+    }
+
     // Returns the official unit price for a customer order category from
     // config/pricing, falling back to hardcoded defaults when the doc is absent.
     function officialUnitPrice(orderCategory) {
@@ -112,16 +124,18 @@ service cloud.firestore {
                         request.resource.data.termsVersion is string)
                      );
       allow update: if isSignedIn() && (
-        // Admin/staff can update customer docs EXCEPT stamps (CF-only via Admin SDK).
+        // Admin/staff can update customer docs EXCEPT stamps/unpaidCount/unpaidBalance (CF-only).
         (isAdminOrStaff() &&
-         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stamps'])) ||
+         !request.resource.data.diff(resource.data).affectedKeys()
+           .hasAny(['stamps', 'unpaidCount', 'unpaidBalance'])) ||
         (request.auth.uid == customerId &&
          // H-3: type/createdAt are admin-managed — blocked from self-update.
-         // stamps: CF-only field — blocked from all client writes.
+         // stamps/unpaidCount/unpaidBalance: CF-only fields — blocked from all client writes.
          // L-3: email/contact format guards.
          !request.resource.data.diff(resource.data)
            .affectedKeys().hasAny(['verified', 'termsAcceptedAt', 'termsVersion',
-                                   'type', 'createdAt', 'stamps']) &&
+                                   'type', 'createdAt', 'stamps',
+                                   'unpaidCount', 'unpaidBalance']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
@@ -213,7 +227,9 @@ service cloud.firestore {
          // GCash orders must carry a reference number
          (request.resource.data.paymentMethod != 'GCash' ||
           (request.resource.data.get('gcashRefNumber', '') is string &&
-           request.resource.data.get('gcashRefNumber', '').size() > 0)))
+           request.resource.data.get('gcashRefNumber', '').size() > 0)) &&
+         // Credit limit: deny if customer is at or over their unpaid order/amount limit.
+         isBelowCreditLimit())
       );
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded is written only by the awardStampsForOrder CF.

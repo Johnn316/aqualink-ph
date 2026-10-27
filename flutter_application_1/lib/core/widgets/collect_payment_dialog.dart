@@ -1,0 +1,572 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
+
+/// Shows a dialog that lets staff collect payment for one or more unpaid orders.
+Future<void> showCollectPaymentDialog({
+  required BuildContext context,
+  required String customerName,
+  required List<OrderModel> orders,
+}) async {
+  if (orders.isEmpty) return;
+  final isPhone = MediaQuery.sizeOf(context).width < 600;
+
+  if (isPhone) {
+    await showModalBottomSheet<void>(
+      context: context,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.92,
+        minChildSize: 0.5,
+        maxChildSize: 0.95,
+        expand: false,
+        builder: (_, sc) => Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: const BorderRadius.only(
+              topLeft:  Radius.circular(24),
+              topRight: Radius.circular(24),
+            ),
+          ),
+          child: Column(children: [
+            const SizedBox(height: 12),
+            Center(
+              child: Container(
+                width: 36, height: 4,
+                decoration: BoxDecoration(
+                  color: AppColors.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Expanded(
+              child: _CollectPaymentContent(
+                customerName: customerName,
+                orders: orders,
+                scrollController: sc,
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
+    return;
+  }
+
+  await showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierLabel: '',
+    barrierColor: Colors.black54,
+    transitionDuration: const Duration(milliseconds: 220),
+    transitionBuilder: (ctx2, anim, sec, child) => FadeTransition(
+      opacity: anim,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.92, end: 1.0).animate(
+          CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
+        ),
+        child: child,
+      ),
+    ),
+    pageBuilder: (ctx3, a1, a2) => Center(
+      child: Material(
+        color: Colors.transparent,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500, maxHeight: 640),
+          child: Container(
+            margin: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.18),
+                  blurRadius: 32,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: _CollectPaymentContent(
+              customerName: customerName,
+              orders: orders,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+class _CollectPaymentContent extends StatefulWidget {
+  final String customerName;
+  final List<OrderModel> orders;
+  final ScrollController? scrollController;
+
+  const _CollectPaymentContent({
+    required this.customerName,
+    required this.orders,
+    this.scrollController,
+  });
+
+  @override
+  State<_CollectPaymentContent> createState() => _CollectPaymentContentState();
+}
+
+class _CollectPaymentContentState extends State<_CollectPaymentContent> {
+  late List<bool> _selected;
+  String  _paymentMethod = 'Cash';
+  final   _tenderCtrl    = TextEditingController();
+  final   _gcashRefCtrl  = TextEditingController();
+  double  _cashTendered  = 0;
+  bool    _saving        = false;
+  String? _error;
+
+  double get _selectedTotal => [
+    for (int i = 0; i < widget.orders.length; i++)
+      if (_selected[i]) widget.orders[i].amount,
+  ].fold(0.0, (a, b) => a + b);
+
+  bool get _isGcash => _paymentMethod == 'GCash';
+
+  bool _isRefValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
+
+  String? _tErr(double total) {
+    if (_isGcash) return null;
+    return tenderError(_cashTendered, total, FirestoreService.pricingNotifier.value);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = List.filled(widget.orders.length, true);
+    _tenderCtrl.addListener(() {
+      final raw = _tenderCtrl.text.replaceAll(',', '');
+      setState(() => _cashTendered = double.tryParse(raw) ?? 0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _tenderCtrl.dispose();
+    _gcashRefCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirm() async {
+    setState(() { _error = null; _saving = true; });
+    final selectedIds = [
+      for (int i = 0; i < widget.orders.length; i++)
+        if (_selected[i]) widget.orders[i].id!,
+    ];
+    final total = _selectedTotal;
+    if (selectedIds.isEmpty) {
+      setState(() { _saving = false; _error = 'Select at least one order.'; });
+      return;
+    }
+    if (_isGcash && !_isRefValid(_gcashRefCtrl.text)) {
+      setState(() {
+        _saving = false;
+        _error  = 'Enter a valid 10–13 digit GCash reference.';
+      });
+      return;
+    }
+    final tErrMsg = _tErr(total);
+    if (!_isGcash && tErrMsg != null) {
+      setState(() { _saving = false; _error = tErrMsg; });
+      return;
+    }
+
+    final uid  = AuthService.currentUser?.uid ?? '';
+    final name = await AuthService.getDisplayName() ?? '';
+
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    final msg = ScaffoldMessenger.of(context);
+
+    try {
+      await FirestoreService.collectPayment(
+        orderIds:       selectedIds,
+        paymentMethod:  _paymentMethod,
+        byUid:          uid,
+        byName:         name,
+        gcashRefNumber: _isGcash ? _gcashRefCtrl.text.trim() : null,
+      );
+      if (mounted) {
+        nav.pop();
+        msg.showSnackBar(SnackBar(
+          content: Text('Payment collected for ${selectedIds.length} '
+              '${selectedIds.length == 1 ? 'order' : 'orders'}.'),
+          backgroundColor: AppColors.accent2,
+        ));
+      }
+    } catch (e) {
+      if (mounted) setState(() { _saving = false; _error = friendlyError(e); });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total  = _selectedTotal;
+    final change = (!_isGcash && _cashTendered > 0 && _cashTendered >= total)
+        ? _cashTendered - total
+        : null;
+    final tErrMsg = _tErr(total);
+    final canPay  = !_saving && _selected.contains(true) && total > 0 &&
+        (_isGcash ? _isRefValid(_gcashRefCtrl.text)
+                  : tErrMsg == null && _cashTendered >= total);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
+      child: ListView(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.all(4),
+        shrinkWrap: widget.scrollController == null,
+        children: [
+          // ── Header ─────────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+            child: Row(children: [
+              Container(
+                width: 44, height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.payments_outlined,
+                    size: 22, color: AppColors.danger),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Collect Payment',
+                        style: TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700)),
+                    Text(widget.customerName,
+                        style: AppTextStyles.bodySmall
+                            .copyWith(color: AppColors.muted)),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+
+          const SizedBox(height: 16),
+
+          // ── Order checklist ─────────────────────────────────────────────
+          ...List.generate(widget.orders.length, (i) {
+            final o = widget.orders[i];
+            return CheckboxListTile(
+              value: _selected[i],
+              onChanged: _saving
+                  ? null
+                  : (v) => setState(() => _selected[i] = v ?? false),
+              dense: true,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: Text(
+                '${_fmtDate(o.createdAt)} · ${o.orderCategory} × ${o.quantity}',
+                style: const TextStyle(fontSize: 13),
+              ),
+              subtitle: Text(
+                o.address.length > 30
+                    ? '${o.address.substring(0, 30)}…'
+                    : o.address,
+                style:
+                    TextStyle(fontSize: 11, color: AppColors.muted),
+              ),
+              secondary: Text(
+                pesoFmt(o.amount),
+                style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.danger,
+                    fontFeatures:
+                        const [FontFeature('tnum')]),
+              ),
+            );
+          }),
+
+          const Divider(height: 24),
+
+          // ── Total ────────────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(children: [
+              const Text('Selected total',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text(
+                pesoFmt(total),
+                style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.danger,
+                    fontFeatures:
+                        const [FontFeature('tnum')]),
+              ),
+            ]),
+          ),
+
+          const SizedBox(height: 16),
+
+          // ── Payment method ────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Row(children: [
+              Expanded(
+                  child: _methodBtn(
+                      'Cash', Icons.money_rounded)),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: _methodBtn('GCash',
+                      Icons.account_balance_wallet_outlined)),
+            ]),
+          ),
+
+          const SizedBox(height: 12),
+
+          // ── Cash: tender + change ─────────────────────────────────────────
+          if (!_isGcash) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: TextField(
+                controller: _tenderCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [const TenderInputFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Cash Tendered',
+                  hintText: '0',
+                  prefixText: '₱',
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  enabledBorder: OutlineInputBorder(
+                      borderSide:
+                          BorderSide(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(8)),
+                  focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: AppColors.accent, width: 1.5),
+                      borderRadius: BorderRadius.circular(8)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                ),
+              ),
+            ),
+            if (tErrMsg != null)
+              Padding(
+                padding:
+                    const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                child: Text(tErrMsg,
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.danger)),
+              ),
+            if (change != null && tErrMsg == null) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent2
+                        .withValues(alpha: 0.08),
+                    border: Border.all(
+                        color: AppColors.accent2
+                            .withValues(alpha: 0.3)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.change_circle_outlined,
+                        size: 14, color: AppColors.accent2),
+                    const SizedBox(width: 6),
+                    Text('Change',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.muted)),
+                    const Spacer(),
+                    Text(
+                      pesoFmt(change),
+                      style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.accent2,
+                          fontFeatures: const [
+                            FontFeature('tnum')
+                          ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ],
+          ],
+
+          // ── GCash ref field ───────────────────────────────────────────────
+          if (_isGcash) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: TextField(
+                controller: _gcashRefCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly
+                ],
+                maxLength: 13,
+                decoration: InputDecoration(
+                  labelText: 'GCash Reference Number',
+                  hintText: '10–13 digits',
+                  counterText: '',
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  enabledBorder: OutlineInputBorder(
+                      borderSide:
+                          BorderSide(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(8)),
+                  focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: AppColors.accent, width: 1.5),
+                      borderRadius: BorderRadius.circular(8)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+            ),
+          ],
+
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(_error!,
+                  style: TextStyle(
+                      fontSize: 12, color: AppColors.danger)),
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          // ── Confirm button ────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent2,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.accent2.withValues(alpha: 0.4),
+                  shape: const StadiumBorder(),
+                  elevation: 0,
+                ),
+                icon: _saving
+                    ? const SizedBox(
+                        width: 16, height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white))
+                    : const Icon(Icons.check_circle_rounded,
+                        size: 18),
+                label: Text(
+                  _saving
+                      ? 'Processing…'
+                      : 'Confirm Payment ${pesoFmt(total)}',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13),
+                ),
+                onPressed: canPay ? _confirm : null,
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 10),
+
+          // ── Cancel button ─────────────────────────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.muted,
+                  shape: const StadiumBorder(),
+                ),
+                onPressed:
+                    _saving ? null : () => Navigator.pop(context),
+                child: const Text('Cancel',
+                    style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 13)),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  Widget _methodBtn(String method, IconData icon) {
+    final sel = _paymentMethod == method;
+    return GestureDetector(
+      onTap: _saving
+          ? null
+          : () => setState(() => _paymentMethod = method),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          color: sel
+              ? AppColors.accent2.withValues(alpha: 0.12)
+              : AppColors.surface2,
+          border: Border.all(
+            color: sel ? AppColors.accent2 : AppColors.border,
+            width: sel ? 1.5 : 1,
+          ),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 16,
+                color: sel ? AppColors.accent2 : AppColors.muted),
+            const SizedBox(width: 6),
+            Text(
+              method,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight:
+                      sel ? FontWeight.w700 : FontWeight.w400,
+                  color: sel ? AppColors.accent2 : AppColors.muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fmtDate(DateTime? dt) {
+    if (dt == null) return '—';
+    return '${dt.month}/${dt.day}';
+  }
+}

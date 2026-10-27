@@ -10,6 +10,9 @@ import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.d
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/thermal_label_print.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
+import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class QrScreen extends StatefulWidget {
   const QrScreen({super.key});
@@ -31,6 +34,8 @@ class _QrScreenState extends State<QrScreen> {
   String _scannedContact       = '';
   String _scannedAddress       = '';
   String _scannedPaymentStatus = '';
+  double _scannedUnpaidBalance = 0.0;
+  int    _scannedUnpaidCount   = 0;
   bool   _detailsLoading       = false;
   final Set<String> _busyPrintIds = {};
 
@@ -120,6 +125,9 @@ class _QrScreenState extends State<QrScreen> {
       address = (cData['address'] as String? ?? '').isNotEmpty
           ? cData['address'] as String
           : '—';
+      final ub = (cData['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+      final uc = (cData['unpaidCount']   as num?)?.toInt()    ?? 0;
+      if (mounted) setState(() { _scannedUnpaidBalance = ub; _scannedUnpaidCount = uc; });
     } catch (_) {}
 
     // 2. Payment status from most recent order (separate — failure doesn't block above)
@@ -177,6 +185,7 @@ class _QrScreenState extends State<QrScreen> {
     setState(() {
       _lookingUp = true; _scanned = null; _notFound = null;
       _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
+      _scannedUnpaidBalance = 0.0; _scannedUnpaidCount = 0;
     });
     try {
       // Extract gallonCode from our format: AQUALINK:GAL-001:uid
@@ -222,6 +231,7 @@ class _QrScreenState extends State<QrScreen> {
     setState(() {
       _lookingUp = true; _scanned = null; _notFound = null;
       _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
+      _scannedUnpaidBalance = 0.0; _scannedUnpaidCount = 0;
     });
     try {
       final snap = await FirestoreService.gallons
@@ -914,6 +924,47 @@ class _QrScreenState extends State<QrScreen> {
         ]),
         const SizedBox(height: 14),
 
+        // ── Unpaid balance banner (staff view) ───────────────────────────
+        if (_scannedUnpaidBalance > 0) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.08),
+              border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              Icon(Icons.account_balance_wallet_outlined,
+                  size: 14, color: AppColors.warn),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                'Unpaid: $_scannedUnpaidCount '
+                'order${_scannedUnpaidCount == 1 ? '' : 's'} · '
+                '${pesoFmt(_scannedUnpaidBalance)}',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.warn,
+                    fontWeight: FontWeight.w600),
+              )),
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: () =>
+                    _collectForScanned(g.customerId, g.customerName),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.warn,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 6),
+                  minimumSize: const Size(60, 36),
+                ),
+                child: const Text('Collect',
+                    style: TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 10),
+        ],
+
         // ── Status actions ───────────────────────────────────────────────
         Wrap(spacing: 8, runSpacing: 8, children: [
           _actionBtn('Mark Available',
@@ -940,6 +991,22 @@ class _QrScreenState extends State<QrScreen> {
         ]),
       ]),
     );
+  }
+
+  Future<void> _collectForScanned(
+      String customerId, String customerName) async {
+    final snap =
+        await FirestoreService.streamUnpaidOrders(customerId).first;
+    if (!mounted) return;
+    final orders = snap.docs
+        .map((d) =>
+            OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+        .toList();
+    if (orders.isEmpty) return;
+    await showCollectPaymentDialog(
+        context: context,
+        customerName: customerName,
+        orders: orders);
   }
 
   Widget _infoRow(String label, String value,

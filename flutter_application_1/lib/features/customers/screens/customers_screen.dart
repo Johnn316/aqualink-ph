@@ -11,6 +11,8 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/services/new_customer_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
+import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
@@ -380,17 +382,18 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           .take(_pageSize)
                           .toList();
                       // Overhead = 2×horizontalMargin + (cols-1)×columnSpacing
-                      //          = 2×16 + 6×8 = 80px (7 cols)
+                      //          = 2×16 + 7×8 = 88px (8 cols)
                       const double hMargin    = 16;
                       const double colGap     = 8;
-                      final double colsWidth  = lc.maxWidth - (2 * hMargin + 6 * colGap);
-                      final double wCustomer  = colsWidth * 0.18;
-                      final double wContact   = colsWidth * 0.12;
-                      final double wAddress   = colsWidth * 0.20;
-                      final double wType      = colsWidth * 0.08;
-                      final double wVerified  = colsWidth * 0.12;
-                      final double wRegistered = colsWidth * 0.16;
-                      final double wActions   = colsWidth * 0.14;
+                      final double colsWidth  = lc.maxWidth - (2 * hMargin + 7 * colGap);
+                      final double wCustomer  = colsWidth * 0.17;
+                      final double wContact   = colsWidth * 0.11;
+                      final double wAddress   = colsWidth * 0.19;
+                      final double wType      = colsWidth * 0.07;
+                      final double wVerified  = colsWidth * 0.11;
+                      final double wRegistered = colsWidth * 0.14;
+                      final double wBalance   = colsWidth * 0.09;
+                      final double wActions   = colsWidth * 0.12;
 
                       return SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -408,6 +411,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               DataColumn(label: SizedBox(width: wType,       child: Text('Type',       style: _colStyle()))),
                               DataColumn(label: SizedBox(width: wVerified,   child: Text('Verified',   style: _colStyle()))),
                               DataColumn(label: SizedBox(width: wRegistered, child: Text('Registered', style: _colStyle()))),
+                              DataColumn(label: SizedBox(width: wBalance,    child: Text('Balance',    style: _colStyle()))),
                               DataColumn(label: SizedBox(width: wActions,    child: Text('Actions',    style: _colStyle()))),
                             ],
                             rows: pagedC.map((c) => DataRow(cells: [
@@ -526,9 +530,25 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                       overflow: TextOverflow.ellipsis, maxLines: 1),
                                 ],
                               ))),
+                              // Balance — shows unpaid balance if > 0
+                              DataCell(SizedBox(width: wBalance, child: c.unpaidBalance > 0
+                                  ? Text(
+                                      pesoFmt(c.unpaidBalance),
+                                      style: TextStyle(
+                                          fontSize: 12, color: AppColors.danger,
+                                          fontWeight: FontWeight.w600,
+                                          fontFeatures: const [FontFeature('tnum')]),
+                                    )
+                                  : Text('—',
+                                      style: TextStyle(fontSize: 12, color: AppColors.muted)))),
                               // Actions — compact, stays right-sized
                               DataCell(SizedBox(width: wActions, child: Row(
                                   mainAxisSize: MainAxisSize.min, children: [
+                                if (c.unpaidBalance > 0) ...[
+                                  _iconBtn(Icons.payments_outlined, AppColors.danger,
+                                    'Collect', () => _showCollect(context, c)),
+                                  const SizedBox(width: 4),
+                                ],
                                 _iconBtn(Icons.water_drop_outlined, AppColors.accent,
                                     'Gallons', () => _showGallonsDialog(context, c)),
                                 const SizedBox(width: 4),
@@ -844,6 +864,25 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ),
             ),
             const SizedBox(width: 8),
+            if (c.unpaidBalance > 0) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.3)),
+                ),
+                child: Text(
+                  pesoFmt(c.unpaidBalance),
+                  style: TextStyle(
+                      fontSize: 10, color: AppColors.danger,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature('tnum')]),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
             _verifiedBadge(c.verified),
             const SizedBox(width: 6),
             Icon(Icons.chevron_right, color: AppColors.muted, size: 20),
@@ -1771,6 +1810,21 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   // ── Gallon management ─────────────────────────────────────────────────────
+
+  void _showCollect(BuildContext context, CustomerModel c) async {
+    final snap =
+        await FirestoreService.streamUnpaidOrders(c.id!).first;
+    if (!context.mounted) return;
+    final orders = snap.docs
+        .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+        .toList();
+    if (orders.isEmpty) return;
+    await showCollectPaymentDialog(
+      context: context,
+      customerName: c.fullName,
+      orders: orders,
+    );
+  }
 
   void _showGallonsDialog(BuildContext context, CustomerModel c) {
     showDialog(

@@ -73,6 +73,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
   String _customerName    = '';
   String _customerContact = '';
+  int    _unpaidCount     = 0;
+  double _unpaidBalance   = 0.0;
 
   // Inventory snapshot (used for New Gallon stock check)
   int  _availableStock = -1;
@@ -91,6 +93,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
+    FirestoreService.creditNotifier.addListener(_onPricing);
     _loadProfile();
     _loadStock();
     _loadMyGallons();
@@ -115,6 +118,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     FirestoreService.pricingNotifier.removeListener(_onPricing);
+    FirestoreService.creditNotifier.removeListener(_onPricing);
     _addressCtrl.dispose();
     _notesCtrl.dispose();
     _billCtrl.dispose();
@@ -144,10 +148,14 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         final doc = await FirestoreService.getCustomer(user.uid);
         if (doc.exists && mounted) {
           final data = doc.data() as Map<String, dynamic>?;
-          final savedAddress = data?['address'] as String? ?? '';
-          if (savedAddress.isNotEmpty) {
-            setState(() => _addressCtrl.text = savedAddress);
-          }
+          final savedAddress  = data?['address']        as String? ?? '';
+          final unpaidCount   = (data?['unpaidCount']   as num?)?.toInt()    ?? 0;
+          final unpaidBalance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+          setState(() {
+            if (savedAddress.isNotEmpty) _addressCtrl.text = savedAddress;
+            _unpaidCount   = unpaidCount;
+            _unpaidBalance = unpaidBalance;
+          });
         }
       } catch (_) {}
     }
@@ -306,8 +314,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     return RegExp(r'^\d{10,13}$').hasMatch(_gcashRefCtrl.text.trim());
   }
 
+  bool get _atCreditLimit =>
+      FirestoreService.creditNotifier.value.isAtLimit(_unpaidCount, _unpaidBalance);
+
   bool get _canPlaceOrder =>
       !_loading &&
+      !_atCreditLimit &&
       !(_orderCategory == 'New Gallon' && _availableStock == 0) &&
       !(_paymentMethod == 'GCash' && !_gcashRefValid);
   bool get _lowStock =>
@@ -548,6 +560,35 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     'you can order refills anytime.',
                     style: AppTextStyles.bodyCustomer.copyWith(
                         color: AppColors.accent2),
+                  )),
+                ]),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // ── Over-limit banner ────────────────────────────────────────
+            if (_atCreditLimit) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.08),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.block_outlined,
+                      size: 16, color: AppColors.danger),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    'You have $_unpaidCount unpaid '
+                    'order${_unpaidCount == 1 ? '' : 's'} '
+                    '(${_pesos(_unpaidBalance)}). '
+                    'Please settle with staff to order again.',
+                    style: AppTextStyles.bodyCustomer
+                        .copyWith(color: AppColors.danger),
                   )),
                 ]),
               ),

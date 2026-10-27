@@ -34,6 +34,8 @@ class OrderModel {
   final String? paidBy;
   final String? paidByName;
   final DateTime? paidAt;
+  // True when payment was collected after delivery (utang/credit flow).
+  final bool collectedLater;
   // Written by Cloud Functions only — never included in toMap().
   final int smsTotal;
   // Set by the customer (or auto after 24 h) once they confirm receipt.
@@ -75,6 +77,7 @@ class OrderModel {
     this.paidBy,
     this.paidByName,
     this.paidAt,
+    this.collectedLater = false,
     this.smsTotal = 0,
     this.customerConfirmedAt,
     this.statusHistory = const {},
@@ -113,6 +116,7 @@ class OrderModel {
     paidBy:              d['paidBy']              as String?,
     paidByName:          d['paidByName']          as String?,
     paidAt:              (d['paidAt'] as Timestamp?)?.toDate(),
+    collectedLater:      d['collectedLater']      as bool?   ?? false,
     smsTotal:            d['smsTotal']            as int?    ?? 0,
     customerConfirmedAt: (d['customerConfirmedAt'] as Timestamp?)?.toDate(),
     statusHistory:       Map<String, dynamic>.from(

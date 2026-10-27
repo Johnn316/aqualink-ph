@@ -8,6 +8,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -54,6 +55,12 @@ class _AdminPaymentSettingsScreenState
   bool    _stampsSaving = false;
   String? _stampsError;
 
+  // ── Credit limit state ────────────────────────────────────────────────────
+  final _creditOrdersCtrl = TextEditingController();
+  final _creditAmountCtrl = TextEditingController();
+  bool    _creditSaving = false;
+  String? _creditError;
+
   // ── Stamp migration state ──────────────────────────────────────────────────
   bool _dryRunning    = false;
   bool _applyRunning  = false;
@@ -84,8 +91,10 @@ class _AdminPaymentSettingsScreenState
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
     FirestoreService.stampsNotifier.addListener(_onStamps);
+    FirestoreService.creditNotifier.addListener(_onCredit);
     _initPricingControllers();
     _initStampControllers();
+    _initCreditControllers();
     _load();
   }
 
@@ -94,6 +103,9 @@ class _AdminPaymentSettingsScreenState
     themeNotifier.removeListener(_onTheme);
     FirestoreService.pricingNotifier.removeListener(_onPricing);
     FirestoreService.stampsNotifier.removeListener(_onStamps);
+    FirestoreService.creditNotifier.removeListener(_onCredit);
+    _creditOrdersCtrl.dispose();
+    _creditAmountCtrl.dispose();
     _refillCtrl.dispose();
     _halfRefillCtrl.dispose();
     _newGallonCtrl.dispose();
@@ -116,6 +128,51 @@ class _AdminPaymentSettingsScreenState
   void _onTheme()   => setState(() {});
   void _onPricing() => setState(() {});
   void _onStamps()  => setState(() {});
+  void _onCredit()  {
+    _initCreditControllers();
+    setState(() {});
+  }
+
+  void _initCreditControllers() {
+    final c = FirestoreService.creditNotifier.value;
+    _creditOrdersCtrl.text = c.maxUnpaidOrders.toString();
+    _creditAmountCtrl.text = c.maxUnpaidAmount.toStringAsFixed(0);
+  }
+
+  bool get _creditValid {
+    final o = int.tryParse(_creditOrdersCtrl.text.trim());
+    final a = double.tryParse(_creditAmountCtrl.text.trim());
+    return o != null && o >= 1 && o <= 20 &&
+           a != null && a >= 0 && a <= 5000;
+  }
+
+  Future<void> _saveCredit() async {
+    if (!_creditValid) return;
+    setState(() { _creditSaving = true; _creditError = null; });
+    try {
+      final uid  = FirebaseAuth.instance.currentUser?.uid ?? '';
+      final name = FirebaseAuth.instance.currentUser?.displayName;
+      await FirestoreService.saveCreditLimit(
+        CreditLimitModel(
+          maxUnpaidOrders: int.parse(_creditOrdersCtrl.text.trim()),
+          maxUnpaidAmount: double.parse(_creditAmountCtrl.text.trim()),
+        ),
+        uid, name,
+      );
+      if (mounted) {
+        setState(() => _creditSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Credit limit updated.'),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() { _creditSaving = false; _creditError = 'Save failed: $e'; });
+      }
+    }
+  }
 
   void _initStampControllers() {
     final s = FirestoreService.stampsNotifier.value;
@@ -1237,6 +1294,116 @@ class _AdminPaymentSettingsScreenState
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white))
                     : const Text('Save Stamp Costs',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+            ),
+
+            const SizedBox(height: 32),
+            Divider(color: AppColors.border),
+            const SizedBox(height: 24),
+
+            // ── Credit Limit header ──────────────────────────────────────
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.credit_score_outlined,
+                    color: AppColors.danger, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Credit Limit',
+                      style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
+                  Text('Maximum unpaid orders and balance before new orders are blocked',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                ],
+              )),
+            ]),
+
+            const SizedBox(height: 16),
+
+            _card(children: [
+              _label('MAX UNPAID ORDERS  (1–20)'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _creditOrdersCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  hintText: '2',
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(8)),
+                  focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: AppColors.danger, width: 1.5),
+                      borderRadius: BorderRadius.circular(8)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 12),
+              _label('MAX UNPAID AMOUNT  (₱0–₱5,000)'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _creditAmountCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))
+                ],
+                decoration: InputDecoration(
+                  hintText: '500',
+                  prefixText: '₱',
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  enabledBorder: OutlineInputBorder(
+                      borderSide: BorderSide(color: AppColors.border),
+                      borderRadius: BorderRadius.circular(8)),
+                  focusedBorder: OutlineInputBorder(
+                      borderSide: BorderSide(
+                          color: AppColors.danger, width: 1.5),
+                      borderRadius: BorderRadius.circular(8)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 10),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              if (_creditError != null) ...[
+                const SizedBox(height: 8),
+                Text(_creditError!,
+                    style: TextStyle(fontSize: 11, color: AppColors.danger)),
+              ],
+            ]),
+
+            const SizedBox(height: 16),
+
+            SizedBox(
+              height: 44,
+              child: ElevatedButton(
+                onPressed: _creditValid && !_creditSaving ? _saveCredit : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.danger.withValues(alpha: 0.4),
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                ),
+                child: _creditSaving
+                    ? const SizedBox(
+                        width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Text('Save Credit Limit',
                         style: TextStyle(
                             fontWeight: FontWeight.w600, fontSize: 13)),
               ),

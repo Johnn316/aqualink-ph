@@ -21,6 +21,7 @@ import 'package:flutter_application_1/features/admin/screens/admin_payment_setti
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/app_logo.dart';
 
 class MainLayout extends StatefulWidget {
@@ -108,6 +109,7 @@ class _MainLayoutState extends State<MainLayout> {
       NewCustomerService.instance.init(uid);
       NewInboxService.instance.init(uid);
     }
+    FirestoreService.initCredit();
     NewOrderService.instance.unseenCount.addListener(_onCountChanged);
     NewCustomerService.instance.unseenCount.addListener(_onCountChanged);
     NewInboxService.instance.unseenCount.addListener(_onCountChanged);

@@ -27,10 +27,12 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   final _addressCtrl   = TextEditingController();
   final _addressFocus  = FocusNode();
 
-  bool    _loading       = true;
-  bool    _saving        = false;
-  bool    _verified      = false;
-  bool    _emailVerified = false;
+  bool    _loading        = true;
+  bool    _saving         = false;
+  bool    _verified       = false;
+  bool    _emailVerified  = false;
+  double  _unpaidBalance  = 0.0;
+  int     _unpaidCount    = 0;
   bool    _resending     = false;
   String? _error;
   String? _success;
@@ -60,8 +62,12 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         .listen((snap) {
       if (!mounted) return;
       final data = snap.data() ?? {};
-      final v = (data['verified'] as bool?) ?? false;
-      if (v != _verified) setState(() => _verified = v);
+      final v  = (data['verified']       as bool?)   ?? false;
+      final ub = (data['unpaidBalance']  as num?)?.toDouble() ?? 0.0;
+      final uc = (data['unpaidCount']    as num?)?.toInt()    ?? 0;
+      if (v != _verified || ub != _unpaidBalance || uc != _unpaidCount) {
+        setState(() { _verified = v; _unpaidBalance = ub; _unpaidCount = uc; });
+      }
       // Sync name from firstName/lastName if available, else fullName.
       final fn = (data['firstName'] ?? '') as String;
       final ln = (data['lastName']  ?? '') as String;
@@ -537,6 +543,34 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                 ]),
               ),
               const SizedBox(height: 16),
+
+            // ── Unpaid balance banner ──────────────────────────────────
+            if (_unpaidBalance > 0) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: 0.08),
+                  border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.account_balance_wallet_outlined,
+                      size: 16, color: AppColors.danger),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    'Unpaid balance: ₱${_unpaidBalance.toStringAsFixed(0)} '
+                    '($_unpaidCount order${_unpaidCount == 1 ? '' : 's'}). '
+                    'Please visit the station to settle.',
+                    style: AppTextStyles.bodySmall
+                        .copyWith(color: AppColors.danger),
+                  )),
+                ]),
+              ),
+              const SizedBox(height: 12),
+            ],
 
               // ── Form card ──────────────────────────────────────────────
               Container(

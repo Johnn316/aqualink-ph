@@ -33,6 +33,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   late final Stream<QuerySnapshot> _inventoryStream;
   late final AnimationController _pulseCtrl;
   StreamSubscription<OrderModel>? _newOrderSub;
+  StreamSubscription<QuerySnapshot>? _custSub;
+  double _outstandingBalance = 0;
+  int    _outstandingCount   = 0;
 
   @override
   void initState() {
@@ -40,6 +43,17 @@ class _DashboardScreenState extends State<DashboardScreen>
     themeNotifier.addListener(_onTheme);
     _ordersStream    = FirestoreService.streamLiveOrders();
     _inventoryStream = FirestoreService.streamInventory();
+    _custSub = FirestoreService.streamCustomers().listen((snap) {
+      if (!mounted) return;
+      double bal = 0;
+      int cnt = 0;
+      for (final d in snap.docs) {
+        final b = ((d.data() as Map<String, dynamic>)['unpaidBalance'] as num?)
+                ?.toDouble() ?? 0.0;
+        if (b > 0) { bal += b; cnt++; }
+      }
+      setState(() { _outstandingBalance = bal; _outstandingCount = cnt; });
+    });
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 500),
@@ -56,6 +70,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void dispose() {
     _pulseCtrl.dispose();
     _newOrderSub?.cancel();
+    _custSub?.cancel();
     themeNotifier.removeListener(_onTheme);
     super.dispose();
   }
@@ -264,6 +279,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                         unpaid: unpaidToday,
                         needsAction: needsAction,
                         outForDelivery: outForDelivery,
+                        outstandingBalance: _outstandingBalance,
+                        outstandingCount: _outstandingCount,
                         isPhone: isPhone,
                       ),
                       const SizedBox(height: 16),
@@ -354,6 +371,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     required double unpaid,
     required int needsAction,
     required int outForDelivery,
+    required double outstandingBalance,
+    required int outstandingCount,
     required bool isPhone,
   }) {
     Widget needsActionCard = AnimatedBuilder(
@@ -417,6 +436,15 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
       needsActionCard,
       outCard,
+      KpiCard(
+        label: 'Outstanding',
+        value: '₱${outstandingBalance.toStringAsFixed(0)}',
+        sub: outstandingBalance > 0
+            ? '$outstandingCount customer${outstandingCount == 1 ? '' : 's'} owe'
+            : 'All settled',
+        accentColor: outstandingBalance > 0 ? AppColors.danger : AppColors.accent2,
+        subType: outstandingBalance > 0 ? SubType.down : SubType.up,
+      ),
     ];
 
     if (isPhone) {
@@ -431,6 +459,10 @@ class _DashboardScreenState extends State<DashboardScreen>
           Expanded(child: cards[2]),
           const SizedBox(width: 10),
           Expanded(child: cards[3]),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: cards[4]),
         ]),
       ]);
     }

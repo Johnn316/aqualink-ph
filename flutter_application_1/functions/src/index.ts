@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 initializeApp();
 
-import { onDocumentUpdated }      from 'firebase-functions/v2/firestore';
+import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { onSchedule }             from 'firebase-functions/v2/scheduler';
 import { logger }                 from 'firebase-functions/v2';
@@ -609,6 +609,56 @@ export const reconcileStampBalances = onCall(
       report:         rows.map(({ uid, name, current, correct, diff }) =>
         ({ uid, name, current, correct, diff })),
     };
+  },
+);
+
+// ── Recompute customer unpaid balance on every order write ────────────────────
+// Idempotent: queries all unpaid completed orders for the customer and writes
+// the correct counts. Triggers on write (create/update/delete) so cancellations
+// and late payments are handled automatically.
+const UNPAID_COMPLETED = ['Delivered', 'Picked Up', 'Completed'];
+
+export const recomputeUnpaidBalance = onDocumentWritten(
+  { document: 'orders/{orderId}', region: 'asia-southeast1',
+    maxInstances: 20, timeoutSeconds: 30 },
+  async (event) => {
+    const after  = event.data?.after?.data()  as Record<string, unknown> | undefined;
+    const before = event.data?.before?.data() as Record<string, unknown> | undefined;
+
+    const customerId = (after?.['customerId'] ?? before?.['customerId']) as string | undefined;
+    if (!customerId) return;
+
+    // Only recompute when payment or status changed — reduces fan-out on SMS-only updates.
+    const statusChanged  = before?.['status']        !== after?.['status'];
+    const paymentChanged = before?.['paymentStatus'] !== after?.['paymentStatus'];
+    const isDelete       = !after;
+    if (!statusChanged && !paymentChanged && !isDelete) return;
+
+    const db   = getFirestore();
+    const snap = await db.collection('orders')
+      .where('customerId',    '==',    customerId)
+      .where('paymentStatus', '==',    'Unpaid')
+      .where('status',        'in',    UNPAID_COMPLETED)
+      .get();
+
+    const unpaidCount   = snap.size;
+    const unpaidBalance = snap.docs.reduce(
+      (sum, d) => sum + ((d.data()['amount'] as number | undefined) ?? 0),
+      0,
+    );
+
+    try {
+      await db.collection('customers').doc(customerId).update({
+        unpaidCount,
+        unpaidBalance,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } catch (e: unknown) {
+      // Customer doc may not exist for walk-in orders (customerId == '').
+      logger.warn('recomputeUnpaidBalance: customer update skipped', { customerId, error: String(e) });
+    }
+
+    logger.info('recomputeUnpaidBalance: updated', { customerId, unpaidCount, unpaidBalance });
   },
 );
 

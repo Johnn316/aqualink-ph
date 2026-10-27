@@ -13,7 +13,10 @@ class CustomerModel {
   final String email;
   final DateTime? createdAt;
   final DateTime? termsAcceptedAt;
-  final int stamps;
+  final int    stamps;
+  // Maintained by the recomputeUnpaidBalance Cloud Function — never written by clients.
+  final int    unpaidCount;
+  final double unpaidBalance;
 
   String get customerCode => codeFromId(id);
 
@@ -63,7 +66,9 @@ class CustomerModel {
     this.email    = '',
     this.createdAt,
     this.termsAcceptedAt,
-    this.stamps    = 0,
+    this.stamps        = 0,
+    this.unpaidCount   = 0,
+    this.unpaidBalance = 0,
   });
 
   Map<String, dynamic> toMap() => {
@@ -104,7 +109,9 @@ class CustomerModel {
       email:           (map['email']    ?? '') as String,
       createdAt:       (map['createdAt']       as Timestamp?)?.toDate(),
       termsAcceptedAt: (map['termsAcceptedAt'] as Timestamp?)?.toDate(),
-      stamps:          (map['stamps']          as num?)?.toInt() ?? 0,
+      stamps:          (map['stamps']          as num?)?.toInt()    ?? 0,
+      unpaidCount:     (map['unpaidCount']     as num?)?.toInt()    ?? 0,
+      unpaidBalance:   (map['unpaidBalance']   as num?)?.toDouble() ?? 0,
     );
   }
 }

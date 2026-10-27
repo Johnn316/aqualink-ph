@@ -200,6 +200,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ── Sort order ────────────────────────────────────────────────────────────
   bool _sortNewest = true;
 
+  // ── Payment filter ────────────────────────────────────────────────────────
+  bool _showUnpaidOnly = false;
+
   // ── Search ────────────────────────────────────────────────────────────────
   String _searchQuery = '';
   final _searchCtrl = TextEditingController();
@@ -552,7 +555,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
       tabFiltered = orders.where((o) => o.status == _tab).toList();
     }
 
-    // Step 2: search filter
+    // Step 2: unpaid filter
+    if (_showUnpaidOnly) {
+      tabFiltered = tabFiltered
+          .where((o) => o.paymentStatus == 'Unpaid' && o.status != 'Cancelled')
+          .toList();
+    }
+
+    // Step 3: search filter
     final q = _searchQuery.trim().toLowerCase();
     if (q.isNotEmpty) {
       tabFiltered = tabFiltered.where((o) {
@@ -588,7 +598,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
         final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
         return _sortNewest ? tb.compareTo(ta) : ta.compareTo(tb);
       });
-    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest';
+    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest|$_showUnpaidOnly';
     if (cacheKey != _cacheKey) {
       _cacheKey = cacheKey;
       _filteredCache = _filter(orders);
@@ -835,7 +845,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Row(children: _tabs.map((t) {
+                        child: Row(children: [..._tabs.map((t) {
                           final count = t == 'All'
                               ? orders.length
                               : t == 'Active'
@@ -881,7 +891,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               ]),
                             ),
                           );
-                        }).toList()),
+                        }), _unpaidFilterChip()]),
                       ),
                     ),
                     Divider(color: AppColors.border, height: 1),
@@ -1101,7 +1111,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(children: _tabs.map((t) {
+                  child: Row(children: [..._tabs.map((t) {
                     final count = t == 'All'
                         ? orders.length
                         : t == 'Active'
@@ -1147,7 +1157,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ]),
                       ),
                     );
-                  }).toList()),
+                  }), _unpaidFilterChip()]),
                 ),
               ),
               Divider(color: AppColors.border, height: 1),
@@ -1246,6 +1256,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     style: TextStyle(
                                         fontSize: 10, color: AppColors.text2)),
                                 _customerStatusChip(o.customerId),
+                                _balanceChip(o.customerId),
                               ],
                             ),
                           )),
@@ -1436,7 +1447,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     child: Stack(children: [
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Row(children: _tabs.map((t) {
+                        child: Row(children: [..._tabs.map((t) {
                           final count = t == 'All'
                               ? orders.length
                               : t == 'Active'
@@ -1482,7 +1493,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               ]),
                             ),
                           );
-                        }).toList()),
+                        }), _unpaidFilterChip()]),
                       ),
                       Positioned(
                         right: 0, top: 0, bottom: 0,
@@ -1642,6 +1653,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       style: AppTextStyles.labelMd.copyWith(
                           color: AppColors.text2)),
                 _customerStatusChip(o.customerId),
+                _balanceChip(o.customerId),
                 const SizedBox(height: 2),
                 Text(o.displayId,
                     style: TextStyle(
@@ -2050,6 +2062,72 @@ class _OrdersScreenState extends State<OrdersScreen> {
             ]),
           ),
       ],
+    );
+  }
+
+  Widget _unpaidFilterChip() {
+    final sel = _showUnpaidOnly;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _showUnpaidOnly = !_showUnpaidOnly;
+        _cacheKey = null;
+        _currentPage = 1;
+      }),
+      child: Container(
+        margin: const EdgeInsets.only(left: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: sel ? AppColors.danger : AppColors.surface2,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+              color: sel ? AppColors.danger : AppColors.border),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.payments_outlined, size: 11,
+              color: sel ? Colors.white : AppColors.muted),
+          const SizedBox(width: 5),
+          Text('Unpaid', style: TextStyle(
+              fontSize: 12,
+              color: sel ? Colors.white : AppColors.text2,
+              fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
+          if (_trueUnpaid > 0) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: sel
+                    ? Colors.white.withValues(alpha: 0.25)
+                    : AppColors.danger.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text('$_trueUnpaid', style: TextStyle(
+                  fontSize: 10,
+                  color: sel ? Colors.white : AppColors.danger,
+                  fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _balanceChip(String customerId) {
+    final data    = _customerMap[customerId];
+    final balance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0;
+    if (balance <= 0) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(top: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: AppColors.danger.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        'Balance ₱${balance.toStringAsFixed(0)}',
+        style: TextStyle(
+            fontSize: 9, color: AppColors.danger,
+            fontWeight: FontWeight.w600),
+      ),
     );
   }
 

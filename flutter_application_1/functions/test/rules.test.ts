@@ -2351,3 +2351,176 @@ describe('cancel order — all 4 app reasons × order types', () => {
     });
   }
 });
+
+// ══ unpaid balance / credit limit ════════════════════════════════════════════
+
+describe('unpaid balance — CF-only fields blocked', () => {
+  beforeEach(seed);
+
+  it('deny: customer cannot write unpaidCount to own doc', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+        unpaidCount: 5,
+      }),
+    );
+  });
+
+  it('deny: customer cannot write unpaidBalance to own doc', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+        unpaidBalance: 200.0,
+      }),
+    );
+  });
+
+  it('deny: staff cannot write unpaidCount from client', async () => {
+    await assertFails(
+      updateDoc(doc(asStaff().firestore(), 'customers', UID.cust), {
+        unpaidCount: 3,
+      }),
+    );
+  });
+
+  it('deny: admin cannot write unpaidBalance from client', async () => {
+    await assertFails(
+      updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), {
+        unpaidBalance: 999.0,
+      }),
+    );
+  });
+});
+
+describe('credit limit — customer order denied when at limit', () => {
+  const custUid  = 'cust-credit-limit-test';
+  const staffUid = 'staff-credit-limit-test';
+
+  function orderPayload() {
+    return {
+      customerId:    custUid,
+      customerName:  'Credit Limit Customer',
+      customerContact: '+639171234567',
+      address:       '123 Test St',
+      quantity:      1,
+      amount:        35.0,
+      orderCategory: 'Refill',
+      type:          'Delivery',
+      paymentMethod: 'Cash',
+      paymentStatus: 'Unpaid',
+      status:        'Pending',
+      notes:         '',
+      gallonIds:     ['gal-001'],
+      isHistorical:  false,
+      createdAt:     serverTimestamp(),
+    };
+  }
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', custUid),  { role: 'customer' });
+      await setDoc(doc(db, 'users', staffUid), { role: 'staff', active: true });
+      // Seed config/credit with defaults.
+      await setDoc(doc(db, 'config', 'credit'), {
+        maxUnpaidOrders: 2, maxUnpaidAmount: 500.0,
+      });
+      // Seed config/pricing so price-check rule passes.
+      await setDoc(doc(db, 'config', 'pricing'), {
+        refillPrice: 35.0, halfRefillPrice: 20.0,
+        newGallonPrice: 250.0, largeBottlePrice: 17.0, smallBottlePrice: 12.0,
+        updatedAt: serverTimestamp(), updatedBy: custUid, updatedByName: 'Admin',
+      });
+    });
+  });
+
+  it('allow: customer below credit limit can place order', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', custUid), {
+        fullName: 'Credit Limit Customer', contact: '+639171234567',
+        verified: true, points: 0, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+        unpaidCount: 1, unpaidBalance: 35.0,
+      });
+    });
+    await assertSucceeds(
+      addDoc(collection(env.authenticatedContext(custUid).firestore(), 'orders'),
+        orderPayload()),
+    );
+  });
+
+  it('deny: customer AT unpaid order limit cannot place order', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', custUid), {
+        fullName: 'Credit Limit Customer', contact: '+639171234567',
+        verified: true, points: 0, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+        unpaidCount: 2, unpaidBalance: 70.0,   // at maxUnpaidOrders = 2
+      });
+    });
+    await assertFails(
+      addDoc(collection(env.authenticatedContext(custUid).firestore(), 'orders'),
+        orderPayload()),
+    );
+  });
+
+  it('deny: customer over unpaid amount limit cannot place order', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', custUid), {
+        fullName: 'Credit Limit Customer', contact: '+639171234567',
+        verified: true, points: 0, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+        unpaidCount: 1, unpaidBalance: 500.0,  // at maxUnpaidAmount = 500
+      });
+    });
+    await assertFails(
+      addDoc(collection(env.authenticatedContext(custUid).firestore(), 'orders'),
+        orderPayload()),
+    );
+  });
+});
+
+describe('collect payment — staff marks order paid with collectedLater', () => {
+  const custUid  = 'cust-collect-pay-test';
+  const staffUid = 'staff-collect-pay-test';
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', staffUid), { role: 'staff', active: true });
+      await setDoc(doc(db, 'users', custUid),  { role: 'customer' });
+      await setDoc(doc(db, 'orders', 'ord-collect-1'), {
+        customerId: custUid, status: 'Delivered',
+        paymentStatus: 'Unpaid', isHistorical: false,
+        quantity: 2, amount: 70.0,
+      });
+    });
+  });
+
+  it('allow: staff marks Delivered+Unpaid order as Paid with collectedLater', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'ord-collect-1'),
+        {
+          paymentStatus:  'Paid',
+          collectedLater: true,
+          paidAt:         serverTimestamp(),
+          paidBy:         staffUid,
+          paidByName:     'Staff User',
+          updatedAt:      serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer cannot mark own order as collectedLater', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-collect-1'),
+        {
+          paymentStatus:  'Paid',
+          collectedLater: true,
+          paidAt:         serverTimestamp(),
+        },
+      ),
+    );
+  });
+});

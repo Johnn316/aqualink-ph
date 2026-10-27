@@ -24,6 +24,12 @@ Future<void> showDeliveryPaymentDialog({
   String paymentMethod = 'Cash',
   String orderId = '',
   Future<void> Function(String gcashRef)? onPaidWithRef,
+  /// Called when staff marks the order complete but defers payment.
+  Future<void> Function()? onPayLater,
+  /// Customer's current unpaid order count — used to decide if Pay Later is allowed.
+  int customerUnpaidCount = 0,
+  /// Customer's current unpaid balance — used to decide if Pay Later is allowed.
+  double customerUnpaidBalance = 0,
 }) async {
   final isPhone = MediaQuery.sizeOf(context).width < 600;
 
@@ -67,6 +73,9 @@ Future<void> showDeliveryPaymentDialog({
                   onPaid: onPaid,
                   onPending: onPending,
                   onPaidWithRef: onPaidWithRef,
+                  onPayLater: onPayLater,
+                  customerUnpaidCount: customerUnpaidCount,
+                  customerUnpaidBalance: customerUnpaidBalance,
                 ),
               ),
             ],
@@ -120,6 +129,9 @@ Future<void> showDeliveryPaymentDialog({
               onPaid: onPaid,
               onPending: onPending,
               onPaidWithRef: onPaidWithRef,
+              onPayLater: onPayLater,
+              customerUnpaidCount: customerUnpaidCount,
+              customerUnpaidBalance: customerUnpaidBalance,
             ),
           ),
         ),
@@ -139,6 +151,9 @@ class _DeliveryPaymentContent extends StatefulWidget {
   final Future<void> Function() onPaid;
   final Future<void> Function() onPending;
   final Future<void> Function(String gcashRef)? onPaidWithRef;
+  final Future<void> Function()? onPayLater;
+  final int    customerUnpaidCount;
+  final double customerUnpaidBalance;
 
   const _DeliveryPaymentContent({
     required this.customerName,
@@ -149,6 +164,9 @@ class _DeliveryPaymentContent extends StatefulWidget {
     required this.onPaid,
     required this.onPending,
     this.onPaidWithRef,
+    this.onPayLater,
+    this.customerUnpaidCount  = 0,
+    this.customerUnpaidBalance = 0,
   });
 
   @override
@@ -203,6 +221,9 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
   @override
   Widget build(BuildContext context) {
     final isPickup = widget.paidStatus == 'Picked Up';
+    final credit   = FirestoreService.creditNotifier.value;
+    final atLimit  = credit.isAtLimit(
+        widget.customerUnpaidCount, widget.customerUnpaidBalance);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -497,6 +518,57 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
                   },
           ),
         ),
+
+        // ── Pay Later (utang) ──────────────────────────────────────────
+        if (widget.onPayLater != null) ...[
+          const SizedBox(height: 10),
+          Tooltip(
+            message: atLimit
+                ? 'Customer has reached the credit limit. Collect unpaid orders first.'
+                : '',
+            child: SizedBox(
+              width: double.infinity, height: 52,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger.withValues(alpha: 0.1),
+                  foregroundColor: AppColors.danger,
+                  disabledBackgroundColor:
+                      AppColors.danger.withValues(alpha: 0.04),
+                  shadowColor: Colors.transparent,
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                ),
+                icon: const Icon(Icons.watch_later_outlined, size: 18),
+                label: Text(
+                  atLimit
+                      ? 'Pay Later — Credit Limit Reached'
+                      : '${widget.paidStatus} — Pay Later (Unpaid)',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, fontSize: 13),
+                ),
+                onPressed: (_working || atLimit)
+                    ? null
+                    : () async {
+                        setState(() => _working = true);
+                        final nav       = Navigator.of(context);
+                        final messenger = ScaffoldMessenger.of(context);
+                        try {
+                          await widget.onPayLater!();
+                          if (mounted) nav.pop();
+                        } catch (e) {
+                          if (mounted) {
+                            setState(() => _working = false);
+                            messenger.showSnackBar(SnackBar(
+                              content: Text(friendlyError(e)),
+                              backgroundColor: AppColors.danger,
+                            ));
+                          }
+                        }
+                      },
+              ),
+            ),
+          ),
+        ],
 
         const SizedBox(height: 10),
 

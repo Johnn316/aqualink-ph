@@ -8,6 +8,8 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
+import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/delivery_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
@@ -382,9 +384,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       'Refilling'             => AppColors.accent,
       _                       => AppColors.warn,
     };
-    final cData      = _customerMap[o.customerId];
-    final isBlocked  = cData?['blocked']  as bool? ?? false;
-    final isVerified = cData?['verified'] as bool? ?? false;
+    final cData          = _customerMap[o.customerId];
+    final isBlocked      = cData?['blocked']  as bool? ?? false;
+    final isVerified     = cData?['verified'] as bool? ?? false;
+    final unpaidCount    = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
+    final unpaidBalance  = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+    final hasOtherUnpaid = unpaidCount > 0;
 
     return Container(
       decoration: BoxDecoration(
@@ -570,6 +575,54 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             ]),
           ),
           const SizedBox(height: 4),
+        ],
+
+        // ── Also-unpaid amber banner ─────────────────────────────────
+        if (hasOtherUnpaid) ...[
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.08),
+              border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              Icon(Icons.receipt_long_outlined, size: 14, color: AppColors.warn),
+              const SizedBox(width: 6),
+              Expanded(child: Text(
+                'Also unpaid: $unpaidCount ${unpaidCount == 1 ? 'order' : 'orders'} · ${pesoFmt(unpaidBalance)}',
+                style: TextStyle(fontSize: 11, color: AppColors.warn,
+                    fontWeight: FontWeight.w600),
+              )),
+              GestureDetector(
+                onTap: () async {
+                  final unpaidSnap =
+                      await FirestoreService.streamUnpaidOrders(o.customerId).first;
+                  if (!context.mounted) return;
+                  final unpaidOrders = unpaidSnap.docs
+                      .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+                      .toList();
+                  if (unpaidOrders.isEmpty) return;
+                  await showCollectPaymentDialog(
+                    context: context,
+                    customerName: o.customerName,
+                    orders: unpaidOrders,
+                  );
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text('Collect',
+                      style: TextStyle(fontSize: 11, color: Colors.white,
+                          fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ]),
+          ),
         ],
 
         // ── Action buttons ───────────────────────────────────────────
@@ -822,6 +875,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // ── Payment-gate dialog for delivering an unpaid order ────────────────────
 
   void _confirmDeliveryWithPayment(BuildContext context, OrderModel o) {
+    final cData         = _customerMap[o.customerId];
+    final unpaidCount   = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
+    final unpaidBalance = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
     showDeliveryPaymentDialog(
       context: context,
       customerName: o.customerName,
@@ -829,6 +885,21 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       paidStatus: 'Delivered',
       paymentMethod: o.paymentMethod,
       orderId: o.id ?? '',
+      customerUnpaidCount:   unpaidCount,
+      customerUnpaidBalance: unpaidBalance,
+      onPayLater: () async {
+        await FirestoreService.completeDeliveryPaymentPending(
+          o.id!, 'Delivered',
+          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        if (o.isRefill) {
+          await FirestoreService.refillGallons(o.gallonIds);
+        } else {
+          await FirestoreService.autoRegisterGallons(
+            orderId: o.id!, customerId: o.customerId,
+            customerName: o.customerName, quantity: o.quantity,
+          );
+        }
+      },
       onPaid: () async {
         await FirestoreService.completeDeliveryAndPay(
           o.id!, 'Delivered',

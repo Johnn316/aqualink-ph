@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 
@@ -1171,4 +1172,88 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': uid,
       });
+
+  // ── Credit limit ────────────────────────────────────────────────────────────
+
+  /// Live credit limit config; initialized to defaults, updated by initCredit().
+  static final ValueNotifier<CreditLimitModel> creditNotifier =
+      ValueNotifier(CreditLimitModel.defaults());
+  static StreamSubscription<DocumentSnapshot>? _creditSub;
+
+  /// Starts a live stream of config/credit. Call once after Firebase.initializeApp().
+  static void initCredit() {
+    _creditSub?.cancel();
+    _creditSub = _db.doc('config/credit').snapshots().listen((snap) {
+      final data = snap.data();
+      if (data != null) creditNotifier.value = CreditLimitModel.fromMap(data);
+    }, onError: (_) {});
+  }
+
+  static Future<void> saveCreditLimit(
+      CreditLimitModel limit, String uid, String? byName) =>
+      _db.doc('config/credit').set({
+        ...limit.toMap(),
+        'updatedAt':    FieldValue.serverTimestamp(),
+        'updatedBy':    uid,
+        'updatedByName': byName ?? 'Admin',
+      });
+
+  // ── Unpaid orders ────────────────────────────────────────────────────────────
+
+  static const _unpaidCompletedStatuses = ['Delivered', 'Picked Up', 'Completed'];
+
+  /// Streams a customer's unpaid completed orders (utang list).
+  static Stream<QuerySnapshot> streamUnpaidOrders(String customerId) =>
+      orders
+          .where('customerId',    isEqualTo: customerId)
+          .where('paymentStatus', isEqualTo: 'Unpaid')
+          .where('status',        whereIn: _unpaidCompletedStatuses)
+          .snapshots();
+
+  /// Marks the given orders as paid (collected later). Runs a transaction to
+  /// re-verify each order is still unpaid before committing. Awards loyalty
+  /// points for each order afterward.
+  static Future<void> collectPayment({
+    required List<String> orderIds,
+    required String paymentMethod,
+    required String byUid,
+    required String byName,
+    String? gcashRefNumber,
+  }) async {
+    await _db.runTransaction((tx) async {
+      final refs  = orderIds.map((id) => orders.doc(id)).toList();
+      final snaps = await Future.wait(refs.map((r) => tx.get(r)));
+      for (int i = 0; i < orderIds.length; i++) {
+        final data = snaps[i].data() as Map<String, dynamic>? ?? {};
+        if ((data['paymentStatus'] as String? ?? '') != 'Unpaid') {
+          throw Exception(
+              'Order ${orderIds[i]} was already paid — refresh and try again.');
+        }
+        final update = <String, dynamic>{
+          'paymentStatus':  'Paid',
+          'paidBy':         byUid,
+          'paidByName':     byName,
+          'paidAt':         FieldValue.serverTimestamp(),
+          'paymentMethod':  paymentMethod,
+          'collectedLater': true,
+          'updatedAt':      FieldValue.serverTimestamp(),
+        };
+        if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
+          update['gcashRefNumber'] = gcashRefNumber;
+        }
+        tx.update(refs[i], update);
+        tx.set(refs[i].collection('paymentLog').doc(), {
+          'status': 'Paid',
+          'by':     byUid,
+          'byName': byName,
+          'note':   'Collected later',
+          'at':     FieldValue.serverTimestamp(),
+        });
+      }
+    });
+    // Award loyalty points for each (idempotent — pointsAwarded guard inside).
+    for (final id in orderIds) {
+      await awardPointsForOrder(id);
+    }
+  }
 }
