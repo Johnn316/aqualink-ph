@@ -18,6 +18,19 @@ service cloud.firestore {
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
+    // Validates that an inventory quantity field is a whole number 0–500.
+    function isValidQty(n) {
+      return n is int && n >= 0 && n <= 500;
+    }
+    // All admin/staff inventory writes must keep every quantity field in [0, 500].
+    function isValidInventoryWrite(data) {
+      return isValidQty(data.total) &&
+             isValidQty(data.available) &&
+             isValidQty(data.outInUse) &&
+             isValidQty(data.damaged) &&
+             isValidQty(data.reorderLevel);
+    }
+
     // Returns the official unit price for a customer order category from
     // config/pricing, falling back to hardcoded defaults when the doc is absent.
     function officialUnitPrice(orderCategory) {
@@ -123,7 +136,16 @@ service cloud.firestore {
            request.resource.data.email.matches('.*@.*'))) &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['contact']) ||
           (request.resource.data.contact is string &&
-           request.resource.data.contact.size() <= 15)))
+           request.resource.data.contact.size() <= 15)) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['firstName']) ||
+          (request.resource.data.firstName is string &&
+           request.resource.data.firstName.size() <= 50)) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastName']) ||
+          (request.resource.data.lastName is string &&
+           request.resource.data.lastName.size() <= 50)) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['address']) ||
+          (request.resource.data.address is string &&
+           request.resource.data.address.size() <= 200)))
       );
       allow delete: if isAdminOrStaff();
 
@@ -174,9 +196,9 @@ service cloud.firestore {
                             request.resource.data.amount,
                             request.resource.data.orderCategory) &&
          request.resource.data.address is string &&
-         request.resource.data.address.size() <= 300 &&
+         request.resource.data.address.size() <= 200 &&
          request.resource.data.customerName is string &&
-         request.resource.data.customerName.size() <= 100 &&
+         request.resource.data.customerName.size() <= 50 &&
          // GCash orders must carry a reference number
          (request.resource.data.paymentMethod != 'GCash' ||
           (request.resource.data.get('gcashRefNumber', '') is string &&
@@ -232,8 +254,8 @@ service cloud.firestore {
     //   added to outInUse (conservation — no stock created or destroyed).
     match /inventory/{itemId} {
       allow read:   if isSignedIn();
-      allow create: if isAdminOrStaff();
-      allow update: if isAdminOrStaff() ||
+      allow create: if isAdminOrStaff() && isValidInventoryWrite(request.resource.data);
+      allow update: if (isAdminOrStaff() && isValidInventoryWrite(request.resource.data)) ||
         // Place-order deduct: available decreases, outInUse increases (zero-sum).
         (isCustomer() &&
          request.resource.data.diff(resource.data)
@@ -350,6 +372,8 @@ service cloud.firestore {
         // claiming senderRole:'admin' (or vice versa) in the message record.
         allow create: if isSignedIn() &&
                          request.resource.data.senderId == request.auth.uid &&
+                         request.resource.data.text is string &&
+                         request.resource.data.text.size() <= 500 &&
                          (
                            (request.auth.uid == customerId &&
                             request.resource.data.senderRole == 'customer') ||

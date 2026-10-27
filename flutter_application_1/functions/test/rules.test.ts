@@ -367,6 +367,30 @@ describe('customers/{customerId}', () => {
     );
   });
 
+  it('allow: customer updates address exactly 200 chars', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { address: 'A'.repeat(200) }),
+    );
+  });
+
+  it('deny: customer updates address > 200 chars', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { address: 'A'.repeat(201) }),
+    );
+  });
+
+  it('allow: customer updates firstName exactly 50 chars', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { firstName: 'A'.repeat(50) }),
+    );
+  });
+
+  it('deny: customer updates firstName > 50 chars', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { firstName: 'A'.repeat(51) }),
+    );
+  });
+
   it('allow: admin updates any customer field', async () => {
     await assertSucceeds(
       updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { type: 'VIP', verified: true }),
@@ -559,18 +583,34 @@ describe('orders/{orderId}', () => {
     );
   });
 
-  it('H-4: deny: customer creates order with address > 300 chars', async () => {
+  it('H-4: deny: customer creates order with address > 200 chars', async () => {
     await assertFails(
       addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validCustomerOrder(UID.cust), address: 'A'.repeat(301),
+        ...validCustomerOrder(UID.cust), address: 'A'.repeat(201),
       }),
     );
   });
 
-  it('H-4: deny: customer creates order with customerName > 100 chars', async () => {
+  it('H-4: allow: customer creates order with address exactly 200 chars', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), address: 'A'.repeat(200),
+      }),
+    );
+  });
+
+  it('H-4: deny: customer creates order with customerName > 50 chars', async () => {
     await assertFails(
       addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validCustomerOrder(UID.cust), customerName: 'A'.repeat(101),
+        ...validCustomerOrder(UID.cust), customerName: 'A'.repeat(51),
+      }),
+    );
+  });
+
+  it('H-4: allow: customer creates order with customerName exactly 50 chars', async () => {
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validCustomerOrder(UID.cust), customerName: 'A'.repeat(50),
       }),
     );
   });
@@ -1049,7 +1089,44 @@ describe('inventory/{itemId}', () => {
   it('allow: staff creates inventory document', async () => {
     await assertSucceeds(
       setDoc(doc(asStaff().firestore(), 'inventory', 'inv-new'), {
-        name: '5-Gallon Container', available: 50, outInUse: 0,
+        name: '5-Gallon Container',
+        total: 60, available: 50, outInUse: 5, damaged: 0, reorderLevel: 10,
+      }),
+    );
+  });
+
+  it('allow: staff creates inventory with total=500 (boundary)', async () => {
+    await assertSucceeds(
+      setDoc(doc(asStaff().firestore(), 'inventory', 'inv-500'), {
+        name: 'Test Item',
+        total: 500, available: 500, outInUse: 0, damaged: 0, reorderLevel: 10,
+      }),
+    );
+  });
+
+  it('deny: staff creates inventory with total=501 (exceeds max)', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'inventory', 'inv-501'), {
+        name: 'Test Item',
+        total: 501, available: 500, outInUse: 0, damaged: 0, reorderLevel: 10,
+      }),
+    );
+  });
+
+  it('deny: staff creates inventory with negative available', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'inventory', 'inv-neg'), {
+        name: 'Test Item',
+        total: 10, available: -1, outInUse: 0, damaged: 0, reorderLevel: 5,
+      }),
+    );
+  });
+
+  it('allow: customer New Gallon deduct still ALLOW after qty rules added', async () => {
+    await seedInventory('inv-qty', 10, 5);
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'inventory', 'inv-qty'), {
+        available: 9, outInUse: 6, updatedAt: serverTimestamp(),
       }),
     );
   });
@@ -1496,6 +1573,24 @@ describe('conversations/{customerId}', () => {
     await assertSucceeds(
       addDoc(collection(asStaff().firestore(), 'conversations', UID.cust, 'messages'), {
         senderId: UID.staff, senderRole: 'staff', text: 'Your order is ready.',
+      }),
+    );
+  });
+
+  it('allow: customer sends message with text exactly 500 chars', async () => {
+    await seedConv();
+    await assertSucceeds(
+      addDoc(collection(asCust().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.cust, senderRole: 'customer', text: 'A'.repeat(500),
+      }),
+    );
+  });
+
+  it('deny: customer sends message with text > 500 chars', async () => {
+    await seedConv();
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.cust, senderRole: 'customer', text: 'A'.repeat(501),
       }),
     );
   });

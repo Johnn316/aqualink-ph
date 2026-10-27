@@ -1,4 +1,5 @@
 ﻿import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -798,6 +799,7 @@ class _ItemDialogState extends State<_ItemDialog> {
   late String _category;
   late String _unit;
   bool _saving = false;
+  String? _dialogError;
 
   bool get _isEdit => widget.item != null;
 
@@ -823,17 +825,38 @@ class _ItemDialogState extends State<_ItemDialog> {
   }
 
   Future<void> _save() async {
-    if (_nameCtrl.text.trim().isEmpty) return;
-    setState(() => _saving = true);
+    if (_nameCtrl.text.trim().isEmpty) {
+      setState(() => _dialogError = 'Item name is required.');
+      return;
+    }
+    final total    = int.tryParse(_totalCtrl.text)   ?? 0;
+    final avail    = int.tryParse(_availCtrl.text)   ?? 0;
+    final outInUse = int.tryParse(_outCtrl.text)     ?? 0;
+    final damaged  = int.tryParse(_damagedCtrl.text) ?? 0;
+    final reorder  = int.tryParse(_reorderCtrl.text) ?? 0;
+
+    for (final q in [total, avail, outInUse, damaged, reorder]) {
+      if (q < 0 || q > 500) {
+        setState(() => _dialogError = 'Maximum is 500 pcs.');
+        return;
+      }
+    }
+    if (avail + outInUse + damaged > total) {
+      setState(() => _dialogError =
+          'Available + In Use + Damaged cannot exceed Total ($total pcs).');
+      return;
+    }
+
+    setState(() { _saving = true; _dialogError = null; });
     final data = {
       'name':         _nameCtrl.text.trim(),
       'category':     _category,
       'unit':         _unit,
-      'total':        int.tryParse(_totalCtrl.text)   ?? 0,
-      'available':    int.tryParse(_availCtrl.text)   ?? 0,
-      'outInUse':     int.tryParse(_outCtrl.text)     ?? 0,
-      'damaged':      int.tryParse(_damagedCtrl.text) ?? 0,
-      'reorderLevel': int.tryParse(_reorderCtrl.text) ?? 10,
+      'total':        total,
+      'available':    avail,
+      'outInUse':     outInUse,
+      'damaged':      damaged,
+      'reorderLevel': reorder,
     };
     if (_isEdit) {
       await FirestoreService.updateInventoryItem(widget.item!.id!, data);
@@ -913,7 +936,11 @@ class _ItemDialogState extends State<_ItemDialog> {
               const SizedBox(height: 10),
               _textField(_reorderCtrl, 'Reorder Level (triggers Low alert)',
                   Icons.notifications_outlined, isNumber: true),
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              if (_dialogError != null)
+                Text(_dialogError!,
+                    style: TextStyle(fontSize: 12, color: AppColors.danger)),
+              const SizedBox(height: 8),
 
               Row(children: [
                 Expanded(child: OutlinedButton(
@@ -951,6 +978,11 @@ class _ItemDialogState extends State<_ItemDialog> {
         TextField(
           controller: ctrl,
           keyboardType: isNumber ? TextInputType.number : TextInputType.text,
+          inputFormatters: isNumber
+              ? [FilteringTextInputFormatter.digitsOnly,
+                 LengthLimitingTextInputFormatter(3)]
+              : [LengthLimitingTextInputFormatter(50)],
+          onChanged: (_) => setState(() => _dialogError = null),
           style: TextStyle(fontSize: 13, color: AppColors.text),
           decoration: InputDecoration(
             prefixIcon: Icon(icon, size: 15, color: AppColors.muted),

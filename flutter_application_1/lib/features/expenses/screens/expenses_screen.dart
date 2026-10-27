@@ -1488,8 +1488,10 @@ class _AddEditDialogState extends State<_AddEditDialog> {
             TextField(
               controller: _descCtrl,
               maxLines: 2,
+              maxLength: 200,
               style: TextStyle(fontSize: 13, color: AppColors.text),
-              decoration: _inputDeco('e.g. Monthly electricity bill'),
+              decoration: _inputDeco('e.g. Monthly electricity bill')
+                  .copyWith(counterText: ''),
               onChanged: (_) {
                 if (_error != null) setState(() => _error = null);
               },

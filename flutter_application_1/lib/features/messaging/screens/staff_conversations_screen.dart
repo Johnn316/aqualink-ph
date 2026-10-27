@@ -724,9 +724,11 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
                 controller: _ctrl,
                 maxLines: 5,
                 minLines: 1,
+                maxLength: 500,
                 style: TextStyle(fontSize: 14, color: AppColors.text),
                 decoration: InputDecoration(
                   hintText: 'Type a reply…',
+                  counterText: '',
                   hintStyle:
                       TextStyle(color: AppColors.muted, fontSize: 13),
                   filled: true,

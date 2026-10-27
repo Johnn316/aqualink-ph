@@ -43,6 +43,15 @@ Uint8List _dataUrlBytes(String dataUrl) {
   return base64Decode(dataUrl.substring(comma + 1));
 }
 
+/// Formats [v] as a whole-peso string with a thousands comma for ≥ ₱1,000.
+String _pesos(double v) {
+  final n = v.toInt();
+  if (n >= 1000) {
+    return '₱${n ~/ 1000},${(n % 1000).toString().padLeft(3, '0')}';
+  }
+  return '₱$n';
+}
+
 class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   final _addressCtrl    = TextEditingController();
   final _notesCtrl      = TextEditingController();
@@ -334,8 +343,44 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     if (_paymentMethod == 'Cash' && _showBillInput && _cashTendered > 0) {
       if (_cashTendered < total) {
         setState(() => _error =
-            'Bill amount (₱${_cashTendered.toStringAsFixed(0)}) is less than '
-            'the total (₱${total.toStringAsFixed(0)}). Please enter a sufficient bill.');
+            'Amount is less than the total (₱${total.toStringAsFixed(2)}).');
+        return;
+      }
+      final pricing = FirestoreService.pricingNotifier.value;
+      if (_cashTendered > pricing.getMaxTender(total)) {
+        final cap = pricing.getChangeCap(total);
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(color: AppColors.border),
+            ),
+            title: Text('Bill Too Large',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                    color: AppColors.text)),
+            content: Text(
+              '${_pesos(_cashTendered)} is too large for a '
+              '₱${total.toStringAsFixed(2)} order. '
+              'Our rider can only bring up to ${_pesos(cap)} in change. '
+              'Please prepare a smaller bill.',
+              style: TextStyle(fontSize: 13, color: AppColors.text2),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent2,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text('OK', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+        );
         return;
       }
     }
@@ -950,8 +995,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               TextField(
                 controller: _addressCtrl,
                 maxLines: 2,
+                maxLength: 200,
                 style: TextStyle(fontSize: 13, color: AppColors.text),
-                decoration: _inputDeco('Enter your complete delivery address'),
+                decoration: _inputDeco('Enter your complete delivery address')
+                    .copyWith(counterText: ''),
               ),
               const SizedBox(height: 16),
             ],
@@ -1070,6 +1117,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     Text('HOW MUCH WILL YOU PAY WITH?',
                         style: AppTextStyles.labelMd.copyWith(letterSpacing: 0.7)),
                     const SizedBox(height: 8),
+                    _buildBillChips(total),
+                    const SizedBox(height: 8),
                     TextField(
                       controller: _billCtrl,
                       keyboardType: TextInputType.number,
@@ -1086,7 +1135,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                         hintText: '0',
                         hintStyle: TextStyle(fontSize: 22, color: AppColors.border),
                         helperText:
-                            'Enter the cash bill you will hand over  ·  digits only  ·  max ₱1,000',
+                            'Enter the cash bill you will hand over  ·  digits only',
                         helperStyle: AppTextStyles.labelMd,
                         filled: true, fillColor: AppColors.surface2,
                         contentPadding: const EdgeInsets.symmetric(
@@ -1106,10 +1155,16 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                       const SizedBox(height: 10),
                       if (_cashTendered < total)
                         _changeRow(Icons.warning_amber_rounded,
-                            'Bill is less than total (₱$total)', AppColors.warn)
+                            'Amount is less than the total (₱${total.toStringAsFixed(2)})',
+                            AppColors.warn)
+                      else if (_cashTendered >
+                              FirestoreService.pricingNotifier.value.getMaxTender(total))
+                        _changeRow(Icons.error_outline,
+                            'Too large — max ${_pesos(FirestoreService.pricingNotifier.value.getChangeCap(total))} change',
+                            AppColors.danger)
                       else
                         _changeRow(Icons.check_circle_outline,
-                            'Your change: ₱${change!.toStringAsFixed(0)}',
+                            'Your change: ₱${change!.toStringAsFixed(2)}',
                             AppColors.accent2),
                     ],
                   ]),
@@ -1125,7 +1180,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             TextField(
               controller: _notesCtrl,
               style: TextStyle(fontSize: 13, color: AppColors.text),
-              decoration: _inputDeco('e.g. Leave at the gate, call on arrival'),
+              maxLength: 200,
+              decoration: _inputDeco('e.g. Leave at the gate, call on arrival').copyWith(counterText: ''),
             ),
             const SizedBox(height: 16),
 
@@ -1191,6 +1247,48 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   }
 
   // ── Widget helpers ────────────────────────────────────────────────────────
+
+  Widget _buildBillChips(double orderTotal) {
+    final pricing = FirestoreService.pricingNotifier.value;
+    final maxTend = pricing.getMaxTender(orderTotal);
+    final bills = [50.0, 100.0, 500.0, 1000.0]
+        .where((b) => b >= orderTotal && b <= maxTend)
+        .toList();
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        _billChip('Exact  ${_pesos(orderTotal)}', orderTotal),
+        for (final b in bills) _billChip(_pesos(b), b),
+      ],
+    );
+  }
+
+  Widget _billChip(String label, double amount) {
+    final active = _cashTendered == amount;
+    return GestureDetector(
+      onTap: () {
+        final text = amount.toInt().toString();
+        _billCtrl.value = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length));
+        setState(() => _cashTendered = amount);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? AppColors.accent : AppColors.surface2,
+          border: Border.all(color: active ? AppColors.accent : AppColors.border),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(label,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w700,
+                color: active ? Colors.white : AppColors.text2,
+                fontFeatures: const [FontFeature('tnum')])),
+      ),
+    );
+  }
 
   Widget _changeRow(IconData icon, String msg, Color color) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),

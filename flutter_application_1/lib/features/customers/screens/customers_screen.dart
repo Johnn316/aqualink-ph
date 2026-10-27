@@ -1131,13 +1131,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
       );
 
-  Widget _field(TextEditingController ctrl, String label, IconData icon) => TextField(
+  Widget _field(TextEditingController ctrl, String label, IconData icon,
+      {int? maxLength}) =>
+      TextField(
     controller: ctrl,
+    maxLength: maxLength,
     style: TextStyle(color: AppColors.text, fontSize: 13),
     decoration: InputDecoration(
       labelText: label,
       labelStyle: TextStyle(color: AppColors.muted, fontSize: 12),
       prefixIcon: Icon(icon, size: 16, color: AppColors.muted),
+      counterText: maxLength != null ? '' : null,
       filled: true, fillColor: AppColors.surface2,
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8),
           borderSide: BorderSide(color: AppColors.border)),
@@ -1238,9 +1242,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 20),
             Row(children: [
-              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person)),
+              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person, maxLength: 50)),
               const SizedBox(width: 10),
-              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
+              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person, maxLength: 50)),
             ]),
             const SizedBox(height: 12),
             PhoneField(controller: contactCtrl, borderRadius: 8),
@@ -1284,7 +1288,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ),
             ],
             const SizedBox(height: 12),
-            _field(addressCtrl, 'Address', Icons.location_on),
+            _field(addressCtrl, 'Address', Icons.location_on, maxLength: 200),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: type,
@@ -1377,9 +1381,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                 fontSize: 16, fontWeight: FontWeight.bold)),
             const SizedBox(height: 20),
             Row(children: [
-              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person)),
+              Expanded(child: _field(firstNameCtrl, 'First Name', Icons.person, maxLength: 50)),
               const SizedBox(width: 10),
-              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person)),
+              Expanded(child: _field(lastNameCtrl, 'Last Name', Icons.person, maxLength: 50)),
             ]),
             const SizedBox(height: 12),
             PhoneField(controller: contactCtrl, borderRadius: 8),
@@ -1388,7 +1392,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Text(phoneErr, style: TextStyle(fontSize: 11, color: AppColors.danger)),
             ],
             const SizedBox(height: 12),
-            _field(addressCtrl, 'Address', Icons.location_on),
+            _field(addressCtrl, 'Address', Icons.location_on, maxLength: 200),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: type,

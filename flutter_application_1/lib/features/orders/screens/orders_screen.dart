@@ -4110,8 +4110,10 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
               TextField(
                 controller: _addressCtrl,
                 maxLines: 2,
+                maxLength: 200,
                 style: TextStyle(fontSize: 13, color: AppColors.text),
-                decoration: _inputDeco(hint: 'Enter address'),
+                decoration: _inputDeco(hint: 'Enter address')
+                    .copyWith(counterText: ''),
               ),
               const SizedBox(height: 12),
 
@@ -4162,8 +4164,10 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
               const SizedBox(height: 4),
               TextField(
                 controller: _notesCtrl,
+                maxLength: 200,
                 style: TextStyle(fontSize: 13, color: AppColors.text),
-                decoration: _inputDeco(hint: 'e.g. Leave at the gate'),
+                decoration: _inputDeco(hint: 'e.g. Leave at the gate')
+                    .copyWith(counterText: ''),
               ),
 
               if (_error != null) ...[
@@ -4339,6 +4343,40 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   void _onPricing() => setState(() {});
 
+  List<Widget> _buildTenderChips(double total) {
+    final pricing = FirestoreService.pricingNotifier.value;
+    final maxTend = pricing.getMaxTender(total);
+    final bills = [50.0, 100.0, 500.0, 1000.0]
+        .where((b) => b > total && b <= maxTend).toList();
+    return [total, ...bills].map((d) {
+      final active = _cashTendered == d;
+      final lbl = d == total ? 'Exact  ₱${d.toInt()}' : '₱${d.toInt()}';
+      return GestureDetector(
+        onTap: () {
+          final text = d.toInt().toString();
+          _tenderCtrl.value = TextEditingValue(
+              text: text,
+              selection: TextSelection.collapsed(offset: text.length));
+          setState(() { _cashTendered = d; _error = null; });
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? AppColors.accent2 : AppColors.surface2,
+            border: Border.all(
+                color: active ? AppColors.accent2 : AppColors.border),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(lbl,
+              style: TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w700,
+                  color: active ? Colors.white : AppColors.text2,
+                  fontFeatures: const [FontFeature('tnum')])),
+        ),
+      );
+    }).toList();
+  }
+
   double get _total   => _cart.entries.fold(0.0, (s, e) => s + _products[e.key].price * e.value);
   double get _change  => (_cashTendered - _total).clamp(0.0, double.infinity);
   bool   get _isEmpty => _cart.isEmpty || _cart.values.every((q) => q == 0);
@@ -4362,7 +4400,44 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
       }
       if (_cashTendered < _total) {
         setState(() => _error =
-            'Cash tendered (₱${_cashTendered.toStringAsFixed(0)}) is less than the total (₱${_total.toStringAsFixed(0)}).');
+            'Amount is less than the total (₱${_total.toStringAsFixed(2)}).');
+        return;
+      }
+      final pricing = FirestoreService.pricingNotifier.value;
+      if (_cashTendered > pricing.getMaxTender(_total)) {
+        final cap = pricing.getChangeCap(_total);
+        showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(color: AppColors.border),
+            ),
+            title: Text('Bill Too Large',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                    color: AppColors.text)),
+            content: Text(
+              '₱${_cashTendered.toStringAsFixed(0)} is too large for a '
+              '₱${_total.toStringAsFixed(2)} order. '
+              'Our rider can only bring up to ₱${cap.toStringAsFixed(0)} in change. '
+              'Please prepare a smaller bill.',
+              style: TextStyle(fontSize: 13, color: AppColors.text2),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent2,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text('OK', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+        );
         return;
       }
     }
@@ -4511,6 +4586,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                     child: TextField(
                       controller: _nameCtrl,
+                      maxLength: 50,
                       style: TextStyle(fontSize: 12, color: AppColors.text),
                       decoration: InputDecoration(
                         hintText: 'Customer name (optional)',
@@ -4518,6 +4594,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                         prefixIcon: Icon(Icons.person_outline,
                             size: 15, color: AppColors.muted),
                         filled: true, fillColor: AppColors.surface2, isDense: true,
+                        counterText: '',
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 10, vertical: 10),
                         border: OutlineInputBorder(
@@ -4667,50 +4744,10 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                   letterSpacing: 0.7)),
                           const SizedBox(height: 6),
 
-                          // Philippine peso bill denomination chips
                           Wrap(
                             spacing: 6,
                             runSpacing: 6,
-                            children: [20, 50, 100, 200, 500, 1000].map((bill) {
-                              final d      = bill.toDouble();
-                              final active = _cashTendered == d;
-                              return GestureDetector(
-                                onTap: () {
-                                  final text = bill.toString();
-                                  _tenderCtrl.value = TextEditingValue(
-                                    text: text,
-                                    selection: TextSelection.collapsed(
-                                        offset: text.length),
-                                  );
-                                  setState(() {
-                                    _cashTendered = d;
-                                    _error = null;
-                                  });
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 14, vertical: 8),
-                                  decoration: BoxDecoration(
-                                    color: active
-                                        ? AppColors.accent2
-                                        : AppColors.surface2,
-                                    border: Border.all(
-                                        color: active
-                                            ? AppColors.accent2
-                                            : AppColors.border),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text('₱$bill',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: active
-                                              ? Colors.white
-                                              : AppColors.text2,
-                                          fontFeatures: const [FontFeature('tnum')])),
-                                ),
-                              );
-                            }).toList(),
+                            children: _buildTenderChips(total),
                           ),
                           const SizedBox(height: 8),
 
@@ -4879,9 +4916,11 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
           child: TextField(
             controller: _nameCtrl,
+            maxLength: 50,
             style: TextStyle(fontSize: 12, color: AppColors.text),
             decoration: InputDecoration(
               hintText: 'Customer name (optional)',
+              counterText: '',
               hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
               prefixIcon: Icon(Icons.person_outline,
                   size: 15, color: AppColors.muted),
@@ -5014,35 +5053,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
-                children: [20, 50, 100, 200, 500, 1000].map((bill) {
-                  final d      = bill.toDouble();
-                  final active = _cashTendered == d;
-                  return GestureDetector(
-                    onTap: () {
-                      final text = bill.toString();
-                      _tenderCtrl.value = TextEditingValue(
-                        text: text,
-                        selection: TextSelection.collapsed(offset: text.length),
-                      );
-                      setState(() { _cashTendered = d; _error = null; });
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: active ? AppColors.accent2 : AppColors.surface2,
-                        border: Border.all(
-                            color: active ? AppColors.accent2 : AppColors.border),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text('₱$bill',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w700,
-                              color: active ? Colors.white : AppColors.text2,
-                              fontFeatures: const [FontFeature('tnum')])),
-                    ),
-                  );
-                }).toList(),
+                children: _buildTenderChips(total),
               ),
               const SizedBox(height: 8),
               TextField(

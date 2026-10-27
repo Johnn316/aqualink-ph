@@ -258,9 +258,11 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
                 controller: _ctrl,
                 maxLines: 5,
                 minLines: 1,
+                maxLength: 500,
                 style: TextStyle(fontSize: 14, color: AppColors.text),
                 decoration: InputDecoration(
                   hintText: 'Type a message…',
+                  counterText: '',
                   hintStyle: TextStyle(
                       color: AppColors.muted, fontSize: 13),
                   filled: true,

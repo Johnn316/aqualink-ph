@@ -892,15 +892,15 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
             wide
                 ? Row(children: [
                     Expanded(child: _tf(_firstNameCtrl,
-                        'First Name *', Icons.person_outline)),
+                        'First Name *', Icons.person_outline, maxLength: 50)),
                     const SizedBox(width: 12),
                     Expanded(child: _tf(_lastNameCtrl,
-                        'Last Name *', Icons.person_outline)),
+                        'Last Name *', Icons.person_outline, maxLength: 50)),
                   ])
                 : Column(children: [
-                    _tf(_firstNameCtrl, 'First Name *', Icons.person_outline),
+                    _tf(_firstNameCtrl, 'First Name *', Icons.person_outline, maxLength: 50),
                     const SizedBox(height: 12),
-                    _tf(_lastNameCtrl, 'Last Name *', Icons.person_outline),
+                    _tf(_lastNameCtrl, 'Last Name *', Icons.person_outline, maxLength: 50),
                   ]),
             const SizedBox(height: 12),
 
@@ -1052,12 +1052,14 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
   }
 
   Widget _tf(TextEditingController ctrl, String label, IconData icon,
-      {TextInputType type = TextInputType.text}) =>
+      {TextInputType type = TextInputType.text, int? maxLength}) =>
       TextField(
         controller: ctrl,
         keyboardType: type,
+        maxLength: maxLength,
         style: TextStyle(fontSize: 13, color: AppColors.text),
-        decoration: _dec(label, icon),
+        decoration: _dec(label, icon)
+            .copyWith(counterText: maxLength != null ? '' : null),
       );
 
   InputDecoration _dec(String label, IconData icon) => InputDecoration(

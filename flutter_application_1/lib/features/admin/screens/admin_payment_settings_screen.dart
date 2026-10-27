@@ -37,6 +37,9 @@ class _AdminPaymentSettingsScreenState
   final _newGallonCtrl   = TextEditingController();
   final _largeBottleCtrl = TextEditingController();
   final _smallBottleCtrl = TextEditingController();
+  final _cap1Ctrl        = TextEditingController();
+  final _cap2Ctrl        = TextEditingController();
+  final _cap3Ctrl        = TextEditingController();
   bool    _pricingSaving = false;
   String? _pricingError;
 
@@ -72,6 +75,9 @@ class _AdminPaymentSettingsScreenState
     _newGallonCtrl.dispose();
     _largeBottleCtrl.dispose();
     _smallBottleCtrl.dispose();
+    _cap1Ctrl.dispose();
+    _cap2Ctrl.dispose();
+    _cap3Ctrl.dispose();
     _nameCtrl.dispose();
     _numberCtrl.dispose();
     _stationContactCtrl.dispose();
@@ -88,6 +94,9 @@ class _AdminPaymentSettingsScreenState
     _newGallonCtrl.text   = p.newGallonPrice.toStringAsFixed(2);
     _largeBottleCtrl.text = p.largeBottlePrice.toStringAsFixed(2);
     _smallBottleCtrl.text = p.smallBottlePrice.toStringAsFixed(2);
+    _cap1Ctrl.text        = p.changeCap1.toStringAsFixed(0);
+    _cap2Ctrl.text        = p.changeCap2.toStringAsFixed(0);
+    _cap3Ctrl.text        = p.changeCap3.toStringAsFixed(0);
   }
 
   double? _parsePrice(String s) {
@@ -96,12 +105,21 @@ class _AdminPaymentSettingsScreenState
     return v;
   }
 
+  double? _parseCap(String s) {
+    final v = double.tryParse(s.trim());
+    if (v == null || v <= 0 || v > 99999) return null;
+    return v;
+  }
+
   bool get _pricingValid =>
       _parsePrice(_refillCtrl.text) != null &&
       _parsePrice(_halfRefillCtrl.text) != null &&
       _parsePrice(_newGallonCtrl.text) != null &&
       _parsePrice(_largeBottleCtrl.text) != null &&
-      _parsePrice(_smallBottleCtrl.text) != null;
+      _parsePrice(_smallBottleCtrl.text) != null &&
+      _parseCap(_cap1Ctrl.text) != null &&
+      _parseCap(_cap2Ctrl.text) != null &&
+      _parseCap(_cap3Ctrl.text) != null;
 
   Future<void> _savePricing() async {
     if (!_pricingValid) return;
@@ -154,6 +172,9 @@ class _AdminPaymentSettingsScreenState
           newGallonPrice:   _parsePrice(_newGallonCtrl.text)!,
           largeBottlePrice: _parsePrice(_largeBottleCtrl.text)!,
           smallBottlePrice: _parsePrice(_smallBottleCtrl.text)!,
+          changeCap1:       _parseCap(_cap1Ctrl.text)!,
+          changeCap2:       _parseCap(_cap2Ctrl.text)!,
+          changeCap3:       _parseCap(_cap3Ctrl.text)!,
         ),
         uid,
         name,
@@ -382,6 +403,19 @@ class _AdminPaymentSettingsScreenState
               _priceField('Large Bottle 1L',    _largeBottleCtrl),
               const SizedBox(height: 12),
               _priceField('Small Bottle 500ml', _smallBottleCtrl),
+              const SizedBox(height: 16),
+              const Divider(),
+              const SizedBox(height: 12),
+              _label('CASH CHANGE LIMITS'),
+              const SizedBox(height: 4),
+              Text('Maximum change the rider carries per order size',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted)),
+              const SizedBox(height: 12),
+              _priceField('Order < ₱100 — max change', _cap1Ctrl),
+              const SizedBox(height: 10),
+              _priceField('Order ₱100–₱999 — max change', _cap2Ctrl),
+              const SizedBox(height: 10),
+              _priceField('Order ₱1,000+ — max change', _cap3Ctrl),
               if (FirestoreService.pricingNotifier.value.updatedAt != null) ...[
                 const SizedBox(height: 14),
                 Row(children: [
