@@ -5,6 +5,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/new_customer_service.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
+import 'package:flutter_application_1/core/services/new_inbox_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/dashboard/screens/dashboard_screen.dart';
 import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
@@ -36,10 +37,50 @@ class _MainLayoutState extends State<MainLayout> {
   String _userName = '';
 
   // Orders screen is always at nav index 1.
-  static const _ordersIdx = 1;
+  static const _ordersIdx   = 1;
+  // Delivery screen index.
+  static const _deliveryIdx = 3;
+  // Inbox screen index.
+  static const _inboxIdx    = 6;
 
   StreamSubscription<OrderModel>? _newOrderSub;
+  StreamSubscription<InboxEvent>? _newInboxSub;
   Timer? _markSeenTimer;
+
+  // ── Toast stack (max 3, newest on top) ────────────────────────────────────
+  final _toasts = <_ToastEntry>[];
+
+  void _addToast({
+    required String id,
+    required bool isMessage,
+    required String message,
+    VoidCallback? onView,
+  }) {
+    // Replace existing toast with same id (e.g. rapid messages from same customer)
+    final existing = _toasts.indexWhere((t) => t.id == id);
+    if (existing >= 0) {
+      _toasts[existing].dispose();
+      _toasts.removeAt(existing);
+    }
+    // Cap at 3 — drop oldest
+    while (_toasts.length >= 3) {
+      _toasts.first.dispose();
+      _toasts.removeAt(0);
+    }
+    final entry = _ToastEntry(id: id, isMessage: isMessage, message: message, onView: onView);
+    entry.startTimer(() => _removeToast(id));
+    if (mounted) setState(() => _toasts.add(entry));
+  }
+
+  void _removeToast(String id) {
+    if (!mounted) return;
+    final idx = _toasts.indexWhere((t) => t.id == id);
+    if (idx < 0) return;
+    _toasts[idx].dispose();
+    setState(() => _toasts.removeAt(idx));
+  }
+
+  // ── Init helpers ──────────────────────────────────────────────────────────
 
   void _loadUserName() async {
     final name = await AuthService.getDisplayName();
@@ -49,7 +90,7 @@ class _MainLayoutState extends State<MainLayout> {
   void _selectScreen(int index) {
     setState(() => _selectedIndex = index);
     _markSeenTimer?.cancel();
-    if (index == 1 || index == 3) {
+    if (index == _ordersIdx || index == _deliveryIdx) {
       _markSeenTimer = Timer(const Duration(seconds: 5), () {
         NewOrderService.instance.markSeen();
       });
@@ -65,10 +106,13 @@ class _MainLayoutState extends State<MainLayout> {
     if (uid != null) {
       NewOrderService.instance.init(uid);
       NewCustomerService.instance.init(uid);
+      NewInboxService.instance.init(uid);
     }
-    NewOrderService.instance.unseenCount.addListener(_onUnseenCountChanged);
-    NewCustomerService.instance.unseenCount.addListener(_onUnseenCountChanged);
+    NewOrderService.instance.unseenCount.addListener(_onCountChanged);
+    NewCustomerService.instance.unseenCount.addListener(_onCountChanged);
+    NewInboxService.instance.unseenCount.addListener(_onCountChanged);
     _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
+    _newInboxSub = NewInboxService.instance.onNewMessage.listen(_onNewMessage);
     final isAdmin = widget.role == 'admin';
     _navItems = [
       _NavItem(icon: Icons.dashboard_rounded,      label: 'Dashboard'),
@@ -92,12 +136,10 @@ class _MainLayoutState extends State<MainLayout> {
       if (isAdmin)
         _NavItem(icon: Icons.payment_outlined,         label: 'Payment Settings'),
     ];
-    // OrdersScreen is NOT in this list — it's built dynamically in
-    // _currentScreen so it receives the live searchQuery each rebuild.
     _screens = [
       DashboardScreen(
-        onNavigateToOrders:   () => _selectScreen(1),
-        onNavigateToDelivery: () => _selectScreen(3),
+        onNavigateToOrders:   () => _selectScreen(_ordersIdx),
+        onNavigateToDelivery: () => _selectScreen(_deliveryIdx),
       ),
       const SizedBox.shrink(), // placeholder at index 1; never rendered
       const QrScreen(),
@@ -124,22 +166,28 @@ class _MainLayoutState extends State<MainLayout> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
-    NewOrderService.instance.unseenCount.removeListener(_onUnseenCountChanged);
-    NewCustomerService.instance.unseenCount.removeListener(_onUnseenCountChanged);
+    NewOrderService.instance.unseenCount.removeListener(_onCountChanged);
+    NewCustomerService.instance.unseenCount.removeListener(_onCountChanged);
+    NewInboxService.instance.unseenCount.removeListener(_onCountChanged);
     _newOrderSub?.cancel();
+    _newInboxSub?.cancel();
     _markSeenTimer?.cancel();
+    for (final t in _toasts) { t.dispose(); }
+    _toasts.clear();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
 
-  void _onUnseenCountChanged() {
+  void _onCountChanged() {
     if (!mounted) return;
     setState(() {});
-    final n = NewOrderService.instance.unseenCount.value;
+    final orders = NewOrderService.instance.unseenCount.value;
+    final inbox  = NewInboxService.instance.unseenCount.value;
+    final total  = orders + inbox;
     try {
-      web.document.title = n > 0
-          ? '($n) Edelycalie · AquaLink PH'
+      web.document.title = total > 0
+          ? '($total) Edelycalie · AquaLink PH'
           : 'Edelycalie Water Station · AquaLink PH';
     } catch (_) {}
   }
@@ -147,19 +195,28 @@ class _MainLayoutState extends State<MainLayout> {
   void _onNewOrder(OrderModel o) {
     if (!mounted) return;
     final qty = '${o.quantity} gal ${o.isRefill ? 'Refill' : 'New'}';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('New order: ${o.customerName} · $qty · ${o.type}',
-            style: const TextStyle(fontWeight: FontWeight.w500)),
-        backgroundColor: AppColors.accent,
-        duration: const Duration(seconds: 6),
-        behavior: SnackBarBehavior.floating,
-        action: SnackBarAction(
-          label: 'View',
-          textColor: Colors.white,
-          onPressed: () => _selectScreen(_ordersIdx),
-        ),
+    _addToast(
+      id: o.id ?? 'order_${DateTime.now().millisecondsSinceEpoch}',
+      isMessage: false,
+      message: 'New order: ${o.customerName} · $qty · ${o.type}',
+      onView: () => _selectScreen(
+        o.type == 'Delivery' ? _deliveryIdx : _ordersIdx,
       ),
+    );
+  }
+
+  void _onNewMessage(InboxEvent e) {
+    if (!mounted) return;
+    final raw     = e.preview;
+    final preview = raw.length > 40 ? '${raw.substring(0, 40)}…' : raw;
+    _addToast(
+      id: 'msg_${e.customerId}',
+      isMessage: true,
+      message: 'New message from ${e.customerName}: $preview',
+      onView: () {
+        StaffConversationsScreen.requestOpen(e.customerId, e.customerName);
+        _selectScreen(_inboxIdx);
+      },
     );
   }
 
@@ -170,7 +227,6 @@ class _MainLayoutState extends State<MainLayout> {
 
   Future<void> _logout() async {
     await AuthService.signOut();
-    // _AuthGate's StreamBuilder detects sign-out and shows LoginScreen.
   }
 
   void _toggleTheme() {
@@ -219,8 +275,9 @@ class _MainLayoutState extends State<MainLayout> {
             overflow: TextOverflow.ellipsis)),
       ]);
 
-  // Indices of items shown in the bottom nav (Dashboard, Orders, Delivery, QR, Customers)
-  static const _bottomNavIndices = [0, 1, 3, 2, 5];
+  // Indices shown in the bottom nav (Dashboard, Orders, Delivery, Inbox, Customers).
+  // Inbox replaces QR Tracking; QR remains accessible via the drawer.
+  static const _bottomNavIndices = [0, 1, 3, 6, 5];
 
   @override
   Widget build(BuildContext context) {
@@ -230,7 +287,10 @@ class _MainLayoutState extends State<MainLayout> {
       bottomNavigationBar: isNarrow ? _buildBottomNav() : null,
       drawer: isNarrow ? _buildDrawer() : null,
       body: SafeArea(
-        child: isNarrow ? _buildMobileBody() : _buildDesktopBody(),
+        child: Stack(children: [
+          isNarrow ? _buildMobileBody() : _buildDesktopBody(),
+          if (_toasts.isNotEmpty) _buildToastLayer(isNarrow),
+        ]),
       ),
     );
   }
@@ -260,14 +320,38 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
+  // ── Toast layer ────────────────────────────────────────────────────────────
+
+  Widget _buildToastLayer(bool isNarrow) {
+    return Positioned(
+      top: 8,
+      right: 8,
+      left: isNarrow ? 8 : null,
+      width: isNarrow ? null : 360,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        // Reverse so newest (last in list) renders at the visual top.
+        children: _toasts.reversed.map((e) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _ToastWidget(
+            entry:        e,
+            onDismiss:    () => _removeToast(e.id),
+            onHoverEnter: () => e.pauseTimer(),
+            onHoverExit:  () => e.startTimer(() => _removeToast(e.id)),
+          ),
+        )).toList(),
+      ),
+    );
+  }
+
+  // ── Top bar ────────────────────────────────────────────────────────────────
+
   Widget _buildTopBar(bool isMobile) {
     return Container(
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        // Desktop top bar sits in the content column — match the content bg so
-        // the sidebar (surface) reads as the distinct panel, not the top bar.
-        // Mobile top bar stays surface to match the drawer.
         color: isMobile ? AppColors.surface : AppColors.bg,
         border: Border(bottom: BorderSide(color: AppColors.border)),
       ),
@@ -287,7 +371,6 @@ class _MainLayoutState extends State<MainLayout> {
             style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
-        // Theme toggle
         IconButton(
           icon: Icon(
             AppColors.isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
@@ -298,7 +381,6 @@ class _MainLayoutState extends State<MainLayout> {
           tooltip: AppColors.isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
         ),
         const SizedBox(width: 8),
-        // Avatar — tapping opens profile/logout menu
         PopupMenuButton<String>(
           offset: const Offset(0, 36),
           color: AppColors.surface,
@@ -306,7 +388,7 @@ class _MainLayoutState extends State<MainLayout> {
               borderRadius: BorderRadius.circular(8),
               side: BorderSide(color: AppColors.border)),
           onSelected: (val) {
-            if (val == 'logout') _logout();
+            if (val == 'logout')  _logout();
             if (val == 'profile') _showProfileDialog(context);
             if (val == 'sound') {
               NewOrderService.instance.setSoundEnabled(
@@ -372,6 +454,8 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
+  // ── Sidebar (desktop) ──────────────────────────────────────────────────────
+
   Widget _buildSidebar() {
     return Container(
       width: 200,
@@ -415,7 +499,6 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
-        // MAIN section: all items except the last 2 for admin (system items).
         ...List.generate(
           widget.role == 'admin' ? _navItems.length - 2 : _navItems.length,
           (i) => _sidebarItem(i),
@@ -471,15 +554,21 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
-  Widget _sidebarItem(int index) {
-    final item       = _navItems[index];
-    final isActive   = _selectedIndex == index;
+  int _badgeCountFor(int index) {
     final orderCount = NewOrderService.instance.unseenCount.value;
     final custCount  = NewCustomerService.instance.unseenCount.value;
-    final hasBadge   =
-        ((index == 1 || index == 3) && orderCount > 0) ||
-        (index == 5 && custCount > 0);
-    final badgeCount = index == 5 ? custCount : orderCount;
+    final inboxCount = NewInboxService.instance.unseenCount.value;
+    if (index == _ordersIdx || index == _deliveryIdx) return orderCount;
+    if (index == 5)          return custCount;
+    if (index == _inboxIdx)  return inboxCount;
+    return 0;
+  }
+
+  Widget _sidebarItem(int index) {
+    final item      = _navItems[index];
+    final isActive  = _selectedIndex == index;
+    final count     = _badgeCountFor(index);
+    final hasBadge  = count > 0;
     return GestureDetector(
       onTap: () => _selectScreen(index),
       child: Container(
@@ -504,7 +593,7 @@ class _MainLayoutState extends State<MainLayout> {
                     color: AppColors.accent,
                     borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Text('$badgeCount',
+                  child: Text('$count',
                       style: const TextStyle(fontSize: 9, color: Colors.white,
                           fontWeight: FontWeight.bold),
                       textAlign: TextAlign.center),
@@ -537,15 +626,13 @@ class _MainLayoutState extends State<MainLayout> {
     );
   }
 
+  // ── Drawer (mobile/tablet) ─────────────────────────────────────────────────
+
   Widget _drawerItem(int index) {
-    final item       = _navItems[index];
-    final isActive   = _selectedIndex == index;
-    final orderCount = NewOrderService.instance.unseenCount.value;
-    final custCount  = NewCustomerService.instance.unseenCount.value;
-    final hasBadge   =
-        ((index == 1 || index == 3) && orderCount > 0) ||
-        (index == 5 && custCount > 0);
-    final badgeCount = index == 5 ? custCount : orderCount;
+    final item      = _navItems[index];
+    final isActive  = _selectedIndex == index;
+    final count     = _badgeCountFor(index);
+    final hasBadge  = count > 0;
     return GestureDetector(
       onTap: () {
         _selectScreen(index);
@@ -574,7 +661,7 @@ class _MainLayoutState extends State<MainLayout> {
                     color: AppColors.accent,
                     borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Text('$badgeCount',
+                  child: Text('$count',
                       style: const TextStyle(fontSize: 9, color: Colors.white,
                           fontWeight: FontWeight.bold),
                       textAlign: TextAlign.center),
@@ -598,7 +685,6 @@ class _MainLayoutState extends State<MainLayout> {
       backgroundColor: AppColors.surface,
       child: SafeArea(
         child: Column(children: [
-          // Logo
           Container(
             height: 64,
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -622,7 +708,6 @@ class _MainLayoutState extends State<MainLayout> {
               ]),
             ]),
           ),
-          // User card
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -654,7 +739,6 @@ class _MainLayoutState extends State<MainLayout> {
             ]),
           ),
           const SizedBox(height: 4),
-          // MAIN section label
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             child: Align(
@@ -664,7 +748,6 @@ class _MainLayoutState extends State<MainLayout> {
                   fontWeight: FontWeight.w600)),
             ),
           ),
-          // Scrollable items
           Expanded(
             child: ListView(
               padding: EdgeInsets.zero,
@@ -687,7 +770,6 @@ class _MainLayoutState extends State<MainLayout> {
               ],
             ),
           ),
-          // Dark Mode toggle
           GestureDetector(
             onTap: _toggleTheme,
             child: Container(
@@ -706,7 +788,6 @@ class _MainLayoutState extends State<MainLayout> {
               ]),
             ),
           ),
-          // Logout
           GestureDetector(
             onTap: _logout,
             child: Container(
@@ -725,6 +806,8 @@ class _MainLayoutState extends State<MainLayout> {
       ),
     );
   }
+
+  // ── Bottom nav (mobile/tablet) ─────────────────────────────────────────────
 
   Widget _buildBottomNav() {
     return Container(
@@ -745,14 +828,10 @@ class _MainLayoutState extends State<MainLayout> {
           child: Row(
             children: _bottomNavIndices.map((navIdx) {
               if (navIdx >= _navItems.length) return const SizedBox.shrink();
-              final item       = _navItems[navIdx];
-              final isActive   = _selectedIndex == navIdx;
-              final orderCount = NewOrderService.instance.unseenCount.value;
-              final custCount  = NewCustomerService.instance.unseenCount.value;
-              final hasBadge   =
-                  ((navIdx == 1 || navIdx == 3) && orderCount > 0) ||
-                  (navIdx == 5 && custCount > 0);
-              final badgeCount = navIdx == 5 ? custCount : orderCount;
+              final item      = _navItems[navIdx];
+              final isActive  = _selectedIndex == navIdx;
+              final count     = _badgeCountFor(navIdx);
+              final hasBadge  = count > 0;
               return Expanded(
                 child: Semantics(
                   label: item.label,
@@ -776,7 +855,7 @@ class _MainLayoutState extends State<MainLayout> {
                           ),
                           child: hasBadge
                               ? Badge.count(
-                                  count: badgeCount,
+                                  count: count,
                                   child: Icon(item.icon, size: 22,
                                       color: isActive
                                           ? AppColors.accent
@@ -807,8 +886,130 @@ class _MainLayoutState extends State<MainLayout> {
   }
 }
 
+// ── Nav item ──────────────────────────────────────────────────────────────────
+
 class _NavItem {
   final IconData icon;
   final String label;
   const _NavItem({required this.icon, required this.label});
+}
+
+// ── Toast entry (timer holder) ────────────────────────────────────────────────
+
+class _ToastEntry {
+  final String id;
+  final bool isMessage;
+  final String message;
+  final VoidCallback? onView;
+  Timer? _timer;
+
+  _ToastEntry({
+    required this.id,
+    required this.isMessage,
+    required this.message,
+    this.onView,
+  });
+
+  void startTimer(VoidCallback onExpire) {
+    _timer?.cancel();
+    _timer = Timer(const Duration(seconds: 6), onExpire);
+  }
+
+  void pauseTimer() => _timer?.cancel();
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+// ── Toast widget ──────────────────────────────────────────────────────────────
+
+class _ToastWidget extends StatelessWidget {
+  final _ToastEntry  entry;
+  final VoidCallback onDismiss;
+  final VoidCallback onHoverEnter;
+  final VoidCallback onHoverExit;
+
+  const _ToastWidget({
+    required this.entry,
+    required this.onDismiss,
+    required this.onHoverEnter,
+    required this.onHoverExit,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => onHoverEnter(),
+      onExit:  (_) => onHoverExit(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.border),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(children: [
+          Container(
+            width: 34, height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(
+              entry.isMessage
+                  ? Icons.chat_bubble_rounded
+                  : Icons.shopping_bag_rounded,
+              color: AppColors.accent, size: 17,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              entry.message,
+              style: TextStyle(
+                  fontSize: 12,
+                  color: AppColors.text,
+                  fontWeight: FontWeight.w500),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          if (entry.onView != null)
+            GestureDetector(
+              onTap: () { onDismiss(); entry.onView!(); },
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text('View',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: AppColors.onAccent,
+                        fontWeight: FontWeight.w600)),
+              ),
+            ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            onTap: onDismiss,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.close, size: 14, color: AppColors.muted),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
 }

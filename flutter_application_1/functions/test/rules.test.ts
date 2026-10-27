@@ -1594,6 +1594,42 @@ describe('conversations/{customerId}', () => {
       }),
     );
   });
+
+  // unreadByStaff write restrictions
+  it('allow: customer can set unreadByStaff to true', async () => {
+    await seedConv();
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'conversations', UID.cust), {
+        lastMessage: 'new message', unreadByStaff: true,
+      }),
+    );
+  });
+
+  it('deny: customer cannot set unreadByStaff to false', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'conversations', UID.cust), {
+        customerId: UID.cust, lastMessage: 'hi', unreadByStaff: true,
+      });
+    });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'conversations', UID.cust), {
+        unreadByStaff: false,
+      }),
+    );
+  });
+
+  it('allow: staff can set unreadByStaff to false', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'conversations', UID.cust), {
+        customerId: UID.cust, lastMessage: 'hi', unreadByStaff: true,
+      });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'conversations', UID.cust), {
+        unreadByStaff: false,
+      }),
+    );
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════

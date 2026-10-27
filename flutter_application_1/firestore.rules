@@ -357,8 +357,14 @@ service cloud.firestore {
         (request.auth.uid == customerId &&
          request.resource.data.customerId == request.auth.uid)
       );
-      allow update: if isSignedIn() &&
-                       (request.auth.uid == customerId || isAdminOrStaff());
+      // Customer may update their own conversation doc EXCEPT they may not
+      // reset unreadByStaff to false (only staff/admin resets that flag).
+      allow update: if isSignedIn() && (
+        isAdminOrStaff() ||
+        (request.auth.uid == customerId &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['unreadByStaff']) ||
+          request.resource.data.unreadByStaff == true))
+      );
       allow delete: if isAdmin();
 
       // Messages — append-only; no edits or deletes.

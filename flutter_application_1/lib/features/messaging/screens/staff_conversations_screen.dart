@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/new_inbox_service.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 
 // Quick-reply templates — tap fills the input (staff can edit before sending).
@@ -23,6 +24,18 @@ const _kQuickReplies = [
 class StaffConversationsScreen extends StatefulWidget {
   final String role;
   const StaffConversationsScreen({super.key, this.role = 'admin'});
+
+  // ── Deep-link from inbox toast ──────────────────────────────────────────
+  static String? _pendingOpenId;
+  static String? _pendingOpenName;
+
+  /// Called by MainLayout when the user taps "View" on an inbox toast.
+  /// The next build of this screen will open that conversation.
+  static void requestOpen(String customerId, String name) {
+    _pendingOpenId   = customerId;
+    _pendingOpenName = name;
+  }
+
   @override
   State<StaffConversationsScreen> createState() =>
       _StaffConversationsScreenState();
@@ -60,6 +73,7 @@ class _StaffConversationsScreenState
   }
 
   void _openConversation(String customerId, String customerName) {
+    NewInboxService.instance.markRead(customerId);
     setState(() {
       _openId   = customerId;
       _openName = customerName;
@@ -70,6 +84,19 @@ class _StaffConversationsScreenState
 
   @override
   Widget build(BuildContext context) {
+    // Handle deep-link open request from inbox toast.
+    if (StaffConversationsScreen._pendingOpenId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final cid  = StaffConversationsScreen._pendingOpenId;
+        final name = StaffConversationsScreen._pendingOpenName;
+        if (cid == null) return;
+        StaffConversationsScreen._pendingOpenId   = null;
+        StaffConversationsScreen._pendingOpenName = null;
+        _openConversation(cid, name ?? 'Customer');
+      });
+    }
+
     final isDesktop = MediaQuery.of(context).size.width >= 768;
 
     if (isDesktop) {
