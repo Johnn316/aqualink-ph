@@ -2008,3 +2008,180 @@ describe('orders — customer quantity limit (max 10)', () => {
     );
   });
 });
+
+// ══ stamps field on customers/{id} ═══════════════════════════════════════════
+
+describe('customers/{id} stamps field', () => {
+  beforeEach(seed);
+
+  it('deny: customer cannot write stamps to own doc', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { stamps: 999 }),
+    );
+  });
+
+  it('deny: customer cannot decrease stamps (blocked field)', async () => {
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'customers', UID.cust), { stamps: 0 }),
+    );
+  });
+
+  it('deny: admin cannot write stamps field from client', async () => {
+    await assertFails(
+      updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { stamps: 100 }),
+    );
+  });
+
+  it('deny: staff cannot write stamps field from client', async () => {
+    await assertFails(
+      updateDoc(doc(asStaff().firestore(), 'customers', UID.cust), { stamps: 100 }),
+    );
+  });
+
+  it('allow: admin can update other customer fields', async () => {
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'customers', UID.cust), { type: 'VIP' }),
+    );
+  });
+});
+
+// ══ customers/{id}/stampLog/{entry} ══════════════════════════════════════════
+
+describe('customers/{id}/stampLog/{entry}', () => {
+  beforeEach(seed);
+
+  it('allow: customer reads own stampLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust, 'stampLog', 's1'), {
+        type: 'earned', stamps: 2,
+      });
+    });
+    await assertSucceeds(
+      getDoc(doc(asCust().firestore(), 'customers', UID.cust, 'stampLog', 's1')),
+    );
+  });
+
+  it('deny: customer reads other customer stampLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust2, 'stampLog', 's1'), {
+        type: 'earned', stamps: 2,
+      });
+    });
+    await assertFails(
+      getDoc(doc(asCust().firestore(), 'customers', UID.cust2, 'stampLog', 's1')),
+    );
+  });
+
+  it('allow: admin reads stampLog', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'customers', UID.cust, 'stampLog', 's1'), {
+        type: 'earned', stamps: 2,
+      });
+    });
+    await assertSucceeds(
+      getDoc(doc(asAdmin().firestore(), 'customers', UID.cust, 'stampLog', 's1')),
+    );
+  });
+
+  it('deny: customer cannot create stampLog entry', async () => {
+    await assertFails(
+      addDoc(collection(asCust().firestore(), 'customers', UID.cust, 'stampLog'), {
+        type: 'earned', stamps: 5,
+      }),
+    );
+  });
+
+  it('deny: admin cannot create stampLog entry from client', async () => {
+    await assertFails(
+      addDoc(collection(asAdmin().firestore(), 'customers', UID.cust, 'stampLog'), {
+        type: 'earned', stamps: 5,
+      }),
+    );
+  });
+
+  it('deny: staff cannot create stampLog entry from client', async () => {
+    await assertFails(
+      addDoc(collection(asStaff().firestore(), 'customers', UID.cust, 'stampLog'), {
+        type: 'earned', stamps: 5,
+      }),
+    );
+  });
+});
+
+// ══ stampsAwarded field on orders/{orderId} ═══════════════════════════════════
+
+describe('orders stampsAwarded field', () => {
+  beforeEach(seed);
+
+  async function seedPaidOrder(id: string) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', id), {
+        customerId: UID.cust, status: 'Delivered', paymentStatus: 'Paid',
+        isHistorical: false, quantity: 2, amount: 70,
+      });
+    });
+  }
+
+  it('deny: admin cannot write stampsAwarded on order', async () => {
+    await seedPaidOrder('ord-sa-1');
+    await assertFails(
+      updateDoc(doc(asAdmin().firestore(), 'orders', 'ord-sa-1'), {
+        stampsAwarded: true,
+      }),
+    );
+  });
+
+  it('deny: staff cannot write stampsAwarded on order', async () => {
+    await seedPaidOrder('ord-sa-2');
+    await assertFails(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord-sa-2'), {
+        stampsAwarded: true,
+      }),
+    );
+  });
+
+  it('allow: admin can update other order fields', async () => {
+    await seedPaidOrder('ord-sa-3');
+    await assertSucceeds(
+      updateDoc(doc(asAdmin().firestore(), 'orders', 'ord-sa-3'), {
+        status: 'Completed',
+      }),
+    );
+  });
+});
+
+// ══ config/rewards ═══════════════════════════════════════════════════════════
+
+describe('config/rewards', () => {
+  beforeEach(seed);
+
+  it('allow: admin can write config/rewards', async () => {
+    await assertSucceeds(
+      setDoc(doc(asAdmin().firestore(), 'config', 'rewards'), {
+        refill: 50, newGallon: 350, halfRefill: 30,
+        smallBottle500ml: 15, largeBottle1L: 25,
+      }),
+    );
+  });
+
+  it('deny: staff cannot write config/rewards', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'config', 'rewards'), { refill: 50 }),
+    );
+  });
+
+  it('deny: customer cannot write config/rewards', async () => {
+    await assertFails(
+      setDoc(doc(asCust().firestore(), 'config', 'rewards'), { refill: 50 }),
+    );
+  });
+
+  it('allow: signed-in user can read config/rewards', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'rewards'), { refill: 50 });
+    });
+    await assertSucceeds(
+      getDoc(doc(asCust().firestore(), 'config', 'rewards')),
+    );
+  });
+});

@@ -4,6 +4,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
+import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 
 class FirestoreService {
   static final _db = FirebaseFirestore.instance;
@@ -594,13 +595,10 @@ class FirestoreService {
     });
   }
 
-  /// Redeems loyalty points via the redeemRewardOrder Cloud Function.
-  ///
-  /// The CF runs the transaction server-side (verify + deduct + order create)
-  /// so Firestore rules never need to allow paymentStatus:'Paid' from the client.
+  /// Redeems a stamp reward via the redeemRewardOrder Cloud Function.
+  /// The CF reads the stamp cost server-side from config/rewards.
   static Future<void> redeemRewardOrder({
     required String rewardItem,
-    required int    pointsCost,
     required String orderType,
     required String deliveryAddress,
     String notes = '',
@@ -609,7 +607,6 @@ class FirestoreService {
         .httpsCallable('redeemRewardOrder');
     await callable.call(<String, dynamic>{
       'rewardItem':      rewardItem,
-      'pointsCost':      pointsCost,
       'orderType':       orderType,
       'deliveryAddress': deliveryAddress,
       'notes':           notes,
@@ -1150,5 +1147,28 @@ class FirestoreService {
         'updatedAt':        FieldValue.serverTimestamp(),
         'updatedBy':        uid,
         'updatedByName':    byName ?? 'Admin',
+      });
+
+  // ── Stamp costs ────────────────────────────────────────────────────────────
+
+  /// Live stamp costs; initialized to defaults, updated by initStamps().
+  static final ValueNotifier<StampCosts> stampsNotifier =
+      ValueNotifier(StampCosts.defaults());
+  static StreamSubscription<DocumentSnapshot>? _stampsSub;
+
+  /// Starts a live stream of config/rewards. Call once after Firebase.initializeApp().
+  static void initStamps() {
+    _stampsSub?.cancel();
+    _stampsSub = _db.doc('config/rewards').snapshots().listen((snap) {
+      final data = snap.data();
+      if (data != null) stampsNotifier.value = StampCosts.fromMap(data);
+    }, onError: (_) {});
+  }
+
+  static Future<void> saveStampCosts(StampCosts costs, String uid) =>
+      _db.doc('config/rewards').set({
+        ...costs.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        'updatedBy': uid,
       });
 }

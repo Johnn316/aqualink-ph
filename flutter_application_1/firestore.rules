@@ -112,13 +112,16 @@ service cloud.firestore {
                         request.resource.data.termsVersion is string)
                      );
       allow update: if isSignedIn() && (
-        isAdminOrStaff() ||
+        // Admin/staff can update customer docs EXCEPT stamps (CF-only via Admin SDK).
+        (isAdminOrStaff() &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stamps'])) ||
         (request.auth.uid == customerId &&
          // H-3: type/createdAt are admin-managed — blocked from self-update.
+         // stamps: CF-only field — blocked from all client writes.
          // L-3: email/contact format guards.
          !request.resource.data.diff(resource.data)
            .affectedKeys().hasAny(['verified', 'termsAcceptedAt', 'termsVersion',
-                                   'type', 'createdAt']) &&
+                                   'type', 'createdAt', 'stamps']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||
@@ -156,6 +159,14 @@ service cloud.firestore {
         allow read:   if isSignedIn() &&
                          (request.auth.uid == customerId || isAdminOrStaff());
         allow create: if isAdminOrStaff();
+      }
+
+      // Stamp log — written exclusively by Cloud Functions (Admin SDK, bypasses rules).
+      // Customer and admin/staff can read; no client writes ever.
+      match /stampLog/{entryId} {
+        allow read:   if isSignedIn() &&
+                         (request.auth.uid == customerId || isAdminOrStaff());
+        allow write:  if false;
       }
     }
 
@@ -204,7 +215,9 @@ service cloud.firestore {
           (request.resource.data.get('gcashRefNumber', '') is string &&
            request.resource.data.get('gcashRefNumber', '').size() > 0)))
       );
-      allow update: if isAdminOrStaff() ||
+      allow update: if (isAdminOrStaff() &&
+                        // stampsAwarded is written only by the awardStampsForOrder CF.
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded'])) ||
         // Customer may cancel their own order while it is still Pending.
         // Only the cancel fields may change; no other fields are touched.
         (isCustomer() &&

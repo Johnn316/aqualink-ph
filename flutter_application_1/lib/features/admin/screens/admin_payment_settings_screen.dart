@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
+import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 
 // JS interop for the canvas resize helper defined in web/index.html.
@@ -43,6 +44,15 @@ class _AdminPaymentSettingsScreenState
   bool    _pricingSaving = false;
   String? _pricingError;
 
+  // ── Stamp rewards state ────────────────────────────────────────────────────
+  final _stSmallBottleCtrl = TextEditingController();
+  final _stLargeBottleCtrl = TextEditingController();
+  final _stHalfRefillCtrl  = TextEditingController();
+  final _stRefillCtrl      = TextEditingController();
+  final _stNewGallonCtrl   = TextEditingController();
+  bool    _stampsSaving = false;
+  String? _stampsError;
+
   // ── GCash / station contact state ─────────────────────────────────────────
   final _nameCtrl           = TextEditingController();
   final _numberCtrl         = TextEditingController();
@@ -62,7 +72,9 @@ class _AdminPaymentSettingsScreenState
     super.initState();
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
+    FirestoreService.stampsNotifier.addListener(_onStamps);
     _initPricingControllers();
+    _initStampControllers();
     _load();
   }
 
@@ -70,6 +82,7 @@ class _AdminPaymentSettingsScreenState
   void dispose() {
     themeNotifier.removeListener(_onTheme);
     FirestoreService.pricingNotifier.removeListener(_onPricing);
+    FirestoreService.stampsNotifier.removeListener(_onStamps);
     _refillCtrl.dispose();
     _halfRefillCtrl.dispose();
     _newGallonCtrl.dispose();
@@ -81,11 +94,69 @@ class _AdminPaymentSettingsScreenState
     _nameCtrl.dispose();
     _numberCtrl.dispose();
     _stationContactCtrl.dispose();
+    _stSmallBottleCtrl.dispose();
+    _stLargeBottleCtrl.dispose();
+    _stHalfRefillCtrl.dispose();
+    _stRefillCtrl.dispose();
+    _stNewGallonCtrl.dispose();
     super.dispose();
   }
 
   void _onTheme()   => setState(() {});
   void _onPricing() => setState(() {});
+  void _onStamps()  => setState(() {});
+
+  void _initStampControllers() {
+    final s = FirestoreService.stampsNotifier.value;
+    _stSmallBottleCtrl.text = '${s.smallBottle500ml}';
+    _stLargeBottleCtrl.text = '${s.largeBottle1L}';
+    _stHalfRefillCtrl.text  = '${s.halfRefill}';
+    _stRefillCtrl.text      = '${s.refill}';
+    _stNewGallonCtrl.text   = '${s.newGallon}';
+  }
+
+  int? _parseStamps(String s) {
+    final v = int.tryParse(s.trim());
+    if (v == null || v < 1 || v > 1000) return null;
+    return v;
+  }
+
+  bool get _stampsValid =>
+      _parseStamps(_stSmallBottleCtrl.text) != null &&
+      _parseStamps(_stLargeBottleCtrl.text) != null &&
+      _parseStamps(_stHalfRefillCtrl.text) != null &&
+      _parseStamps(_stRefillCtrl.text) != null &&
+      _parseStamps(_stNewGallonCtrl.text) != null;
+
+  Future<void> _saveStamps() async {
+    if (!_stampsValid) return;
+    setState(() { _stampsSaving = true; _stampsError = null; });
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+      await FirestoreService.saveStampCosts(
+        StampCosts(
+          smallBottle500ml: _parseStamps(_stSmallBottleCtrl.text)!,
+          largeBottle1L:    _parseStamps(_stLargeBottleCtrl.text)!,
+          halfRefill:       _parseStamps(_stHalfRefillCtrl.text)!,
+          refill:           _parseStamps(_stRefillCtrl.text)!,
+          newGallon:        _parseStamps(_stNewGallonCtrl.text)!,
+        ),
+        uid,
+      );
+      if (mounted) {
+        setState(() => _stampsSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Stamp costs updated.'),
+          backgroundColor: AppColors.accent2,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() { _stampsSaving = false; _stampsError = 'Save failed: $e'; });
+      }
+    }
+  }
 
   void _initPricingControllers() {
     final p = FirestoreService.pricingNotifier.value;
@@ -700,6 +771,78 @@ class _AdminPaymentSettingsScreenState
               ),
             ),
 
+            const SizedBox(height: 32),
+            Divider(color: AppColors.border),
+            const SizedBox(height: 24),
+
+            // ── Rewards header ───────────────────────────────────────────
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: AppColors.warn.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.star_rounded,
+                    color: AppColors.warn, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Stamp Rewards',
+                    style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
+                Text('Stamp costs for reward redemptions (1–1000)',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ])),
+            ]),
+
+            const SizedBox(height: 16),
+
+            // ── Rewards card ─────────────────────────────────────────────
+            _card(children: [
+              _stampField('Small Bottle 500ml', _stSmallBottleCtrl),
+              const SizedBox(height: 12),
+              _stampField('Large Bottle 1L',    _stLargeBottleCtrl),
+              const SizedBox(height: 12),
+              _stampField('Half Refill',        _stHalfRefillCtrl),
+              const SizedBox(height: 12),
+              _stampField('Refill (5-gal)',     _stRefillCtrl),
+              const SizedBox(height: 12),
+              _stampField('New Gallon (5-gal)', _stNewGallonCtrl),
+              if (_stampsError != null) ...[
+                const SizedBox(height: 8),
+                Text(_stampsError!,
+                    style: TextStyle(fontSize: 11, color: AppColors.danger)),
+              ],
+            ]),
+
+            const SizedBox(height: 16),
+
+            // ── Save Stamps button ───────────────────────────────────────
+            SizedBox(
+              height: 44,
+              child: ElevatedButton(
+                onPressed: _stampsValid && !_stampsSaving ? _saveStamps : null,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.warn,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor:
+                      AppColors.warn.withValues(alpha: 0.4),
+                  elevation: 0,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                ),
+                child: _stampsSaving
+                    ? const SizedBox(
+                        width: 18, height: 18,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white))
+                    : const Text('Save Stamp Costs',
+                        style: TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 13)),
+              ),
+            ),
+
             const SizedBox(height: 40),
           ],
         ),
@@ -738,6 +881,31 @@ class _AdminPaymentSettingsScreenState
           decoration: _inputDecor('0.00').copyWith(
             prefixText: '₱ ',
             prefixStyle: TextStyle(fontSize: 13, color: AppColors.muted),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _stampField(String label, TextEditingController ctrl) => Row(
+    children: [
+      Expanded(
+        flex: 3,
+        child: Text(label,
+            style: TextStyle(fontSize: 12, color: AppColors.text2)),
+      ),
+      Expanded(
+        flex: 2,
+        child: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          style: TextStyle(fontSize: 14, color: AppColors.text,
+              fontFeatures: const [FontFeature('tnum')]),
+          onChanged: (_) => setState(() {}),
+          decoration: _inputDecor('1–1000').copyWith(
+            suffixText: 'stamps',
+            suffixStyle: TextStyle(fontSize: 11, color: AppColors.muted),
           ),
         ),
       ),

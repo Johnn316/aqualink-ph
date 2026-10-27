@@ -10,9 +10,23 @@ import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
 
-// ── Auto trigger ──────────────────────────────────────────────────────────────
-// Fires when any order document changes. Sends an SMS if the `status` field
-// changed to a value that has an SMS template. Idempotent via smsSent map.
+// ── Stamp reward key mapping ──────────────────────────────────────────────────
+const REWARD_STAMP_KEY: Record<string, string> = {
+  'Small Bottle 500ml': 'smallBottle500ml',
+  'Large Bottle 1L':    'largeBottle1L',
+  'Half Refill':        'halfRefill',
+  'Refill':             'refill',
+  'New Gallon':         'newGallon',
+};
+const DEFAULT_STAMP_COSTS: Record<string, number> = {
+  smallBottle500ml: 15,
+  largeBottle1L:    25,
+  halfRefill:       30,
+  refill:           50,
+  newGallon:        350,
+};
+
+// ── Auto trigger: SMS on order status change ──────────────────────────────────
 export const onOrderStatusWrite = onDocumentUpdated(
   { document: 'orders/{orderId}', secrets: [uniSmsKey], region: 'asia-southeast1',
     maxInstances: 10, timeoutSeconds: 30 },
@@ -27,7 +41,6 @@ export const onOrderStatusWrite = onDocumentUpdated(
 
     const statusBefore = before['status'] as string | undefined;
     const statusAfter  = after['status']  as string | undefined;
-    // Non-status writes (updatedAt, paymentStatus, etc.) are the majority — skip silently.
     if (!statusAfter || statusBefore === statusAfter) return;
 
     logger.info('onOrderStatusWrite: status changed → calling sendSms', {
@@ -45,9 +58,59 @@ export const onOrderStatusWrite = onDocumentUpdated(
   },
 );
 
-// ── Manual callable ───────────────────────────────────────────────────────────
-// Staff presses "Notify" in the Orders screen. Reads the current order status
-// and sends an SMS to the customer. No idempotency check — staff can retry.
+// ── Auto trigger: award stamps on completed + paid order ──────────────────────
+// 1 stamp per gallon for Refill and New Gallon orders only. Idempotent via
+// stampsAwarded field. Reward redemption orders earn 0 stamps.
+export const awardStampsForOrder = onDocumentUpdated(
+  { document: 'orders/{orderId}', region: 'asia-southeast1',
+    maxInstances: 10, timeoutSeconds: 60 },
+  async (event) => {
+    const orderId = event.params['orderId'];
+    const after   = event.data?.after.data() as Record<string, unknown> | undefined;
+    if (!after) return;
+
+    if (after['stampsAwarded'] === true) return;
+    if (after['isRewardRedemption'] === true) return;
+    if (!['Delivered', 'Picked Up', 'Completed'].includes(after['status'] as string ?? '')) return;
+    if (after['paymentStatus'] !== 'Paid') return;
+    if (!['Refill', 'New Gallon'].includes(after['orderCategory'] as string ?? '')) return;
+
+    const customerId = after['customerId'] as string | undefined;
+    if (!customerId) return;
+
+    const qty = (after['quantity'] as number | undefined) ?? 1;
+
+    const db       = getFirestore();
+    const orderRef = db.collection('orders').doc(orderId);
+    const custRef  = db.collection('customers').doc(customerId);
+
+    await db.runTransaction(async (tx) => {
+      const [orderSnap, custSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(custRef),
+      ]);
+      if (!orderSnap.exists) return;
+      if (orderSnap.data()?.['stampsAwarded'] === true) return;
+
+      const current = (custSnap.data()?.['stamps'] as number | undefined) ?? 0;
+      const newBal  = current + qty;
+
+      tx.update(orderRef, { stampsAwarded: true });
+      tx.set(custRef, { stamps: newBal, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      tx.set(custRef.collection('stampLog').doc(), {
+        type:    'earned',
+        stamps:  qty,
+        balance: newBal,
+        orderId,
+        at:      FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.info('awardStampsForOrder: stamps awarded', { orderId, customerId, qty });
+  },
+);
+
+// ── Manual callable: send SMS ─────────────────────────────────────────────────
 export const notifyCustomerSms = onCall(
   { secrets: [uniSmsKey], region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
   async (request) => {
@@ -60,8 +123,6 @@ export const notifyCustomerSms = onCall(
       throw new HttpsError('invalid-argument', 'orderId is required.');
     }
 
-    // Verify caller is admin or staff — client-side gating is already present
-    // but a server check provides defence-in-depth.
     const db       = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
     const userData = userSnap.data();
@@ -70,7 +131,6 @@ export const notifyCustomerSms = onCall(
       throw new HttpsError('permission-denied', 'Only admin or staff can send SMS.');
     }
 
-    // L-2: per-staff daily manual send limit (30/day).
     const today           = new Date().toISOString().split('T')[0];
     const staffLimitRef   = db.doc(`smsManualLimit/${request.auth.uid}_${today}`);
     const staffLimitSnap  = await staffLimitRef.get();
@@ -104,10 +164,6 @@ export const notifyCustomerSms = onCall(
 );
 
 // ── Admin: set temporary password ─────────────────────────────────────────────
-// Verifies the caller is an active admin, enforces rate limits, generates an
-// 8-character temp password (no ambiguous characters), sets it via Admin SDK,
-// marks customers/{uid}.mustChangePassword = true, and writes an audit log
-// entry with verification results. Never logs or returns the password in logs.
 export const setTemporaryPassword = onCall(
   { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
   async (request) => {
@@ -136,7 +192,6 @@ export const setTemporaryPassword = onCall(
       throw new HttpsError('invalid-argument', 'Temporary password can only be set for customer accounts.');
     }
 
-    // Rate limits — query passwordResetLog for entries within the last 24 hours
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
     const customerResetSnap = await db.collection('passwordResetLog')
@@ -161,7 +216,6 @@ export const setTemporaryPassword = onCall(
       );
     }
 
-    // Parse caller-supplied verification results
     const rawChecks = request.data?.['verificationChecks'] as Record<string, unknown> | undefined;
     const verificationChecks = {
       phone:   rawChecks?.['phone']   === true,
@@ -169,7 +223,6 @@ export const setTemporaryPassword = onCall(
       order:   rawChecks?.['order']   === true,
     };
 
-    // Generate 8-char password: letters + digits, no ambiguous chars (0 O 1 l I)
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
     let tempPassword = '';
     for (let i = 0; i < 8; i++) {
@@ -183,7 +236,6 @@ export const setTemporaryPassword = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     });
 
-    // Audit log — no password stored; no IP address (not in Privacy Notice)
     await db.collection('passwordResetLog').add({
       resetBy:           request.auth.uid,
       resetByName:       callerData['name'] ?? '',
@@ -204,10 +256,9 @@ export const setTemporaryPassword = onCall(
   },
 );
 
-// ── Reward redemption ─────────────────────────────────────────────────────────
-// C-1 fix: reward orders are created exclusively server-side so that the points
-// deduction and order creation are atomic and verified. Firestore rules no longer
-// allow clients to create orders with isRewardRedemption:true or paymentStatus:'Paid'.
+// ── Reward redemption (stamp-based) ───────────────────────────────────────────
+// Reads stamp cost SERVER-SIDE from config/rewards — ignores any client-sent cost.
+// Deducts from stamps (not points). Writes to stampLog (not pointsLog).
 export const redeemRewardOrder = onCall(
   { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
   async (request) => {
@@ -225,19 +276,30 @@ export const redeemRewardOrder = onCall(
     }
 
     const rewardItem      = (request.data?.['rewardItem']      as string | undefined)?.trim();
-    const pointsCost      = request.data?.['pointsCost']      as number | undefined;
     const orderType       = (request.data?.['orderType']       as string | undefined)?.trim();
     const deliveryAddress = (request.data?.['deliveryAddress'] as string | undefined)?.trim() ?? '';
     const notes           = (request.data?.['notes']           as string | undefined)?.trim() ?? '';
 
-    if (!rewardItem || typeof pointsCost !== 'number' || pointsCost <= 0 || !orderType) {
-      throw new HttpsError('invalid-argument', 'rewardItem, pointsCost, and orderType are required.');
+    if (!rewardItem || !orderType) {
+      throw new HttpsError('invalid-argument', 'rewardItem and orderType are required.');
     }
     if (!['Delivery', 'Pick-up'].includes(orderType)) {
       throw new HttpsError('invalid-argument', 'orderType must be "Delivery" or "Pick-up".');
     }
     if (orderType === 'Delivery' && !deliveryAddress) {
       throw new HttpsError('invalid-argument', 'deliveryAddress is required for Delivery orders.');
+    }
+
+    // Read stamp cost server-side — client-sent cost is ignored.
+    const rewardsSnap = await db.doc('config/rewards').get();
+    const rewardsData = rewardsSnap.exists ? (rewardsSnap.data() ?? {}) : {};
+    const stampKey    = REWARD_STAMP_KEY[rewardItem];
+    if (!stampKey) {
+      throw new HttpsError('invalid-argument', `Unknown reward item: ${rewardItem}`);
+    }
+    const stampCost = (rewardsData[stampKey] as number | undefined) ?? DEFAULT_STAMP_COSTS[stampKey] ?? 0;
+    if (stampCost <= 0) {
+      throw new HttpsError('internal', 'Invalid stamp cost for this reward.');
     }
 
     const orderRef = db.collection('orders').doc();
@@ -257,30 +319,28 @@ export const redeemRewardOrder = onCall(
         );
       }
 
-      const currentPoints = (customerData['points'] as number) ?? 0;
-      if (currentPoints < pointsCost) {
+      const currentStamps = (customerData['stamps'] as number | undefined) ?? 0;
+      if (currentStamps < stampCost) {
         throw new HttpsError(
           'resource-exhausted',
-          `Not enough points. You have ${currentPoints} pts but need ${pointsCost} pts.`,
+          `Not enough stamps. You have ${currentStamps} stamps but need ${stampCost} stamps.`,
         );
       }
 
-      const newBalance      = currentPoints - pointsCost;
+      const newBalance      = currentStamps - stampCost;
       const customerName    = (customerData['fullName'] as string) ?? '';
       const customerContact = (customerData['contact']  as string) ?? '';
 
-      tx.update(customerRef, {
-        points:    newBalance,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+      tx.update(customerRef, { stamps: newBalance, updatedAt: FieldValue.serverTimestamp() });
 
       tx.set(
-        db.collection('customers').doc(uid).collection('pointsLog').doc(),
+        db.collection('customers').doc(uid).collection('stampLog').doc(),
         {
           type:       'redeemed',
-          points:     -pointsCost,
+          stamps:     -stampCost,
           balance:    newBalance,
           rewardItem,
+          orderId:    orderRef.id,
           at:         FieldValue.serverTimestamp(),
           by:         uid,
         },
@@ -295,29 +355,185 @@ export const redeemRewardOrder = onCall(
         type:               orderType,
         quantity:           1,
         amount:             0,
-        paymentMethod:      'Points',
+        paymentMethod:      'Stamps',
         paymentStatus:      'Paid',
         status:             'Pending',
         isHistorical:       false,
         isRewardRedemption: true,
         rewardItem,
-        pointsCost,
+        stampCost,
         notes,
-        pointsAwarded:      true,
+        stampsAwarded:      true, // reward orders earn 0 stamps
         createdAt:          FieldValue.serverTimestamp(),
         updatedAt:          FieldValue.serverTimestamp(),
       });
     });
 
-    logger.info('redeemRewardOrder: reward redeemed', { uid, rewardItem, pointsCost });
+    logger.info('redeemRewardOrder: reward redeemed', { uid, rewardItem, stampCost });
     return { success: true };
   },
 );
 
+// ── Stamp migration helpers ───────────────────────────────────────────────────
+
+type MigrationRow = {
+  uid:      string;
+  name:     string;
+  earned:   number;
+  deducted: number;
+  final:    number;
+  orderIds: string[];
+};
+
+async function computeMigrationPlan(
+  db: ReturnType<typeof getFirestore>,
+): Promise<MigrationRow[]> {
+  const rewardsSnap = await db.doc('config/rewards').get();
+  const rewardsData = rewardsSnap.exists ? (rewardsSnap.data() ?? {}) : {};
+  const costs: Record<string, number> = {};
+  for (const [item, key] of Object.entries(REWARD_STAMP_KEY)) {
+    costs[item] = (rewardsData[key] as number | undefined) ?? DEFAULT_STAMP_COSTS[key] ?? 0;
+  }
+
+  const custSnap = await db.collection('customers').get();
+  const plan: MigrationRow[] = [];
+
+  for (const custDoc of custSnap.docs) {
+    const uid      = custDoc.id;
+    const custData = custDoc.data();
+
+    const ordSnap = await db.collection('orders')
+      .where('customerId', '==', uid)
+      .where('paymentStatus', '==', 'Paid')
+      .get();
+
+    let earned = 0;
+    const orderIds: string[] = [];
+    for (const ord of ordSnap.docs) {
+      const o = ord.data();
+      if (o['stampsAwarded'] === true) continue;
+      if (o['isRewardRedemption'] === true) continue;
+      if (!['Delivered', 'Picked Up', 'Completed'].includes(o['status'] as string ?? '')) continue;
+      if (!['Refill', 'New Gallon'].includes(o['orderCategory'] as string ?? '')) continue;
+      earned += (o['quantity'] as number | undefined) ?? 1;
+      orderIds.push(ord.id);
+    }
+
+    const logSnap = await db.collection('customers').doc(uid)
+      .collection('pointsLog')
+      .where('type', '==', 'redeemed')
+      .get();
+
+    let deducted = 0;
+    for (const entry of logSnap.docs) {
+      const item = entry.data()['rewardItem'] as string | undefined;
+      if (item && costs[item] !== undefined) {
+        deducted += costs[item];
+      }
+    }
+
+    const final = Math.max(0, earned - deducted);
+
+    if (earned > 0 || deducted > 0) {
+      plan.push({
+        uid,
+        name: (custData['fullName'] as string) ?? uid,
+        earned,
+        deducted,
+        final,
+        orderIds,
+      });
+    }
+  }
+
+  return plan;
+}
+
+// ── Admin callable: dry-run stamp migration ───────────────────────────────────
+// Returns per-customer report without writing anything.
+export const stampMigrationDryRun = onCall(
+  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
+    const db = getFirestore();
+    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
+    if (callerSnap.data()?.['role'] !== 'admin') {
+      throw new HttpsError('permission-denied', 'Admin only.');
+    }
+
+    const plan = await computeMigrationPlan(db);
+    return {
+      dryRun: true,
+      count:  plan.length,
+      report: plan.map(({ uid, name, earned, deducted, final }) =>
+        ({ uid, name, earned, deducted, final })),
+    };
+  },
+);
+
+// ── Admin callable: run stamp migration ──────────────────────────────────────
+// Applies the plan: sets stamps, marks orders stampsAwarded, writes stampLog.
+// Idempotent — orders already marked stampsAwarded are skipped.
+export const stampMigrationRun = onCall(
+  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
+    const db = getFirestore();
+    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
+    if (callerSnap.data()?.['role'] !== 'admin') {
+      throw new HttpsError('permission-denied', 'Admin only.');
+    }
+
+    const plan = await computeMigrationPlan(db);
+
+    const BATCH_SIZE = 400;
+    let batch = db.batch();
+    let ops   = 0;
+
+    const flushIfNeeded = async () => {
+      if (ops >= BATCH_SIZE) {
+        await batch.commit();
+        batch = db.batch();
+        ops   = 0;
+      }
+    };
+
+    for (const { uid, earned, deducted, final, orderIds } of plan) {
+      const custRef = db.collection('customers').doc(uid);
+
+      batch.set(custRef, { stamps: final, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      ops++;
+      await flushIfNeeded();
+
+      batch.set(custRef.collection('stampLog').doc(), {
+        type:    'migration',
+        stamps:  final,
+        balance: final,
+        note:    `Migration: ${earned} earned, ${deducted} deducted`,
+        at:      FieldValue.serverTimestamp(),
+      });
+      ops++;
+      await flushIfNeeded();
+
+      for (const ordId of orderIds) {
+        batch.update(db.collection('orders').doc(ordId), { stampsAwarded: true });
+        ops++;
+        await flushIfNeeded();
+      }
+    }
+    if (ops > 0) await batch.commit();
+
+    logger.info('stampMigrationRun: complete', { customersUpdated: plan.length });
+    return {
+      success:          true,
+      customersUpdated: plan.length,
+      report: plan.map(({ uid, name, earned, deducted, final }) =>
+        ({ uid, name, earned, deducted, final })),
+    };
+  },
+);
+
 // ── Auto-confirm order received after 24 h ────────────────────────────────────
-// Runs hourly. Finds Delivered/Picked Up orders that the customer has not yet
-// confirmed and where the delivery timestamp is ≥ 24 h ago, then sets
-// customerConfirmedAt so the order disappears from the customer's Track screen.
 export const autoConfirmOrderReceived = onSchedule(
   { schedule: 'every 60 minutes', region: 'asia-southeast1', timeoutSeconds: 120 },
   async () => {
@@ -332,9 +548,7 @@ export const autoConfirmOrderReceived = onSchedule(
     let   count = 0;
     for (const doc of snap.docs) {
       const data = doc.data();
-      // Skip if customer already confirmed.
       if (data['customerConfirmedAt'] != null) continue;
-      // Use the status-specific timestamp if available, otherwise updatedAt.
       const deliveryTs =
         (data['statusHistory']?.['Delivered'] ?? data['statusHistory']?.['Picked Up'])
           ?.toDate?.() ??

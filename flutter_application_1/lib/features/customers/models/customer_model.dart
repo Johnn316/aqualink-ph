@@ -13,6 +13,7 @@ class CustomerModel {
   final String email;
   final DateTime? createdAt;
   final DateTime? termsAcceptedAt;
+  final int stamps;
 
   String get customerCode => codeFromId(id);
 
@@ -62,6 +63,7 @@ class CustomerModel {
     this.email    = '',
     this.createdAt,
     this.termsAcceptedAt,
+    this.stamps    = 0,
   });
 
   Map<String, dynamic> toMap() => {
@@ -102,6 +104,7 @@ class CustomerModel {
       email:           (map['email']    ?? '') as String,
       createdAt:       (map['createdAt']       as Timestamp?)?.toDate(),
       termsAcceptedAt: (map['termsAcceptedAt'] as Timestamp?)?.toDate(),
+      stamps:          (map['stamps']          as num?)?.toInt() ?? 0,
     );
   }
 }

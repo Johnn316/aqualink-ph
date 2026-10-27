@@ -19,23 +19,24 @@ class CustomerRewardsScreen extends StatefulWidget {
 
 class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   StreamSubscription<DocumentSnapshot>? _customerSub;
-  int  _points   = 0;
+  int  _stamps  = 0;
   bool _verified = false;
   bool _loaded   = false;
-  Stream<QuerySnapshot>? _pointsLogStream;
-  int _rewardsPage = 0;
+  Stream<QuerySnapshot>? _stampLogStream;
+  int _stampsPage = 0;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    FirestoreService.pricingNotifier.addListener(_onPricing);
+    FirestoreService.pricingNotifier.addListener(_onNotifier);
+    FirestoreService.stampsNotifier.addListener(_onNotifier);
     final uid = AuthService.currentUser?.uid;
     if (uid != null) {
-      _pointsLogStream = FirebaseFirestore.instance
+      _stampLogStream = FirebaseFirestore.instance
           .collection('customers')
           .doc(uid)
-          .collection('pointsLog')
+          .collection('stampLog')
           .orderBy('at', descending: true)
           .limit(50)
           .snapshots();
@@ -47,12 +48,13 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   void dispose() {
     _customerSub?.cancel();
     themeNotifier.removeListener(_onTheme);
-    FirestoreService.pricingNotifier.removeListener(_onPricing);
+    FirestoreService.pricingNotifier.removeListener(_onNotifier);
+    FirestoreService.stampsNotifier.removeListener(_onNotifier);
     super.dispose();
   }
 
-  void _onTheme()   => setState(() {});
-  void _onPricing() => setState(() {});
+  void _onTheme()    => setState(() {});
+  void _onNotifier() => setState(() {});
 
   void _listenCustomer() {
     final user = AuthService.currentUser;
@@ -65,20 +67,24 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
       if (!mounted) return;
       final data = snap.data() ?? {};
       setState(() {
-        _points   = data['points']   as int?  ?? 0;
+        _stamps   = (data['stamps']   as num?)?.toInt() ?? 0;
         _verified = data['verified'] as bool? ?? false;
         _loaded   = true;
       });
     });
   }
 
-  void _showRedeemSheet(BuildContext context, RewardItem reward) {
+  void _showRedeemSheet(BuildContext context, RewardItem reward, int stampCost) {
     final messenger = ScaffoldMessenger.of(context);
     showModalBottomSheet<String?>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _RedeemSheet(reward: reward, currentBalance: _points),
+      builder: (_) => _RedeemSheet(
+        reward: reward,
+        currentBalance: _stamps,
+        stampCost: stampCost,
+      ),
     ).then((message) {
       if (message != null) {
         messenger.showSnackBar(SnackBar(
@@ -99,6 +105,10 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
               style: TextStyle(color: AppColors.muted)));
     }
 
+    final costs       = FirestoreService.stampsNotifier.value;
+    final freeRefill  = costs.refill;
+    final deficit     = freeRefill - _stamps;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: Center(
@@ -109,11 +119,11 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
             // ── Header ────────────────────────────────────────────────
             Text('My Rewards', style: AppTextStyles.heading1),
             const SizedBox(height: 4),
-            Text('Earn 1 pt per ₱1 spent. Redeem for free products.',
+            Text('Earn 1 stamp per gallon. $freeRefill stamps = 1 free refill.',
                 style: AppTextStyles.bodySmall),
             const SizedBox(height: 16),
 
-            // ── Points balance card ───────────────────────────────────
+            // ── Stamp card ─────────────────────────────────────────────
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(20),
@@ -149,12 +159,23 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(_loaded ? '$_points' : '—',
-                        style: const TextStyle(
-                            fontSize: 32, fontWeight: FontWeight.bold,
-                            color: Colors.white)),
-                    const Text('points available',
-                        style: TextStyle(fontSize: 13, color: Colors.white70)),
+                    Text(
+                      _loaded ? '$_stamps / $freeRefill stamps' : '— stamps',
+                      style: const TextStyle(
+                          fontSize: 26, fontWeight: FontWeight.bold,
+                          color: Colors.white),
+                    ),
+                    const SizedBox(height: 2),
+                    if (_loaded && deficit > 0)
+                      Text(
+                        '$deficit more for a FREE refill',
+                        style: const TextStyle(fontSize: 13, color: Colors.white70),
+                      )
+                    else if (_loaded && deficit <= 0)
+                      const Text(
+                        'Ready to redeem a free refill!',
+                        style: TextStyle(fontSize: 13, color: Colors.white70),
+                      ),
                   ]),
                 ),
                 Container(
@@ -220,9 +241,9 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     .copyWith(letterSpacing: 1.1)),
             const SizedBox(height: 10),
             ...kRewardCatalog.map((reward) {
-              final canRedeem =
-                  _verified && _points >= reward.pointsCost;
-              final deficit = reward.pointsCost - _points;
+              final stampCost = costs.costFor(reward.name);
+              final canRedeem = _verified && _stamps >= stampCost;
+              final itemDeficit = stampCost - _stamps;
               return Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.all(14),
@@ -251,7 +272,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                               .copyWith(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 2),
                       Row(children: [
-                        Text('${reward.pointsCost} pts',
+                        Text('$stampCost stamps',
                             style: TextStyle(
                                 fontSize: 12,
                                 color: AppColors.warn,
@@ -266,9 +287,9 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                         Text('Verify account to redeem',
                             style: AppTextStyles.bodySmall.copyWith(
                                 color: AppColors.warn, fontSize: 10)),
-                      ] else if (_loaded && deficit > 0) ...[
+                      ] else if (_loaded && itemDeficit > 0) ...[
                         const SizedBox(height: 2),
-                        Text('Need $deficit more pts',
+                        Text('Need $itemDeficit more stamp${itemDeficit == 1 ? '' : 's'}',
                             style: AppTextStyles.bodySmall.copyWith(
                                 color: AppColors.muted, fontSize: 10)),
                       ],
@@ -277,7 +298,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                   const SizedBox(width: 10),
                   ElevatedButton(
                     onPressed: canRedeem
-                        ? () => _showRedeemSheet(context, reward)
+                        ? () => _showRedeemSheet(context, reward, stampCost)
                         : null,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.warn,
@@ -300,13 +321,13 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
 
             const SizedBox(height: 20),
 
-            // ── Points history ────────────────────────────────────────
-            Text('POINTS HISTORY',
+            // ── Stamp history ──────────────────────────────────────────
+            Text('STAMP HISTORY',
                 style: AppTextStyles.labelMd
                     .copyWith(letterSpacing: 1.1)),
             const SizedBox(height: 10),
             StreamBuilder<QuerySnapshot>(
-              stream: _pointsLogStream!,
+              stream: _stampLogStream!,
               builder: (context, snap) {
                 if (snap.connectionState == ConnectionState.waiting) {
                   return Center(
@@ -324,7 +345,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        'No points yet. Complete your first order to earn!',
+                        'No stamps yet. Complete your first refill to earn!',
                         style: AppTextStyles.bodySmall,
                         textAlign: TextAlign.center,
                       ),
@@ -333,7 +354,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                 }
                 const pageSize = 5;
                 final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
-                final page  = _rewardsPage.clamp(0, totalPages - 1);
+                final page  = _stampsPage.clamp(0, totalPages - 1);
                 final start = page * pageSize;
                 final end   = (start + pageSize).clamp(start, docs.length);
                 final pageDocs = docs.sublist(start, end);
@@ -350,39 +371,43 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                       final i    = entry.key;
                       final d    = entry.value.data() as Map<String, dynamic>;
                       final type       = d['type']       as String? ?? '';
-                      final pts        = d['points']     as int?    ?? 0;
+                      final stamps     = (d['stamps']    as num?)?.toInt() ?? 0;
                       final orderId    = d['orderId']    as String? ?? '';
                       final rewardItem = d['rewardItem'] as String? ?? '';
                       final ts         = d['at']         as Timestamp?;
-                      final dateStr    = ts != null
-                          ? _fmtDate(ts.toDate())
-                          : '—';
+                      final dateStr    = ts != null ? _fmtDate(ts.toDate()) : '—';
 
-                      final (IconData icon, String label, Color color,
-                          String sign) = switch (type) {
-                        'earned' => (
-                          Icons.add_circle_outline,
-                          orderId.isNotEmpty
-                              ? 'Earned · ${_shortId(orderId)}'
-                              : 'Earned',
-                          AppColors.accent2,
-                          '+',
-                        ),
-                        'redeemed' => (
-                          Icons.redeem_rounded,
-                          rewardItem.isNotEmpty
-                              ? 'Redeemed · $rewardItem'
-                              : 'Redeemed',
-                          AppColors.danger,
-                          '−',
-                        ),
-                        _ => (
-                          Icons.circle_outlined,
-                          type,
-                          AppColors.muted,
-                          '',
-                        ),
-                      };
+                      final (IconData icon, String label, Color color, String sign) =
+                        switch (type) {
+                          'earned' => (
+                            Icons.add_circle_outline,
+                            orderId.isNotEmpty
+                                ? 'Earned · ${_shortId(orderId)}'
+                                : 'Earned',
+                            AppColors.accent2,
+                            '+',
+                          ),
+                          'redeemed' => (
+                            Icons.redeem_rounded,
+                            rewardItem.isNotEmpty
+                                ? 'Redeemed · $rewardItem'
+                                : 'Redeemed',
+                            AppColors.danger,
+                            '−',
+                          ),
+                          'migration' => (
+                            Icons.history_rounded,
+                            'Migration balance',
+                            AppColors.accent,
+                            '+',
+                          ),
+                          _ => (
+                            Icons.circle_outlined,
+                            type,
+                            AppColors.muted,
+                            '',
+                          ),
+                        };
 
                       return Column(
                         children: [
@@ -420,7 +445,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                                 ]),
                               ),
                               Text(
-                                '$sign${pts.abs()} pts',
+                                '$sign${stamps.abs()} stamp${stamps.abs() == 1 ? '' : 's'}',
                                 style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.bold,
@@ -436,7 +461,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     CompactPaginationBar(
                       page: page,
                       totalPages: totalPages,
-                      onPageChange: (p) => setState(() => _rewardsPage = p),
+                      onPageChange: (p) => setState(() => _stampsPage = p),
                     ),
                   ],
                 );
@@ -467,8 +492,13 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
 class _RedeemSheet extends StatefulWidget {
   final RewardItem reward;
   final int currentBalance;
+  final int stampCost;
 
-  const _RedeemSheet({required this.reward, required this.currentBalance});
+  const _RedeemSheet({
+    required this.reward,
+    required this.currentBalance,
+    required this.stampCost,
+  });
 
   @override
   State<_RedeemSheet> createState() => _RedeemSheetState();
@@ -509,8 +539,7 @@ class _RedeemSheetState extends State<_RedeemSheet> {
     final user = AuthService.currentUser;
     if (user == null) return;
 
-    if (_orderType == 'Delivery' &&
-        _addressCtrl.text.trim().isEmpty) {
+    if (_orderType == 'Delivery' && _addressCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Please enter a delivery address.'),
         behavior: SnackBarBehavior.floating,
@@ -522,7 +551,6 @@ class _RedeemSheetState extends State<_RedeemSheet> {
     try {
       await FirestoreService.redeemRewardOrder(
         rewardItem:      widget.reward.name,
-        pointsCost:      widget.reward.pointsCost,
         orderType:       _orderType,
         deliveryAddress: _orderType == 'Delivery'
             ? _addressCtrl.text.trim()
@@ -551,7 +579,7 @@ class _RedeemSheetState extends State<_RedeemSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final newBalance = widget.currentBalance - widget.reward.pointsCost;
+    final newBalance = widget.currentBalance - widget.stampCost;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -600,7 +628,7 @@ class _RedeemSheetState extends State<_RedeemSheet> {
                 Text(widget.reward.name,
                     style: AppTextStyles.bodyCustomer
                         .copyWith(fontWeight: FontWeight.w600)),
-                Text('${widget.reward.pointsCost} pts',
+                Text('${widget.stampCost} stamps',
                     style: TextStyle(
                         fontSize: 12,
                         color: AppColors.warn,
@@ -611,7 +639,7 @@ class _RedeemSheetState extends State<_RedeemSheet> {
                 children: [
               Text('Balance after',
                   style: AppTextStyles.bodySmall),
-              Text('$newBalance pts',
+              Text('$newBalance stamp${newBalance == 1 ? '' : 's'}',
                   style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.bold,

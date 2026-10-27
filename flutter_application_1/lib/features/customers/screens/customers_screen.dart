@@ -2604,6 +2604,26 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 14),
 
+        // ── Stamps ────────────────────────────────────────────────────────
+        Row(children: [
+          Container(
+            width: 32, height: 32,
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(Icons.star_rounded, color: AppColors.warn, size: 16),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text('${c.stamps} stamp${c.stamps == 1 ? '' : 's'}',
+              style: TextStyle(color: AppColors.text, fontSize: 13,
+                  fontWeight: FontWeight.w500))),
+        ]),
+
+        const SizedBox(height: 14),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 14),
+
         // ── Recent Orders ────────────────────────────────────────────────
         Text('Recent Orders',
             style: TextStyle(fontSize: 11, color: AppColors.muted,

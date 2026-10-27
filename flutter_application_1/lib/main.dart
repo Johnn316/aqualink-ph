@@ -50,6 +50,7 @@ void main() async {
     ),
   );
   FirestoreService.initPricing();
+  FirestoreService.initStamps();
   runApp(AquaLinkApp(portal: _getPortal()));
 }
 
