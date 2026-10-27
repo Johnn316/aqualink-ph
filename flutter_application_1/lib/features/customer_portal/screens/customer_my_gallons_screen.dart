@@ -22,7 +22,6 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
       _gallonsStream = FirebaseFirestore.instance
           .collection('gallons')
           .where('customerId', isEqualTo: uid)
-          .orderBy('createdAt', descending: true)
           .snapshots();
     }
   }
@@ -61,11 +60,38 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
     return StreamBuilder<QuerySnapshot>(
       stream: _gallonsStream!,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.error_outline, color: AppColors.danger, size: 36),
+                const SizedBox(height: 12),
+                Text('Could not load your gallons.',
+                    style: AppTextStyles.bodyCustomer
+                        .copyWith(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Text('Check your connection and try again.',
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.bodySmall),
+              ]),
+            ),
+          );
+        }
         if (snapshot.connectionState == ConnectionState.waiting) {
           return Center(
               child: CircularProgressIndicator(color: AppColors.accent));
         }
-        final docs = snapshot.data?.docs ?? [];
+        final docs = [...(snapshot.data?.docs ?? [])]
+          ..sort((a, b) {
+            final aTs = (a.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?;
+            final bTs = (b.data() as Map<String, dynamic>)['createdAt']
+                as Timestamp?;
+            if (aTs == null) return 1;
+            if (bTs == null) return -1;
+            return bTs.compareTo(aTs);
+          });
 
         final available = docs.where((d) =>
             (d.data() as Map)['status'] == 'Available').length;

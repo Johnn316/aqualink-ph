@@ -342,11 +342,133 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     final isRefill      = orderCategory == 'Refill';
     final statusHistory = Map<String, dynamic>.from(
         data['statusHistory'] as Map? ?? {});
-    final steps       = _stepsFor(type, isRefill);
-    final currentStep = _stepIndex(status, type, isRefill);
+    final steps        = _stepsFor(type, isRefill);
+    final currentStep  = _stepIndex(status, type, isRefill);
     final isCancelling = _cancellingIds.contains(id);
+    final isPhone      = MediaQuery.sizeOf(context).width < 600;
 
-    return Container(
+    Widget stepDot(int si) {
+      final d = si < currentStep;
+      final a = si == currentStep;
+      return SizedBox(
+        width: 32, height: 32,
+        child: Stack(alignment: Alignment.center, children: [
+          if (a)
+            Container(
+              width: 32, height: 32,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                    color: AppColors.accent.withValues(alpha: 0.3), width: 2),
+              ),
+            ),
+          Container(
+            width: 22, height: 22,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: d  ? AppColors.accent2
+                   : a  ? AppColors.accent
+                   : AppColors.surface2,
+              border: d || a
+                  ? null
+                  : Border.all(color: AppColors.border, width: 1),
+            ),
+            child: d
+                ? const Icon(Icons.check, size: 11, color: Colors.white)
+                : null,
+          ),
+        ]),
+      );
+    }
+
+    final Widget stepper;
+    if (isPhone) {
+      stepper = Column(children: List.generate(steps.length, (si) {
+        final done   = si < currentStep;
+        final active = si == currentStep;
+        final ts     = statusHistory[steps[si]];
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 32, child: Column(children: [
+            stepDot(si),
+            if (si < steps.length - 1)
+              Container(width: 2, height: 24,
+                  color: done ? AppColors.accent : AppColors.border),
+          ])),
+          const SizedBox(width: 10),
+          Expanded(child: Padding(
+            padding: EdgeInsets.only(
+              top: 6,
+              bottom: si < steps.length - 1 ? 24 : 0,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _stepLabel(steps[si], orderCategory),
+                  maxLines: 2,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: active ? AppColors.accent
+                         : done   ? AppColors.text
+                         : AppColors.muted,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                  ),
+                ),
+                if (ts is Timestamp) ...[
+                  const SizedBox(height: 2),
+                  Text(_fmtTs(ts),
+                      style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                ],
+              ],
+            ),
+          )),
+        ]);
+      }));
+    } else {
+      stepper = Row(children: List.generate(steps.length * 2 - 1, (i) {
+        if (i.isOdd) {
+          final done = (i ~/ 2) < currentStep;
+          return Expanded(child: Container(
+            height: 2,
+            color: done ? AppColors.accent : AppColors.border,
+          ));
+        }
+        final si     = i ~/ 2;
+        final active = si == currentStep;
+        final ts     = statusHistory[steps[si]];
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          stepDot(si),
+          const SizedBox(height: 4),
+          SizedBox(
+            width: 72,
+            child: Column(children: [
+              Text(
+                _stepLabel(steps[si], orderCategory),
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: active ? AppColors.accent : AppColors.muted,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+              if (ts is Timestamp) ...[
+                const SizedBox(height: 2),
+                Text(
+                  _fmtTs(ts),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 9, color: AppColors.muted),
+                ),
+              ],
+            ]),
+          ),
+        ]);
+      }));
+    }
+
+    Widget inner = Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -382,61 +504,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
         const SizedBox(height: 16),
 
         // ── Progress steps ─────────────────────────────────────────────────
-        Row(children: List.generate(steps.length * 2 - 1, (i) {
-          if (i.isOdd) {
-            final lineIndex = i ~/ 2;
-            final done = lineIndex < currentStep;
-            return Expanded(child: Container(
-              height: 2,
-              color: done ? AppColors.accent : AppColors.border,
-            ));
-          }
-          final stepIndex = i ~/ 2;
-          final done   = stepIndex < currentStep;
-          final active = stepIndex == currentStep;
-          return Column(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 28, height: 28,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: done
-                    ? AppColors.accent2
-                    : active ? AppColors.accent : AppColors.surface2,
-                border: Border.all(
-                    color: done || active ? AppColors.accent : AppColors.border,
-                    width: active ? 2 : 1),
-              ),
-              child: done
-                  ? const Icon(Icons.check, size: 14, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(height: 4),
-            SizedBox(
-              width: 72,
-              child: Column(children: [
-                Text(
-                  _stepLabel(steps[stepIndex], orderCategory),
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: active ? AppColors.accent : AppColors.muted,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.normal),
-                ),
-                if (statusHistory[steps[stepIndex]] is Timestamp) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    _fmtTs(statusHistory[steps[stepIndex]] as Timestamp),
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    style: TextStyle(fontSize: 9, color: AppColors.muted),
-                  ),
-                ],
-              ]),
-            ),
-          ]);
-        })),
+        stepper,
 
         // ── Friendly description for current step ────────────────────────
         if (status != 'Pending') ...[
@@ -506,6 +574,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           ]),
       ]),
     );
+    return isPhone ? inner : Center(child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 900),
+      child: inner,
+    ));
   }
 
   Widget _emptyState() => Expanded(

@@ -4,24 +4,26 @@
 ///   "Dart exception thrown from converted Future: Exception: MSG"
 /// This strips all known wrappers so the user sees only MSG.
 String friendlyError(Object e) {
-  final raw = e.toString();
+  var msg = e.toString();
 
-  // Firestore permission-denied — caller hit an access rule or session expired.
-  if (raw.contains('permission-denied') ||
-      raw.contains('Missing or insufficient permissions')) {
+  // Strip outermost Exception/Error wrapper (may wrap the boxed message)
+  msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
+  // Unwrap Flutter-web JS interop boxing (handles "Exception: Dart exception…" too)
+  msg = msg.replaceFirst(
+    RegExp(r'^Dart exception thrown from converted Future:\s*(?:Exception:\s*)?'),
+    '',
+  );
+  // Strip another Exception/Error layer after unboxing
+  msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
+  // Strip Firebase error-code prefix like [firebase_firestore/unavailable]
+  msg = msg.replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+
+  // Firestore permission-denied — check AFTER stripping all wrappers
+  if (msg.contains('permission-denied') ||
+      msg.contains('Missing or insufficient permissions')) {
     return "You don't have permission to do that, or your session expired. "
         "Please refresh and try again.";
   }
 
-  var msg = raw;
-  // Unwrap Flutter-web JS interop boxing
-  msg = msg.replaceFirst(
-    RegExp(r'^Dart exception thrown from converted Future:\s*'),
-    '',
-  );
-  // Strip standard Exception / Error prefix
-  msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
-  // Strip Firebase error code prefix like [firebase_firestore/unavailable]
-  msg = msg.replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
   return msg.trim();
 }

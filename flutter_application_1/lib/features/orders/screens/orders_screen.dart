@@ -2380,24 +2380,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       backgroundColor: AppColors.accent,
                       foregroundColor: Colors.white),
                   onPressed: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, nextStatus, byName: _currentUserName ?? 'Staff');
-                    if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
-                      await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                    }
-                    if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                      if (o.isRefill) {
-                        await FirestoreService.refillGallons(o.gallonIds);
-                      } else {
-                        await FirestoreService.autoRegisterGallons(
-                          orderId:      o.id!,
-                          customerId:   o.customerId,
-                          customerName: o.customerName,
-                          quantity:     o.quantity,
-                        );
+                    final nav       = Navigator.of(ctx);
+                    final messenger = ScaffoldMessenger.of(ctx);
+                    try {
+                      await FirestoreService.updateOrderStatus(
+                          o.id!, nextStatus, byName: _currentUserName ?? 'Staff');
+                      if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
+                        await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                      }
+                      if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
+                        if (o.isRefill) {
+                          await FirestoreService.refillGallons(o.gallonIds);
+                        } else {
+                          await FirestoreService.autoRegisterGallons(
+                            orderId:      o.id!,
+                            customerId:   o.customerId,
+                            customerName: o.customerName,
+                            quantity:     o.quantity,
+                          );
+                        }
+                      }
+                      if (ctx.mounted) nav.pop();
+                    } catch (e) {
+                      if (ctx.mounted) {
+                        nav.pop();
+                        messenger.showSnackBar(SnackBar(
+                          content: Text(friendlyError(e)),
+                          backgroundColor: AppColors.danger,
+                        ));
                       }
                     }
-                    if (ctx.mounted) Navigator.pop(ctx);
                   },
                   child: Text(nextLabel),
                 )),

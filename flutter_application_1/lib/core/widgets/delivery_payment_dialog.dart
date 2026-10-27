@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 /// Shows the "Order Delivered / Picked Up?" payment-choice dialog.
 ///
@@ -182,13 +183,20 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
       setState(() { _checking = false; _duplicateOrderId = dup; });
       return;
     }
-    setState(() => _checking = false);
-    _working = true;
-    final nav = Navigator.of(context);
+    setState(() { _checking = false; _working = true; });
+    final nav       = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
     try {
       await widget.onPaidWithRef!(ref);
-    } finally {
-      nav.pop();
+      if (mounted) nav.pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _working = false);
+        messenger.showSnackBar(SnackBar(
+          content: Text(friendlyError(e)),
+          backgroundColor: AppColors.danger,
+        ));
+      }
     }
   }
 
@@ -366,11 +374,19 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
                             _working = true;
                           });
                           final nav = Navigator.of(context);
+                          final messenger = ScaffoldMessenger.of(context);
                           try {
                             await widget.onPaidWithRef!(
                                 _refCtrl.text.trim());
-                          } finally {
-                            nav.pop();
+                            if (mounted) nav.pop();
+                          } catch (e) {
+                            if (mounted) {
+                              setState(() => _working = false);
+                              messenger.showSnackBar(SnackBar(
+                                content: Text(friendlyError(e)),
+                                backgroundColor: AppColors.danger,
+                              ));
+                            }
                           }
                         },
                         child: const Text('Mark as Paid Anyway',
@@ -419,15 +435,23 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
                       return;
                     }
                     setState(() => _working = true);
-                    final nav = Navigator.of(context);
+                    final nav       = Navigator.of(context);
+                    final messenger = ScaffoldMessenger.of(context);
                     try {
                       if (_isGcash && widget.onPaidWithRef != null) {
                         await widget.onPaidWithRef!(_refCtrl.text.trim());
                       } else {
                         await widget.onPaid();
                       }
-                    } finally {
-                      nav.pop();
+                      if (mounted) nav.pop();
+                    } catch (e) {
+                      if (mounted) {
+                        setState(() => _working = false);
+                        messenger.showSnackBar(SnackBar(
+                          content: Text(friendlyError(e)),
+                          backgroundColor: AppColors.danger,
+                        ));
+                      }
                     }
                   },
           ),
@@ -456,11 +480,19 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
                 ? null
                 : () async {
                     setState(() => _working = true);
-                    final nav = Navigator.of(context);
+                    final nav       = Navigator.of(context);
+                    final messenger = ScaffoldMessenger.of(context);
                     try {
                       await widget.onPending();
-                    } finally {
-                      nav.pop();
+                      if (mounted) nav.pop();
+                    } catch (e) {
+                      if (mounted) {
+                        setState(() => _working = false);
+                        messenger.showSnackBar(SnackBar(
+                          content: Text(friendlyError(e)),
+                          backgroundColor: AppColors.danger,
+                        ));
+                      }
                     }
                   },
           ),

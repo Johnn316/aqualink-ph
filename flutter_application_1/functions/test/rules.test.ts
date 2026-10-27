@@ -699,6 +699,19 @@ describe('orders/{orderId}', () => {
     );
   });
 
+  // Exact payload cancelOrderByCustomer writes after the statusHistory fix
+  it('allow: customer cancels own pending order (with statusHistory.Cancelled)', async () => {
+    await seedOrder('ord1');
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord1'), {
+        status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+        cancelReason: 'Changed mind', cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        'statusHistory.Cancelled': serverTimestamp(),
+      }),
+    );
+  });
+
   it('deny: customer cannot update order to Delivered', async () => {
     await seedOrder('ord1');
     await assertFails(
@@ -743,6 +756,41 @@ describe('orders/{orderId}', () => {
         status: 'Delivered', paymentStatus: 'Unpaid',
         deliveredAt: serverTimestamp(), updatedAt: serverTimestamp(),
         deliveredBy: UID.staff, deliveredByName: 'Staff Member',
+      }),
+    );
+  });
+
+  // Exact payload FirestoreService.updateOrderStatus() writes (mixed String+FieldPath map)
+  it('allow: staff advances to Delivered with statusHistory (exact updateOrderStatus payload)', async () => {
+    await seedOrder('ord1', { status: 'In Transit' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Delivered', updatedAt: serverTimestamp(),
+        'statusHistory.Delivered':     serverTimestamp(),
+        'statusHistory.Delivered_by':  'Staff Member',
+      }),
+    );
+  });
+
+  // Exact order-doc update from completeDeliveryAndPay batch
+  it('allow: staff marks Delivered+Paid with paidBy fields (completeDeliveryAndPay batch)', async () => {
+    await seedOrder('ord1', { status: 'In Transit' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        status: 'Delivered', paymentStatus: 'Paid',
+        paidBy: UID.staff, paidByName: 'Staff Member',
+        paidAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
+  // Exact statusHistory write from completeDeliveryAndPay / completeDeliveryPaymentPending
+  it('allow: staff writes statusHistory after status update (separate write)', async () => {
+    await seedOrder('ord1', { status: 'Delivered' });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
+        'statusHistory.Delivered':    serverTimestamp(),
+        'statusHistory.Delivered_by': 'Staff Member',
       }),
     );
   });
@@ -943,6 +991,33 @@ describe('inventory/{itemId}', () => {
     });
     b.update(doc(custDb, 'inventory', 'inv1'), {
       available: 10, outInUse: 5, updatedAt: serverTimestamp(), cancelOrderId: 'ord1',
+    });
+    await assertSucceeds(b.commit());
+  });
+
+  // Exact batch payload after the statusHistory fix (order update includes statusHistory.Cancelled)
+  it('allow: customer cancels New Gallon order with inventory restore (with statusHistory)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'orders', 'ord-ng'), {
+        customerId: UID.cust, status: 'Pending', isHistorical: false,
+        paymentStatus: 'Unpaid', quantity: 1, amount: 250,
+        orderCategory: 'New Gallon',
+      });
+      await setDoc(doc(db, 'inventory', 'inv-ng'), {
+        available: 9, outInUse: 5, name: '5-Gallon Container',
+      });
+    });
+    const custDb = asCust().firestore();
+    const b = writeBatch(custDb);
+    b.update(doc(custDb, 'orders', 'ord-ng'), {
+      status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+      cancelReason: 'Changed mind', cancelledAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      'statusHistory.Cancelled': serverTimestamp(),
+    });
+    b.update(doc(custDb, 'inventory', 'inv-ng'), {
+      available: 10, outInUse: 4, updatedAt: serverTimestamp(), cancelOrderId: 'ord-ng',
     });
     await assertSucceeds(b.commit());
   });

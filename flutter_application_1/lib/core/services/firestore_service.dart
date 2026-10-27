@@ -628,12 +628,13 @@ class FirestoreService {
   }) async {
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     final cancelFields = <String, dynamic>{
-      'status':          'Cancelled',
-      'cancelledBy':     uid,
-      'cancelledByRole': 'customer',
-      'cancelReason':    cancelReason,
-      'cancelledAt':     FieldValue.serverTimestamp(),
-      'updatedAt':       FieldValue.serverTimestamp(),
+      'status':                   'Cancelled',
+      'cancelledBy':              uid,
+      'cancelledByRole':          'customer',
+      'cancelReason':             cancelReason,
+      'cancelledAt':              FieldValue.serverTimestamp(),
+      'updatedAt':                FieldValue.serverTimestamp(),
+      'statusHistory.Cancelled':  FieldValue.serverTimestamp(),
     };
 
     if (inventoryItemName == null) {
@@ -647,10 +648,6 @@ class FirestoreService {
               'message them to change it.');
         }
         tx.update(orderRef, cancelFields);
-      });
-      // Transaction.update doesn't support FieldPath — write statusHistory after.
-      await orders.doc(orderId).update(<Object, Object?>{
-        FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
       });
       return;
     }
@@ -684,10 +681,6 @@ class FirestoreService {
           'updatedAt':     FieldValue.serverTimestamp(),
         });
       }
-    });
-    // Transaction.update doesn't support FieldPath — write statusHistory after.
-    await orders.doc(orderId).update(<Object, Object?>{
-      FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
     });
   }
 
