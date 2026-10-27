@@ -25,6 +25,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   late DateTime _viewMonth;
   late DateTime _viewWeekStart;
+  late DateTime _viewDay;
   int _viewYear = DateTime.now().year;
   // Opens on current period — no auto-jump to historical data.
   DateTime? _earliestMonth;
@@ -42,6 +43,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final now = DateTime.now();
     _viewMonth     = DateTime(now.year, now.month);
     _viewWeekStart = _todayOnly().subtract(const Duration(days: 6));
+    _viewDay       = _todayOnly();
     themeNotifier.addListener(_onTheme);
     _ordersStream = FirestoreService.streamOrders();
     _initEarliestMonth();
@@ -218,6 +220,30 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     setState(() => _viewYear++);
   }
 
+  // ── Day-mode navigation ───────────────────────────────────────────────────
+  bool get _atToday => _viewDay == _todayOnly();
+  void _prevDay() => setState(() => _viewDay = _viewDay.subtract(const Duration(days: 1)));
+  void _nextDay() {
+    if (_atToday) return;
+    setState(() => _viewDay = _viewDay.add(const Duration(days: 1)));
+  }
+
+  Future<void> _showDayPicker(BuildContext ctx) async {
+    final picked = await showDatePicker(
+      context: ctx,
+      initialDate: _viewDay,
+      firstDate: DateTime(2020),
+      lastDate: _todayOnly(),
+    );
+    if (picked != null && mounted) setState(() => _viewDay = picked);
+  }
+
+  String _fmtViewDay() {
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    return '${months[_viewDay.month - 1]} ${_viewDay.day}, ${_viewDay.year}';
+  }
+
   void _showYearPicker(BuildContext ctx) {
     final now      = DateTime.now();
     final earliest = _earliestMonth?.year ?? (now.year - 5);
@@ -313,6 +339,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   bool _isInPeriod(DateTime? dt) {
     if (dt == null) return false;
     switch (_selectedPeriod) {
+      case 'day':
+        final dayEnd = _viewDay.add(const Duration(days: 1));
+        return !dt.isBefore(_viewDay) && dt.isBefore(dayEnd);
       case 'week':
         final end = _viewWeekStart.add(const Duration(days: 7));
         return !dt.isBefore(_viewWeekStart) && dt.isBefore(end);
@@ -393,8 +422,24 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     return totals;
   }
 
+  // 24-slot array counting orders per hour (0–23) for the Day view bar chart.
+  List<double> _hourlyOrderCounts(List<OrderModel> orders) {
+    final counts = List<double>.filled(24, 0);
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.status == 'Cancelled') continue;
+      counts[o.createdAt!.hour] += 1;
+    }
+    return counts;
+  }
+
   List<String> _chartLabels() {
     switch (_selectedPeriod) {
+      case 'day':
+        return List.generate(24, (i) {
+          if (i % 3 == 0) return '$i';
+          return '';
+        });
       case 'week':
         const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
         return List.generate(7, (i) {
@@ -418,6 +463,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int _highlightIdx() {
     final now = DateTime.now();
     switch (_selectedPeriod) {
+      case 'day':
+        return _atToday ? now.hour : -1;
       case 'week':
         if (!_atCurrentWeek) return -1;
         return 6;
@@ -435,6 +482,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       'July','August','September','October','November','December'
     ];
     switch (_selectedPeriod) {
+      case 'day':
+        return 'Orders by Hour — ${_atToday ? "Today" : _fmtViewDay()}';
       case 'week':
         final endDay = _viewWeekStart.add(const Duration(days: 6));
         final s =
@@ -461,7 +510,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final VoidCallback? onNext;
     final bool canPick;
 
-    if (_selectedPeriod == 'week') {
+    if (_selectedPeriod == 'day') {
+      label        = _atToday ? 'Today' : _fmtViewDay();
+      prevDisabled = false;
+      onPrev       = _prevDay;
+      onNext       = _atToday ? null : _nextDay;
+      canPick      = true;
+    } else if (_selectedPeriod == 'week') {
       final endDay = _viewWeekStart.add(const Duration(days: 6));
       label = '${months[_viewWeekStart.month - 1].substring(0, 3)}'
           ' ${_viewWeekStart.day} – '
@@ -498,7 +553,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           onTap: canPick
               ? () => _selectedPeriod == 'year'
                   ? _showYearPicker(ctx)
-                  : _showMonthPicker(ctx)
+                  : _selectedPeriod == 'day'
+                      ? _showDayPicker(ctx)
+                      : _showMonthPicker(ctx)
               : null,
           child: Container(
             height: 44,
@@ -562,7 +619,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           'Jan','Feb','Mar','Apr','May','Jun',
           'Jul','Aug','Sep','Oct','Nov','Dec'
         ];
-        final periodLabel = _selectedPeriod == 'week'
+        final periodLabel = _selectedPeriod == 'day'
+            ? (_atToday ? 'today' : _fmtViewDay())
+            : _selectedPeriod == 'week'
             ? () {
                 final end = _viewWeekStart.add(const Duration(days: 6));
                 return '${monthNames[_viewWeekStart.month - 1]}'
@@ -595,7 +654,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final monthly     = _monthlyRevenue(orders);
         final revenueMap  = filterSparseMonths(
             _buildRevenueMap(orders), _buildOrderCountMap(orders));
-        final chartValues = _selectedPeriod == 'week'
+        final chartValues = _selectedPeriod == 'day'
+            ? _hourlyOrderCounts(thisPeriod)
+            : _selectedPeriod == 'week'
             ? _weeklyRevenue(orders)
             : _selectedPeriod == 'month'
                 ? _dailyRevenue(orders)
@@ -622,7 +683,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             final ts = d['date'] as Timestamp?;
             return ts != null && _isInPeriod(ts.toDate());
           }).toList();
-          final exportFilename = _selectedPeriod == 'month'
+          final exportFilename = _selectedPeriod == 'day'
+              ? 'aqualink-sales-${_viewDay.year}-${_csvPad(_viewDay.month)}-${_csvPad(_viewDay.day)}.csv'
+              : _selectedPeriod == 'month'
               ? 'aqualink-sales-${_viewMonth.year}-${_csvPad(_viewMonth.month)}.csv'
               : _selectedPeriod == 'week'
                   ? 'aqualink-sales-week-${_viewWeekStart.year}-'
@@ -745,6 +808,78 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             ])),
           ]);
 
+          // ── Day-specific KPIs ─────────────────────────────────────────────
+          final dayOrders = thisPeriod
+              .where((o) => o.status != 'Cancelled').length;
+          final dayGallons = thisPeriod
+              .where((o) => o.status != 'Cancelled')
+              .fold(0, (s, o) => s + o.quantity);
+          final dayRevPaid = thisPeriod
+              .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
+              .fold(0.0, (s, o) => s + o.amount);
+          final dayUnpaid = thisPeriod
+              .where((o) => o.paymentStatus != 'Paid' && o.status != 'Cancelled')
+              .fold(0.0, (s, o) => s + o.amount);
+          final dayDeliveries = thisPeriod.where((o) =>
+              o.type == 'Delivery' &&
+              (o.status == 'Delivered' || o.status == 'Completed')).length;
+
+          // vs. same day last week
+          final lwDay = _viewDay.subtract(const Duration(days: 7));
+          final lwPeriod = orders.where((o) {
+            if (o.createdAt == null) return false;
+            final d = DateTime(
+                o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
+            return d == lwDay && o.status != 'Cancelled';
+          }).toList();
+          final lwOrders = lwPeriod.length;
+          final lwRevPaid = lwPeriod
+              .where((o) => o.paymentStatus == 'Paid')
+              .fold(0.0, (s, o) => s + o.amount);
+
+          String dayPct(num cur, num last) {
+            if (last == 0) return cur > 0 ? 'new today' : 'vs last week';
+            final pct = ((cur - last) / last * 100).round();
+            return pct >= 0 ? '▲$pct% vs last week' : '▼${pct.abs()}% vs last week';
+          }
+
+          // Payment method breakdown
+          final dayCash = thisPeriod
+              .where((o) => o.paymentMethod == 'Cash' &&
+                  o.paymentStatus == 'Paid' && o.status != 'Cancelled')
+              .fold(0.0, (s, o) => s + o.amount);
+          final dayGcash = thisPeriod
+              .where((o) => o.paymentMethod == 'GCash' &&
+                  o.paymentStatus == 'Paid' && o.status != 'Cancelled')
+              .fold(0.0, (s, o) => s + o.amount);
+
+          // Order-type mix
+          final dayDelivOrders = thisPeriod
+              .where((o) => o.type == 'Delivery' && o.status != 'Cancelled').length;
+          final dayPickupOrders = thisPeriod
+              .where((o) => o.type == 'Pick-up' && o.status != 'Cancelled').length;
+          final dayWalkinOrders = thisPeriod
+              .where((o) => o.type == 'Walk-in' && o.status != 'Cancelled').length;
+          final dayRefill = thisPeriod
+              .where((o) => o.orderCategory == 'Refill' && o.status != 'Cancelled').length;
+          final dayNewGallon = thisPeriod
+              .where((o) => o.orderCategory != 'Refill' && o.status != 'Cancelled').length;
+          final dayNetProfit = dayRevPaid - periodExpenses;
+
+          final dayKpiCards = [
+            _kpi('Revenue', '₱${_fmt(dayRevPaid)}', AppColors.accent2,
+                dayPct(dayRevPaid, lwRevPaid)),
+            _kpi('Unpaid', '₱${_fmt(dayUnpaid)}',
+                dayUnpaid > 0 ? AppColors.warn : AppColors.muted,
+                'Pending payment'),
+            _kpi('Orders', '$dayOrders', AppColors.text,
+                dayPct(dayOrders, lwOrders)),
+            _kpi('Gallons Sold', '${dayGallons}gal', AppColors.accent,
+                'Non-cancelled'),
+            _kpi('Deliveries Done', '$dayDeliveries', AppColors.text2,
+                'Completed today'),
+          ];
+
           final loadingSpinner = Padding(
             padding: const EdgeInsets.symmetric(vertical: 60),
             child: Center(
@@ -769,7 +904,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const SizedBox(height: 16),
                   if (isLoading)
                     loadingSpinner
-                  else ...[
+                  else if (_selectedPeriod == 'day') ...[
+                    _dayKpiNarrow(dayKpiCards),
+                    const SizedBox(height: 16),
+                    _hourlyOrderChart(chartValues, _highlightIdx(), chartH: 200),
+                    const SizedBox(height: 12),
+                    _dayBreakdownCard(
+                      dayCash, dayGcash, dayUnpaid,
+                      dayDelivOrders, dayPickupOrders, dayWalkinOrders,
+                      dayRefill, dayNewGallon,
+                      dayRevPaid, periodExpenses, dayNetProfit,
+                    ),
+                  ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
                     _revenueChart(chartValues, chartMax, _highlightIdx(),
@@ -805,7 +951,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const SizedBox(height: 16),
                   if (isLoading)
                     loadingSpinner
-                  else ...[
+                  else if (_selectedPeriod == 'day') ...[
+                    _dayKpiNarrow(dayKpiCards),
+                    const SizedBox(height: 16),
+                    _hourlyOrderChart(chartValues, _highlightIdx(), chartH: 240),
+                    const SizedBox(height: 12),
+                    _dayBreakdownCard(
+                      dayCash, dayGcash, dayUnpaid,
+                      dayDelivOrders, dayPickupOrders, dayWalkinOrders,
+                      dayRefill, dayNewGallon,
+                      dayRevPaid, periodExpenses, dayNetProfit,
+                    ),
+                  ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
                     _revenueChart(chartValues, chartMax, _highlightIdx(),
@@ -849,7 +1006,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           final VoidCallback dhOnPrev;
           final VoidCallback? dhOnNext;
           final bool dhCanPick;
-          if (_selectedPeriod == 'week') {
+          if (_selectedPeriod == 'day') {
+            dhLabel   = _atToday ? 'Today' : _fmtViewDay();
+            dhPrevDis = false;
+            dhOnPrev  = _prevDay;
+            dhOnNext  = _atToday ? null : _nextDay;
+            dhCanPick = true;
+          } else if (_selectedPeriod == 'week') {
             final e = _viewWeekStart.add(const Duration(days: 6));
             dhLabel   = '${dhMonths[_viewWeekStart.month - 1].substring(0, 3)}'
                 ' ${_viewWeekStart.day} – '
@@ -877,7 +1040,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               onTap: dhCanPick
                   ? () => _selectedPeriod == 'year'
                       ? _showYearPicker(context)
-                      : _showMonthPicker(context)
+                      : _selectedPeriod == 'day'
+                          ? _showDayPicker(context)
+                          : _showMonthPicker(context)
                   : null,
               child: Container(
                 height: 44,
@@ -954,7 +1119,35 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const SizedBox(height: 16),
                   if (isLoading)
                     loadingSpinner
-                  else ...[
+                  else if (_selectedPeriod == 'day') ...[
+                    _dayKpiWide(dayKpiCards),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: row2H,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            flex: 8,
+                            child: _hourlyOrderChart(
+                                chartValues, _highlightIdx(),
+                                chartH: r2ChartH),
+                          ),
+                          const SizedBox(width: 16),
+                          Expanded(
+                            flex: 4,
+                            child: _dayBreakdownCard(
+                              dayCash, dayGcash, dayUnpaid,
+                              dayDelivOrders, dayPickupOrders, dayWalkinOrders,
+                              dayRefill, dayNewGallon,
+                              dayRevPaid, periodExpenses, dayNetProfit,
+                              fillHeight: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else ...[
                     kpiWide,
                     const SizedBox(height: 16),
                     SizedBox(
@@ -1280,6 +1473,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(5),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _periodBtn('Day'),
+          Container(width: 1, color: AppColors.border),
           _periodBtn('Week'),
           Container(width: 1, color: AppColors.border),
           _periodBtn('Month'),
@@ -1304,6 +1499,232 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 color: active ? Colors.white : AppColors.muted,
                 fontWeight:
                     active ? FontWeight.w600 : FontWeight.normal)),
+      ),
+    );
+  }
+
+  // ── Day-view helpers ──────────────────────────────────────────────────────
+
+  Widget _dayKpiNarrow(List<Widget> cards) {
+    return Column(children: [
+      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+        Expanded(child: cards[0]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[1]),
+      ])),
+      const SizedBox(height: 12),
+      IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+        Expanded(child: cards[2]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[3]),
+      ])),
+      const SizedBox(height: 12),
+      SizedBox(width: double.infinity, child: cards[4]),
+    ]);
+  }
+
+  Widget _dayKpiWide(List<Widget> cards) {
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Expanded(child: cards[0]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[1]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[2]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[3]),
+        const SizedBox(width: 12),
+        Expanded(child: cards[4]),
+      ]),
+    );
+  }
+
+  Widget _hourlyOrderChart(List<double> counts, int highlightHour,
+      {required double chartH}) {
+    final maxCount = counts.isEmpty ? 0.0 : counts.reduce(max);
+    final safeMax  = maxCount <= 0 ? 5.0 : maxCount;
+    // Nice integer ceiling for the y-axis
+    final yMax     = (safeMax / 5).ceil() * 5.0 + 5.0;
+    final interval = yMax / 5;
+
+    const businessStart = 7;
+    const businessEnd   = 21;
+
+    Widget barArea = LayoutBuilder(builder: (_, c) {
+      return BarChart(BarChartData(
+        maxY: yMax,
+        barGroups: List.generate(24, (i) {
+          final v           = counts[i];
+          final isHighlight = i == highlightHour;
+          final isBusiness  = i >= businessStart && i <= businessEnd;
+          final Color barColor;
+          if (v <= 0) {
+            barColor = AppColors.border;
+          } else if (isHighlight) {
+            barColor = AppColors.accent;
+          } else if (isBusiness) {
+            barColor = AppColors.accent.withValues(alpha: 0.65);
+          } else {
+            barColor = AppColors.accent.withValues(alpha: 0.28);
+          }
+          return BarChartGroupData(x: i, barRods: [
+            BarChartRodData(
+              toY: v <= 0 ? 0.3 : v,
+              color: barColor,
+              width: _barWidth(24, c.maxWidth),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
+            ),
+          ]);
+        }),
+        titlesData: FlTitlesData(
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 32,
+              interval: interval,
+              getTitlesWidget: (val, meta) {
+                if (val == 0) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Text('${val.toInt()}',
+                      style: AppTextStyles.micro
+                          .copyWith(color: AppColors.text2),
+                      textAlign: TextAlign.right),
+                );
+              },
+            ),
+          ),
+          bottomTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 22,
+              getTitlesWidget: (val, meta) {
+                final i = val.toInt();
+                if (i % 3 != 0) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('$i', style: AppTextStyles.micro),
+                );
+              },
+            ),
+          ),
+          rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+          topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+        ),
+        gridData: FlGridData(
+          show: true,
+          drawVerticalLine: false,
+          horizontalInterval: interval,
+          getDrawingHorizontalLine: (_) => FlLine(
+              color: AppColors.border, strokeWidth: 0.5),
+        ),
+        borderData: FlBorderData(show: false),
+        barTouchData: BarTouchData(
+          touchTooltipData: BarTouchTooltipData(
+            getTooltipColor: (_) => AppColors.surface2,
+            getTooltipItem: (group, gi, rod, ri) => BarTooltipItem(
+              '${rod.toY.toInt()} order${rod.toY.toInt() == 1 ? '' : 's'}',
+              TextStyle(color: AppColors.text, fontSize: 12,
+                  fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ));
+    });
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: _cardDecor,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _cardHeader(_chartTitle()),
+        const SizedBox(height: 16),
+        SizedBox(height: chartH, child: barArea),
+        const SizedBox(height: 8),
+        Row(children: [
+          _miniLegend('Business hrs (7–21)', AppColors.accent.withValues(alpha: 0.65)),
+          const SizedBox(width: 12),
+          _miniLegend('Off-hours', AppColors.accent.withValues(alpha: 0.28)),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _dayBreakdownCard(
+    double cash, double gcash, double unpaid,
+    int delivOrders, int pickupOrders, int walkinOrders,
+    int refill, int newGallon,
+    double revenue, double expenses, double netProfit,
+    {bool fillHeight = false}
+  ) {
+    final totalOrders = delivOrders + pickupOrders + walkinOrders;
+
+    Widget typeRow(String label, int count, Color color) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 8, height: 8,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+          const SizedBox(width: 6),
+          Text(label, style: AppTextStyles.labelMd),
+        ]),
+        Text('$count', style: AppTextStyles.labelMd.copyWith(
+            color: color, fontWeight: FontWeight.w700)),
+      ]),
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecor,
+      child: Column(
+        mainAxisSize: fillHeight ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardHeader('Day Breakdown'),
+          const SizedBox(height: 10),
+          // Payment method
+          Text('Payment', style: AppTextStyles.micro.copyWith(
+              color: AppColors.muted, letterSpacing: 0.4)),
+          const SizedBox(height: 4),
+          _profitRow('Cash', cash > 0 ? '₱${_fmt(cash)}' : '—', AppColors.text),
+          _profitRow('GCash', gcash > 0 ? '₱${_fmt(gcash)}' : '—', AppColors.text),
+          _profitRow('Unpaid', unpaid > 0 ? '₱${_fmt(unpaid)}' : '—',
+              unpaid > 0 ? AppColors.warn : AppColors.muted),
+          const SizedBox(height: 8),
+          Divider(color: AppColors.border, height: 1),
+          const SizedBox(height: 8),
+          // Order type
+          Text('Order Type ($totalOrders orders)', style: AppTextStyles.micro
+              .copyWith(color: AppColors.muted, letterSpacing: 0.4)),
+          const SizedBox(height: 4),
+          typeRow('Delivery', delivOrders, AppColors.accent2),
+          typeRow('Pick-up', pickupOrders, AppColors.accent),
+          typeRow('Walk-in', walkinOrders, AppColors.text2),
+          const SizedBox(height: 6),
+          // Category
+          Text('Category', style: AppTextStyles.micro.copyWith(
+              color: AppColors.muted, letterSpacing: 0.4)),
+          const SizedBox(height: 4),
+          _profitRow('Refill', '$refill', AppColors.text2),
+          _profitRow('New Gallon', '$newGallon', AppColors.text2),
+          const SizedBox(height: 8),
+          Divider(color: AppColors.border, height: 1),
+          const SizedBox(height: 8),
+          // Profit
+          _profitRow('Revenue', revenue > 0 ? '₱${_fmt(revenue)}' : '—',
+              AppColors.text),
+          _profitRow('Expenses',
+              expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
+              AppColors.danger),
+          _profitRow('Net Profit',
+              (revenue > 0 || expenses > 0)
+                  ? (netProfit >= 0
+                      ? '₱${_fmt(netProfit)}'
+                      : '−₱${_fmt(netProfit.abs())}')
+                  : '—',
+              netProfit >= 0 ? AppColors.accent : AppColors.danger),
+        ],
       ),
     );
   }
