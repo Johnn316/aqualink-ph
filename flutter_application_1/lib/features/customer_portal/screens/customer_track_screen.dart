@@ -609,7 +609,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             ),
           )
         else if (status == 'Delivered' || status == 'Picked Up')
-          _confirmationSection(id, status)
+          _confirmationSection(id, status, data)
         else
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(Icons.chat_bubble_outline_rounded,
@@ -635,9 +635,13 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     ));
   }
 
-  Widget _confirmationSection(String id, String status) {
+  Widget _confirmationSection(
+      String id, String status, Map<String, dynamic> data) {
     final isConfirming = _confirmingIds.contains(id);
     final verb = status == 'Picked Up' ? 'picked up' : 'delivered';
+    final hasFeedback    = data['feedback'] != null;
+    final feedbackSkip   = data['feedbackSkipped'] as bool? ?? false;
+    final showFeedback   = !hasFeedback && !feedbackSkip;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Container(
         width: double.infinity,
@@ -699,6 +703,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
                   decorationColor: AppColors.danger)),
         ),
       ]),
+      if (showFeedback) ...[
+        const SizedBox(height: 12),
+        _FeedbackPrompt(orderId: id),
+      ],
     ]);
   }
 
@@ -716,4 +724,144 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
       ]),
     ),
   );
+}
+
+// ── Feedback prompt — self-contained stateful widget ──────────────────────────
+
+class _FeedbackPrompt extends StatefulWidget {
+  final String orderId;
+  const _FeedbackPrompt({required this.orderId});
+  @override
+  State<_FeedbackPrompt> createState() => _FeedbackPromptState();
+}
+
+class _FeedbackPromptState extends State<_FeedbackPrompt> {
+  int? _rating;
+  final _commentCtrl = TextEditingController();
+  bool _submitting   = false;
+
+  @override
+  void dispose() {
+    _commentCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_rating == null || _submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await FirestoreService.submitOrderFeedback(
+          widget.orderId, _rating!, _commentCtrl.text);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(friendlyError(e)),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _skip() async {
+    try {
+      await FirestoreService.skipOrderFeedback(widget.orderId);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface2,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.star_rate_rounded, size: 16, color: AppColors.accent),
+          const SizedBox(width: 6),
+          Text('Rate your experience',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                  color: AppColors.text)),
+          const Spacer(),
+          GestureDetector(
+            onTap: _submitting ? null : _skip,
+            child: Text('Skip',
+                style: TextStyle(fontSize: 12, color: AppColors.muted,
+                    decoration: TextDecoration.underline,
+                    decorationColor: AppColors.muted)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        // Star row
+        Row(children: List.generate(5, (i) {
+          final filled = (_rating ?? 0) > i;
+          return GestureDetector(
+            onTap: _submitting ? null : () => setState(() => _rating = i + 1),
+            child: Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Icon(
+                filled ? Icons.star_rounded : Icons.star_outline_rounded,
+                size: 32,
+                color: filled ? AppColors.accent : AppColors.border,
+              ),
+            ),
+          );
+        })),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _commentCtrl,
+          enabled: !_submitting,
+          maxLength: 300,
+          maxLines: 3,
+          onChanged: (_) => setState(() {}),
+          style: TextStyle(fontSize: 13, color: AppColors.text),
+          decoration: InputDecoration(
+            hintText: 'Any comments? (optional)',
+            hintStyle: TextStyle(fontSize: 13, color: AppColors.muted),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12, vertical: 10),
+            counterStyle: TextStyle(fontSize: 10, color: AppColors.muted),
+            border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppColors.border)),
+            enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppColors.border)),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: BorderSide(color: AppColors.accent)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: (_rating == null || _submitting) ? null : _submit,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              disabledBackgroundColor:
+                  AppColors.accent.withValues(alpha: 0.35),
+              disabledForegroundColor: Colors.white70,
+            ),
+            child: _submitting
+                ? const SizedBox(width: 16, height: 16,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white))
+                : const Text('Submit Feedback',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ]),
+    );
+  }
 }

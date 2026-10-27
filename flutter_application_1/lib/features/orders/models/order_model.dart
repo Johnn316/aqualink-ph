@@ -46,6 +46,9 @@ class OrderModel {
   // Written on every staff status transition for concurrency attribution.
   final String handledBy;      // uid of the last staff member to act
   final String handledByName;  // display name for UI chips
+  // Customer feedback after delivery — {rating: int, comment: string, createdAt: Timestamp}
+  final Map<String, dynamic>? feedback;
+  final bool feedbackSkipped;
 
   const OrderModel({
     this.id,
@@ -86,6 +89,8 @@ class OrderModel {
     this.statusHistory = const {},
     this.handledBy = '',
     this.handledByName = '',
+    this.feedback,
+    this.feedbackSkipped = false,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -128,6 +133,10 @@ class OrderModel {
                            d['statusHistory'] as Map? ?? {}),
     handledBy:           d['handledBy']     as String? ?? '',
     handledByName:       d['handledByName'] as String? ?? '',
+    feedback:            d['feedback'] != null
+                           ? Map<String, dynamic>.from(d['feedback'] as Map)
+                           : null,
+    feedbackSkipped:     d['feedbackSkipped'] as bool? ?? false,
   );
 
   Map<String, dynamic> toMap() => {

@@ -29,6 +29,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int _viewYear = DateTime.now().year;
   bool _showAllHours = false;
   int  _dayOrderPage = 0;
+  int  _feedbackPage = 0;
   // Opens on current period — no auto-jump to historical data.
   DateTime? _earliestMonth;
 
@@ -963,6 +964,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     ],
                     const SizedBox(height: 12),
                     _insightRowStacked(orders, thisPeriod),
+                    const SizedBox(height: 12),
+                    _feedbackCard(orders),
                   ],
                 ]),
               ),
@@ -1012,6 +1015,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     ],
                     const SizedBox(height: 12),
                     _insightRowTablet(orders, thisPeriod),
+                    const SizedBox(height: 12),
+                    _feedbackCard(orders),
                   ],
                 ]),
               ),
@@ -1223,6 +1228,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         Expanded(child: _orderMixCard(thisPeriod)),
                       ]),
                     ),
+                    const SizedBox(height: 16),
+                    _feedbackCard(orders),
                   ],
                 ]),
               ),
@@ -2781,6 +2788,180 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 fontWeight: FontWeight.w600)),
       ),
     ]);
+  }
+
+  // ── Customer Feedback card ───────────────────────────────────────────────
+
+  Widget _feedbackCard(List<OrderModel> allOrders) {
+    const pageSize = 10;
+    final withFeedback = allOrders
+        .where((o) => o.feedback != null)
+        .toList()
+      ..sort((a, b) {
+        final aTs = a.feedback!['createdAt'] as Timestamp?;
+        final bTs = b.feedback!['createdAt'] as Timestamp?;
+        if (aTs == null) return 1;
+        if (bTs == null) return -1;
+        return bTs.compareTo(aTs);
+      });
+
+    final count     = withFeedback.length;
+    final avg       = count == 0
+        ? 0.0
+        : withFeedback.fold<int>(
+              0, (s, o) => s + ((o.feedback!['rating'] as num?)?.toInt() ?? 0))
+            / count;
+
+    final totalPages = count == 0 ? 1 : ((count + pageSize - 1) ~/ pageSize);
+    final page       = _feedbackPage.clamp(0, totalPages - 1);
+    final start      = page * pageSize;
+    final end        = (start + pageSize).clamp(start, count);
+    final pageItems  = withFeedback.sublist(start, end);
+
+    Widget starRow(int rating) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: List.generate(5, (i) => Icon(
+        i < rating ? Icons.star_rounded : Icons.star_outline_rounded,
+        size: 12,
+        color: i < rating ? AppColors.accent : AppColors.border,
+      )),
+    );
+
+    String fmtDate(dynamic ts) {
+      if (ts is! Timestamp) return '—';
+      final dt = ts.toDate();
+      const mo = ['Jan','Feb','Mar','Apr','May','Jun',
+                   'Jul','Aug','Sep','Oct','Nov','Dec'];
+      return '${mo[dt.month - 1]} ${dt.day}, ${dt.year}';
+    }
+
+    return Container(
+      decoration: _cardDecor,
+      padding: const EdgeInsets.all(20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _cardHeader('Customer Feedback'),
+        const SizedBox(height: 14),
+        if (count == 0)
+          Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text('No feedback yet.',
+                  style: TextStyle(fontSize: 13, color: AppColors.muted)),
+            ),
+          )
+        else ...[
+          // Summary row
+          Row(children: [
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(avg.toStringAsFixed(1),
+                  style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800,
+                      color: AppColors.accent)),
+              Row(children: List.generate(5, (i) => Icon(
+                i < avg.round() ? Icons.star_rounded : Icons.star_outline_rounded,
+                size: 16,
+                color: i < avg.round() ? AppColors.accent : AppColors.border,
+              ))),
+            ]),
+            const SizedBox(width: 16),
+            Text('$count ${count == 1 ? 'rating' : 'ratings'}',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          ]),
+          const SizedBox(height: 14),
+          Divider(color: AppColors.border, height: 1),
+          const SizedBox(height: 10),
+          // Comment list
+          ...pageItems.map((o) {
+            final fb      = o.feedback!;
+            final rating  = (fb['rating']  as num?)?.toInt() ?? 0;
+            final comment = fb['comment']  as String? ?? '';
+            final ts      = fb['createdAt'];
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Container(
+                  width: 32, height: 32,
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.08),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: AppColors.accent.withValues(alpha: 0.3)),
+                  ),
+                  child: Center(
+                    child: Text(
+                      o.customerName.isNotEmpty
+                          ? o.customerName[0].toUpperCase()
+                          : '?',
+                      style: TextStyle(fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.accent),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Row(children: [
+                    Expanded(child: Text(o.customerName,
+                        style: TextStyle(fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.text),
+                        overflow: TextOverflow.ellipsis)),
+                    const SizedBox(width: 6),
+                    starRow(rating),
+                    const SizedBox(width: 6),
+                    Text(fmtDate(ts),
+                        style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                  ]),
+                  if (comment.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(comment,
+                        style: TextStyle(fontSize: 12, color: AppColors.text2),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ])),
+              ]),
+            );
+          }),
+          // Pagination
+          if (totalPages > 1) ...[
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton(
+                onPressed: page > 0
+                    ? () => setState(() => _feedbackPage = page - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(32, 32),
+                  fixedSize: const Size(32, 32),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text('${page + 1} / $totalPages',
+                  style: TextStyle(fontSize: 12, color: AppColors.text2)),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: page < totalPages - 1
+                    ? () => setState(() => _feedbackPage = page + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(32, 32),
+                  fixedSize: const Size(32, 32),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+            ]),
+          ],
+        ],
+      ]),
+    );
   }
 
   // ── Insight row layout ────────────────────────────────────────────────────

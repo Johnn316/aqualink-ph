@@ -268,7 +268,29 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['customerContact', 'updatedAt']) &&
          request.resource.data.customerContact is string &&
-         request.resource.data.customerContact.size() <= 15);
+         request.resource.data.customerContact.size() <= 15) ||
+        // Customer may submit feedback once on their own Delivered/Picked Up/Completed order.
+        // feedback must not already exist; rating 1–5; comment ≤300 chars.
+        (isCustomer() &&
+         resource.data.customerId == request.auth.uid &&
+         resource.data.status in ['Delivered', 'Picked Up', 'Completed'] &&
+         !('feedback' in resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['feedback', 'updatedAt']) &&
+         request.resource.data.feedback is map &&
+         request.resource.data.feedback.rating is int &&
+         request.resource.data.feedback.rating >= 1 &&
+         request.resource.data.feedback.rating <= 5 &&
+         request.resource.data.feedback.comment is string &&
+         request.resource.data.feedback.comment.size() <= 300) ||
+        // Customer may skip feedback once on their own Delivered/Picked Up/Completed order.
+        (isCustomer() &&
+         resource.data.customerId == request.auth.uid &&
+         resource.data.status in ['Delivered', 'Picked Up', 'Completed'] &&
+         !('feedbackSkipped' in resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['feedbackSkipped', 'updatedAt']) &&
+         request.resource.data.feedbackSkipped == true);
       allow delete: if isAdmin();
 
       // ── Payment log — append-only audit trail ───────────────────────────

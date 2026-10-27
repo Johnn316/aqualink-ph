@@ -675,6 +675,27 @@ class FirestoreService {
     });
   }
 
+  /// Stores a 1–5 star rating and optional comment on the order.
+  /// Only the order's own customer may call this; the Firestore rule enforces
+  /// that the field must not already exist (one submission per order).
+  static Future<void> submitOrderFeedback(
+      String orderId, int rating, String comment) =>
+      orders.doc(orderId).update({
+        'feedback': {
+          'rating':    rating,
+          'comment':   comment.trim(),
+          'createdAt': FieldValue.serverTimestamp(),
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+  /// Marks feedback as permanently skipped so the prompt never shows again.
+  static Future<void> skipOrderFeedback(String orderId) =>
+      orders.doc(orderId).update({
+        'feedbackSkipped': true,
+        'updatedAt':       FieldValue.serverTimestamp(),
+      });
+
   static Future<void> cancelOrder(String id) =>
       orders.doc(id).update({
         'status': 'Cancelled',

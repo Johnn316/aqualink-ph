@@ -2610,3 +2610,192 @@ describe('orders — handledBy concurrency field', () => {
     );
   });
 });
+
+// ══ orders — customer feedback ════════════════════════════════════════════════
+
+describe('orders — customer feedback', () => {
+  const custUid   = 'fb-cust-uid';
+  const otherUid  = 'fb-other-uid';
+  const staffUid  = 'fb-staff-uid';
+
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', custUid),   { role: 'customer' });
+      await setDoc(doc(db, 'users', otherUid),  { role: 'customer' });
+      await setDoc(doc(db, 'users', staffUid),  { role: 'staff', active: true });
+      await setDoc(doc(db, 'customers', custUid), {
+        fullName: 'Feedback Customer', contact: '+639172222222',
+        verified: true, points: 0, type: 'Regular',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      // Delivered order — no feedback yet
+      await setDoc(doc(db, 'orders', 'ord-fb-1'), {
+        customerId: custUid, customerName: 'Feedback Customer',
+        customerContact: '+639172222222',
+        address: '1 Test St', quantity: 1, amount: 35,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Paid',
+        status: 'Delivered',
+        notes: '', isHistorical: false,
+        createdAt: serverTimestamp(),
+      });
+      // Order that already has feedback
+      await setDoc(doc(db, 'orders', 'ord-fb-already'), {
+        customerId: custUid, customerName: 'Feedback Customer',
+        customerContact: '+639172222222',
+        address: '1 Test St', quantity: 1, amount: 35,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Paid',
+        status: 'Delivered',
+        notes: '', isHistorical: false,
+        createdAt: serverTimestamp(),
+        feedback: { rating: 5, comment: 'Great!', createdAt: serverTimestamp() },
+      });
+      // Order that already has feedbackSkipped
+      await setDoc(doc(db, 'orders', 'ord-fb-skipped'), {
+        customerId: custUid, customerName: 'Feedback Customer',
+        customerContact: '+639172222222',
+        address: '1 Test St', quantity: 1, amount: 35,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Paid',
+        status: 'Delivered',
+        notes: '', isHistorical: false,
+        createdAt: serverTimestamp(),
+        feedbackSkipped: true,
+      });
+      // Pending order — feedback should not be allowed
+      await setDoc(doc(db, 'orders', 'ord-fb-pending'), {
+        customerId: custUid, customerName: 'Feedback Customer',
+        customerContact: '+639172222222',
+        address: '1 Test St', quantity: 1, amount: 35,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Unpaid',
+        status: 'Pending',
+        notes: '', isHistorical: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+  });
+
+  it('allow: customer submits valid feedback on own delivered order', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 4, comment: 'Good service', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer submits feedback on order that already has feedback', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-already'),
+        {
+          feedback: { rating: 3, comment: 'Changed mind', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: staff cannot write feedback on an order', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 5, comment: 'Added by staff', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: wrong customer cannot submit feedback on another customer order', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(otherUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 2, comment: 'Not my order', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer submits feedback with out-of-range rating (0)', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 0, comment: 'Zero stars', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer submits feedback with out-of-range rating (6)', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 6, comment: 'Six stars', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer submits feedback with comment over 300 chars', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedback: { rating: 5, comment: 'x'.repeat(301), createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer submits feedback on a Pending order', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-pending'),
+        {
+          feedback: { rating: 5, comment: 'Too early', createdAt: serverTimestamp() },
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('allow: customer skips feedback on own delivered order', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-1'),
+        {
+          feedbackSkipped: true,
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+
+  it('deny: customer cannot skip feedback a second time', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', 'ord-fb-skipped'),
+        {
+          feedbackSkipped: true,
+          updatedAt: serverTimestamp(),
+        },
+      ),
+    );
+  });
+});
