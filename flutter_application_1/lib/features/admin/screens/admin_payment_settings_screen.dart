@@ -59,6 +59,11 @@ class _AdminPaymentSettingsScreenState
   bool _applyRunning  = false;
   List<Map<String, dynamic>>? _dryRunReport; // null = not yet run this session
 
+  // ── Reconcile state ────────────────────────────────────────────────────────
+  bool _reconcileDryRunning   = false;
+  bool _reconcileApplyRunning = false;
+  List<Map<String, dynamic>>? _reconcileDryRunReport;
+
   // ── GCash / station contact state ─────────────────────────────────────────
   final _nameCtrl           = TextEditingController();
   final _numberCtrl         = TextEditingController();
@@ -335,6 +340,197 @@ class _AdminPaymentSettingsScreenState
         behavior: SnackBarBehavior.floating,
       ));
     }
+  }
+
+  Future<void> _runReconcileDryRun() async {
+    setState(() => _reconcileDryRunning = true);
+    try {
+      final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('reconcileStampBalances');
+      final result = await fn.call({'dryRun': true});
+      final data   = result.data as Map<dynamic, dynamic>;
+      final report = (data['report'] as List<dynamic>)
+          .cast<Map<dynamic, dynamic>>()
+          .map((r) => {
+                'name':    r['name']    as String? ?? '',
+                'current': r['current'] as int?    ?? 0,
+                'correct': r['correct'] as int?    ?? 0,
+                'diff':    r['diff']    as int?    ?? 0,
+              })
+          .toList();
+      if (!mounted) return;
+      setState(() { _reconcileDryRunReport = report; _reconcileDryRunning = false; });
+      await _showReconcileDialog(report);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _reconcileDryRunning = false);
+      final msg = e is FirebaseFunctionsException
+          ? (e.message ?? 'Dry run failed.')
+          : 'Dry run failed: $e';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _showReconcileDialog(List<Map<String, dynamic>> report) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Row(children: [
+          Icon(Icons.balance_rounded, size: 18, color: AppColors.warn),
+          const SizedBox(width: 8),
+          Expanded(child: Text(
+            report.isEmpty
+                ? 'Balances — all correct'
+                : 'Reconcile — ${report.length} customer${report.length == 1 ? '' : 's'} differ',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                color: AppColors.text))),
+        ]),
+        content: SizedBox(
+          width: 480,
+          child: report.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'All stamp balances match their stampLog. No fixes needed.',
+                    style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                )
+              : SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Balances that differ from stampLog sum.',
+                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                      const SizedBox(height: 12),
+                      _reconcileRow('Customer', 'Current', 'Correct', 'Diff',
+                          isHeader: true),
+                      Divider(color: AppColors.border, height: 8),
+                      ...report.map((r) => _reconcileRow(
+                        r['name'] as String,
+                        '${r['current']}',
+                        '${r['correct']}',
+                        '${(r['diff'] as int) >= 0 ? '+' : ''}${r['diff']}',
+                        diffColor: (r['diff'] as int) > 0
+                            ? AppColors.accent2
+                            : AppColors.danger,
+                      )),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(foregroundColor: AppColors.muted),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _applyReconcile() async {
+    final report = _reconcileDryRunReport!;
+    final n = report.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Apply Reconciliation?',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                color: AppColors.text)),
+        content: Text(
+          'This will correct stamps for $n customer${n == 1 ? '' : 's'} '
+          'to match their stampLog.\n\nContinue?',
+          style: TextStyle(fontSize: 13, color: AppColors.text2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.warn,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('Apply', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _reconcileApplyRunning = true);
+    try {
+      final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('reconcileStampBalances');
+      final result = await fn.call({'dryRun': false});
+      final data   = result.data as Map<dynamic, dynamic>;
+      if (!mounted) return;
+      setState(() { _reconcileApplyRunning = false; _reconcileDryRunReport = null; });
+      final fixed = data['customersFixed'] as int? ?? n;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Reconcile applied — $fixed customer${fixed == 1 ? '' : 's'} corrected.'),
+        backgroundColor: AppColors.accent2,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _reconcileApplyRunning = false);
+      final msg = e is FirebaseFunctionsException
+          ? (e.message ?? 'Reconcile failed.')
+          : 'Reconcile failed: $e';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Widget _reconcileRow(
+    String name, String current, String correct, String diff, {
+    bool isHeader = false,
+    Color? diffColor,
+  }) {
+    final style = TextStyle(
+      fontSize: 12,
+      color: isHeader ? AppColors.muted : AppColors.text,
+      fontWeight: isHeader ? FontWeight.w600 : FontWeight.normal,
+      fontFeatures: isHeader ? null : const [FontFeature('tnum')],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(children: [
+        Expanded(flex: 4, child: Text(name, style: style,
+            maxLines: 1, overflow: TextOverflow.ellipsis)),
+        SizedBox(width: 52, child: Text(current, style: style,
+            textAlign: TextAlign.right)),
+        SizedBox(width: 52, child: Text(correct, style: style,
+            textAlign: TextAlign.right)),
+        SizedBox(width: 44, child: Text(diff,
+            style: style.copyWith(color: diffColor ?? style.color),
+            textAlign: TextAlign.right)),
+      ]),
+    );
   }
 
   Widget _migRow(
@@ -1142,6 +1338,121 @@ class _AdminPaymentSettingsScreenState
                         elevation: 0,
                         shape: const StadiumBorder(),
                         padding: const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ]),
+
+            const SizedBox(height: 12),
+
+            // ── Reconcile stamp balances ─────────────────────────────────
+            _card(children: [
+              Row(children: [
+                Icon(Icons.balance_rounded, size: 16, color: AppColors.warn),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Reconcile Stamp Balances',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                        color: AppColors.text))),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                'Recomputes each customer\'s correct stamp balance from their '
+                'stampLog (earned + migrated − redeemed) and corrects any '
+                'discrepancy. Idempotent — a second dry run shows no differences.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+              if (_reconcileDryRunReport != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: AppColors.warn.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.check_circle_outline,
+                        size: 13, color: AppColors.warn),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(
+                      _reconcileDryRunReport!.isEmpty
+                          ? 'All balances correct — no fixes needed.'
+                          : 'Dry run complete — ${_reconcileDryRunReport!.length} '
+                            'customer${_reconcileDryRunReport!.length == 1 ? '' : 's'} '
+                            'to fix. Apply to correct.',
+                      style: TextStyle(fontSize: 12, color: AppColors.warn),
+                    )),
+                    if (_reconcileDryRunReport!.isNotEmpty)
+                      GestureDetector(
+                        onTap: () =>
+                            _showReconcileDialog(_reconcileDryRunReport!),
+                        child: Text('View',
+                            style: TextStyle(fontSize: 12,
+                                color: AppColors.accent,
+                                decoration: TextDecoration.underline)),
+                      ),
+                  ]),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      onPressed: _reconcileDryRunning || _reconcileApplyRunning
+                          ? null : _runReconcileDryRun,
+                      icon: _reconcileDryRunning
+                          ? const SizedBox(width: 13, height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.balance_rounded, size: 15),
+                      label: Text(
+                          _reconcileDryRunning ? 'Running…' : 'Dry Run',
+                          style: const TextStyle(fontSize: 12,
+                              fontWeight: FontWeight.w600)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.warn,
+                        side: BorderSide(
+                            color: AppColors.warn.withValues(alpha: 0.6)),
+                        shape: const StadiumBorder(),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: ElevatedButton.icon(
+                      onPressed: (_reconcileDryRunReport != null &&
+                                  _reconcileDryRunReport!.isNotEmpty &&
+                                  !_reconcileApplyRunning &&
+                                  !_reconcileDryRunning)
+                          ? _applyReconcile
+                          : null,
+                      icon: _reconcileApplyRunning
+                          ? const SizedBox(width: 13, height: 13,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.auto_fix_high_rounded, size: 15),
+                      label: Text(
+                          _reconcileApplyRunning ? 'Fixing…' : 'Apply Fix',
+                          style: const TextStyle(fontSize: 12,
+                              fontWeight: FontWeight.w600)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.warn,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.border,
+                        disabledForegroundColor: AppColors.muted,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 16),
                       ),
                     ),
                   ),

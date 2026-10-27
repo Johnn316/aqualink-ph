@@ -96,7 +96,7 @@ export const awardStampsForOrder = onDocumentUpdated(
       const newBal  = current + qty;
 
       tx.update(orderRef, { stampsAwarded: true });
-      tx.set(custRef, { stamps: newBal, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      tx.update(custRef, { stamps: FieldValue.increment(qty), updatedAt: FieldValue.serverTimestamp() });
       tx.set(custRef.collection('stampLog').doc(), {
         type:    'earned',
         stamps:  qty,
@@ -331,7 +331,7 @@ export const redeemRewardOrder = onCall(
       const customerName    = (customerData['fullName'] as string) ?? '';
       const customerContact = (customerData['contact']  as string) ?? '';
 
-      tx.update(customerRef, { stamps: newBalance, updatedAt: FieldValue.serverTimestamp() });
+      tx.update(customerRef, { stamps: FieldValue.increment(-stampCost), updatedAt: FieldValue.serverTimestamp() });
 
       tx.set(
         db.collection('customers').doc(uid).collection('stampLog').doc(),
@@ -501,7 +501,7 @@ export const stampMigrationRun = onCall(
     for (const { uid, earned, deducted, final, orderIds } of plan) {
       const custRef = db.collection('customers').doc(uid);
 
-      batch.set(custRef, { stamps: final, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      batch.update(custRef, { stamps: FieldValue.increment(final), updatedAt: FieldValue.serverTimestamp() });
       ops++;
       await flushIfNeeded();
 
@@ -529,6 +529,85 @@ export const stampMigrationRun = onCall(
       customersUpdated: plan.length,
       report: plan.map(({ uid, name, earned, deducted, final }) =>
         ({ uid, name, earned, deducted, final })),
+    };
+  },
+);
+
+// ── Admin callable: reconcile stamp balances ─────────────────────────────────
+// Recomputes each customer's correct balance from their stampLog and optionally
+// writes it back. Idempotent — a second dry run shows no differences.
+
+type ReconcileRow = {
+  uid:     string;
+  name:    string;
+  current: number;
+  correct: number;
+  diff:    number;
+};
+
+export const reconcileStampBalances = onCall(
+  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
+    const db = getFirestore();
+    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
+    if (callerSnap.data()?.['role'] !== 'admin') {
+      throw new HttpsError('permission-denied', 'Admin only.');
+    }
+
+    const dryRun = request.data?.['dryRun'] === true;
+
+    const custSnap = await db.collection('customers').get();
+    const rows: ReconcileRow[] = [];
+
+    for (const custDoc of custSnap.docs) {
+      const uid     = custDoc.id;
+      const name    = (custDoc.data()['fullName'] as string | undefined) ?? uid;
+      const current = (custDoc.data()['stamps'] as number | undefined) ?? 0;
+
+      const logSnap = await db.collection('customers').doc(uid)
+        .collection('stampLog').get();
+
+      let sum = 0;
+      for (const entry of logSnap.docs) {
+        sum += (entry.data()['stamps'] as number | undefined) ?? 0;
+      }
+      const correct = Math.max(0, sum);
+      const diff    = correct - current;
+
+      if (diff !== 0) {
+        rows.push({ uid, name, current, correct, diff });
+      }
+    }
+
+    if (dryRun) {
+      return {
+        dryRun: true,
+        count:  rows.length,
+        report: rows.map(({ uid, name, current, correct, diff }) =>
+          ({ uid, name, current, correct, diff })),
+      };
+    }
+
+    // Apply: set each customer's stamps to the log-derived correct value.
+    // Runs transactions in parallel, 50 at a time, to stay within timeout.
+    const CHUNK = 50;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      await Promise.all(rows.slice(i, i + CHUNK).map(async ({ uid, correct }) => {
+        const custRef = db.collection('customers').doc(uid);
+        await db.runTransaction(async (tx) => {
+          await tx.get(custRef);
+          tx.set(custRef, { stamps: correct, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        });
+      }));
+    }
+
+    logger.info('reconcileStampBalances: complete', { customersFixed: rows.length });
+    return {
+      success:        true,
+      customersFixed: rows.length,
+      report:         rows.map(({ uid, name, current, correct, diff }) =>
+        ({ uid, name, current, correct, diff })),
     };
   },
 );
