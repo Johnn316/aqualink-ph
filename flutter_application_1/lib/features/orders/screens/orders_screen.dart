@@ -18,48 +18,17 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
+import 'package:flutter_application_1/core/orders/order_flow.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
-String _orderNextStatus(OrderModel o) {
-  if (o.isRefill && o.type == 'Pick-up') {
-    return switch (o.status) {
-      'Pending'          => 'Refilling',
-      'Refilling'        => 'Ready for Pickup',
-      'Ready for Pickup' => 'Picked Up',
-      _                  => '',
-    };
-  }
-  if (o.isRefill) {
-    return switch (o.status) {
-      'Pending'               => 'Confirmed',
-      'Confirmed'             => 'On the Way to Pick Up',
-      'On the Way to Pick Up' => 'Gallons Collected',
-      'Gallons Collected'     => 'Refilling',
-      'Refilling'             => 'In Transit',
-      'In Transit'            => 'Delivered',
-      _                       => '',
-    };
-  }
-  if (o.type == 'Pick-up') {
-    return switch (o.status) {
-      'Pending'          => 'Ready for Pickup',
-      'Ready for Pickup' => 'Picked Up',
-      _                  => '',
-    };
-  }
-  return switch (o.status) {
-    'Pending'    => 'Confirmed',
-    'Confirmed'  => 'In Transit',
-    'In Transit' => 'Delivered',
-    _            => '',
-  };
-}
+String _orderNextStatus(OrderModel o) =>
+    OrderFlow.nextStatus(o) ?? '';
 
 String _orderNextLabel(OrderModel o, String nextStatus) => switch (nextStatus) {
   'Confirmed'             => 'Confirm Order',
   'On the Way to Pick Up' => 'Head Out for Pickup',
   'Gallons Collected'     => 'Mark Gallons Collected',
-  'Refilling'             => 'Start Refilling',
+  'Refilling'             => o.isRefill ? 'Start Refilling' : 'Start Preparing',
   'In Transit'            => 'Out for Delivery',
   'Ready for Pickup'      => 'Ready for Pickup',
   'Delivered'             => 'Mark Delivered',
@@ -71,7 +40,7 @@ String _orderNextLabelShort(OrderModel o, String nextStatus) => switch (nextStat
   'Confirmed'             => 'Confirm',
   'On the Way to Pick Up' => 'Head Out',
   'Gallons Collected'     => 'Collected',
-  'Refilling'             => 'Refilling',
+  'Refilling'             => o.isRefill ? 'Refilling' : 'Preparing',
   'In Transit'            => 'Dispatch',
   'Ready for Pickup'      => 'Ready',
   'Delivered'             => 'Deliver',
@@ -795,7 +764,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
+                  Expanded(child: _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
                   const SizedBox(width: 10),
@@ -1062,7 +1031,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             const SizedBox(width: 10),
             Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
+            Expanded(child: _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
             const SizedBox(width: 10),
             Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
             const SizedBox(width: 10),
@@ -1398,7 +1367,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 children: [
                   _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined),
                   _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded),
-                  _kpi('In Transit', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined),
+                  _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined),
                   _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline),
                   _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined),
                 ],
@@ -2412,7 +2381,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       foregroundColor: Colors.white),
                   onPressed: () async {
                     await FirestoreService.updateOrderStatus(
-                        o.id!, nextStatus);
+                        o.id!, nextStatus, byName: _currentUserName ?? 'Staff');
                     if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
                       await FirestoreService.updateGallonsAtStation(o.gallonIds);
                     }
@@ -2688,19 +2657,8 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     }
   }
 
-  List<String> get _statusSteps {
-    final isRefill = o.isRefill;
-    switch (o.type) {
-      case 'Walk-in': return ['Completed'];
-      case 'Pick-up': return isRefill
-          ? ['Pending', 'Refilling', 'Ready for Pickup', 'Picked Up']
-          : ['Pending', 'Ready for Pickup', 'Picked Up'];
-      default: return isRefill
-          ? ['Pending', 'Confirmed', 'On the Way to Pick Up', 'Gallons Collected',
-             'Refilling', 'In Transit', 'Delivered']
-          : ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
-    }
-  }
+  List<String> get _statusSteps =>
+      OrderFlow.stepsFor(o.type, o.isRefill);
 
   int get _stepIndex => _statusSteps.indexOf(o.status);
 
@@ -3282,7 +3240,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                 setState(() => _updatingStatus = true);
                                 final nav = Navigator.of(context);
                                 await FirestoreService.updateOrderStatus(
-                                    o.id!, nextStatus);
+                                    o.id!, nextStatus, byName: widget.cancellerName);
                                 if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                                 if (nextStatus == 'Delivered' ||
                                     nextStatus == 'Picked Up') {

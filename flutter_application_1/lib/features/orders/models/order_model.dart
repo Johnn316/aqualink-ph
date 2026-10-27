@@ -36,6 +36,9 @@ class OrderModel {
   final DateTime? paidAt;
   // Written by Cloud Functions only — never included in toMap().
   final int smsTotal;
+  // Per-step timestamps written alongside each status change.
+  // Keys: status string + optional '_by' suffix for the actor name.
+  final Map<String, dynamic> statusHistory;
 
   const OrderModel({
     this.id,
@@ -71,6 +74,7 @@ class OrderModel {
     this.paidByName,
     this.paidAt,
     this.smsTotal = 0,
+    this.statusHistory = const {},
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -107,6 +111,8 @@ class OrderModel {
     paidByName:          d['paidByName']          as String?,
     paidAt:              (d['paidAt'] as Timestamp?)?.toDate(),
     smsTotal:            d['smsTotal']            as int?    ?? 0,
+    statusHistory:       Map<String, dynamic>.from(
+                           d['statusHistory'] as Map? ?? {}),
   );
 
   Map<String, dynamic> toMap() => {

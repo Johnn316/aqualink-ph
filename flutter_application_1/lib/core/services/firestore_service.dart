@@ -367,11 +367,17 @@ class FirestoreService {
     await batch.commit();
   }
 
-  static Future<void> updateOrderStatus(String id, String status) async {
-    await orders.doc(id).update({
-      'status': status,
+  static Future<void> updateOrderStatus(String id, String status,
+      {String? byName}) async {
+    final Map<Object, Object?> data = {
+      'status':    status,
       'updatedAt': FieldValue.serverTimestamp(),
-    });
+      FieldPath(['statusHistory', status]): FieldValue.serverTimestamp(),
+    };
+    if (byName != null && byName.isNotEmpty) {
+      data[FieldPath(['statusHistory', '${status}_by'])] = byName;
+    }
+    await orders.doc(id).update(data);
     // If this status transition could complete the Paid+Delivered combination,
     // attempt the award. awardPointsForOrder is idempotent (pointsAwarded guard).
     if (status == 'Delivered' || status == 'Picked Up') {
@@ -459,7 +465,7 @@ class FirestoreService {
       String? paymentMethod,
   }) async {
     final batch = _db.batch();
-    final orderUpdate = <String, dynamic>{
+    final orderUpdate = <String, Object?>{
       'status':        status,
       'paymentStatus': 'Paid',
       'paidBy':        byUid,
@@ -481,6 +487,11 @@ class FirestoreService {
       'at':     FieldValue.serverTimestamp(),
     });
     await batch.commit();
+    // WriteBatch.update doesn't support FieldPath keys — write statusHistory separately.
+    await orders.doc(id).update(<Object, Object?>{
+      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', '${status}_by']): byName,
+    });
     await awardPointsForOrder(id);
   }
 
@@ -502,6 +513,11 @@ class FirestoreService {
       'at':     FieldValue.serverTimestamp(),
     });
     await batch.commit();
+    // WriteBatch.update doesn't support FieldPath keys — write statusHistory separately.
+    await orders.doc(id).update(<Object, Object?>{
+      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', '${status}_by']): byName,
+    });
   }
 
   /// Awards loyalty points for [orderId] atomically.
@@ -611,7 +627,7 @@ class FirestoreService {
     int qty = 1,
   }) async {
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
-    final cancelFields = {
+    final cancelFields = <String, dynamic>{
       'status':          'Cancelled',
       'cancelledBy':     uid,
       'cancelledByRole': 'customer',
@@ -631,6 +647,10 @@ class FirestoreService {
               'message them to change it.');
         }
         tx.update(orderRef, cancelFields);
+      });
+      // Transaction.update doesn't support FieldPath — write statusHistory after.
+      await orders.doc(orderId).update(<Object, Object?>{
+        FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
       });
       return;
     }
@@ -664,6 +684,10 @@ class FirestoreService {
           'updatedAt':     FieldValue.serverTimestamp(),
         });
       }
+    });
+    // Transaction.update doesn't support FieldPath — write statusHistory after.
+    await orders.doc(orderId).update(<Object, Object?>{
+      FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
     });
   }
 
@@ -740,6 +764,11 @@ class FirestoreService {
         tx.update(gallons.doc(id),
             {'status': 'In Use', 'lastUpdated': FieldValue.serverTimestamp()});
       }
+    });
+    // Transaction.update doesn't support FieldPath — write statusHistory after.
+    await orders.doc(orderId).update(<Object, Object?>{
+      FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', 'Cancelled_by']): cancelledByName,
     });
   }
 

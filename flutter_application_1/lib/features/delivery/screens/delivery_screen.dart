@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -16,6 +15,8 @@ import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/core/orders/order_flow.dart';
+import 'package:flutter_application_1/core/utils/sort_utils.dart';
 
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key});
@@ -30,7 +31,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
 
-  bool _sortNewest = true;
+  String _activeFilter = 'All';
 
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
@@ -43,10 +44,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    try {
-      final s = web.window.localStorage.getItem('aq_del_sort');
-      if (s == 'oldest') _sortNewest = false;
-    } catch (_) {}
     _ordersStream = FirestoreService.streamLiveOrders();
     _listenCustomers();
     _listenSmsConfig();
@@ -122,30 +119,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             fontWeight: FontWeight.w800, letterSpacing: 0.5)),
   );
 
-  Widget _sortToggleBtn() => GestureDetector(
-    onTap: () {
-      setState(() => _sortNewest = !_sortNewest);
-      try {
-        web.window.localStorage.setItem(
-            'aq_del_sort', _sortNewest ? 'newest' : 'oldest');
-      } catch (_) {}
-    },
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: BoxDecoration(
-        color: AppColors.surface2,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(_sortNewest ? Icons.arrow_downward : Icons.arrow_upward,
-            size: 12, color: AppColors.muted),
-        const SizedBox(width: 4),
-        Text(_sortNewest ? 'Newest' : 'Oldest',
-            style: TextStyle(fontSize: 12, color: AppColors.muted)),
-      ]),
-    ),
-  );
 
   Widget _streamError() => Container(
     color: AppColors.bg,
@@ -171,18 +144,24 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
             .where((o) => !o.isHistorical)
             .toList()
-          ..sort((a, b) {
-            final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
-            final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
-            return _sortNewest ? tb.compareTo(ta) : ta.compareTo(tb);
-          });
+          ..sort(sortOrdersNewestFirst);
 
-        final active = allOrders
+        final allActive = allOrders
             .where((o) =>
                 o.type == 'Delivery' &&
                 o.status != 'Delivered' &&
                 o.status != 'Cancelled')
             .toList();
+
+        final active = _activeFilter == 'All'
+            ? allActive
+            : allActive.where((o) {
+                final chip = OrderFlow.stageChip(o);
+                if (_activeFilter == 'To pick up')  return chip == 'Pick-up';
+                if (_activeFilter == 'Refilling')    return chip == 'Refilling' || chip == 'Preparing';
+                if (_activeFilter == 'To deliver')   return chip == 'Out for Delivery';
+                return true;
+              }).toList();
 
         final now = DateTime.now();
         final completedToday = allOrders.where((o) {
@@ -229,7 +208,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                               style: TextStyle(
                                   fontSize: 12, color: AppColors.muted)),
                         ]),
-                        _sortToggleBtn(),
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 7),
@@ -260,11 +238,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       final kpis = [
                         KpiCard(
                             label: "Today's Total",
-                            value: '${active.length + completedToday}',
+                            value: '${allActive.length + completedToday}',
                             accentColor: AppColors.text),
                         KpiCard(
                             label: 'To Deliver',
-                            value: '${active.length}',
+                            value: '${allActive.length}',
                             accentColor: AppColors.warn),
                         KpiCard(
                             label: 'Done Today',
@@ -297,7 +275,44 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                         ],
                       ]);
                     }),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 12),
+
+                    // ── Filter tabs ─────────────────────────────────────────
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: [
+                        for (final f in const ['All', 'To pick up', 'Refilling', 'To deliver'])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: GestureDetector(
+                              onTap: () => setState(() => _activeFilter = f),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 150),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 7),
+                                decoration: BoxDecoration(
+                                  color: _activeFilter == f
+                                      ? AppColors.accent
+                                      : AppColors.surface2,
+                                  border: Border.all(
+                                      color: _activeFilter == f
+                                          ? AppColors.accent
+                                          : AppColors.border),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Text(f,
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: _activeFilter == f
+                                            ? Colors.white
+                                            : AppColors.muted)),
+                              ),
+                            ),
+                          ),
+                      ]),
+                    ),
+                    const SizedBox(height: 12),
 
                     // ── Empty state ─────────────────────────────────────────
                     if (active.isEmpty)
@@ -424,7 +439,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       fontSize: 11,
                       color: statusColor.withValues(alpha: 0.8))),
             ])),
-            // Status pill + NEW badge
+            // Status pill + stage chip + NEW badge + ⋮ menu
             Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
               if (isNew) ...[
                 _newPill(),
@@ -441,7 +456,39 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     style: TextStyle(fontSize: 11, color: statusColor,
                         fontWeight: FontWeight.w700)),
               ),
+              if (OrderFlow.stageChip(o) != null) ...[
+                const SizedBox(height: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface2,
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: AppColors.border),
+                  ),
+                  child: Text(OrderFlow.stageChip(o)!,
+                      style: TextStyle(fontSize: 10, color: AppColors.muted,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ],
             ]),
+            if (OrderFlow.prevStatus(o) != null)
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
+                padding: EdgeInsets.zero,
+                onSelected: (_) => _confirmBackStep(context, o),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'back',
+                    child: Row(children: [
+                      Icon(Icons.undo, size: 16, color: AppColors.warn),
+                      const SizedBox(width: 8),
+                      Flexible(child: Text(
+                          'Step back to "${OrderFlow.prevStatus(o)}"',
+                          style: TextStyle(fontSize: 13, color: AppColors.text))),
+                    ]),
+                  ),
+                ],
+              ),
           ]),
         ),
 
@@ -529,145 +576,69 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: Column(children: [
-            // Primary action — big button
-            if (isRefill && o.status == 'Confirmed')
-              _bigBtn(
-                label: 'Head Out for Pickup',
-                icon: Icons.directions_outlined,
-                color: AppColors.warn,
-                onTap: () => _confirmAction(
-                  context, o,
-                  title: 'Head Out for Pickup?',
-                  message: 'Mark order as On the Way to Pick Up for ${o.customerName}?',
-                  confirmLabel: 'Head Out',
-                  confirmColor: AppColors.warn,
+            // Primary action — driven by OrderFlow
+            Builder(builder: (_) {
+              final nextSt = OrderFlow.nextStatus(o);
+              if (nextSt == null) return const SizedBox.shrink();
+              if (nextSt == 'Delivered') {
+                return _bigBtn(
+                  label: 'Mark as Delivered',
+                  icon: Icons.check_circle_rounded,
+                  color: AppColors.accent2,
+                  onTap: isPaid
+                      ? () => _confirmAction(context, o,
+                            title: 'Order Delivered?',
+                            message: isRefill
+                                ? 'Confirm delivery of refilled gallons to ${o.customerName}?'
+                                : 'Confirm delivery to ${o.customerName}?\nGallon(s) will be registered automatically.',
+                            confirmLabel: 'Delivered',
+                            confirmColor: AppColors.accent2,
+                            onConfirm: () async {
+                              await FirestoreService.updateOrderStatus(
+                                  o.id!, 'Delivered',
+                                  byName: _currentUserName ?? 'Staff');
+                              if (isRefill) {
+                                await FirestoreService.refillGallons(o.gallonIds);
+                              } else {
+                                await FirestoreService.autoRegisterGallons(
+                                  orderId: o.id!, customerId: o.customerId,
+                                  customerName: o.customerName, quantity: o.quantity,
+                                );
+                              }
+                            },
+                          )
+                      : () => _confirmDeliveryWithPayment(context, o),
+                );
+              }
+              final (label, icon, color) = switch (nextSt) {
+                'Confirmed'             => ('Confirm Order',           Icons.thumb_up_outlined,       AppColors.accent),
+                'On the Way to Pick Up' => ('Head Out for Pickup',      Icons.directions_outlined,    AppColors.warn),
+                'Gallons Collected'     => ('Mark Gallons Collected',   Icons.inventory_2_outlined,   AppColors.accent),
+                'Refilling'             => (isRefill ? 'Start Refilling' : 'Start Preparing',
+                                           Icons.water_drop_outlined, AppColors.accent),
+                'In Transit'            => (isRefill ? 'Dispatch Return Delivery' : 'Dispatch — Start Delivery',
+                                           Icons.local_shipping_rounded, AppColors.accent),
+                _                       => ('Advance', Icons.arrow_forward, AppColors.accent),
+              };
+              return _bigBtn(
+                label: label,
+                icon: icon,
+                color: color,
+                onTap: () => _confirmAction(context, o,
+                  title: '$label?',
+                  message: 'Advance ${o.displayId} to "$nextSt" for ${o.customerName}?',
+                  confirmLabel: label,
+                  confirmColor: color,
                   onConfirm: () async {
                     await FirestoreService.updateOrderStatus(
-                        o.id!, 'On the Way to Pick Up');
-                  },
-                ),
-              )
-            else if (isRefill && o.status == 'On the Way to Pick Up')
-              _bigBtn(
-                label: 'Mark Gallons Collected',
-                icon: Icons.inventory_2_outlined,
-                color: AppColors.accent,
-                onTap: () => _confirmAction(
-                  context, o,
-                  title: 'Gallons Collected?',
-                  message: 'Confirm you have picked up the empty gallons from ${o.customerName}?',
-                  confirmLabel: 'Collected',
-                  confirmColor: AppColors.accent,
-                  onConfirm: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, 'Gallons Collected');
-                    if (o.gallonIds.isNotEmpty) {
+                        o.id!, nextSt, byName: _currentUserName ?? 'Staff');
+                    if (nextSt == 'Gallons Collected' && o.gallonIds.isNotEmpty) {
                       await FirestoreService.updateGallonsAtStation(o.gallonIds);
                     }
                   },
                 ),
-              )
-            else if (isRefill && o.status == 'Gallons Collected')
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                decoration: BoxDecoration(
-                  color: AppColors.surface2,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: AppColors.border),
-                ),
-                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(Icons.water_drop_outlined,
-                      size: 16, color: AppColors.muted),
-                  const SizedBox(width: 8),
-                  Text('At Station — Awaiting Refill',
-                      style: TextStyle(
-                          color: AppColors.muted,
-                          fontWeight: FontWeight.w600)),
-                ]),
-              )
-            else if (isRefill && o.status == 'Refilling')
-              _bigBtn(
-                label: 'Dispatch Return Delivery',
-                icon: Icons.local_shipping_rounded,
-                color: AppColors.accent,
-                onTap: () => _confirmAction(
-                  context, o,
-                  title: 'Dispatch Return Delivery?',
-                  message:
-                      'Start the return delivery of refilled gallons to ${o.customerName}?',
-                  confirmLabel: 'Dispatch',
-                  confirmColor: AppColors.accent,
-                  onConfirm: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, 'In Transit');
-                  },
-                ),
-              )
-            else if (isRefill && isInTransit)
-              _bigBtn(
-                label: 'Mark as Delivered',
-                icon: Icons.check_circle_rounded,
-                color: AppColors.accent2,
-                onTap: isPaid
-                    ? () => _confirmAction(
-                        context, o,
-                        title: 'Order Delivered?',
-                        message:
-                            'Confirm delivery of refilled gallons to ${o.customerName}?',
-                        confirmLabel: 'Delivered',
-                        confirmColor: AppColors.accent2,
-                        onConfirm: () async {
-                          await FirestoreService.updateOrderStatus(o.id!, 'Delivered');
-                          await FirestoreService.refillGallons(o.gallonIds);
-                        },
-                      )
-                    : () => _confirmDeliveryWithPayment(context, o),
-              )
-            else if (!isInTransit)
-              _bigBtn(
-                label: 'Dispatch — Start Delivery',
-                icon: Icons.local_shipping_rounded,
-                color: AppColors.accent,
-                onTap: () => _confirmAction(
-                  context, o,
-                  title: 'Start Delivery?',
-                  message:
-                      'Mark this order as In Transit for ${o.customerName}?',
-                  confirmLabel: 'Dispatch',
-                  confirmColor: AppColors.accent,
-                  onConfirm: () async {
-                    await FirestoreService.updateOrderStatus(
-                        o.id!, 'In Transit');
-                  },
-                ),
-              )
-            else
-              _bigBtn(
-                label: 'Mark as Delivered',
-                icon: Icons.check_circle_rounded,
-                color: AppColors.accent2,
-                onTap: isPaid
-                    ? () => _confirmAction(
-                        context, o,
-                        title: 'Order Delivered?',
-                        message:
-                            'Confirm delivery to ${o.customerName}?\nGallon(s) will be registered automatically.',
-                        confirmLabel: 'Delivered',
-                        confirmColor: AppColors.accent2,
-                        onConfirm: () async {
-                          await FirestoreService.updateOrderStatus(
-                              o.id!, 'Delivered');
-                          await FirestoreService.autoRegisterGallons(
-                            orderId:      o.id!,
-                            customerId:   o.customerId,
-                            customerName: o.customerName,
-                            quantity:     o.quantity,
-                          );
-                        },
-                      )
-                    : () => _confirmDeliveryWithPayment(context, o),
-              ),
+              );
+            }),
 
             // Secondary row — Mark Paid / GCash QR + Receipt
             const SizedBox(height: 8),
@@ -1208,15 +1179,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             content: Text(message,
                 style: TextStyle(color: AppColors.muted, fontSize: 13)),
             actions: [
-              TextButton(
+              OutlinedButton(
                 onPressed: working ? null : () => Navigator.pop(ctx),
-                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+                style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.muted,
+                    side: BorderSide(color: AppColors.border),
+                    shape: const StadiumBorder()),
+                child: const Text('Cancel'),
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
                     backgroundColor: confirmColor,
                     foregroundColor: Colors.white,
-                    elevation: 0),
+                    elevation: 0,
+                    shape: const StadiumBorder()),
                 onPressed: working ? null : () async {
                   setS(() => working = true);
                   try {
@@ -1235,6 +1211,22 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             ],
           ),
         );
+      },
+    );
+  }
+
+  void _confirmBackStep(BuildContext context, OrderModel o) {
+    final prev = OrderFlow.prevStatus(o);
+    if (prev == null) return;
+    _confirmAction(
+      context, o,
+      title: 'Step Back?',
+      message: 'Move ${o.displayId} back to "$prev"?\nThis cannot be undone automatically.',
+      confirmLabel: 'Step Back',
+      confirmColor: AppColors.warn,
+      onConfirm: () async {
+        await FirestoreService.updateOrderStatus(
+            o.id!, prev, byName: _currentUserName ?? 'Staff');
       },
     );
   }

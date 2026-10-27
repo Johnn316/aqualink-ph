@@ -3,24 +3,31 @@ import { logger } from 'firebase-functions/v2';
 import axios from 'axios';
 
 // Maps Firestore status values → template keys stored in config/sms.templates.
-// 'In Transit' is NOT in this map — it is category-aware (see resolveStatusKey).
+// 'In Transit' and 'Delivered' are NOT in this map — they are category-aware.
 const STATUS_KEY: Record<string, string> = {
   'On the Way to Pick Up': 'onTheWayToPickUp',
   'Ready for Pickup':      'readyForPickup',
-  'Delivered':             'delivered',
 };
 
 // Resolved per-flow:
 //   New Gallon delivery  → In Transit (inTransit)    + Delivered
 //   Refill delivery      → On the Way to Pick Up     + In Transit (inTransitRefill)
+//                          (Delivered is intentionally skipped — no SMS for final step)
 //   Walk-in / Pick-up    → Ready for Pickup only
 function resolveStatusKey(
   status: string,
   orderData: Record<string, unknown>,
 ): string | null {
+  const cat  = (orderData['orderCategory'] as string) ?? 'New Gallon';
+  const type = (orderData['type']          as string) ?? 'Delivery';
   if (status === 'In Transit') {
-    const cat = (orderData['orderCategory'] as string) ?? 'New Gallon';
     return cat === 'Refill' ? 'inTransitRefill' : 'inTransit';
+  }
+  if (status === 'Delivered') {
+    // Refill+Delivery customers already received an 'inTransitRefill' SMS.
+    // Skipping 'Delivered' avoids wasteful "Not sent" log entries.
+    if (cat === 'Refill' && type === 'Delivery') return null;
+    return 'delivered';
   }
   return STATUS_KEY[status] ?? null;
 }
@@ -29,7 +36,7 @@ function resolveStatusKey(
 // All verified ≤154 chars with 15-char name + worst-case " Amt: P3,500" (12) + short reminder (38).
 const FALLBACK_TEMPLATES: Record<string, string> = {
   onTheWayToPickUp:
-    'Hi {{firstName}}, your AquaLink driver is on the way to pick up your gallon for {{orderId}}.',
+    'Hi {{firstName}}, our rider is on the way to pick up your empty gallons for order {{orderId}}. Please prepare them.',
   inTransit:
     'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. ' +
     'Driver is heading to your location.',

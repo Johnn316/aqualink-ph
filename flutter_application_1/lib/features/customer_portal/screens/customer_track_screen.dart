@@ -5,6 +5,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/orders/order_flow.dart';
 
 class CustomerTrackScreen extends StatefulWidget {
   final VoidCallback? onMessage;
@@ -229,45 +230,27 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     }
   }
 
-  // ── Step arrays ─────────────────────────────────────────────────────────────
+  // ── Step helpers (delegates to OrderFlow for single source of truth) ────────
 
-  static const _deliverySteps       = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
-  static const _pickupSteps         = ['Pending', 'Ready for Pickup', 'Picked Up'];
-  static const _refillDeliverySteps = [
-    'Pending', 'Confirmed', 'On the Way to Pick Up',
-    'Gallons Collected', 'Refilling', 'In Transit', 'Delivered'
-  ];
-  static const _refillPickupSteps   = [
-    'Pending', 'Refilling', 'Ready for Pickup', 'Picked Up'
-  ];
-
-  static const _refillDeliveryLabels = [
-    'Placed', 'Confirmed', 'On the Way', 'Collected', 'Refilling', 'Returning', 'Returned!'
-  ];
-  static const _refillPickupLabels   = [
-    'Placed', 'Refilling', 'Ready!', 'Done!'
-  ];
-  static const _deliveryLabels       = ['Placed', 'Confirmed', 'In Transit', 'Delivered'];
-  static const _pickupLabels         = ['Placed', 'Ready!', 'Done!'];
-
-  List<String> _stepsFor(String type, bool isRefill) {
-    if (isRefill && type == 'Pick-up') return _refillPickupSteps;
-    if (isRefill) return _refillDeliverySteps;
-    if (type == 'Pick-up') return _pickupSteps;
-    return _deliverySteps;
-  }
-
-  List<String> _labelsFor(String type, bool isRefill) {
-    if (isRefill && type == 'Pick-up') return _refillPickupLabels;
-    if (isRefill) return _refillDeliveryLabels;
-    if (type == 'Pick-up') return _pickupLabels;
-    return _deliveryLabels;
-  }
+  List<String> _stepsFor(String type, bool isRefill) =>
+      OrderFlow.stepsFor(type, isRefill);
 
   int _stepIndex(String status, String type, bool isRefill) {
-    final steps = _stepsFor(type, isRefill);
-    final idx   = steps.indexOf(status);
+    final idx = _stepsFor(type, isRefill).indexOf(status);
     return idx < 0 ? 0 : idx;
+  }
+
+  String _stepLabel(String step, String orderCategory) =>
+      OrderFlow.displayLabel(step, orderCategory: orderCategory);
+
+  String _fmtTs(Timestamp ts) {
+    final dt = ts.toDate();
+    const mo = ['Jan','Feb','Mar','Apr','May','Jun',
+                 'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final h    = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
+    final min  = dt.minute.toString().padLeft(2, '0');
+    return '${mo[dt.month-1]} ${dt.day} $h:$min $ampm';
   }
 
   @override
@@ -350,14 +333,16 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   }
 
   Widget _trackCard(Map<String, dynamic> data, String id) {
-    final status   = data['status']        as String? ?? 'Pending';
-    final qty      = data['quantity']      as int?    ?? 1;
-    final address  = data['address']       as String? ?? '—';
-    final type     = data['type']          as String? ?? 'Delivery';
-    final amount   = (data['amount']       as num?    ?? 0).toDouble();
-    final isRefill = (data['orderCategory'] as String?) == 'Refill';
+    final status        = data['status']        as String? ?? 'Pending';
+    final qty           = data['quantity']      as int?    ?? 1;
+    final address       = data['address']       as String? ?? '—';
+    final type          = data['type']          as String? ?? 'Delivery';
+    final amount        = (data['amount']       as num?    ?? 0).toDouble();
+    final orderCategory = data['orderCategory'] as String? ?? 'New Gallon';
+    final isRefill      = orderCategory == 'Refill';
+    final statusHistory = Map<String, dynamic>.from(
+        data['statusHistory'] as Map? ?? {});
     final steps       = _stepsFor(type, isRefill);
-    final labels      = _labelsFor(type, isRefill);
     final currentStep = _stepIndex(status, type, isRefill);
     final isCancelling = _cancellingIds.contains(id);
 
@@ -428,18 +413,51 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             const SizedBox(height: 4),
             SizedBox(
               width: 72,
-              child: Text(
-                labels[stepIndex],
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                style: TextStyle(
-                    fontSize: 12,
-                    color: active ? AppColors.accent : AppColors.muted,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.normal),
-              ),
+              child: Column(children: [
+                Text(
+                  _stepLabel(steps[stepIndex], orderCategory),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: active ? AppColors.accent : AppColors.muted,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.normal),
+                ),
+                if (statusHistory[steps[stepIndex]] is Timestamp) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    _fmtTs(statusHistory[steps[stepIndex]] as Timestamp),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 9, color: AppColors.muted),
+                  ),
+                ],
+              ]),
             ),
           ]);
         })),
+
+        // ── Friendly description for current step ────────────────────────
+        if (status != 'Pending') ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.2)),
+            ),
+            child: Row(children: [
+              Icon(Icons.info_outline, size: 14, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                OrderFlow.friendlyStepLine(status, orderCategory: orderCategory),
+                style: TextStyle(fontSize: 12, color: AppColors.text),
+              )),
+            ]),
+          ),
+        ],
 
         // ── Cancel / message row ───────────────────────────────────────────
         const SizedBox(height: 12),
