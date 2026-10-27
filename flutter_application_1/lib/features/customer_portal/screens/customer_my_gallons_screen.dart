@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 
 class CustomerMyGallonsScreen extends StatefulWidget {
   const CustomerMyGallonsScreen({super.key});
@@ -12,6 +13,7 @@ class CustomerMyGallonsScreen extends StatefulWidget {
 
 class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
   Stream<QuerySnapshot>? _gallonsStream;
+  int _gallonsPage = 0;
 
   @override
   void initState() {
@@ -22,6 +24,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
       _gallonsStream = FirebaseFirestore.instance
           .collection('gallons')
           .where('customerId', isEqualTo: uid)
+          .limit(50)
           .snapshots();
     }
   }
@@ -121,17 +124,35 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
 
             if (docs.isEmpty)
               _emptyState()
-            else
-              Expanded(
-                child: ListView.separated(
-                  itemCount: docs.length,
-                  separatorBuilder: (context, i) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) {
-                    final data = docs[i].data() as Map<String, dynamic>;
-                    return _gallonCard(data, docs[i].id);
-                  },
-                ),
-              ),
+            else ...[
+              () {
+                const pageSize = 5;
+                final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
+                final page  = _gallonsPage.clamp(0, totalPages - 1);
+                final start = page * pageSize;
+                final end   = (start + pageSize).clamp(start, docs.length);
+                final pageDocs = docs.sublist(start, end);
+                return Expanded(
+                  child: Column(children: [
+                    Expanded(
+                      child: ListView.separated(
+                        itemCount: pageDocs.length,
+                        separatorBuilder: (_, i) => const SizedBox(height: 8),
+                        itemBuilder: (context, i) {
+                          final data = pageDocs[i].data() as Map<String, dynamic>;
+                          return _gallonCard(data, pageDocs[i].id);
+                        },
+                      ),
+                    ),
+                    CompactPaginationBar(
+                      page: page,
+                      totalPages: totalPages,
+                      onPageChange: (p) => setState(() => _gallonsPage = p),
+                    ),
+                  ]),
+                );
+              }(),
+            ],
           ]),
         );
       },

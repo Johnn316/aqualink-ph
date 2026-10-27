@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/constants/rewards_catalog.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 
 class CustomerRewardsScreen extends StatefulWidget {
   const CustomerRewardsScreen({super.key});
@@ -22,6 +23,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
   bool _verified = false;
   bool _loaded   = false;
   Stream<QuerySnapshot>? _pointsLogStream;
+  int _rewardsPage = 0;
 
   @override
   void initState() {
@@ -35,7 +37,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
           .doc(uid)
           .collection('pointsLog')
           .orderBy('at', descending: true)
-          .limit(20)
+          .limit(50)
           .snapshots();
     }
     _listenCustomer();
@@ -329,14 +331,22 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     ),
                   );
                 }
-                return Container(
+                const pageSize = 5;
+                final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
+                final page  = _rewardsPage.clamp(0, totalPages - 1);
+                final start = page * pageSize;
+                final end   = (start + pageSize).clamp(start, docs.length);
+                final pageDocs = docs.sublist(start, end);
+                return Column(
+                  children: [
+                    Container(
                   decoration: BoxDecoration(
                     color: AppColors.surface,
                     border: Border.all(color: AppColors.border),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Column(
-                    children: docs.asMap().entries.map((entry) {
+                    children: pageDocs.asMap().entries.map((entry) {
                       final i    = entry.key;
                       final d    = entry.value.data() as Map<String, dynamic>;
                       final type       = d['type']       as String? ?? '';
@@ -422,6 +432,13 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                       );
                     }).toList(),
                   ),
+                ),
+                    CompactPaginationBar(
+                      page: page,
+                      totalPages: totalPages,
+                      onPageChange: (p) => setState(() => _rewardsPage = p),
+                    ),
+                  ],
                 );
               },
             ),

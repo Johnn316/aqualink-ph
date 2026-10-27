@@ -6,6 +6,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
+import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 
 class CustomerTrackScreen extends StatefulWidget {
   final VoidCallback? onMessage;
@@ -18,6 +19,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   Stream<QuerySnapshot>? _activeOrdersStream;
   final Set<String> _cancellingIds   = {};
   final Set<String> _confirmingIds   = {};
+  int _trackPage = 0;
 
   @override
   void initState() {
@@ -341,19 +343,42 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             const SizedBox(height: 20),
             if (docs.isEmpty)
               _emptyState()
-            else
-              Expanded(
-                child: ListView.builder(
-                  itemCount: docs.length,
-                  itemBuilder: (context, i) {
-                    final data = docs[i].data() as Map<String, dynamic>;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: _trackCard(data, docs[i].id),
-                    );
-                  },
-                ),
-              ),
+            else ...[
+              () {
+                const pageSize = 5;
+                final paginate  = docs.length > pageSize;
+                final totalPages = paginate
+                    ? ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999)
+                    : 1;
+                final page  = paginate ? _trackPage.clamp(0, totalPages - 1) : 0;
+                final start = page * pageSize;
+                final end   = paginate
+                    ? (start + pageSize).clamp(start, docs.length)
+                    : docs.length;
+                final pageDocs = docs.sublist(start, end);
+                return Expanded(
+                  child: Column(children: [
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: pageDocs.length,
+                        itemBuilder: (context, i) {
+                          final data = pageDocs[i].data() as Map<String, dynamic>;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: _trackCard(data, pageDocs[i].id),
+                          );
+                        },
+                      ),
+                    ),
+                    CompactPaginationBar(
+                      page: page,
+                      totalPages: totalPages,
+                      onPageChange: (p) => setState(() => _trackPage = p),
+                    ),
+                  ]),
+                );
+              }(),
+            ],
           ]),
         );
       },

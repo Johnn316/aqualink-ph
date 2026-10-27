@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -16,6 +17,7 @@ class CustomerHistoryScreen extends StatefulWidget {
 class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   String _filter = 'All';
   final _filters = ['All', 'Delivered', 'Picked Up', 'Cancelled'];
+  int _historyPage = 0;
   Stream<QuerySnapshot>? _ordersStream;
   Stream<QuerySnapshot>? _activeOrdersStream;
 
@@ -28,6 +30,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
       _ordersStream = FirebaseFirestore.instance
           .collection('orders')
           .where('customerId', isEqualTo: uid)
+          .limit(100)
           .snapshots();
       _activeOrdersStream = FirebaseFirestore.instance
           .collection('orders')
@@ -90,7 +93,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                 children: _filters.map((f) {
                   final active = _filter == f;
                   return GestureDetector(
-                    onTap: () => setState(() => _filter = f),
+                    onTap: () => setState(() { _filter = f; _historyPage = 0; }),
                     child: Container(
                       margin: const EdgeInsets.only(right: 6),
                       padding: const EdgeInsets.symmetric(
@@ -271,16 +274,32 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                 );
               }
 
-              // List
-              return ListView.separated(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-                itemCount: docs.length,
-                separatorBuilder: (_, i) => const SizedBox(height: 10),
-                itemBuilder: (context, i) {
-                  final data = docs[i].data() as Map<String, dynamic>;
-                  return _orderCard(data, docs[i].id);
-                },
-              );
+              // Paginate
+              const pageSize = 5;
+              final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
+              final page      = _historyPage.clamp(0, totalPages - 1);
+              final start     = page * pageSize;
+              final end       = (start + pageSize).clamp(start, docs.length);
+              final pageDocs  = docs.sublist(start, end);
+
+              return Column(children: [
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    itemCount: pageDocs.length,
+                    separatorBuilder: (_, i) => const SizedBox(height: 10),
+                    itemBuilder: (context, i) {
+                      final data = pageDocs[i].data() as Map<String, dynamic>;
+                      return _orderCard(data, pageDocs[i].id);
+                    },
+                  ),
+                ),
+                CompactPaginationBar(
+                  page: page,
+                  totalPages: totalPages,
+                  onPageChange: (p) => setState(() => _historyPage = p),
+                ),
+              ]);
             },
           ),
         ),
