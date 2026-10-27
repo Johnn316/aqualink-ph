@@ -217,6 +217,14 @@ service cloud.firestore {
                      'statusHistory']) &&
          request.resource.data.cancelledBy == request.auth.uid &&
          request.resource.data.cancelledByRole == 'customer') ||
+        // Customer may confirm receipt of their own Delivered/Picked Up order.
+        // Only customerConfirmedAt and updatedAt may change.
+        (isCustomer() &&
+         resource.data.customerId == request.auth.uid &&
+         resource.data.status in ['Delivered', 'Picked Up'] &&
+         !('customerConfirmedAt' in resource.data) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['customerConfirmedAt', 'updatedAt'])) ||
         // Customer may update only customerContact (+updatedAt) on their own
         // active (non-completed) orders — used when they change their phone number.
         (isCustomer() &&

@@ -389,6 +389,15 @@ class FirestoreService {
     }
   }
 
+  /// Called by the customer to confirm they received their order.
+  /// Sets [customerConfirmedAt] which removes the order from the Track
+  /// "awaiting confirmation" view.
+  static Future<void> confirmOrderReceived(String orderId) =>
+      orders.doc(orderId).update({
+        'customerConfirmedAt': FieldValue.serverTimestamp(),
+        'updatedAt':           FieldValue.serverTimestamp(),
+      });
+
   static Future<void> updateOrderPayment(
       String id, String paymentStatus, {
       String byUid = '', String byName = '',

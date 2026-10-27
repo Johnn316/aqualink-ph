@@ -956,6 +956,70 @@ describe('orders/{orderId}', () => {
       )),
     );
   });
+
+  // ── customerConfirmedAt ───────────────────────────────────────────────────
+  it('allow: customer confirms receipt of own Delivered order', async () => {
+    await seedOrder('ord-confirm1', { customerId: UID.cust, status: 'Delivered' });
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm1'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+      }),
+    );
+  });
+
+  it('allow: customer confirms receipt of own Picked Up order', async () => {
+    await seedOrder('ord-confirm2', { customerId: UID.cust, status: 'Picked Up' });
+    await assertSucceeds(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm2'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot confirm already-confirmed order', async () => {
+    await seedOrder('ord-confirm3', {
+      customerId: UID.cust, status: 'Delivered', customerConfirmedAt: new Date(),
+    });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm3'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot confirm another customer\'s Delivered order', async () => {
+    await seedOrder('ord-confirm4', { customerId: UID.staff, status: 'Delivered' });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm4'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot confirm a Pending order', async () => {
+    await seedOrder('ord-confirm5', { customerId: UID.cust, status: 'Pending' });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm5'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+      }),
+    );
+  });
+
+  it('deny: customer cannot add extra fields alongside customerConfirmedAt', async () => {
+    await seedOrder('ord-confirm6', { customerId: UID.cust, status: 'Delivered' });
+    await assertFails(
+      updateDoc(doc(asCust().firestore(), 'orders', 'ord-confirm6'), {
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt:           serverTimestamp(),
+        status:              'Completed',
+      }),
+    );
+  });
 });
 
 // ══ inventory/{itemId} ═══════════════════════════════════════════════════════

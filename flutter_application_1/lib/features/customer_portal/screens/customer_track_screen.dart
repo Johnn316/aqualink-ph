@@ -16,7 +16,8 @@ class CustomerTrackScreen extends StatefulWidget {
 
 class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   Stream<QuerySnapshot>? _activeOrdersStream;
-  final Set<String> _cancellingIds = {};
+  final Set<String> _cancellingIds   = {};
+  final Set<String> _confirmingIds   = {};
 
   @override
   void initState() {
@@ -30,6 +31,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           .where('status', whereIn: [
             'Pending', 'Confirmed', 'On the Way to Pick Up',
             'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
+            'Delivered', 'Picked Up',
           ])
           .snapshots();
     }
@@ -230,6 +232,24 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     }
   }
 
+  Future<void> _doConfirm(String id) async {
+    setState(() => _confirmingIds.add(id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await FirestoreService.confirmOrderReceived(id);
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(
+          content: Text(friendlyError(e)),
+          backgroundColor: AppColors.danger,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _confirmingIds.remove(id));
+    }
+  }
+
   // ── Step helpers (delegates to OrderFlow for single source of truth) ────────
 
   List<String> _stepsFor(String type, bool isRefill) =>
@@ -290,8 +310,16 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             ),
           );
         }
+        // Delivered/Picked Up: only show while customer confirmation is pending.
         // Sort newest-first client-side.
-        final docs = [...(snapshot.data?.docs ?? [])]
+        final docs = (snapshot.data?.docs ?? []).where((d) {
+          final data  = d.data() as Map<String, dynamic>;
+          final st    = data['status'] as String? ?? '';
+          if (st == 'Delivered' || st == 'Picked Up') {
+            return data['customerConfirmedAt'] == null;
+          }
+          return true;
+        }).toList()
           ..sort((a, b) {
             final aTs = (a.data() as Map<String, dynamic>)['createdAt']
                 as Timestamp?;
@@ -344,8 +372,8 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
         data['statusHistory'] as Map? ?? {});
     final steps        = _stepsFor(type, isRefill);
     final currentStep  = _stepIndex(status, type, isRefill);
-    final isCancelling = _cancellingIds.contains(id);
-    final isPhone      = MediaQuery.sizeOf(context).width < 600;
+    final isCancelling  = _cancellingIds.contains(id);
+    final isPhone       = MediaQuery.sizeOf(context).width < 600;
 
     Widget stepDot(int si) {
       final d = si < currentStep;
@@ -527,7 +555,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           ),
         ],
 
-        // ── Cancel / message row ───────────────────────────────────────────
+        // ── Cancel / confirm / message row ────────────────────────────────
         const SizedBox(height: 12),
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 10),
@@ -555,6 +583,8 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
                       fontWeight: FontWeight.w600, fontSize: 13)),
             ),
           )
+        else if (status == 'Delivered' || status == 'Picked Up')
+          _confirmationSection(id, status)
         else
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(Icons.chat_bubble_outline_rounded,
@@ -578,6 +608,73 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
       constraints: const BoxConstraints(maxWidth: 900),
       child: inner,
     ));
+  }
+
+  Widget _confirmationSection(String id, String status) {
+    final isConfirming = _confirmingIds.contains(id);
+    final verb = status == 'Picked Up' ? 'picked up' : 'delivered';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.accent2.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
+        ),
+        child: Row(children: [
+          Icon(Icons.check_circle_outline_rounded,
+              size: 16, color: AppColors.accent2),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text('Your order has been $verb!',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.text)),
+          ),
+        ]),
+      ),
+      const SizedBox(height: 10),
+      SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: isConfirming ? null : () => _doConfirm(id),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.accent2,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            disabledBackgroundColor: AppColors.accent2.withValues(alpha: 0.4),
+          ),
+          icon: isConfirming
+              ? const SizedBox(
+                  width: 14, height: 14,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.verified_outlined, size: 16),
+          label: Text(
+              isConfirming ? 'Confirming…' : 'Confirm order received',
+              style: const TextStyle(
+                  fontWeight: FontWeight.w600, fontSize: 13)),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        Icon(Icons.report_outlined, size: 13, color: AppColors.muted),
+        const SizedBox(width: 6),
+        Text('Have an issue? ', style: AppTextStyles.bodySmall),
+        GestureDetector(
+          onTap: widget.onMessage,
+          child: Text('Report a problem',
+              style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.danger,
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.underline,
+                  decorationColor: AppColors.danger)),
+        ),
+      ]),
+    ]);
   }
 
   Widget _emptyState() => Expanded(

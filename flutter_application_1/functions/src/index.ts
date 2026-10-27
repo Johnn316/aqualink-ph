@@ -3,8 +3,9 @@ initializeApp();
 
 import { onDocumentUpdated }      from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
+import { onSchedule }             from 'firebase-functions/v2/scheduler';
 import { logger }                 from 'firebase-functions/v2';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
@@ -310,5 +311,39 @@ export const redeemRewardOrder = onCall(
 
     logger.info('redeemRewardOrder: reward redeemed', { uid, rewardItem, pointsCost });
     return { success: true };
+  },
+);
+
+// ── Auto-confirm order received after 24 h ────────────────────────────────────
+// Runs hourly. Finds Delivered/Picked Up orders that the customer has not yet
+// confirmed and where the delivery timestamp is ≥ 24 h ago, then sets
+// customerConfirmedAt so the order disappears from the customer's Track screen.
+export const autoConfirmOrderReceived = onSchedule(
+  { schedule: 'every 60 minutes', region: 'asia-southeast1', timeoutSeconds: 120 },
+  async () => {
+    const db        = getFirestore();
+    const cutoff    = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const snap = await db.collection('orders')
+      .where('status', 'in', ['Delivered', 'Picked Up'])
+      .get();
+
+    const batch = db.batch();
+    let   count = 0;
+    for (const doc of snap.docs) {
+      const data = doc.data();
+      // Skip if customer already confirmed.
+      if (data['customerConfirmedAt'] != null) continue;
+      // Use the status-specific timestamp if available, otherwise updatedAt.
+      const deliveryTs =
+        (data['statusHistory']?.['Delivered'] ?? data['statusHistory']?.['Picked Up'])
+          ?.toDate?.() ??
+        (data['updatedAt'] as Timestamp | undefined)?.toDate();
+      if (!deliveryTs || deliveryTs > cutoff) continue;
+      batch.update(doc.ref, { customerConfirmedAt: FieldValue.serverTimestamp() });
+      count++;
+    }
+    if (count > 0) await batch.commit();
+    logger.info('autoConfirmOrderReceived: auto-confirmed', { count });
   },
 );

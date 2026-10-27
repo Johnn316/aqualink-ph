@@ -9,21 +9,8 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
+import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
-
-// Caps numeric input at [max] — blocks any digit that would exceed it.
-class _MaxValueFormatter extends TextInputFormatter {
-  final int max;
-  _MaxValueFormatter(this.max);
-  @override
-  TextEditingValue formatEditUpdate(
-      TextEditingValue old, TextEditingValue next) {
-    if (next.text.isEmpty) return next;
-    final v = int.tryParse(next.text);
-    if (v == null || v > max) return old;
-    return next;
-  }
-}
 
 class CustomerOrderScreen extends StatefulWidget {
   /// Called after "Track My Order" on the confirmation screen.
@@ -56,6 +43,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   final _addressCtrl    = TextEditingController();
   final _notesCtrl      = TextEditingController();
   final _billCtrl       = TextEditingController();
+  final _billFocus      = FocusNode();
   final _gcashRefCtrl   = TextEditingController();
 
   // 'Refill' | 'New Gallon'
@@ -109,8 +97,17 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _loadAppConfig();
 
     _billCtrl.addListener(() {
-      final v = double.tryParse(_billCtrl.text) ?? 0;
+      final v = PesoInputFormatter.parse(_billCtrl.text).toDouble();
       if (v != _cashTendered) setState(() => _cashTendered = v);
+    });
+    _billFocus.addListener(() {
+      if (!_billFocus.hasFocus) {
+        final v = PesoInputFormatter.parse(_billCtrl.text);
+        if (v > 0) _billCtrl.text = PesoInputFormatter.displayText(v);
+      } else {
+        final v = PesoInputFormatter.parse(_billCtrl.text);
+        _billCtrl.text = PesoInputFormatter.editingText(v);
+      }
     });
   }
 
@@ -121,6 +118,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _addressCtrl.dispose();
     _notesCtrl.dispose();
     _billCtrl.dispose();
+    _billFocus.dispose();
     _gcashRefCtrl.dispose();
     super.dispose();
   }
@@ -447,8 +445,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       };
 
       if (_paymentMethod == 'Cash' && _cashTendered >= total) {
-        orderData['cashTendered'] = _cashTendered;
-        orderData['change']       = change;
+        orderData['cashTendered'] = _cashTendered.toInt();
+        orderData['change']       = change!.toInt();
       }
       if (_paymentMethod == 'GCash') {
         orderData['gcashRefNumber'] = _gcashRefCtrl.text.trim();
@@ -1121,21 +1119,15 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     const SizedBox(height: 8),
                     TextField(
                       controller: _billCtrl,
+                      focusNode: _billFocus,
                       keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        FilteringTextInputFormatter.digitsOnly,
-                        _MaxValueFormatter(99999),
-                      ],
+                      inputFormatters: [const PesoInputFormatter()],
                       style: TextStyle(fontSize: 22, color: AppColors.text,
                           fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
                       decoration: InputDecoration(
-                        prefixText: '₱ ',
-                        prefixStyle: TextStyle(fontSize: 18,
-                            color: AppColors.muted, fontWeight: FontWeight.w600),
                         hintText: '0',
                         hintStyle: TextStyle(fontSize: 22, color: AppColors.border),
-                        helperText:
-                            'Enter the cash bill you will hand over  ·  digits only',
+                        helperText: 'Enter the cash you will hand over',
                         helperStyle: AppTextStyles.labelMd,
                         filled: true, fillColor: AppColors.surface2,
                         contentPadding: const EdgeInsets.symmetric(
@@ -1268,10 +1260,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     final active = _cashTendered == amount;
     return GestureDetector(
       onTap: () {
-        final text = amount.toInt().toString();
-        _billCtrl.value = TextEditingValue(
-            text: text,
-            selection: TextSelection.collapsed(offset: text.length));
+        final intVal = amount.toInt();
+        _billCtrl.text = PesoInputFormatter.editingText(intVal);
         setState(() => _cashTendered = amount);
       },
       child: Container(

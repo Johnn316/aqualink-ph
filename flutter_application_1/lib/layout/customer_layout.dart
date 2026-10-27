@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/customer_order_notification_service.dart';
 import 'package:flutter_application_1/features/auth/screens/force_password_change_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_home_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_order_screen.dart';
@@ -25,6 +28,10 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   String? _displayName;
   late final List<Widget> _screens;
   late final Stream<DocumentSnapshot> _customerStream;
+
+  // Toast stack (max 3, newest on top) — customer status-change notifications
+  final _toasts = <_CustToastEntry>[];
+  StreamSubscription<OrderStatusChange>? _statusSub;
 
   static const int _profileIndex = 7;
 
@@ -49,6 +56,13 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         .collection('customers')
         .doc(uid)
         .snapshots();
+    // Start the order-status notification listener.
+    if (uid.isNotEmpty) {
+      final svc = CustomerOrderNotificationService.instance;
+      svc.init(uid);
+      svc.unconfirmedCount.addListener(_onUnconfirmedChanged);
+      _statusSub = svc.onStatusChange.listen(_onStatusChange);
+    }
     // Initialize screens once — closures are stable, no re-creation on rebuild.
     _screens = [
       CustomerHomeScreen(
@@ -79,10 +93,57 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _statusSub?.cancel();
+    CustomerOrderNotificationService.instance.unconfirmedCount
+        .removeListener(_onUnconfirmedChanged);
+    CustomerOrderNotificationService.instance.dispose();
+    for (final t in _toasts) { t.dispose(); }
+    _toasts.clear();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
+
+  void _onUnconfirmedChanged() {
+    if (!mounted) return;
+    final n = CustomerOrderNotificationService.instance.unconfirmedCount.value;
+    try {
+      web.document.title = n > 0 ? '($n) AquaLink PH' : 'AquaLink PH';
+    } catch (_) {}
+    setState(() {});
+  }
+
+  void _onStatusChange(OrderStatusChange change) {
+    if (!mounted) return;
+    _addToast(
+      id:      change.orderId,
+      orderId: change.orderId,
+      status:  change.newStatus,
+    );
+  }
+
+  void _addToast({required String id, required String orderId, required String status}) {
+    final existing = _toasts.indexWhere((t) => t.id == id);
+    if (existing >= 0) {
+      _toasts[existing].dispose();
+      _toasts.removeAt(existing);
+    }
+    while (_toasts.length >= 3) {
+      _toasts.first.dispose();
+      _toasts.removeAt(0);
+    }
+    final entry = _CustToastEntry(id: id, status: status);
+    entry.startTimer(() => _removeToast(id));
+    if (mounted) setState(() => _toasts.add(entry));
+  }
+
+  void _removeToast(String id) {
+    if (!mounted) return;
+    final idx = _toasts.indexWhere((t) => t.id == id);
+    if (idx < 0) return;
+    _toasts[idx].dispose();
+    setState(() => _toasts.removeAt(idx));
+  }
 
   Future<void> _loadName() async {
     final name = await AuthService.getDisplayName();
@@ -131,12 +192,38 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       bottomNavigationBar: isNarrow ? _buildBottomNav() : null,
       drawer: isNarrow ? _buildCustomerDrawer() : null,
       body: SafeArea(
-        child: Column(children: [
-          isNarrow
-              ? Builder(builder: (ctx) => _buildMobileTopBar(ctx))
-              : _buildDesktopTopNav(),
-          Expanded(child: _screens[_selectedIndex]),
+        child: Stack(children: [
+          Column(children: [
+            isNarrow
+                ? Builder(builder: (ctx) => _buildMobileTopBar(ctx))
+                : _buildDesktopTopNav(),
+            Expanded(child: _screens[_selectedIndex]),
+          ]),
+          if (_toasts.isNotEmpty) _buildToastLayer(isNarrow),
         ]),
+      ),
+    );
+  }
+
+  Widget _buildToastLayer(bool isNarrow) {
+    return Positioned(
+      top: 8,
+      right: 8,
+      left: isNarrow ? 8 : null,
+      width: isNarrow ? null : 340,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: _toasts.reversed.map((e) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _CustToastWidget(
+            entry:        e,
+            onDismiss:    () => _removeToast(e.id),
+            onHoverEnter: () => e.pauseTimer(),
+            onHoverExit:  () => e.startTimer(() => _removeToast(e.id)),
+            onView:       () => setState(() => _selectedIndex = 4),
+          ),
+        )).toList(),
       ),
     );
   }
@@ -510,10 +597,30 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: Icon(item.icon, size: 22,
-                              color: isActive
-                                  ? AppColors.accent
-                                  : AppColors.muted),
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: CustomerOrderNotificationService
+                                .instance.unconfirmedCount,
+                            builder: (_, cnt, _) => Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Icon(item.icon, size: 22,
+                                    color: isActive
+                                        ? AppColors.accent
+                                        : AppColors.muted),
+                                if (navIdx == 4 && cnt > 0)
+                                  Positioned(
+                                    top: -3, right: -5,
+                                    child: Container(
+                                      width: 8, height: 8,
+                                      decoration: BoxDecoration(
+                                        color: AppColors.danger,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                         if (isActive) ...[
                           const SizedBox(height: 2),
@@ -541,4 +648,130 @@ class _NavItem {
   final String label;
   final String shortLabel;
   const _NavItem({required this.icon, required this.label, required this.shortLabel});
+}
+
+// ── Customer toast entry (timer holder) ───────────────────────────────────────
+
+class _CustToastEntry {
+  final String id;
+  final String status;
+  Timer? _timer;
+
+  _CustToastEntry({required this.id, required this.status});
+
+  void startTimer(VoidCallback onExpire) {
+    _timer?.cancel();
+    _timer = Timer(const Duration(seconds: 6), onExpire);
+  }
+
+  void pauseTimer() => _timer?.cancel();
+
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+// ── Customer toast widget ─────────────────────────────────────────────────────
+
+class _CustToastWidget extends StatelessWidget {
+  final _CustToastEntry entry;
+  final VoidCallback    onDismiss;
+  final VoidCallback    onHoverEnter;
+  final VoidCallback    onHoverExit;
+  final VoidCallback    onView;
+
+  const _CustToastWidget({
+    required this.entry,
+    required this.onDismiss,
+    required this.onHoverEnter,
+    required this.onHoverExit,
+    required this.onView,
+  });
+
+  static IconData _iconFor(String status) {
+    switch (status) {
+      case 'Confirmed':            return Icons.thumb_up_rounded;
+      case 'In Transit':           return Icons.local_shipping_rounded;
+      case 'Delivered':            return Icons.check_circle_rounded;
+      case 'Picked Up':            return Icons.check_circle_rounded;
+      case 'Ready for Pickup':     return Icons.store_rounded;
+      case 'On the Way to Pick Up': return Icons.directions_bike_rounded;
+      default:                     return Icons.notifications_rounded;
+    }
+  }
+
+  static Color _colorFor(String status) {
+    if (status == 'Delivered' || status == 'Picked Up') return AppColors.accent2;
+    return AppColors.accent;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _colorFor(entry.status);
+    return MouseRegion(
+      onEnter: (_) => onHoverEnter(),
+      onExit:  (_) => onHoverExit(),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: AppColors.border),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.14),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(children: [
+          Container(
+            width: 34, height: 34,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(_iconFor(entry.status), color: color, size: 17),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Order ${entry.status}',
+              style: TextStyle(
+                fontSize: 12,
+                color: AppColors.text,
+                fontWeight: FontWeight.w500,
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          GestureDetector(
+            onTap: () { onDismiss(); onView(); },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text('Track',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: AppColors.onAccent,
+                    fontWeight: FontWeight.w600,
+                  )),
+            ),
+          ),
+          const SizedBox(width: 6),
+          GestureDetector(
+            onTap: onDismiss,
+            child: Icon(Icons.close, size: 14, color: AppColors.muted),
+          ),
+        ]),
+      ),
+    );
+  }
 }

@@ -2,7 +2,6 @@
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -18,6 +17,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
+import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
@@ -3530,6 +3530,14 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
         icon: Icons.verified_outlined,
       ),
     ],
+    if (o.customerConfirmedAt != null) ...[
+      const SizedBox(height: 10),
+      _infoTile(
+        'Customer Confirmed Receipt',
+        _formatDate(o.customerConfirmedAt!),
+        icon: Icons.check_circle_outline_rounded,
+      ),
+    ],
   ]);
 
   Widget _infoTile(String label, String value, {required IconData icon}) =>
@@ -4249,19 +4257,6 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
 // Quick Sale Dialog  — walk-in POS (no customer account required)
 // ═══════════════════════════════════════════════════════════════════════════
 
-/// Prevents the user from typing a value above [max] in a numeric TextField.
-class _MaxValueFormatter extends TextInputFormatter {
-  final int max;
-  const _MaxValueFormatter(this.max);
-  @override
-  TextEditingValue formatEditUpdate(
-      TextEditingValue old, TextEditingValue next) {
-    if (next.text.isEmpty) return next;
-    final v = int.tryParse(next.text);
-    if (v == null || v > max) return old;
-    return next;
-  }
-}
 
 class _PosProduct {
   final String   name;
@@ -4311,6 +4306,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   final _nameCtrl   = TextEditingController();
   final _tenderCtrl = TextEditingController();
+  final _tenderFocus = FocusNode();
 
   StreamSubscription<QuerySnapshot>? _inventorySub;
   Map<String, int> _stockMap = {};
@@ -4330,6 +4326,15 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         });
       }
     });
+    _tenderFocus.addListener(() {
+      if (!_tenderFocus.hasFocus) {
+        final v = PesoInputFormatter.parse(_tenderCtrl.text);
+        if (v > 0) _tenderCtrl.text = PesoInputFormatter.displayText(v);
+      } else {
+        final v = PesoInputFormatter.parse(_tenderCtrl.text);
+        _tenderCtrl.text = PesoInputFormatter.editingText(v);
+      }
+    });
   }
 
   @override
@@ -4338,6 +4343,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
     _inventorySub?.cancel();
     _nameCtrl.dispose();
     _tenderCtrl.dispose();
+    _tenderFocus.dispose();
     super.dispose();
   }
 
@@ -4353,10 +4359,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
       final lbl = d == total ? 'Exact  ₱${d.toInt()}' : '₱${d.toInt()}';
       return GestureDetector(
         onTap: () {
-          final text = d.toInt().toString();
-          _tenderCtrl.value = TextEditingValue(
-              text: text,
-              selection: TextSelection.collapsed(offset: text.length));
+          _tenderCtrl.text = PesoInputFormatter.editingText(d.toInt());
           setState(() { _cashTendered = d; _error = null; });
         },
         child: Container(
@@ -4486,9 +4489,9 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         'notes':           notes,
         if (hasNewGallon) 'inventoryItemName': '5-Gallon Container',
         if (_paymentMethod == 'Cash' && _cashTendered > 0)
-          'cashTendered': _cashTendered,
+          'cashTendered': _cashTendered.toInt(),
         if (change != null && change >= 0)
-          'change': change,
+          'change': change.toInt(),
       };
       final ref = await FirestoreService.addOrder(data);
       // Quick Sale: born Paid+Completed. Award points (no-op if customerId is '').
@@ -4754,27 +4757,19 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                           // Manual typed input
                           TextField(
                             controller: _tenderCtrl,
+                            focusNode: _tenderFocus,
                             keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              _MaxValueFormatter(99999),
-                            ],
+                            inputFormatters: [const PesoInputFormatter()],
                             style: TextStyle(
                                 fontSize: 20,
                                 color: AppColors.text,
                                 fontWeight: FontWeight.bold,
                                 fontFeatures: const [FontFeature('tnum')]),
                             decoration: InputDecoration(
-                              prefixText: '₱ ',
-                              prefixStyle: TextStyle(
-                                  fontSize: 16,
-                                  color: AppColors.muted,
-                                  fontWeight: FontWeight.w600),
                               hintText: '0',
                               hintStyle: TextStyle(
                                   fontSize: 20, color: AppColors.border),
-                              helperText:
-                                  'Or type custom amount  ·  digits only  ·  max ₱99,999',
+                              helperText: 'Or type custom amount',
                               helperStyle: TextStyle(
                                   fontSize: 10, color: AppColors.muted),
                               filled: true,
@@ -4795,7 +4790,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                       BorderSide(color: AppColors.accent2)),
                             ),
                             onChanged: (v) {
-                              final parsed = double.tryParse(v) ?? 0.0;
+                              final parsed = PesoInputFormatter.parse(v).toDouble();
                               setState(() {
                                 _cashTendered = parsed;
                                 _error = null;
@@ -5058,23 +5053,16 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
               const SizedBox(height: 8),
               TextField(
                 controller: _tenderCtrl,
+                focusNode: _tenderFocus,
                 keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  _MaxValueFormatter(99999),
-                ],
+                inputFormatters: [const PesoInputFormatter()],
                 style: TextStyle(
                     fontSize: 20, color: AppColors.text,
                     fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
                 decoration: InputDecoration(
-                  prefixText: '₱ ',
-                  prefixStyle: TextStyle(
-                      fontSize: 16, color: AppColors.muted,
-                      fontWeight: FontWeight.w600),
                   hintText: '0',
                   hintStyle: TextStyle(fontSize: 20, color: AppColors.border),
-                  helperText:
-                      'Or type custom amount  ·  digits only  ·  max ₱99,999',
+                  helperText: 'Or type custom amount',
                   helperStyle: TextStyle(fontSize: 10, color: AppColors.muted),
                   filled: true, fillColor: AppColors.surface2,
                   contentPadding: const EdgeInsets.symmetric(
@@ -5090,7 +5078,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                       borderSide: BorderSide(color: AppColors.accent2)),
                 ),
                 onChanged: (v) {
-                  final parsed = double.tryParse(v) ?? 0.0;
+                  final parsed = PesoInputFormatter.parse(v).toDouble();
                   setState(() { _cashTendered = parsed; _error = null; });
                 },
               ),
