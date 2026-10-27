@@ -18,6 +18,7 @@ import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
@@ -4401,48 +4402,9 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         setState(() => _error = 'Enter the cash amount tendered by the customer.');
         return;
       }
-      if (_cashTendered < _total) {
-        setState(() => _error =
-            'Amount is less than the total (₱${_total.toStringAsFixed(2)}).');
-        return;
-      }
+      // Inline validation prevents reaching this; guard against race conditions.
       final pricing = FirestoreService.pricingNotifier.value;
-      if (_cashTendered > pricing.getMaxTender(_total)) {
-        final cap = pricing.getChangeCap(_total);
-        showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(color: AppColors.border),
-            ),
-            title: Text('Bill Too Large',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
-                    color: AppColors.text)),
-            content: Text(
-              '₱${_cashTendered.toStringAsFixed(0)} is too large for a '
-              '₱${_total.toStringAsFixed(2)} order. '
-              'Our rider can only bring up to ₱${cap.toStringAsFixed(0)} in change. '
-              'Please prepare a smaller bill.',
-              style: TextStyle(fontSize: 13, color: AppColors.text2),
-            ),
-            actions: [
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent2,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('OK', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-          ),
-        );
-        return;
-      }
+      if (tenderError(_cashTendered, _total, pricing) != null) return;
     }
     setState(() { _saving = true; _error = null; });
     final nav = Navigator.of(context);
@@ -4507,6 +4469,10 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   Widget build(BuildContext context) {
     final total    = _total;
     final change   = (_paymentMethod == 'Cash' && _cashTendered > 0) ? _change : null;
+    final pricing  = FirestoreService.pricingNotifier.value;
+    final tError   = _paymentMethod == 'Cash' && _cashTendered > 0
+        ? tenderError(_cashTendered, total, pricing)
+        : null;
     final isNarrow = MediaQuery.of(context).size.width < 768;
     final screenH  = MediaQuery.of(context).size.height;
 
@@ -4557,7 +4523,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
           // ── Body: narrow = scrollable column / wide = two-panel row ───────
           if (isNarrow)
-            Expanded(child: _buildNarrowBody(context, total, change))
+            Expanded(child: _buildNarrowBody(context, total, change, tError))
           else
             // ── Two-panel body (wide — layout unchanged) ───────────────────
             Expanded(child: Row(crossAxisAlignment: CrossAxisAlignment.start,
@@ -4759,7 +4725,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                             controller: _tenderCtrl,
                             focusNode: _tenderFocus,
                             keyboardType: TextInputType.number,
-                            inputFormatters: [const PesoInputFormatter()],
+                            inputFormatters: [const TenderInputFormatter()],
                             style: TextStyle(
                                 fontSize: 20,
                                 color: AppColors.text,
@@ -4818,7 +4784,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                                     style: TextStyle(
                                         fontSize: 12, color: AppColors.muted)),
                                 const Spacer(),
-                                Text('₱${change.toStringAsFixed(2)}',
+                                Text(pesoFmt(change),
                                     style: TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.bold,
@@ -4831,6 +4797,14 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                       ),
                     ),
                   ],
+
+                  if (tError != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+                      child: Text(tError,
+                          style: TextStyle(
+                              fontSize: 11, color: AppColors.danger)),
+                    ),
 
                   // Error
                   if (_error != null)
@@ -4847,7 +4821,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                     child: SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: (_saving || _isEmpty)
+                        onPressed: (_saving || _isEmpty || tError != null)
                             ? null
                             : () => _completeSale(context),
                         style: ElevatedButton.styleFrom(
@@ -4882,7 +4856,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   }
 
   // ── Narrow (phone) layout: single scrollable column ─────────────────────────
-  Widget _buildNarrowBody(BuildContext context, double total, double? change) {
+  Widget _buildNarrowBody(BuildContext context, double total, double? change, String? tError) {
     return SingleChildScrollView(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
@@ -5055,7 +5029,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                 controller: _tenderCtrl,
                 focusNode: _tenderFocus,
                 keyboardType: TextInputType.number,
-                inputFormatters: [const PesoInputFormatter()],
+                inputFormatters: [const TenderInputFormatter()],
                 style: TextStyle(
                     fontSize: 20, color: AppColors.text,
                     fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
@@ -5100,7 +5074,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                     Text('Change',
                         style: TextStyle(fontSize: 12, color: AppColors.muted)),
                     const Spacer(),
-                    Text('₱${change.toStringAsFixed(2)}',
+                    Text(pesoFmt(change),
                         style: TextStyle(
                             fontSize: 20, fontWeight: FontWeight.bold,
                             color: AppColors.accent2,
@@ -5111,6 +5085,13 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
             ]),
           ),
         ],
+
+        if (tError != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+            child: Text(tError,
+                style: TextStyle(fontSize: 11, color: AppColors.danger)),
+          ),
 
         // Error
         if (_error != null)
@@ -5126,7 +5107,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
           child: SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: (_saving || _isEmpty)
+              onPressed: (_saving || _isEmpty || tError != null)
                   ? null
                   : () => _completeSale(context),
               style: ElevatedButton.styleFrom(

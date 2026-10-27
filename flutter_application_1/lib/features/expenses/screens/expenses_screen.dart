@@ -1,6 +1,5 @@
 ﻿import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -8,6 +7,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 
 class ExpensesScreen extends StatefulWidget {
@@ -1417,6 +1417,10 @@ class _AddEditDialogState extends State<_AddEditDialog> {
       setState(() => _error = 'Enter a valid amount greater than zero.');
       return;
     }
+    if (amt > 100000) {
+      setState(() => _error = 'Maximum expense amount is ₱100,000.');
+      return;
+    }
 
     setState(() => _saving = true);
     try {
@@ -1541,8 +1545,7 @@ class _AddEditDialogState extends State<_AddEditDialog> {
                   keyboardType:
                       const TextInputType.numberWithOptions(decimal: true),
                   inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                        RegExp(r'^\d*\.?\d{0,2}')),
+                    const ExpenseAmountFormatter(),
                   ],
                   style: TextStyle(fontSize: 13, color: AppColors.text),
                   decoration: _inputDeco('0.00'),
