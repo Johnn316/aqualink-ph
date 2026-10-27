@@ -581,30 +581,27 @@ class _MainLayoutState extends State<MainLayout> {
               : Border.all(color: Colors.transparent),
         ),
         child: Row(children: [
-          Stack(clipBehavior: Clip.none, children: [
-            Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
-            if (hasBadge)
-              Positioned(
-                top: -5, right: -7,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                  constraints: const BoxConstraints(minWidth: 14),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text('$count',
-                      style: const TextStyle(fontSize: 9, color: Colors.white,
-                          fontWeight: FontWeight.bold),
-                      textAlign: TextAlign.center),
-                ),
-              ),
-          ]),
+          Icon(item.icon, size: 16, color: isActive ? AppColors.accent : AppColors.muted),
           const SizedBox(width: 10),
-          Text(item.label, style: TextStyle(
-              fontSize: 12,
-              color: isActive ? AppColors.accent : AppColors.muted,
-              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+          Expanded(
+            child: Text(item.label, style: TextStyle(
+                fontSize: 12,
+                color: isActive ? AppColors.accent : AppColors.muted,
+                fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+          ),
+          if (hasBadge)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              constraints: const BoxConstraints(minWidth: 18),
+              decoration: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('$count',
+                  style: const TextStyle(fontSize: 9, color: Colors.white,
+                      fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center),
+            ),
         ]),
       ),
     );
@@ -648,31 +645,28 @@ class _MainLayoutState extends State<MainLayout> {
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(children: [
-          Stack(clipBehavior: Clip.none, children: [
-            Icon(item.icon, size: 16,
-                color: isActive ? AppColors.accent : AppColors.muted),
-            if (hasBadge)
-              Positioned(
-                top: -5, right: -7,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-                  constraints: const BoxConstraints(minWidth: 14),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Text('$count',
-                      style: const TextStyle(fontSize: 9, color: Colors.white,
-                          fontWeight: FontWeight.bold),
-                      textAlign: TextAlign.center),
-                ),
-              ),
-          ]),
+          Icon(item.icon, size: 16,
+              color: isActive ? AppColors.accent : AppColors.muted),
           const SizedBox(width: 10),
-          Text(item.label, style: TextStyle(
-              fontSize: 13,
-              color: isActive ? AppColors.accent : AppColors.muted,
-              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+          Expanded(
+            child: Text(item.label, style: TextStyle(
+                fontSize: 13,
+                color: isActive ? AppColors.accent : AppColors.muted,
+                fontWeight: isActive ? FontWeight.w600 : FontWeight.normal)),
+          ),
+          if (hasBadge)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              constraints: const BoxConstraints(minWidth: 18),
+              decoration: BoxDecoration(
+                color: AppColors.accent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('$count',
+                  style: const TextStyle(fontSize: 9, color: Colors.white,
+                      fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center),
+            ),
         ]),
       ),
     );
@@ -853,17 +847,26 @@ class _MainLayoutState extends State<MainLayout> {
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: hasBadge
-                              ? Badge.count(
-                                  count: count,
-                                  child: Icon(item.icon, size: 22,
-                                      color: isActive
-                                          ? AppColors.accent
-                                          : AppColors.muted))
-                              : Icon(item.icon, size: 22,
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Icon(item.icon, size: 22,
                                   color: isActive
                                       ? AppColors.accent
                                       : AppColors.muted),
+                              if (hasBadge)
+                                Positioned(
+                                  top: -3, right: -5,
+                                  child: Container(
+                                    width: 8, height: 8,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.accent,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                         if (isActive) ...[
                           const SizedBox(height: 2),

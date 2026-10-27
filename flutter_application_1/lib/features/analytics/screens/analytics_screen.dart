@@ -27,6 +27,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   late DateTime _viewWeekStart;
   late DateTime _viewDay;
   int _viewYear = DateTime.now().year;
+  bool _showAllHours = false;
+  int  _dayOrderPage = 0;
   // Opens on current period — no auto-jump to historical data.
   DateTime? _earliestMonth;
 
@@ -222,10 +224,16 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Day-mode navigation ───────────────────────────────────────────────────
   bool get _atToday => _viewDay == _todayOnly();
-  void _prevDay() => setState(() => _viewDay = _viewDay.subtract(const Duration(days: 1)));
+  void _prevDay() => setState(() {
+    _viewDay = _viewDay.subtract(const Duration(days: 1));
+    _dayOrderPage = 0;
+  });
   void _nextDay() {
     if (_atToday) return;
-    setState(() => _viewDay = _viewDay.add(const Duration(days: 1)));
+    setState(() {
+      _viewDay = _viewDay.add(const Duration(days: 1));
+      _dayOrderPage = 0;
+    });
   }
 
   Future<void> _showDayPicker(BuildContext ctx) async {
@@ -235,7 +243,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       firstDate: DateTime(2020),
       lastDate: _todayOnly(),
     );
-    if (picked != null && mounted) setState(() => _viewDay = picked);
+    if (picked != null && mounted) setState(() { _viewDay = picked; _dayOrderPage = 0; });
   }
 
   String _fmtViewDay() {
@@ -431,6 +439,26 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       counts[o.createdAt!.hour] += 1;
     }
     return counts;
+  }
+
+  // 24-slot array of paid revenue per hour for tooltips.
+  List<double> _hourlyRevenue(List<OrderModel> orders) {
+    final totals = List<double>.filled(24, 0);
+    for (final o in orders) {
+      if (o.createdAt == null) continue;
+      if (o.status == 'Cancelled') continue;
+      if (o.paymentStatus != 'Paid') continue;
+      totals[o.createdAt!.hour] += o.amount;
+    }
+    return totals;
+  }
+
+  // "7a", "8a" … "12p" … "9p"
+  String _hour12Label(int h) {
+    if (h == 0)  return '12a';
+    if (h < 12)  return '${h}a';
+    if (h == 12) return '12p';
+    return '${h - 12}p';
   }
 
   List<String> _chartLabels() {
@@ -663,6 +691,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 : monthly;
         final chartMax =
             chartValues.isEmpty ? 0.0 : chartValues.reduce(max);
+        final hourlyRevenue = _selectedPeriod == 'day'
+            ? _hourlyRevenue(thisPeriod)
+            : List<double>.filled(24, 0);
 
         final forecastResult  = ForecastEngine.forecast(revenueMap);
         final projectedGallons = grossRevenue > 0 && transactions > 0
@@ -874,7 +905,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 'Pending payment'),
             _kpi('Orders', '$dayOrders', AppColors.text,
                 dayPct(dayOrders, lwOrders)),
-            _kpi('Gallons Sold', '${dayGallons}gal', AppColors.accent,
+            _kpi('Gallons Sold', '$dayGallons gal', AppColors.accent,
                 'Non-cancelled'),
             _kpi('Deliveries Done', '$dayDeliveries', AppColors.text2,
                 'Completed today'),
@@ -907,7 +938,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   else if (_selectedPeriod == 'day') ...[
                     _dayKpiNarrow(dayKpiCards),
                     const SizedBox(height: 16),
-                    _hourlyOrderChart(chartValues, _highlightIdx(), chartH: 200),
+                    _hourlyOrderChart(chartValues, _highlightIdx(), hourlyRevenue, chartH: 200),
                     const SizedBox(height: 12),
                     _dayBreakdownCard(
                       dayCash, dayGcash, dayUnpaid,
@@ -915,6 +946,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       dayRefill, dayNewGallon,
                       dayRevPaid, periodExpenses, dayNetProfit,
                     ),
+                    const SizedBox(height: 12),
+                    _dayOrdersTable(thisPeriod, isPhone: true),
                   ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
@@ -954,7 +987,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   else if (_selectedPeriod == 'day') ...[
                     _dayKpiNarrow(dayKpiCards),
                     const SizedBox(height: 16),
-                    _hourlyOrderChart(chartValues, _highlightIdx(), chartH: 240),
+                    _hourlyOrderChart(chartValues, _highlightIdx(), hourlyRevenue, chartH: 240),
                     const SizedBox(height: 12),
                     _dayBreakdownCard(
                       dayCash, dayGcash, dayUnpaid,
@@ -962,6 +995,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       dayRefill, dayNewGallon,
                       dayRevPaid, periodExpenses, dayNetProfit,
                     ),
+                    const SizedBox(height: 12),
+                    _dayOrdersTable(thisPeriod),
                   ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
@@ -1130,7 +1165,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                           Expanded(
                             flex: 8,
                             child: _hourlyOrderChart(
-                                chartValues, _highlightIdx(),
+                                chartValues, _highlightIdx(), hourlyRevenue,
                                 chartH: r2ChartH),
                           ),
                           const SizedBox(width: 16),
@@ -1147,6 +1182,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    _dayOrdersTable(thisPeriod),
                   ] else ...[
                     kpiWide,
                     const SizedBox(height: 16),
@@ -1542,23 +1579,28 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Widget _hourlyOrderChart(List<double> counts, int highlightHour,
-      {required double chartH}) {
-    final maxCount = counts.isEmpty ? 0.0 : counts.reduce(max);
-    final safeMax  = maxCount <= 0 ? 5.0 : maxCount;
-    // Nice integer ceiling for the y-axis
-    final yMax     = (safeMax / 5).ceil() * 5.0 + 5.0;
-    final interval = yMax / 5;
-
+      List<double> hourlyRevenue, {required double chartH}) {
     const businessStart = 7;
     const businessEnd   = 21;
+
+    final visibleHours = _showAllHours
+        ? List.generate(24, (i) => i)
+        : List.generate(businessEnd - businessStart + 1, (i) => i + businessStart);
+
+    final visibleCounts = visibleHours.map((h) => counts[h]).toList();
+    final maxCount = visibleCounts.isEmpty ? 0.0 : visibleCounts.reduce(max);
+    final safeMax  = maxCount <= 0 ? 5.0 : maxCount;
+    final yMax     = (safeMax / 5).ceil() * 5.0 + 5.0;
+    final interval = yMax / 5;
 
     Widget barArea = LayoutBuilder(builder: (_, c) {
       return BarChart(BarChartData(
         maxY: yMax,
-        barGroups: List.generate(24, (i) {
-          final v           = counts[i];
-          final isHighlight = i == highlightHour;
-          final isBusiness  = i >= businessStart && i <= businessEnd;
+        barGroups: List.generate(visibleHours.length, (i) {
+          final hour        = visibleHours[i];
+          final v           = counts[hour];
+          final isHighlight = hour == highlightHour;
+          final isBusiness  = hour >= businessStart && hour <= businessEnd;
           final Color barColor;
           if (v <= 0) {
             barColor = AppColors.border;
@@ -1573,7 +1615,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             BarChartRodData(
               toY: v <= 0 ? 0.3 : v,
               color: barColor,
-              width: _barWidth(24, c.maxWidth),
+              width: _barWidth(visibleHours.length, c.maxWidth),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(3)),
             ),
           ]);
@@ -1589,8 +1631,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 return Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: Text('${val.toInt()}',
-                      style: AppTextStyles.micro
-                          .copyWith(color: AppColors.text2),
+                      style: AppTextStyles.micro.copyWith(color: AppColors.text2),
                       textAlign: TextAlign.right),
                 );
               },
@@ -1601,11 +1642,19 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               showTitles: true,
               reservedSize: 22,
               getTitlesWidget: (val, meta) {
-                final i = val.toInt();
-                if (i % 3 != 0) return const SizedBox.shrink();
+                final barIdx = val.toInt();
+                if (barIdx < 0 || barIdx >= visibleHours.length) {
+                  return const SizedBox.shrink();
+                }
+                final hour = visibleHours[barIdx];
+                final showLabel = _showAllHours
+                    ? (hour % 3 == 0)
+                    : (barIdx == 0 || barIdx == visibleHours.length - 1 ||
+                       barIdx % 3 == 0);
+                if (!showLabel) return const SizedBox.shrink();
                 return Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('$i', style: AppTextStyles.micro),
+                  child: Text(_hour12Label(hour), style: AppTextStyles.micro),
                 );
               },
             ),
@@ -1624,29 +1673,56 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         barTouchData: BarTouchData(
           touchTooltipData: BarTouchTooltipData(
             getTooltipColor: (_) => AppColors.surface2,
-            getTooltipItem: (group, gi, rod, ri) => BarTooltipItem(
-              '${rod.toY.toInt()} order${rod.toY.toInt() == 1 ? '' : 's'}',
-              TextStyle(color: AppColors.text, fontSize: 12,
-                  fontWeight: FontWeight.w600),
-            ),
+            getTooltipItem: (group, gi, rod, ri) {
+              final hour    = visibleHours[group.x];
+              final cnt     = counts[hour].toInt();
+              final rev     = hourlyRevenue[hour];
+              final timeStr = hour == 0 ? '12 AM'
+                  : hour < 12 ? '$hour AM'
+                  : hour == 12 ? '12 PM'
+                  : '${hour - 12} PM';
+              final revStr  = rev > 0 ? ' · ₱${_fmt(rev)}' : '';
+              return BarTooltipItem(
+                '$timeStr: $cnt order${cnt == 1 ? '' : 's'}$revStr',
+                TextStyle(color: AppColors.text, fontSize: 12,
+                    fontWeight: FontWeight.w600),
+              );
+            },
           ),
         ),
       ));
     });
 
+    final toggleBtn = TextButton(
+      onPressed: () => setState(() => _showAllHours = !_showAllHours),
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        minimumSize: const Size(0, 28),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Text(
+        _showAllHours ? 'Business hours only' : 'Show all hours',
+        style: TextStyle(fontSize: 11, color: AppColors.accent),
+      ),
+    );
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: _cardDecor,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _cardHeader(_chartTitle()),
+        _cardHeader(_chartTitle(), badge: toggleBtn),
         const SizedBox(height: 16),
         SizedBox(height: chartH, child: barArea),
         const SizedBox(height: 8),
-        Row(children: [
-          _miniLegend('Business hrs (7–21)', AppColors.accent.withValues(alpha: 0.65)),
-          const SizedBox(width: 12),
-          _miniLegend('Off-hours', AppColors.accent.withValues(alpha: 0.28)),
-        ]),
+        if (_showAllHours)
+          Row(children: [
+            _miniLegend('Business hrs', AppColors.accent.withValues(alpha: 0.65)),
+            const SizedBox(width: 12),
+            _miniLegend('Off-hours', AppColors.accent.withValues(alpha: 0.28)),
+          ])
+        else
+          _miniLegend('Business hours (7 AM – 9 PM)',
+              AppColors.accent.withValues(alpha: 0.65)),
       ]),
     );
   }
@@ -1674,6 +1750,46 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       ]),
     );
 
+    final bodyContent = <Widget>[
+      Text('Payment', style: AppTextStyles.micro.copyWith(
+          color: AppColors.muted, letterSpacing: 0.4)),
+      const SizedBox(height: 4),
+      _profitRow('Cash', cash > 0 ? '₱${_fmt(cash)}' : '—', AppColors.text),
+      _profitRow('GCash', gcash > 0 ? '₱${_fmt(gcash)}' : '—', AppColors.text),
+      _profitRow('Unpaid', unpaid > 0 ? '₱${_fmt(unpaid)}' : '—',
+          unpaid > 0 ? AppColors.warn : AppColors.muted),
+      const SizedBox(height: 8),
+      Divider(color: AppColors.border, height: 1),
+      const SizedBox(height: 8),
+      Text('Order Type ($totalOrders orders)', style: AppTextStyles.micro
+          .copyWith(color: AppColors.muted, letterSpacing: 0.4)),
+      const SizedBox(height: 4),
+      typeRow('Delivery', delivOrders, AppColors.accent2),
+      typeRow('Pick-up', pickupOrders, AppColors.accent),
+      typeRow('Walk-in', walkinOrders, AppColors.text2),
+      const SizedBox(height: 6),
+      Text('Category', style: AppTextStyles.micro.copyWith(
+          color: AppColors.muted, letterSpacing: 0.4)),
+      const SizedBox(height: 4),
+      _profitRow('Refill', '$refill', AppColors.text2),
+      _profitRow('New Gallon', '$newGallon', AppColors.text2),
+      const SizedBox(height: 8),
+      Divider(color: AppColors.border, height: 1),
+      const SizedBox(height: 8),
+      _profitRow('Revenue', revenue > 0 ? '₱${_fmt(revenue)}' : '—',
+          AppColors.text),
+      _profitRow('Expenses',
+          expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
+          expenses > 0 ? AppColors.danger : AppColors.text2),
+      _profitRow('Net Profit',
+          (revenue > 0 || expenses > 0)
+              ? (netProfit >= 0
+                  ? '₱${_fmt(netProfit)}'
+                  : '−₱${_fmt(netProfit.abs())}')
+              : '—',
+          netProfit >= 0 ? AppColors.accent : AppColors.danger),
+    ];
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: _cardDecor,
@@ -1683,49 +1799,330 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         children: [
           _cardHeader('Day Breakdown'),
           const SizedBox(height: 10),
-          // Payment method
-          Text('Payment', style: AppTextStyles.micro.copyWith(
-              color: AppColors.muted, letterSpacing: 0.4)),
-          const SizedBox(height: 4),
-          _profitRow('Cash', cash > 0 ? '₱${_fmt(cash)}' : '—', AppColors.text),
-          _profitRow('GCash', gcash > 0 ? '₱${_fmt(gcash)}' : '—', AppColors.text),
-          _profitRow('Unpaid', unpaid > 0 ? '₱${_fmt(unpaid)}' : '—',
-              unpaid > 0 ? AppColors.warn : AppColors.muted),
-          const SizedBox(height: 8),
-          Divider(color: AppColors.border, height: 1),
-          const SizedBox(height: 8),
-          // Order type
-          Text('Order Type ($totalOrders orders)', style: AppTextStyles.micro
-              .copyWith(color: AppColors.muted, letterSpacing: 0.4)),
-          const SizedBox(height: 4),
-          typeRow('Delivery', delivOrders, AppColors.accent2),
-          typeRow('Pick-up', pickupOrders, AppColors.accent),
-          typeRow('Walk-in', walkinOrders, AppColors.text2),
-          const SizedBox(height: 6),
-          // Category
-          Text('Category', style: AppTextStyles.micro.copyWith(
-              color: AppColors.muted, letterSpacing: 0.4)),
-          const SizedBox(height: 4),
-          _profitRow('Refill', '$refill', AppColors.text2),
-          _profitRow('New Gallon', '$newGallon', AppColors.text2),
-          const SizedBox(height: 8),
-          Divider(color: AppColors.border, height: 1),
-          const SizedBox(height: 8),
-          // Profit
-          _profitRow('Revenue', revenue > 0 ? '₱${_fmt(revenue)}' : '—',
-              AppColors.text),
-          _profitRow('Expenses',
-              expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
-              AppColors.danger),
-          _profitRow('Net Profit',
-              (revenue > 0 || expenses > 0)
-                  ? (netProfit >= 0
-                      ? '₱${_fmt(netProfit)}'
-                      : '−₱${_fmt(netProfit.abs())}')
-                  : '—',
-              netProfit >= 0 ? AppColors.accent : AppColors.danger),
+          if (fillHeight)
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: bodyContent,
+                ),
+              ),
+            )
+          else
+            ...bodyContent,
         ],
       ),
+    );
+  }
+
+  // ── Day Orders Table / Cards ──────────────────────────────────────────────
+
+  void _showOrderDetail(OrderModel o) {
+    showDialog(
+      context: context,
+      builder: (_) {
+        const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                        'Jul','Aug','Sep','Oct','Nov','Dec'];
+        String fmtTime(DateTime? dt) {
+          if (dt == null) return '—';
+          final h  = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+          final m  = dt.minute.toString().padLeft(2, '0');
+          final ap = dt.hour >= 12 ? 'PM' : 'AM';
+          return '${months[dt.month - 1]} ${dt.day}, $h:$m $ap';
+        }
+        Color sColor(String s) {
+          if (s == 'Delivered' || s == 'Picked Up' || s == 'Completed') {
+            return AppColors.accent2;
+          }
+          if (s == 'Cancelled') return AppColors.danger;
+          if (s == 'Pending')   return AppColors.warn;
+          return AppColors.accent;
+        }
+        final rows = <(String, String)>[
+          ('Customer',  o.customerName),
+          ('Time',      fmtTime(o.createdAt)),
+          ('Type',      o.type),
+          ('Category',  o.orderCategory),
+          ('Quantity',  '${o.quantity} gal'),
+          ('Amount',    '₱${_fmt(o.amount)}'),
+          ('Payment',   '${o.paymentMethod} · ${o.paymentStatus}'),
+          ('Status',    o.status),
+        ];
+        return Dialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 380),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Row(children: [
+                  Expanded(child: Text(o.displayId, style: AppTextStyles.heading2)),
+                  IconButton(
+                    icon: Icon(Icons.close, size: 18, color: AppColors.muted),
+                    onPressed: () => Navigator.pop(context),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(32, 32),
+                      fixedSize: const Size(32, 32),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                ...rows.map((kv) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 3),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(width: 76,
+                      child: Text(kv.$1, style: AppTextStyles.labelMd
+                          .copyWith(color: AppColors.muted))),
+                    Expanded(child: Text(kv.$2,
+                        style: AppTextStyles.labelMd.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: kv.$1 == 'Status' ? sColor(kv.$2) : AppColors.text,
+                        ))),
+                  ]),
+                )),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text('Close',
+                        style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _dayOrdersTable(List<OrderModel> periodOrders, {bool isPhone = false}) {
+    const pageSize = 10;
+    final sorted = [
+      ...periodOrders.where((o) => o.status != 'Cancelled'),
+    ]..sort((a, b) {
+        final ta = a.createdAt ?? DateTime(0);
+        final tb = b.createdAt ?? DateTime(0);
+        return tb.compareTo(ta);
+      });
+
+    const months = ['Jan','Feb','Mar','Apr','May','Jun',
+                    'Jul','Aug','Sep','Oct','Nov','Dec'];
+    final tableTitle = _atToday
+        ? "Today's Orders"
+        : 'Orders on ${months[_viewDay.month - 1]} ${_viewDay.day}';
+
+    final totalPages = sorted.isEmpty ? 1 : ((sorted.length + pageSize - 1) ~/ pageSize);
+    final page       = _dayOrderPage.clamp(0, totalPages - 1);
+    final start      = page * pageSize;
+    final end        = (start + pageSize).clamp(start, sorted.length);
+    final pageOrders = sorted.sublist(start, end);
+
+    String orderTime(OrderModel o) {
+      if (o.createdAt == null) return '—';
+      final h  = o.createdAt!.hour % 12 == 0 ? 12 : o.createdAt!.hour % 12;
+      final m  = o.createdAt!.minute.toString().padLeft(2, '0');
+      final ap = o.createdAt!.hour >= 12 ? 'PM' : 'AM';
+      return '$h:$m $ap';
+    }
+
+    Color statusColor(String s) {
+      if (s == 'Delivered' || s == 'Picked Up' || s == 'Completed') {
+        return AppColors.accent2;
+      }
+      if (s == 'Cancelled') return AppColors.danger;
+      if (s == 'Pending')   return AppColors.warn;
+      return AppColors.accent;
+    }
+
+    Widget statusChip(String s) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: statusColor(s).withValues(alpha: 0.12),
+        border: Border.all(color: statusColor(s).withValues(alpha: 0.4)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(s, style: TextStyle(fontSize: 9, color: statusColor(s),
+          fontWeight: FontWeight.w600)),
+    );
+
+    Widget paginationRow = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          onPressed: page > 0
+              ? () => setState(() => _dayOrderPage = page - 1)
+              : null,
+          icon: const Icon(Icons.chevron_left_rounded, size: 18),
+          color: AppColors.text2,
+          disabledColor: AppColors.border,
+          iconSize: 18,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        ),
+        Text('${page + 1} / $totalPages',
+            style: TextStyle(fontSize: 11, color: AppColors.text2)),
+        IconButton(
+          onPressed: page < totalPages - 1
+              ? () => setState(() => _dayOrderPage = page + 1)
+              : null,
+          icon: const Icon(Icons.chevron_right_rounded, size: 18),
+          color: AppColors.text2,
+          disabledColor: AppColors.border,
+          iconSize: 18,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+        ),
+      ],
+    );
+
+    if (isPhone) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: _cardDecor,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _cardHeader(tableTitle,
+              badge: sorted.isNotEmpty ? _chip('${sorted.length}', AppColors.text2) : null),
+          const SizedBox(height: 12),
+          if (sorted.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: _insightEmpty('No orders for this day'),
+            )
+          else ...[
+            ...pageOrders.map((o) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                onTap: () => _showOrderDetail(o),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(8),
+                    color: AppColors.surface2,
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text(o.displayId, style: TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600,
+                          color: AppColors.text))),
+                      statusChip(o.status),
+                    ]),
+                    const SizedBox(height: 4),
+                    Text('${orderTime(o)} · ${o.customerName}',
+                        style: TextStyle(fontSize: 11, color: AppColors.text2)),
+                    const SizedBox(height: 2),
+                    Row(children: [
+                      Expanded(child: Text('${o.type} · ${o.orderCategory} · ${o.quantity} gal',
+                          style: TextStyle(fontSize: 11, color: AppColors.muted))),
+                      Text('₱${_fmt(o.amount)}',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                              color: AppColors.accent2,
+                              fontFeatures: const [FontFeature('tnum')])),
+                    ]),
+                  ]),
+                ),
+              ),
+            )),
+            if (totalPages > 1) ...[
+              const SizedBox(height: 4),
+              paginationRow,
+            ],
+          ],
+        ]),
+      );
+    }
+
+    // Table layout (tablet / desktop)
+    const colLabels = ['Time', 'Order ID', 'Customer', 'Type', 'Category',
+                       'Qty', 'Amount', 'Payment', 'Status'];
+    const colFlex   = [2, 3, 4, 3, 3, 1, 3, 3, 4];
+
+    Widget headerCell(String t) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      child: Text(t, style: TextStyle(fontSize: 10, color: AppColors.muted,
+          fontWeight: FontWeight.w600, letterSpacing: 0.3)),
+    );
+
+    Widget dataCell(Widget child, {TextAlign align = TextAlign.start}) =>
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          child: child,
+        );
+
+    Widget buildRow(OrderModel o, bool isEven) {
+      return InkWell(
+        onTap: () => _showOrderDetail(o),
+        child: Container(
+          color: isEven
+              ? AppColors.surface
+              : AppColors.surface2.withValues(alpha: 0.4),
+          child: Row(children: [
+            Expanded(flex: colFlex[0], child: dataCell(
+                Text(orderTime(o), style: AppTextStyles.micro))),
+            Expanded(flex: colFlex[1], child: dataCell(
+                Text(o.displayId, style: AppTextStyles.micro
+                    .copyWith(fontWeight: FontWeight.w600, color: AppColors.text)))),
+            Expanded(flex: colFlex[2], child: dataCell(
+                Text(o.customerName, style: AppTextStyles.micro,
+                    overflow: TextOverflow.ellipsis))),
+            Expanded(flex: colFlex[3], child: dataCell(
+                Text(o.type, style: AppTextStyles.micro))),
+            Expanded(flex: colFlex[4], child: dataCell(
+                Text(o.orderCategory, style: AppTextStyles.micro))),
+            Expanded(flex: colFlex[5], child: dataCell(
+                Text('${o.quantity}', style: AppTextStyles.micro,
+                    textAlign: TextAlign.center))),
+            Expanded(flex: colFlex[6], child: dataCell(
+                Text('₱${_fmt(o.amount)}', style: AppTextStyles.micro.copyWith(
+                    color: AppColors.accent2, fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature('tnum')])))),
+            Expanded(flex: colFlex[7], child: dataCell(
+                Text(o.paymentMethod, style: AppTextStyles.micro))),
+            Expanded(flex: colFlex[8], child: dataCell(statusChip(o.status))),
+          ]),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _cardDecor,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _cardHeader(tableTitle,
+            badge: sorted.isNotEmpty ? _chip('${sorted.length}', AppColors.text2) : null),
+        const SizedBox(height: 12),
+        if (sorted.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: _insightEmpty('No orders for this day'),
+          )
+        else ...[
+          Container(
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border(bottom: BorderSide(color: AppColors.border)),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+            ),
+            child: Row(children: List.generate(colLabels.length, (i) =>
+              Expanded(flex: colFlex[i], child: headerCell(colLabels[i])))),
+          ),
+          ...pageOrders.asMap().entries.map((e) =>
+              buildRow(e.value, e.key.isEven)),
+          if (totalPages > 1)
+            Container(
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: paginationRow,
+            ),
+        ],
+      ]),
     );
   }
 
@@ -1777,7 +2174,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           _profitRow(
               'Expenses',
               expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
-              AppColors.danger),
+              expenses > 0 ? AppColors.danger : AppColors.text2),
           _profitRow(
               'Net Profit',
               (revenue > 0 || expenses > 0)
