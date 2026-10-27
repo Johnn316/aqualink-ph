@@ -229,7 +229,10 @@ service cloud.firestore {
                      'cancelReason', 'cancelledAt', 'updatedAt',
                      'statusHistory']) &&
          request.resource.data.cancelledBy == request.auth.uid &&
-         request.resource.data.cancelledByRole == 'customer') ||
+         request.resource.data.cancelledByRole == 'customer' &&
+         request.resource.data.cancelReason is string &&
+         request.resource.data.cancelReason.size() > 0 &&
+         request.resource.data.cancelReason.size() <= 200) ||
         // Customer may confirm receipt of their own Delivered/Picked Up order.
         // Only customerConfirmedAt and updatedAt may change.
         (isCustomer() &&

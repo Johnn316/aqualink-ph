@@ -2185,3 +2185,169 @@ describe('config/rewards', () => {
     );
   });
 });
+
+// ══ cancel order — all 4 app reason strings × Refill and New Gallon ══════════
+
+describe('cancel order — all 4 app reasons × order types', () => {
+  const custUid  = 'cust-cancel-reasons';
+  const staffUid = 'staff-cancel-reasons';
+
+  // Exact strings from _cancelReasons in customer_track_screen.dart.
+  // Reason 4 is a sample free-text "Other" entry (≤200 chars).
+  const REASONS: [string, string][] = [
+    ['Changed my mind',           'Changed my mind'],
+    ['Ordered by mistake',        'Ordered by mistake'],
+    ['Wrong address or details',  'Wrong address or details'],
+    ['Other (free text)',         'My delivery address changed unexpectedly'],
+  ];
+
+  function cancelPayload(reason: string) {
+    return {
+      status: 'Cancelled', cancelledBy: custUid, cancelledByRole: 'customer',
+      cancelReason: reason, cancelledAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      'statusHistory.Cancelled': serverTimestamp(),
+    };
+  }
+
+  beforeEach(async () => {
+    await seedCust(custUid);
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', staffUid), {
+        role: 'staff', name: 'Staff Cancel Test', active: true,
+      });
+    });
+  });
+
+  // ─── Refill order × all 4 reasons ──────────────────────────────────────────
+
+  for (const [label, reason] of REASONS) {
+    it(`allow: customer cancels Refill order — "${label}"`, async () => {
+      const orderId = `ord-refill-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'orders', orderId), {
+          customerId: custUid, status: 'Pending', isHistorical: false,
+          paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'Refill',
+        });
+      });
+      await assertSucceeds(
+        updateDoc(
+          doc(env.authenticatedContext(custUid).firestore(), 'orders', orderId),
+          cancelPayload(reason),
+        ),
+      );
+    });
+  }
+
+  // ─── New Gallon order × all 4 reasons (batch with inventory restore) ────────
+
+  for (const [label, reason] of REASONS) {
+    it(`allow: customer cancels New Gallon order with inventory restore — "${label}"`, async () => {
+      const orderId = `ord-ng-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      const invId   = `inv-ng-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'orders', orderId), {
+          customerId: custUid, status: 'Pending', isHistorical: false,
+          paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'New Gallon',
+        });
+        await setDoc(doc(db, 'inventory', invId), {
+          name: '5-Gallon Container', available: 9, outInUse: 5,
+        });
+      });
+      const custDb = env.authenticatedContext(custUid).firestore();
+      const b = writeBatch(custDb);
+      b.update(doc(custDb, 'orders', orderId), cancelPayload(reason));
+      b.update(doc(custDb, 'inventory', invId), {
+        available: 10, outInUse: 4, updatedAt: serverTimestamp(),
+        cancelOrderId: orderId,
+      });
+      await assertSucceeds(b.commit());
+    });
+  }
+
+  // ─── Edge cases ─────────────────────────────────────────────────────────────
+
+  it('deny: cancelReason 201 chars → DENY', async () => {
+    const orderId = 'ord-cancel-toolong';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', orderId), {
+        customerId: custUid, status: 'Pending', isHistorical: false,
+        paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'Refill',
+      });
+    });
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', orderId),
+        cancelPayload('A'.repeat(201)),
+      ),
+    );
+  });
+
+  it('deny: customer cancels non-Pending (Confirmed) order → DENY', async () => {
+    const orderId = 'ord-cancel-confirmed';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', orderId), {
+        customerId: custUid, status: 'Confirmed', isHistorical: false,
+        paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'Refill',
+      });
+    });
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(custUid).firestore(), 'orders', orderId),
+        cancelPayload('Changed my mind'),
+      ),
+    );
+  });
+
+  // ─── Staff cancel — Pending × all 4 reasons ─────────────────────────────────
+
+  for (const [label, reason] of REASONS) {
+    it(`allow: staff cancels Pending order — "${label}"`, async () => {
+      const orderId = `ord-staff-pend-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'orders', orderId), {
+          customerId: custUid, status: 'Pending', isHistorical: false,
+          paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'Refill',
+        });
+      });
+      await assertSucceeds(
+        updateDoc(doc(env.authenticatedContext(staffUid).firestore(), 'orders', orderId), {
+          status: 'Cancelled', cancelledBy: staffUid, cancelledByRole: 'staff',
+          cancelReason: reason, cancelledAt: serverTimestamp(),
+          updatedAt: serverTimestamp(), 'statusHistory.Cancelled': serverTimestamp(),
+        }),
+      );
+    });
+  }
+
+  // ─── Staff cancel — In Transit × all 4 reasons (includes inventory restore) ─
+
+  for (const [label, reason] of REASONS) {
+    it(`allow: staff cancels In Transit order — "${label}"`, async () => {
+      const orderId = `ord-staff-intransit-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      const invId   = `inv-staff-${label.replace(/\s+/g, '-').toLowerCase()}`;
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        const db = ctx.firestore();
+        await setDoc(doc(db, 'orders', orderId), {
+          customerId: custUid, status: 'In Transit', isHistorical: false,
+          paymentStatus: 'Unpaid', quantity: 1, orderCategory: 'New Gallon',
+        });
+        await setDoc(doc(db, 'inventory', invId), {
+          name: '5-Gallon Container', available: 9, outInUse: 5,
+        });
+      });
+      const staffDb = env.authenticatedContext(staffUid).firestore();
+      const b = writeBatch(staffDb);
+      b.update(doc(staffDb, 'orders', orderId), {
+        status: 'Cancelled', cancelledBy: staffUid, cancelledByRole: 'staff',
+        cancelReason: reason, cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(), 'statusHistory.Cancelled': serverTimestamp(),
+      });
+      b.update(doc(staffDb, 'inventory', invId), {
+        available: 10, outInUse: 4, updatedAt: serverTimestamp(),
+      });
+      await assertSucceeds(b.commit());
+    });
+  }
+});

@@ -2,25 +2,29 @@
 ///
 /// Flutter web wraps JS-Promise rejections as:
 ///   "Dart exception thrown from converted Future: Exception: MSG"
-/// This strips all known wrappers so the user sees only MSG.
+/// Loops until all wrappers are stripped (handles double/triple boxing).
 String friendlyError(Object e) {
   var msg = e.toString();
 
-  // Strip outermost Exception/Error wrapper (may wrap the boxed message)
-  msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
-  // Unwrap Flutter-web JS interop boxing (handles "Exception: Dart exception…" too)
-  msg = msg.replaceFirst(
-    RegExp(r'^Dart exception thrown from converted Future:\s*(?:Exception:\s*)?'),
-    '',
-  );
-  // Strip another Exception/Error layer after unboxing
-  msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
-  // Strip Firebase error-code prefix like [firebase_firestore/unavailable]
+  // Iteratively strip all Dart/JS interop wrapper layers.
+  var stripped = true;
+  while (stripped) {
+    final before = msg;
+    msg = msg.replaceFirst(RegExp(r'^(?:Exception|Error):\s*'), '');
+    msg = msg.replaceFirst(
+      RegExp(r'^Dart exception thrown from converted Future:\s*(?:Exception:\s*)?'),
+      '',
+    );
+    stripped = msg != before;
+  }
+  // Strip "FirebaseError: " prefix from the web SDK, then any [code=…] bracket.
+  msg = msg.replaceFirst(RegExp(r'^FirebaseError:\s*'), '');
   msg = msg.replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
 
-  // Firestore permission-denied — check AFTER stripping all wrappers
+  // Firestore permission-denied — many phrasings across web/gRPC SDKs.
   if (msg.contains('permission-denied') ||
-      msg.contains('Missing or insufficient permissions')) {
+      msg.contains('Missing or insufficient permissions') ||
+      msg.contains('PERMISSION_DENIED')) {
     return "You don't have permission to do that, or your session expired. "
         "Please refresh and try again.";
   }
