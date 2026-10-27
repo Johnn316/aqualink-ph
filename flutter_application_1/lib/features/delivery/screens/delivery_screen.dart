@@ -616,7 +616,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 'Gallons Collected'     => ('Mark Gallons Collected',   Icons.inventory_2_outlined,   AppColors.accent),
                 'Refilling'             => (isRefill ? 'Start Refilling' : 'Start Preparing',
                                            Icons.water_drop_outlined, AppColors.accent),
-                'In Transit'            => (isRefill ? 'Dispatch Return Delivery' : 'Dispatch — Start Delivery',
+                'In Transit'            => ('Out for Delivery',
                                            Icons.local_shipping_rounded, AppColors.accent),
                 _                       => ('Advance', Icons.arrow_forward, AppColors.accent),
               };
