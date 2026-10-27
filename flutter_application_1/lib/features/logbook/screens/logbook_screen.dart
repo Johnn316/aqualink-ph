@@ -4,8 +4,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
-import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
 
 class LogbookScreen extends StatefulWidget {
   const LogbookScreen({super.key});
@@ -29,6 +29,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
   bool    _saving          = false;
   String? _error;
   bool    _warnCurrentMonth = false;
+  OrderModel? _editTarget; // non-null when editing an existing manual record
 
   // ── Month navigation ──────────────────────────────────────────────────────
   DateTime  _logbookMonth     = DateTime.now();
@@ -36,9 +37,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
   DateTime? _earliestMonth;
   late Stream<QuerySnapshot> _logbookStream;
 
-  // ── Pagination ────────────────────────────────────────────────────────────
-  int _currentPage = 1;
-  int _pageSize    = 25;
+  // ── View filters & day-group state ────────────────────────────────────────
+  String         _sourceFilter  = 'All';  // 'All' | 'System' | 'Manual'
+  String         _paymentFilter = 'All';  // 'All' | 'Cash' | 'GCash' | 'Unpaid'
+  final Set<String> _expandedDays = {};
+  bool           _expandedDaysInitialized = false;
 
   final ScrollController _pageScrollCtrl = ScrollController();
 
@@ -54,7 +57,6 @@ class _LogbookScreenState extends State<LogbookScreen> {
   Future<void> _initDefaultMonth() async {
     try {
       final snap = await FirestoreService.orders
-          .where('isHistorical', isEqualTo: true)
           .orderBy('createdAt', descending: true)
           .limit(20)
           .get();
@@ -97,7 +99,6 @@ class _LogbookScreenState extends State<LogbookScreen> {
   Future<void> _initEarliestMonth() async {
     try {
       final snap = await FirestoreService.orders
-          .where('isHistorical', isEqualTo: true)
           .orderBy('createdAt', descending: false)
           .limit(1)
           .get();
@@ -120,8 +121,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     return _logbookMonth.year == now.year && _logbookMonth.month == now.month;
   }
 
-  void _resetPage() {
-    setState(() => _currentPage = 1);
+  void _scrollToTop() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_pageScrollCtrl.hasClients) {
         _pageScrollCtrl.animateTo(0,
@@ -133,16 +133,26 @@ class _LogbookScreenState extends State<LogbookScreen> {
   void _prevMonth() {
     if (_atOldestMonth) return;
     final m = DateTime(_logbookMonth.year, _logbookMonth.month - 1);
-    setState(() { _logbookMonth = m; _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m); });
-    _resetPage();
+    setState(() {
+      _logbookMonth = m;
+      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m);
+      _expandedDays.clear();
+      _expandedDaysInitialized = false;
+    });
+    _scrollToTop();
   }
 
   void _nextMonth() {
     final now = DateTime.now();
     final m   = DateTime(_logbookMonth.year, _logbookMonth.month + 1);
     if (m.year > now.year || (m.year == now.year && m.month > now.month)) return;
-    setState(() { _logbookMonth = m; _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m); });
-    _resetPage();
+    setState(() {
+      _logbookMonth = m;
+      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m);
+      _expandedDays.clear();
+      _expandedDaysInitialized = false;
+    });
+    _scrollToTop();
   }
 
   void _showMonthPicker(BuildContext ctx) {
@@ -196,8 +206,10 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         setState(() {
                           _logbookMonth  = newMonth;
                           _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
+                          _expandedDays.clear();
+                          _expandedDaysInitialized = false;
                         });
-                        _resetPage();
+                        _scrollToTop();
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -264,6 +276,87 @@ class _LogbookScreenState extends State<LogbookScreen> {
     }
   }
 
+  void _editOrder(OrderModel o) {
+    _customerCtrl.text = o.customerName;
+    _contactCtrl.text  = o.customerContact;
+    _addressCtrl.text  = o.address;
+    _qtyCtrl.text      = '${o.quantity}';
+    _amtCtrl.text      = o.amount.toStringAsFixed(2);
+    _notesCtrl.text    = o.notes ?? '';
+    setState(() {
+      _date             = o.createdAt ?? DateTime.now();
+      _orderType        = o.type;
+      _category         = o.orderCategory;
+      _paymentMethod    = o.paymentMethod;
+      _paymentStatus    = o.paymentStatus;
+      _editTarget       = o;
+      _warnCurrentMonth = false;
+    });
+    _showAddRecordSheet(context);
+  }
+
+  void _cancelEdit() {
+    _customerCtrl.clear();
+    _contactCtrl.clear();
+    _addressCtrl.clear();
+    _qtyCtrl.clear();
+    _amtCtrl.clear();
+    _notesCtrl.clear();
+    setState(() {
+      _editTarget       = null;
+      _orderType        = 'Walk-in';
+      _category         = 'New Gallon';
+      _paymentMethod    = 'Cash';
+      _paymentStatus    = 'Paid';
+      _date             = DateTime.now().subtract(const Duration(days: 1));
+      _warnCurrentMonth = false;
+    });
+    if (Navigator.canPop(context)) Navigator.pop(context);
+  }
+
+  Future<void> _deleteManualOrder(BuildContext ctx, OrderModel o) async {
+    final confirmed = await showDialog<bool>(
+      context: ctx,
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Delete Record',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text)),
+        content: Text(
+          'Delete "${o.customerName}" (${_fmtDate(o.createdAt ?? DateTime.now())})?\n'
+          'This cannot be undone.',
+          style: TextStyle(fontSize: 13, color: AppColors.text2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text('Delete', style: TextStyle(color: AppColors.danger)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await FirestoreService.orders.doc(o.id).delete();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: const Text('Record deleted'),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Delete failed: $e'),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+    }
+  }
+
   Future<void> _submit() async {
     setState(() => _error = null);
 
@@ -285,9 +378,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
     setState(() => _saving = true);
     try {
-      await FirestoreService.addHistoricalOrder({
+      final data = {
         'customerName':    customerName,
-        'customerId':      '',
         'customerContact': _contactCtrl.text.trim(),
         'address':         _addressCtrl.text.trim(),
         'quantity':        qty,
@@ -300,7 +392,17 @@ class _LogbookScreenState extends State<LogbookScreen> {
         'notes':           _notesCtrl.text.trim(),
         'createdAt':       Timestamp.fromDate(
             DateTime(_date.year, _date.month, _date.day, 12, 0)),
-      });
+      };
+
+      if (_editTarget != null) {
+        await FirestoreService.orders.doc(_editTarget!.id).update(data);
+      } else {
+        await FirestoreService.addHistoricalOrder({
+          ...data,
+          'customerId': '',
+        });
+      }
+
       if (mounted) {
         _customerCtrl.clear();
         _contactCtrl.clear();
@@ -309,6 +411,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
         _amtCtrl.clear();
         _notesCtrl.clear();
         setState(() {
+          _editTarget       = null;
           _orderType        = 'Walk-in';
           _category         = 'New Gallon';
           _paymentMethod    = 'Cash';
@@ -316,12 +419,12 @@ class _LogbookScreenState extends State<LogbookScreen> {
           _date             = DateTime.now().subtract(const Duration(days: 1));
           _warnCurrentMonth = false;
           _saving           = false;
-          // New record added — stay on current page (stream updates totalItems)
         });
-        // Close bottom sheet if one is open.
         if (Navigator.canPop(context)) Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: const Text('Historical order added to logbook'),
+          content: Text(_editTarget == null
+              ? 'Record updated in ledger'
+              : 'Record added to ledger'),
           backgroundColor: AppColors.accent2,
         ));
       }
@@ -330,7 +433,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     }
   }
 
-  // ── Bottom sheet (phone) ──────────────────────────────────────────────────
+  // ── Bottom sheet (phone / narrow) ─────────────────────────────────────────
 
   void _showAddRecordSheet(BuildContext outerCtx) {
     showModalBottomSheet(
@@ -379,11 +482,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Digital Logbook', style: AppTextStyles.pageTitle),
+          Text('Sales Ledger', style: AppTextStyles.pageTitle),
           const SizedBox(height: 2),
           Text(
-            'Backfill historical sales records for analytics. '
-            'These entries do not affect live orders, delivery, or inventory.',
+            'Live system orders and manual records in one daily view. '
+            'Use Add Record only for sales made outside the system.',
             style: TextStyle(fontSize: 12, color: AppColors.muted),
           ),
           const SizedBox(height: 20),
@@ -395,24 +498,65 @@ class _LogbookScreenState extends State<LogbookScreen> {
                     stream: _logbookStream,
                     builder: (context, snap) {
                       final docs   = snap.data?.docs ?? [];
-                      final orders = docs
+
+                      // Combined: all manual + system non-cancelled
+                      final allOrders = docs
                           .map((d) => OrderModel.fromMap(
                                 d.id, d.data() as Map<String, dynamic>))
-                          .where((o) => o.isHistorical)
+                          .where((o) {
+                            if (o.isHistorical) return true;       // Manual: all
+                            return o.status != 'Cancelled';        // System: exclude cancelled
+                          })
                           .toList();
-                      final totalAmt  = orders.fold(0.0, (s, o) => s + o.amount);
-                      final totalCount = orders.length;
-                      final distinctDays = orders
-                          .where((o) => o.createdAt != null)
-                          .map((o) =>
-                              '${o.createdAt!.year}-${o.createdAt!.month}-${o.createdAt!.day}')
-                          .toSet()
-                          .length;
-                      final avgPerDay =
-                          distinctDays > 0 ? totalAmt / distinctDays : 0.0;
-                      final totalPages = (totalCount / _pageSize).ceil().clamp(1, 999999);
-                      final page    = _currentPage.clamp(1, totalPages);
-                      final visible = orders.skip((page - 1) * _pageSize).take(_pageSize).toList();
+
+                      // Apply source filter
+                      final sourceFiltered = allOrders.where((o) {
+                        if (_sourceFilter == 'All')    return true;
+                        if (_sourceFilter == 'System') return !o.isHistorical;
+                        return o.isHistorical;
+                      }).toList();
+
+                      // Apply payment filter
+                      final filtered = sourceFiltered.where((o) {
+                        if (_paymentFilter == 'All')   return true;
+                        if (_paymentFilter == 'Unpaid') return o.paymentStatus != 'Paid';
+                        return o.paymentMethod == _paymentFilter && o.paymentStatus == 'Paid';
+                      }).toList();
+
+                      // Group by day (YYYY-MM-DD key), sort newest first
+                      final dayMap = <String, List<OrderModel>>{};
+                      for (final o in filtered) {
+                        if (o.createdAt == null) continue;
+                        final d   = o.createdAt!;
+                        final key =
+                            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                        (dayMap[key] ??= []).add(o);
+                      }
+                      final sortedDays = dayMap.keys.toList()
+                        ..sort((a, b) => b.compareTo(a));
+
+                      // Auto-expand the most recent day on first data load
+                      if (!_expandedDaysInitialized && sortedDays.isNotEmpty) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (!mounted) return;
+                          final now = DateTime.now();
+                          final todayKey =
+                              '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+                          setState(() {
+                            _expandedDaysInitialized = true;
+                            _expandedDays.add(
+                                dayMap.containsKey(todayKey)
+                                    ? todayKey
+                                    : sortedDays.first);
+                          });
+                        });
+                      }
+
+                      // Revenue rule: Paid + non-cancelled (matches Analytics Month view)
+                      final revenue = allOrders
+                          .where((o) => o.paymentStatus == 'Paid')
+                          .fold(0.0, (s, o) => s + o.amount);
+
                       final isLoading =
                           snap.connectionState == ConnectionState.waiting;
 
@@ -422,29 +566,26 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           return Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                            // ── Left column ──────────────────────────────
                             SizedBox(
                               width: 340,
                               child: SingleChildScrollView(
                                 padding: const EdgeInsets.only(bottom: 20),
                                 child: Column(children: [
                                   _form(),
-                                  if (orders.isNotEmpty) ...[
+                                  if (allOrders.isNotEmpty) ...[
                                     const SizedBox(height: 16),
-                                    _monthSummaryCard(orders),
+                                    _monthSummaryCard(allOrders),
                                   ],
                                 ]),
                               ),
                             ),
                             const SizedBox(width: 20),
-                            // ── Right panel ──────────────────────────────
                             Expanded(
-                              child: _historyPanel(
-                                orders:     orders,
-                                visible:    visible,
-                                totalAmt:   totalAmt,
-                                totalCount: totalCount,
-                                avgPerDay:  avgPerDay,
+                              child: _ledgerPanel(
+                                allOrders:  allOrders,
+                                dayMap:     dayMap,
+                                sortedDays: sortedDays,
+                                revenue:    revenue,
                                 isLoading:  isLoading,
                               ),
                             ),
@@ -472,12 +613,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           ),
                           const SizedBox(height: 16),
                           Expanded(
-                            child: _historyPanel(
-                              orders:     orders,
-                              visible:    visible,
-                              totalAmt:   totalAmt,
-                              totalCount: totalCount,
-                              avgPerDay:  avgPerDay,
+                            child: _ledgerPanel(
+                              allOrders:  allOrders,
+                              dayMap:     dayMap,
+                              sortedDays: sortedDays,
+                              revenue:    revenue,
                               isLoading:  isLoading,
                             ),
                           ),
@@ -510,18 +650,33 @@ class _LogbookScreenState extends State<LogbookScreen> {
   ]) {
     final set = setLocal ?? setState;
     final ctx = formCtx ?? context;
+    final isEdit = _editTarget != null;
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        border: Border.all(color: AppColors.border),
+        border: Border.all(
+          color: isEdit ? AppColors.accent.withValues(alpha: 0.5) : AppColors.border,
+          width: isEdit ? 1.5 : 1.0,
+        ),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Add Historical Order',
-            style: TextStyle(
-                fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+        Row(children: [
+          Expanded(
+            child: Text(
+              isEdit ? 'Edit Record' : 'Add Record',
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.text)),
+          ),
+          if (isEdit)
+            GestureDetector(
+              onTap: _cancelEdit,
+              child: Text('Cancel',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            ),
+        ]),
         const SizedBox(height: 16),
 
         _label('Transaction Date *'),
@@ -685,30 +840,38 @@ class _LogbookScreenState extends State<LogbookScreen> {
                     height: 16,
                     child: CircularProgressIndicator(
                         strokeWidth: 2, color: Colors.white))
-                : const Text('Add to Logbook',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                : Text(
+                    isEdit ? 'Update Record' : 'Add to Ledger',
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
           ),
         ),
       ]),
     );
   }
 
-  // ── History panel ─────────────────────────────────────────────────────────
+  // ── Ledger panel ──────────────────────────────────────────────────────────
 
-  Widget _historyPanel({
-    required List<OrderModel> orders,
-    required List<OrderModel> visible,
-    required double totalAmt,
-    required int totalCount,
-    required double avgPerDay,
+  Widget _ledgerPanel({
+    required List<OrderModel> allOrders,
+    required Map<String, List<OrderModel>> dayMap,
+    required List<String> sortedDays,
+    required double revenue,
     required bool isLoading,
   }) {
     const months = [
       'January','February','March','April','May','June',
       'July','August','September','October','November','December',
     ];
-    final monthLabel =
-        '${months[_logbookMonth.month - 1]} ${_logbookMonth.year}';
+    final monthLabel = '${months[_logbookMonth.month - 1]} ${_logbookMonth.year}';
+    final totalOrders = allOrders.length;
+
+    final distinctDays = allOrders
+        .where((o) => o.createdAt != null)
+        .map((o) =>
+            '${o.createdAt!.year}-${o.createdAt!.month}-${o.createdAt!.day}')
+        .toSet()
+        .length;
+    final avgPerDay = distinctDays > 0 ? revenue / distinctDays : 0.0;
 
     return Container(
       decoration: BoxDecoration(
@@ -718,11 +881,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
-        // ── Header row: title + ‹ month › nav ────────────────────────────────
+        // ── Header row: title + month nav ─────────────────────────────────
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
           child: Row(children: [
-            Text('Historical Records', style: AppTextStyles.cardTitle),
+            Text('Ledger', style: AppTextStyles.cardTitle),
             const Spacer(),
             _NavArrow(
               icon: Icons.chevron_left_rounded,
@@ -767,24 +930,29 @@ class _LogbookScreenState extends State<LogbookScreen> {
           ]),
         ),
 
-        // ── Summary stat chips ────────────────────────────────────────────────
-        if (!isLoading && orders.isNotEmpty)
+        // ── Summary stat chips ────────────────────────────────────────────
+        if (!isLoading && allOrders.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              _statChip('Records',       _fmtCount(totalCount)),
-              _statChip('Total Revenue', '₱${_fmtAmt(totalAmt)}'),
-              _statChip('Avg / day',     '₱${_fmtAmt(avgPerDay)}'),
+              _statChip('Orders',   _fmtCount(totalOrders)),
+              // Revenue rule: Paid + non-cancelled (matches Analytics Month view)
+              _statChip('Revenue',  '₱${_fmtAmt(revenue)}'),
+              _statChip('Avg / day', '₱${_fmtAmt(avgPerDay)}'),
             ]),
           ),
 
+        // ── Filter bar ────────────────────────────────────────────────────
+        if (!isLoading && allOrders.isNotEmpty)
+          _filterBar(),
+
         Divider(color: AppColors.border, height: 1),
 
-        // ── Body ─────────────────────────────────────────────────────────────
+        // ── Body ─────────────────────────────────────────────────────────
         Expanded(
           child: isLoading
               ? const Center(child: CircularProgressIndicator())
-              : orders.isEmpty
+              : allOrders.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.all(40),
                       child: Center(
@@ -797,20 +965,319 @@ class _LogbookScreenState extends State<LogbookScreen> {
                                   fontSize: 13, color: AppColors.muted)),
                           const SizedBox(height: 4),
                           Text(
-                            'Use the form to add entries, or navigate to another month.',
+                            'Use Add Record to log offline sales, or navigate to another month.',
                             style: TextStyle(fontSize: 11, color: AppColors.muted),
+                            textAlign: TextAlign.center,
                           ),
                         ]),
                       ),
                     )
-                  : LayoutBuilder(builder: (_, c) {
-                      if (c.maxWidth < 640) {
-                        return _cardScrollView(visible, totalCount);
-                      }
-                      return _tableView(visible, totalCount, c.maxWidth);
-                    }),
+                  : sortedDays.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(40),
+                          child: Center(
+                            child: Text('No records match the current filters.',
+                                style: TextStyle(fontSize: 13, color: AppColors.muted)),
+                          ),
+                        )
+                      : _dayGroupedScrollView(dayMap, sortedDays),
         ),
       ]),
+    );
+  }
+
+  // ── Filter bar ────────────────────────────────────────────────────────────
+
+  Widget _filterBar() {
+    Widget chip(String label, String value, bool Function(String) check,
+        void Function(String) onTap) {
+      final sel = check(value);
+      return GestureDetector(
+        onTap: () => setState(() => onTap(value)),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: sel ? AppColors.accent.withValues(alpha: 0.12) : Colors.transparent,
+            border: Border.all(
+              color: sel ? AppColors.accent : AppColors.border,
+            ),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 11,
+                  color: sel ? AppColors.accent : AppColors.text2,
+                  fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        Text('Source:',
+            style: TextStyle(fontSize: 11, color: AppColors.muted,
+                fontWeight: FontWeight.w500)),
+        chip('All',    'All',    (v) => _sourceFilter == v,
+            (v) => _sourceFilter = v),
+        chip('System', 'System', (v) => _sourceFilter == v,
+            (v) => _sourceFilter = v),
+        chip('Manual', 'Manual', (v) => _sourceFilter == v,
+            (v) => _sourceFilter = v),
+        const SizedBox(width: 8),
+        Text('Payment:',
+            style: TextStyle(fontSize: 11, color: AppColors.muted,
+                fontWeight: FontWeight.w500)),
+        chip('All',    'All',    (v) => _paymentFilter == v,
+            (v) => _paymentFilter = v),
+        chip('Cash',   'Cash',   (v) => _paymentFilter == v,
+            (v) => _paymentFilter = v),
+        chip('GCash',  'GCash',  (v) => _paymentFilter == v,
+            (v) => _paymentFilter = v),
+        chip('Unpaid', 'Unpaid', (v) => _paymentFilter == v,
+            (v) => _paymentFilter = v),
+      ]),
+    );
+  }
+
+  // ── Day-grouped scroll view ───────────────────────────────────────────────
+
+  Widget _dayGroupedScrollView(
+      Map<String, List<OrderModel>> dayMap, List<String> sortedDays) {
+    final today     = DateTime.now();
+    final todayKey  = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    final yesterday = today.subtract(const Duration(days: 1));
+    final yestKey   = '${yesterday.year}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}';
+
+    String dayLabel(String key) {
+      if (key == todayKey)  return 'Today';
+      if (key == yestKey)   return 'Yesterday';
+      final parts = key.split('-');
+      final dt = DateTime(
+          int.parse(parts[0]), int.parse(parts[1]), int.parse(parts[2]));
+      const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+      const abbr     = ['Jan','Feb','Mar','Apr','May','Jun',
+                        'Jul','Aug','Sep','Oct','Nov','Dec'];
+      return '${weekdays[dt.weekday - 1]}, ${abbr[dt.month - 1]} ${dt.day}';
+    }
+
+    return CustomScrollView(
+      controller: _pageScrollCtrl,
+      slivers: [
+        for (final dayKey in sortedDays) ...[
+          SliverToBoxAdapter(
+            child: _dayGroupHeader(
+              dayKey:   dayKey,
+              label:    dayLabel(dayKey),
+              orders:   dayMap[dayKey]!,
+              isToday:  dayKey == todayKey,
+              expanded: _expandedDays.contains(dayKey),
+              onToggle: () => setState(() {
+                if (_expandedDays.contains(dayKey)) {
+                  _expandedDays.remove(dayKey);
+                } else {
+                  _expandedDays.add(dayKey);
+                }
+              }),
+            ),
+          ),
+          if (_expandedDays.contains(dayKey))
+            SliverList.builder(
+              itemCount: dayMap[dayKey]!.length,
+              itemBuilder: (ctx, i) =>
+                  _orderRow(ctx, dayMap[dayKey]![i]),
+            ),
+        ],
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+      ],
+    );
+  }
+
+  Widget _dayGroupHeader({
+    required String dayKey,
+    required String label,
+    required List<OrderModel> orders,
+    required bool isToday,
+    required bool expanded,
+    required VoidCallback onToggle,
+  }) {
+    final cash   = orders
+        .where((o) => o.paymentMethod == 'Cash'  && o.paymentStatus == 'Paid')
+        .fold(0.0, (s, o) => s + o.amount);
+    final gcash  = orders
+        .where((o) => o.paymentMethod == 'GCash' && o.paymentStatus == 'Paid')
+        .fold(0.0, (s, o) => s + o.amount);
+    final unpaid = orders
+        .where((o) => o.paymentStatus != 'Paid')
+        .fold(0.0, (s, o) => s + o.amount);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onToggle,
+        child: Container(
+          decoration: BoxDecoration(
+            color: isToday
+                ? AppColors.accent.withValues(alpha: 0.05)
+                : AppColors.surface2.withValues(alpha: 0.5),
+            border: Border(
+              left: BorderSide(
+                color: isToday ? AppColors.accent : Colors.transparent,
+                width: 3,
+              ),
+              bottom: BorderSide(color: AppColors.border),
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(children: [
+            Icon(
+              expanded
+                  ? Icons.keyboard_arrow_down_rounded
+                  : Icons.keyboard_arrow_right_rounded,
+              size: 18,
+              color: AppColors.text2,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(label,
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: isToday ? AppColors.accent : AppColors.text)),
+                  Text('—', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                  if (cash > 0)
+                    Text('Cash ₱${_fmtAmt(cash)}',
+                        style: TextStyle(fontSize: 11, color: AppColors.text2)),
+                  if (cash > 0 && (gcash > 0 || unpaid > 0))
+                    Text('·', style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  if (gcash > 0)
+                    Text('GCash ₱${_fmtAmt(gcash)}',
+                        style: TextStyle(fontSize: 11, color: AppColors.text2)),
+                  if (gcash > 0 && unpaid > 0)
+                    Text('·', style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  if (unpaid > 0)
+                    Text('Unpaid ₱${_fmtAmt(unpaid)}',
+                        style: TextStyle(fontSize: 11, color: AppColors.warn)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text('${orders.length} order${orders.length == 1 ? '' : 's'}',
+                style: TextStyle(fontSize: 11, color: AppColors.muted,
+                    fontWeight: FontWeight.w500)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _orderRow(BuildContext ctx, OrderModel o) {
+    final isManual = o.isHistorical;
+
+    return _HoverRow(
+      odd: false,
+      height: 56,
+      child: InkWell(
+        onTap: isManual
+            ? null
+            : () => showDialog(
+                  context: ctx,
+                  builder: (_) => OrderDetailDialog(order: o),
+                ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+          child: Row(children: [
+            _sourceChip(isManual),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(o.customerName,
+                        style: TextStyle(
+                            fontSize: 13,
+                            color: AppColors.text,
+                            fontWeight: FontWeight.w500),
+                        overflow: TextOverflow.ellipsis),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('₱${_fmtAmt(o.amount)}',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: AppColors.accent2,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature('tnum')])),
+                ]),
+                const SizedBox(height: 3),
+                Wrap(spacing: 4, runSpacing: 2, children: [
+                  _logChip(o.type),
+                  _logChip(o.orderCategory),
+                  _logChip('${o.quantity} gal'),
+                  _payStatusChip(o.paymentStatus),
+                  if (o.paymentStatus == 'Paid') _logChip(o.paymentMethod),
+                ]),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            if (!isManual)
+              IconButton(
+                icon: Icon(Icons.open_in_new_rounded,
+                    size: 16, color: AppColors.muted),
+                tooltip: 'View order details',
+                onPressed: () => showDialog(
+                  context: ctx,
+                  builder: (_) => OrderDetailDialog(order: o),
+                ),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(36, 36),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              )
+            else
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert_rounded,
+                    size: 18, color: AppColors.muted),
+                tooltip: 'Record options',
+                color: AppColors.surface,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+                onSelected: (action) {
+                  if (action == 'edit')   _editOrder(o);
+                  if (action == 'delete') _deleteManualOrder(ctx, o);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'edit',
+                    child: Row(children: [
+                      Icon(Icons.edit_outlined, size: 16, color: AppColors.text2),
+                      const SizedBox(width: 8),
+                      Text('Edit Record',
+                          style: TextStyle(fontSize: 13, color: AppColors.text)),
+                    ]),
+                  ),
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Row(children: [
+                      Icon(Icons.delete_outline_rounded,
+                          size: 16, color: AppColors.danger),
+                      const SizedBox(width: 8),
+                      Text('Delete Record',
+                          style: TextStyle(fontSize: 13, color: AppColors.danger)),
+                    ]),
+                  ),
+                ],
+              ),
+          ]),
+        ),
+      ),
     );
   }
 
@@ -837,18 +1304,20 @@ class _LogbookScreenState extends State<LogbookScreen> {
     );
   }
 
-  // ── This-month summary card (left column) ─────────────────────────────────
+  // ── Month summary card (left column) ─────────────────────────────────────
 
   Widget _monthSummaryCard(List<OrderModel> orders) {
-    final refill   = orders.where((o) => o.orderCategory == 'Refill').length;
-    final newGal   = orders.where((o) => o.orderCategory == 'New Gallon').length;
-    final delivery = orders.where((o) => o.type == 'Delivery').length;
-    final walkIn   = orders.where((o) => o.type != 'Delivery').length;
-    final cash     = orders.where((o) => o.paymentMethod == 'Cash').length;
-    final gcash    = orders.where((o) => o.paymentMethod == 'GCash').length;
-    final other    = orders
+    final refill    = orders.where((o) => o.orderCategory == 'Refill').length;
+    final newGal    = orders.where((o) => o.orderCategory == 'New Gallon').length;
+    final delivery  = orders.where((o) => o.type == 'Delivery').length;
+    final walkIn    = orders.where((o) => o.type != 'Delivery').length;
+    final cash      = orders.where((o) => o.paymentMethod == 'Cash').length;
+    final gcash     = orders.where((o) => o.paymentMethod == 'GCash').length;
+    final other     = orders
         .where((o) => o.paymentMethod != 'Cash' && o.paymentMethod != 'GCash')
         .length;
+    final manual    = orders.where((o) =>  o.isHistorical).length;
+    final system    = orders.where((o) => !o.isHistorical).length;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -859,6 +1328,13 @@ class _LogbookScreenState extends State<LogbookScreen> {
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('This Month', style: AppTextStyles.cardTitle),
+        const SizedBox(height: 16),
+        _stackedBar(
+          'Source',
+          ['System', 'Manual'],
+          [system, manual],
+          [AppColors.accent, AppColors.accent2],
+        ),
         const SizedBox(height: 16),
         _stackedBar(
           'Category',
@@ -924,223 +1400,6 @@ class _LogbookScreenState extends State<LogbookScreen> {
       ]),
     ]);
   }
-
-  // ── Card view (phone / narrow) ────────────────────────────────────────────
-
-  Widget _cardScrollView(List<OrderModel> visible, int total) {
-    return CustomScrollView(
-      controller: _pageScrollCtrl,
-      slivers: [
-        SliverList.builder(
-          itemCount: visible.length,
-          itemBuilder: (ctx, i) {
-            final o = visible[i];
-            return Container(
-              margin: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border.all(color: AppColors.border),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Row(children: [
-                  Text(
-                    o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: AppColors.muted,
-                        fontFeatures: const [FontFeature('tnum')]),
-                  ),
-                  const Spacer(),
-                  _payStatusChip(o.paymentStatus),
-                ]),
-                const SizedBox(height: 4),
-                Text(o.customerName,
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: AppColors.text,
-                        fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis),
-                const SizedBox(height: 4),
-                Wrap(spacing: 6, runSpacing: 4, children: [
-                  _logChip(o.type),
-                  _logChip(o.orderCategory),
-                  _logChip(o.paymentMethod),
-                ]),
-                const SizedBox(height: 6),
-                Row(children: [
-                  Text('₱${o.amount.toStringAsFixed(0)}',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.accent2,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature('tnum')])),
-                  const SizedBox(width: 12),
-                  Text('${o.quantity} gal',
-                      style:
-                          TextStyle(fontSize: 12, color: AppColors.text2)),
-                ]),
-              ]),
-            );
-          },
-        ),
-        SliverToBoxAdapter(child: _buildPaginationBar(total)),
-      ],
-    );
-  }
-
-  // ── Table view (desktop / wide) ───────────────────────────────────────────
-  // Column layout: sticky header row outside the CustomScrollView, so it
-  // never scrolls away. Flexible column widths fill the card width.
-
-  Widget _tableView(
-      List<OrderModel> visible, int total, double availWidth) {
-    const hPad  = 16.0;
-    final cols  = _TableCols.from(availWidth - hPad * 2);
-
-    return Column(children: [
-      _tableHeader(cols, hPad),
-      Container(height: 1, color: AppColors.border),
-      Expanded(
-        child: CustomScrollView(
-          controller: _pageScrollCtrl,
-          slivers: [
-            SliverList.builder(
-              itemCount: visible.length,
-              itemBuilder: (ctx, i) =>
-                  _tableRow(visible[i], i.isOdd, cols, hPad),
-            ),
-            SliverToBoxAdapter(child: _buildPaginationBar(total)),
-          ],
-        ),
-      ),
-    ]);
-  }
-
-  Widget _tableHeader(_TableCols w, double hPad) {
-    return Container(
-      color: AppColors.surface2,
-      padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 10),
-      child: Row(children: [
-        SizedBox(width: w.date,
-            child: Text('DATE',     style: _hdrStyle())),
-        SizedBox(width: w.customer,
-            child: Text('CUSTOMER', style: _hdrStyle())),
-        SizedBox(width: w.type,
-            child: Text('TYPE',     style: _hdrStyle())),
-        SizedBox(width: w.category,
-            child: Text('CATEGORY', style: _hdrStyle())),
-        SizedBox(width: w.qty,
-            child: Text('QTY',      style: _hdrStyle(), textAlign: TextAlign.right)),
-        SizedBox(width: w.amount,
-            child: Text('AMOUNT',   style: _hdrStyle(), textAlign: TextAlign.right)),
-        SizedBox(width: w.method,
-            child: Text('METHOD',   style: _hdrStyle())),
-        SizedBox(width: w.payment,
-            child: Text('PAYMENT',  style: _hdrStyle())),
-      ]),
-    );
-  }
-
-  Widget _tableRow(OrderModel o, bool odd, _TableCols w, double hPad) {
-    return _HoverRow(
-      odd: odd,
-      height: 52,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: hPad),
-        child: Row(children: [
-          SizedBox(
-            width: w.date,
-            child: Text(
-              o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
-              style: TextStyle(
-                  fontSize: 13,
-                  color: AppColors.text2,
-                  fontFeatures: const [FontFeature('tnum')]),
-            ),
-          ),
-          SizedBox(
-            width: w.customer,
-            child: Text(o.customerName,
-                style: TextStyle(
-                    fontSize: 14,
-                    color: AppColors.text,
-                    fontWeight: FontWeight.w500),
-                overflow: TextOverflow.ellipsis),
-          ),
-          SizedBox(
-            width: w.type,
-            child: Text(o.type,
-                style: TextStyle(fontSize: 13, color: AppColors.text2)),
-          ),
-          SizedBox(
-            width: w.category,
-            child: Text(o.orderCategory,
-                style: TextStyle(fontSize: 13, color: AppColors.text2)),
-          ),
-          SizedBox(
-            width: w.qty,
-            child: Text('${o.quantity}',
-                style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.text,
-                    fontFeatures: const [FontFeature('tnum')]),
-                textAlign: TextAlign.right),
-          ),
-          SizedBox(
-            width: w.amount,
-            child: Text('₱${o.amount.toStringAsFixed(0)}',
-                style: TextStyle(
-                    fontSize: 13,
-                    color: AppColors.accent2,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature('tnum')]),
-                textAlign: TextAlign.right),
-          ),
-          SizedBox(
-            width: w.method,
-            child: Text(o.paymentMethod,
-                style: TextStyle(fontSize: 13, color: AppColors.text2)),
-          ),
-          SizedBox(
-            width: w.payment,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: _payStatusChip(o.paymentStatus),
-            ),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  TextStyle _hdrStyle() => TextStyle(
-      fontSize: 10,
-      color: AppColors.muted,
-      fontWeight: FontWeight.w600,
-      letterSpacing: 0.5);
-
-  // ── Pagination bar ────────────────────────────────────────────────────────
-
-  Widget _buildPaginationBar(int total) => PaginationBar(
-    currentPage:       _currentPage.clamp(1, (total / _pageSize).ceil().clamp(1, 999999)),
-    totalItems:        total,
-    pageSize:          _pageSize,
-    onPageChanged:     (p) {
-      setState(() => _currentPage = p);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_pageScrollCtrl.hasClients) {
-          _pageScrollCtrl.animateTo(0,
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOut);
-        }
-      });
-    },
-    onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
-  );
 
   // ── Widget helpers ────────────────────────────────────────────────────────
 
@@ -1226,6 +1485,23 @@ class _LogbookScreenState extends State<LogbookScreen> {
     );
   }
 
+  Widget _sourceChip(bool isManual) {
+    final color = isManual ? AppColors.muted : AppColors.accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        isManual ? 'Manual' : 'System',
+        style: TextStyle(
+            fontSize: 10, color: color, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
   String _fmtDate(DateTime dt) {
     const months = [
       'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -1249,34 +1525,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
   String _fmtCount(int n) => _fmtAmt(n.toDouble());
 }
 
-// ── Table column widths ────────────────────────────────────────────────────
-
-class _TableCols {
-  final double date, customer, type, category, qty, amount, method, payment;
-  const _TableCols({
-    required this.date,
-    required this.customer,
-    required this.type,
-    required this.category,
-    required this.qty,
-    required this.amount,
-    required this.method,
-    required this.payment,
-  });
-
-  factory _TableCols.from(double w) => _TableCols(
-        date:     w * 0.12,
-        customer: w * 0.24,
-        type:     w * 0.11,
-        category: w * 0.11,
-        qty:      w * 0.07,
-        amount:   w * 0.12,
-        method:   w * 0.11,
-        payment:  w * 0.12,
-      );
-}
-
-// ── Hover-highlight table row ──────────────────────────────────────────────
+// ── Hover-highlight row ────────────────────────────────────────────────────
 
 class _HoverRow extends StatefulWidget {
   const _HoverRow({
