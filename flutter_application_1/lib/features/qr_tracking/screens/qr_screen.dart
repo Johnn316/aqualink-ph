@@ -36,6 +36,8 @@ class _QrScreenState extends State<QrScreen> {
   String _scannedPaymentStatus = '';
   double _scannedUnpaidBalance = 0.0;
   int    _scannedUnpaidCount   = 0;
+  String _scannedHouseholdName = '';
+  double _scannedHouseholdBalance = 0.0;
   bool   _detailsLoading       = false;
   final Set<String> _busyPrintIds = {};
 
@@ -127,7 +129,24 @@ class _QrScreenState extends State<QrScreen> {
           : '—';
       final ub = (cData['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
       final uc = (cData['unpaidCount']   as num?)?.toInt()    ?? 0;
-      if (mounted) setState(() { _scannedUnpaidBalance = ub; _scannedUnpaidCount = uc; });
+      final hid = cData['householdId'] as String? ?? '';
+      String hName = ''; double hBalance = 0.0;
+      if (hid.isNotEmpty) {
+        try {
+          final hSnap = await FirebaseFirestore.instance
+              .collection('households').doc(hid).get();
+          hName    = hSnap.data()?['name']          as String? ?? '';
+          hBalance = (hSnap.data()?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _scannedUnpaidBalance    = ub;
+          _scannedUnpaidCount      = uc;
+          _scannedHouseholdName    = hName;
+          _scannedHouseholdBalance = hBalance;
+        });
+      }
     } catch (_) {}
 
     // 2. Payment status from most recent order (separate — failure doesn't block above)
@@ -186,6 +205,7 @@ class _QrScreenState extends State<QrScreen> {
       _lookingUp = true; _scanned = null; _notFound = null;
       _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
       _scannedUnpaidBalance = 0.0; _scannedUnpaidCount = 0;
+      _scannedHouseholdName = ''; _scannedHouseholdBalance = 0.0;
     });
     try {
       // Extract gallonCode from our format: AQUALINK:GAL-001:uid
@@ -232,6 +252,7 @@ class _QrScreenState extends State<QrScreen> {
       _lookingUp = true; _scanned = null; _notFound = null;
       _scannedContact = ''; _scannedAddress = ''; _scannedPaymentStatus = '';
       _scannedUnpaidBalance = 0.0; _scannedUnpaidCount = 0;
+      _scannedHouseholdName = ''; _scannedHouseholdBalance = 0.0;
     });
     try {
       final snap = await FirestoreService.gallons
@@ -881,6 +902,24 @@ class _QrScreenState extends State<QrScreen> {
             Text(g.gallonCode,
                 style: TextStyle(fontSize: 12, color: AppColors.muted,
                     fontFeatures: const [FontFeature('tnum')])),
+            if (_scannedHouseholdName.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.08),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.people_rounded, size: 10, color: AppColors.accent),
+                  const SizedBox(width: 3),
+                  Text(_scannedHouseholdName,
+                      style: TextStyle(fontSize: 10, color: AppColors.accent,
+                          fontWeight: FontWeight.w600)),
+                ]),
+              ),
+            ],
           ]),
           _statusChip(g.status),
         ]),
@@ -960,6 +999,30 @@ class _QrScreenState extends State<QrScreen> {
                     style: TextStyle(
                         fontSize: 12, fontWeight: FontWeight.w700)),
               ),
+            ]),
+          ),
+          const SizedBox(height: 10),
+        ],
+
+        // ── Household unpaid balance banner ──────────────────────────────
+        if (_scannedHouseholdBalance > 0 && _scannedHouseholdName.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.06),
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              Icon(Icons.people_rounded, size: 14, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Expanded(child: Text(
+                '$_scannedHouseholdName — Household Balance: ${pesoFmt(_scannedHouseholdBalance)}',
+                style: TextStyle(
+                    fontSize: 12, color: AppColors.accent,
+                    fontWeight: FontWeight.w600),
+              )),
             ]),
           ),
           const SizedBox(height: 10),

@@ -75,6 +75,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   String _customerContact = '';
   int    _unpaidCount     = 0;
   double _unpaidBalance   = 0.0;
+  String _householdId = '';
 
   // Inventory snapshot (used for New Gallon stock check)
   int  _availableStock = -1;
@@ -151,10 +152,24 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           final savedAddress  = data?['address']        as String? ?? '';
           final unpaidCount   = (data?['unpaidCount']   as num?)?.toInt()    ?? 0;
           final unpaidBalance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+          final householdId   = data?['householdId']    as String? ?? '';
+          String householdAddress = '';
+          if (householdId.isNotEmpty) {
+            try {
+              final hSnap = await FirebaseFirestore.instance
+                  .collection('households').doc(householdId).get();
+              householdAddress = hSnap.data()?['address'] as String? ?? '';
+            } catch (_) {}
+          }
           setState(() {
-            if (savedAddress.isNotEmpty) _addressCtrl.text = savedAddress;
+            if (savedAddress.isNotEmpty) {
+              _addressCtrl.text = savedAddress;
+            } else if (householdAddress.isNotEmpty) {
+              _addressCtrl.text = householdAddress;
+            }
             _unpaidCount   = unpaidCount;
             _unpaidBalance = unpaidBalance;
+            _householdId   = householdId;
           });
         }
       } catch (_) {}
@@ -454,6 +469,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         if (_orderCategory == 'Refill' && _selectedGallonIds.isNotEmpty)
           'gallonIds': _selectedGallonIds.toList(),
         if (_orderCategory == 'New Gallon') 'inventoryItemName': '5-Gallon Container',
+        if (_householdId.isNotEmpty) 'householdId': _householdId,
       };
 
       if (_paymentMethod == 'Cash' && _cashTendered >= total) {

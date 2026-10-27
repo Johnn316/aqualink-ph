@@ -193,7 +193,12 @@ service cloud.firestore {
     match /orders/{orderId} {
       allow read: if isSignedIn() && (
         isAdminOrStaff() ||
-        (isCustomer() && resource.data.customerId == request.auth.uid)
+        (isCustomer() && resource.data.customerId == request.auth.uid) ||
+        // Household member may read household orders.
+        (isCustomer() &&
+         resource.data.get('householdId', '') != '' &&
+         get(/databases/$(database)/documents/customers/$(request.auth.uid))
+           .data.get('householdId', '') == resource.data.householdId)
       );
       // Admin may create any order including historical backfill (isHistorical:true).
       // Staff may create live orders only (isHistorical must be false).
@@ -229,7 +234,12 @@ service cloud.firestore {
           (request.resource.data.get('gcashRefNumber', '') is string &&
            request.resource.data.get('gcashRefNumber', '').size() > 0)) &&
          // Credit limit: deny if customer is at or over their unpaid order/amount limit.
-         isBelowCreditLimit())
+         isBelowCreditLimit() &&
+         // householdId, if present, must match the customer's own householdId.
+         (!('householdId' in request.resource.data) ||
+          request.resource.data.householdId ==
+            get(/databases/$(database)/documents/customers/$(request.auth.uid))
+              .data.get('householdId', '')))
       );
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded is written only by the awardStampsForOrder CF.
@@ -407,6 +417,37 @@ service cloud.firestore {
     // bypasses rules). Admin can read for the audit log screen; no client writes.
     match /passwordResetLog/{entryId} {
       allow read:  if isAdmin();
+      allow write: if false;
+    }
+
+    // ── Households ────────────────────────────────────────────────────────────
+    // All writes go through Cloud Functions (Admin SDK, bypasses rules).
+    // Members and admin/staff can read the household doc.
+    // Invites and requests subcollections: no direct client reads or writes.
+    match /households/{hid} {
+      allow read:  if isSignedIn() && (
+        isAdminOrStaff() ||
+        (isCustomer() &&
+         get(/databases/$(database)/documents/customers/$(request.auth.uid))
+           .data.get('householdId', '') == hid)
+      );
+      allow write: if false; // CF-only via Admin SDK
+
+      match /invites/{token} {
+        allow read:  if false;
+        allow write: if false;
+      }
+      match /requests/{uid} {
+        allow read:  if false;
+        allow write: if false;
+      }
+    }
+
+    // ── Invite token lookup ────────────────────────────────────────────────────
+    // Publicly readable so the /join page can verify a token before sign-in.
+    // No client writes — tokens are created by the createInvite Cloud Function.
+    match /inviteTokens/{token} {
+      allow read:  if true;
       allow write: if false;
     }
 

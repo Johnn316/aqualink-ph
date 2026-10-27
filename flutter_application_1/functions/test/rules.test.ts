@@ -2799,3 +2799,174 @@ describe('orders — customer feedback', () => {
     );
   });
 });
+
+// ══ households ════════════════════════════════════════════════════════════════
+
+describe('households', () => {
+  const ownerUid  = 'hh-owner-uid';
+  const memberUid = 'hh-member-uid';
+  const outsiderUid = 'hh-outsider-uid';
+  const HID = 'test-household-id';
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      // Users
+      await setDoc(doc(db, 'users', ownerUid),    { role: 'customer' });
+      await setDoc(doc(db, 'users', memberUid),   { role: 'customer' });
+      await setDoc(doc(db, 'users', outsiderUid), { role: 'customer' });
+      // Customers — owner and member belong to HID, outsider does not
+      await setDoc(doc(db, 'customers', ownerUid),  {
+        fullName: 'HH Owner', contact: '+639170000001',
+        householdId: HID, householdRole: 'owner',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'customers', memberUid), {
+        fullName: 'HH Member', contact: '+639170000002',
+        householdId: HID, householdRole: 'member',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'customers', outsiderUid), {
+        fullName: 'Outsider', contact: '+639170000003',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      // Household doc
+      await setDoc(doc(db, 'households', HID), {
+        name: 'Test Family',
+        ownerUid,
+        memberUids: [ownerUid, memberUid],
+        address: '1 Test St',
+        createdAt: Timestamp.now(),
+      });
+      // Household order
+      await setDoc(doc(db, 'orders', 'hh-order-1'), {
+        customerId:      ownerUid,
+        customerName:    'HH Owner',
+        customerContact: '+639170000001',
+        address:         '1 Test St',
+        quantity:        1,
+        amount:          35,
+        orderCategory:   'Refill',
+        type:            'Delivery',
+        paymentMethod:   'Cash',
+        paymentStatus:   'Unpaid',
+        status:          'Pending',
+        notes:           '',
+        householdId:     HID,
+        isHistorical:    false,
+      });
+      // Invite token
+      await setDoc(doc(db, 'inviteTokens', 'test-token'), {
+        householdId:   HID,
+        householdName: 'Test Family',
+        revoked:       false,
+        expiresAt:     Timestamp.fromDate(new Date(Date.now() + 48 * 3600 * 1000)),
+      });
+    });
+  });
+
+  // ── inviteTokens — public read ───────────────────────────────────────────────
+  it('allow: anyone can read an invite token (public join page)', async () => {
+    await assertSucceeds(
+      getDoc(doc(anon().firestore(), 'inviteTokens', 'test-token')),
+    );
+  });
+
+  it('deny: nobody can write an invite token directly', async () => {
+    await assertFails(
+      setDoc(doc(anon().firestore(), 'inviteTokens', 'new-token'), {
+        householdId: HID, householdName: 'Test Family',
+        revoked: false, expiresAt: Timestamp.now(),
+      }),
+    );
+  });
+
+  // ── households — read ────────────────────────────────────────────────────────
+  it('allow: owner can read their household', async () => {
+    await assertSucceeds(
+      getDoc(doc(env.authenticatedContext(ownerUid).firestore(), 'households', HID)),
+    );
+  });
+
+  it('allow: member can read their household', async () => {
+    await assertSucceeds(
+      getDoc(doc(env.authenticatedContext(memberUid).firestore(), 'households', HID)),
+    );
+  });
+
+  it('deny: non-member cannot read household', async () => {
+    await assertFails(
+      getDoc(doc(env.authenticatedContext(outsiderUid).firestore(), 'households', HID)),
+    );
+  });
+
+  it('deny: unauthenticated user cannot read household', async () => {
+    await assertFails(
+      getDoc(doc(anon().firestore(), 'households', HID)),
+    );
+  });
+
+  // ── households — write (must always fail — CF-only) ──────────────────────────
+  it('deny: owner cannot write household directly', async () => {
+    await assertFails(
+      setDoc(doc(env.authenticatedContext(ownerUid).firestore(), 'households', HID), {
+        name: 'Renamed', ownerUid, memberUids: [ownerUid],
+        address: '1 Test St', createdAt: Timestamp.now(),
+      }),
+    );
+  });
+
+  it('deny: admin cannot write household directly', async () => {
+    await assertFails(
+      setDoc(doc(asAdmin().firestore(), 'households', HID), {
+        name: 'Admin Override', ownerUid, memberUids: [ownerUid],
+        address: '1 Test St', createdAt: Timestamp.now(),
+      }),
+    );
+  });
+
+  // ── orders — household member can read household orders ───────────────────────
+  it('allow: household member can read an order that carries householdId', async () => {
+    await assertSucceeds(
+      getDoc(doc(env.authenticatedContext(memberUid).firestore(), 'orders', 'hh-order-1')),
+    );
+  });
+
+  it('deny: outsider cannot read a household order', async () => {
+    await assertFails(
+      getDoc(doc(env.authenticatedContext(outsiderUid).firestore(), 'orders', 'hh-order-1')),
+    );
+  });
+
+  // ── orders — customer cannot spoof householdId ────────────────────────────────
+  it('deny: customer cannot create order with a spoofed householdId', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 250.0,
+        updatedAt: Timestamp.now(), updatedBy: 'admin', updatedByName: 'Admin',
+      });
+    });
+    await assertFails(
+      addDoc(
+        collection(env.authenticatedContext(outsiderUid).firestore(), 'orders'),
+        {
+          customerId:      outsiderUid,
+          customerName:    'Outsider',
+          customerContact: '+639170000003',
+          address:         '1 Test St',
+          quantity:        1,
+          amount:          35,
+          orderCategory:   'Refill',
+          type:            'Delivery',
+          paymentMethod:   'Cash',
+          paymentStatus:   'Unpaid',
+          status:          'Pending',
+          notes:           '',
+          isHistorical:    false,
+          householdId:     HID, // spoofed — outsider doesn't belong to HID
+        },
+      ),
+    );
+  });
+});

@@ -450,6 +450,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                           overflow: TextOverflow.ellipsis, maxLines: 1),
                                       if (_isNew(c) && !c.verified)
                                         _needsVerifChip(),
+                                      if (c.householdName.isNotEmpty)
+                                        _householdChip(c.householdName),
                                     ]),
                                   ],
                                 )),
@@ -853,11 +855,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   if (showCode)
                     Text(CustomerModel.codeFromId(c.id),
                         style: TextStyle(color: AppColors.muted, fontSize: 11)),
-                  if (isNew) ...[
+                  if (isNew || c.householdName.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Wrap(spacing: 4, children: [
-                      _newPill(),
-                      if (!c.verified) _needsVerifChip(),
+                      if (isNew) _newPill(),
+                      if (isNew && !c.verified) _needsVerifChip(),
+                      if (c.householdName.isNotEmpty)
+                        _householdChip(c.householdName),
                     ]),
                   ],
                 ],
@@ -1099,6 +1103,23 @@ class _CustomersScreenState extends State<CustomersScreen> {
     child: Text('Needs verification',
         style: TextStyle(fontSize: 8, color: AppColors.warn,
             fontWeight: FontWeight.w600)),
+  );
+
+  Widget _householdChip(String name) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+    decoration: BoxDecoration(
+      color: AppColors.accent.withValues(alpha: 0.08),
+      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+      borderRadius: BorderRadius.circular(3),
+    ),
+    child: Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(Icons.people_rounded, size: 8, color: AppColors.accent),
+      const SizedBox(width: 2),
+      Text(name,
+          style: TextStyle(fontSize: 8, color: AppColors.accent,
+              fontWeight: FontWeight.w600),
+          overflow: TextOverflow.ellipsis),
+    ]),
   );
 
   Widget _sortChip(String label, String value) {

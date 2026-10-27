@@ -17,6 +17,10 @@ class CustomerModel {
   // Maintained by the recomputeUnpaidBalance Cloud Function — never written by clients.
   final int    unpaidCount;
   final double unpaidBalance;
+  // Household membership — set by Cloud Functions only.
+  final String householdId;    // '' when not in a household
+  final String householdRole;  // 'owner' | 'member' | ''
+  final String householdName;  // denormalized for display; '' when not in a household
 
   String get customerCode => codeFromId(id);
 
@@ -69,6 +73,9 @@ class CustomerModel {
     this.stamps        = 0,
     this.unpaidCount   = 0,
     this.unpaidBalance = 0,
+    this.householdId   = '',
+    this.householdRole = '',
+    this.householdName = '',
   });
 
   Map<String, dynamic> toMap() => {
@@ -112,6 +119,9 @@ class CustomerModel {
       stamps:          (map['stamps']          as num?)?.toInt()    ?? 0,
       unpaidCount:     (map['unpaidCount']     as num?)?.toInt()    ?? 0,
       unpaidBalance:   (map['unpaidBalance']   as num?)?.toDouble() ?? 0,
+      householdId:     (map['householdId']     as String?) ?? '',
+      householdRole:   (map['householdRole']   as String?) ?? '',
+      householdName:   (map['householdName']   as String?) ?? '',
     );
   }
 }

@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 initializeApp();
 
+import { randomBytes }            from 'crypto';
 import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { onSchedule }             from 'firebase-functions/v2/scheduler';
@@ -659,6 +660,34 @@ export const recomputeUnpaidBalance = onDocumentWritten(
     }
 
     logger.info('recomputeUnpaidBalance: updated', { customerId, unpaidCount, unpaidBalance });
+
+    // Household aggregate: recompute if the order carries a householdId.
+    const orderHouseholdId = (
+      (after?.['householdId'] ?? before?.['householdId']) as string | undefined
+    );
+    if (orderHouseholdId) {
+      const hSnap = await db.collection('orders')
+        .where('householdId',    '==', orderHouseholdId)
+        .where('paymentStatus', '==', 'Unpaid')
+        .where('status',        'in', UNPAID_COMPLETED)
+        .get();
+      const hUnpaidCount   = hSnap.size;
+      const hUnpaidBalance = hSnap.docs.reduce(
+        (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0,
+      );
+      try {
+        await db.collection('households').doc(orderHouseholdId).update({
+          unpaidCount:   hUnpaidCount,
+          unpaidBalance: hUnpaidBalance,
+          updatedAt:     FieldValue.serverTimestamp(),
+        });
+      } catch (e: unknown) {
+        logger.warn('recomputeUnpaidBalance: household update skipped',
+          { orderHouseholdId, error: String(e) });
+      }
+      logger.info('recomputeUnpaidBalance: household updated',
+        { orderHouseholdId, hUnpaidCount, hUnpaidBalance });
+    }
   },
 );
 
@@ -688,5 +717,434 @@ export const autoConfirmOrderReceived = onSchedule(
     }
     if (count > 0) await batch.commit();
     logger.info('autoConfirmOrderReceived: auto-confirmed', { count });
+  },
+);
+
+// ════════════════════════════════════════════════════════════════════════════
+// Household callables
+// All household writes go through these functions; clients cannot write
+// households docs directly (Firestore rules deny all client writes).
+// ════════════════════════════════════════════════════════════════════════════
+
+async function requireCustomerRole(
+  db: ReturnType<typeof getFirestore>,
+  uid: string,
+): Promise<void> {
+  const snap = await db.collection('users').doc(uid).get();
+  if (snap.data()?.['role'] !== 'customer') {
+    throw new HttpsError('permission-denied', 'Only customers can perform this action.');
+  }
+}
+
+// ── createHousehold(name) ─────────────────────────────────────────────────────
+export const createHousehold = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const name = ((request.data?.['name'] as string | undefined) ?? '').trim();
+    if (!name || name.length > 40) {
+      throw new HttpsError('invalid-argument', 'Household name must be 1–40 characters.');
+    }
+
+    const custRef  = db.collection('customers').doc(uid);
+    const custSnap = await custRef.get();
+    if (!custSnap.exists) throw new HttpsError('not-found', 'Customer record not found.');
+    if (custSnap.data()?.['householdId']) {
+      throw new HttpsError('already-exists', 'You are already a member of a household.');
+    }
+
+    const address = (custSnap.data()?.['address'] as string | undefined) ?? '';
+    const hRef    = db.collection('households').doc();
+
+    await db.runTransaction(async (tx) => {
+      tx.set(hRef, {
+        name,
+        ownerUid:      uid,
+        memberUids:    [uid],
+        address,
+        createdAt:     FieldValue.serverTimestamp(),
+        updatedAt:     FieldValue.serverTimestamp(),
+        unpaidCount:   0,
+        unpaidBalance: 0,
+      });
+      tx.update(custRef, {
+        householdId:   hRef.id,
+        householdRole: 'owner',
+        updatedAt:     FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.info('createHousehold', { uid, householdId: hRef.id });
+    return { householdId: hRef.id };
+  },
+);
+
+// ── renameHousehold(name) ─────────────────────────────────────────────────────
+export const renameHousehold = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const name = ((request.data?.['name'] as string | undefined) ?? '').trim();
+    if (!name || name.length > 40) {
+      throw new HttpsError('invalid-argument', 'Household name must be 1–40 characters.');
+    }
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hSnap = await db.collection('households').doc(hid).get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can rename the household.');
+    }
+
+    const batch = db.batch();
+    batch.update(db.collection('households').doc(hid), {
+      name,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    // Sync name on any active (non-revoked) invite tokens
+    const tokenSnap = await db.collection('inviteTokens')
+      .where('householdId', '==', hid)
+      .where('revoked', '==', false)
+      .get();
+    for (const t of tokenSnap.docs) {
+      batch.update(t.ref, { householdName: name });
+    }
+    await batch.commit();
+
+    return { success: true };
+  },
+);
+
+// ── createInvite() → { token, link } ─────────────────────────────────────────
+export const createInvite = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hSnap = await db.collection('households').doc(hid).get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can create invite links.');
+    }
+
+    const token      = randomBytes(16).toString('hex'); // 32 hex chars
+    const expiresAt  = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const hName      = (hSnap.data()?.['name'] as string) ?? '';
+    const expTs      = Timestamp.fromDate(expiresAt);
+
+    await db.runTransaction(async (tx) => {
+      tx.set(db.collection('households').doc(hid).collection('invites').doc(token), {
+        token,
+        createdBy: uid,
+        expiresAt: expTs,
+        revoked:   false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      tx.set(db.collection('inviteTokens').doc(token), {
+        householdId:   hid,
+        householdName: hName,
+        expiresAt:     expTs,
+        revoked:       false,
+        createdAt:     FieldValue.serverTimestamp(),
+      });
+    });
+
+    const link = `https://aqualink-ph.com/join/${token}`;
+    logger.info('createInvite', { uid, hid, token });
+    return { token, link };
+  },
+);
+
+// ── revokeInvite(token) ───────────────────────────────────────────────────────
+export const revokeInvite = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const token = ((request.data?.['token'] as string | undefined) ?? '').trim();
+    if (!token) throw new HttpsError('invalid-argument', 'token is required.');
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hSnap = await db.collection('households').doc(hid).get();
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can revoke invite links.');
+    }
+
+    const batch = db.batch();
+    batch.update(db.collection('households').doc(hid).collection('invites').doc(token),
+      { revoked: true, revokedAt: FieldValue.serverTimestamp() });
+    batch.update(db.collection('inviteTokens').doc(token),
+      { revoked: true, revokedAt: FieldValue.serverTimestamp() });
+    await batch.commit();
+
+    return { success: true };
+  },
+);
+
+// ── requestJoin(token, name, contact) ────────────────────────────────────────
+export const requestJoin = onCall(
+  { region: 'asia-southeast1', maxInstances: 10, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const token   = ((request.data?.['token']   as string | undefined) ?? '').trim();
+    const name    = ((request.data?.['name']    as string | undefined) ?? '').trim();
+    const contact = ((request.data?.['contact'] as string | undefined) ?? '').trim();
+    if (!token)   throw new HttpsError('invalid-argument', 'token is required.');
+    if (!name)    throw new HttpsError('invalid-argument', 'name is required.');
+    if (!contact) throw new HttpsError('invalid-argument', 'contact is required.');
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    if (!custSnap.exists) throw new HttpsError('not-found', 'Customer record not found.');
+    if (custSnap.data()?.['householdId']) {
+      throw new HttpsError('already-exists', 'You are already a member of a household.');
+    }
+
+    const tokenSnap = await db.collection('inviteTokens').doc(token).get();
+    if (!tokenSnap.exists) throw new HttpsError('not-found', 'Invite link is invalid or expired.');
+    const tokenData = tokenSnap.data()!;
+    if (tokenData['revoked'] === true) {
+      throw new HttpsError('permission-denied', 'This invite link has been revoked.');
+    }
+    const expiresAt = (tokenData['expiresAt'] as Timestamp).toDate();
+    if (expiresAt < new Date()) {
+      throw new HttpsError('deadline-exceeded', 'This invite link has expired.');
+    }
+
+    const hid = tokenData['householdId'] as string;
+    const hSnap = await db.collection('households').doc(hid).get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+
+    const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+    if (memberUids.length >= 6) {
+      throw new HttpsError('resource-exhausted', 'This household is full (max 6 members).');
+    }
+    if (memberUids.includes(uid)) {
+      throw new HttpsError('already-exists', 'You are already a member of this household.');
+    }
+
+    await db.collection('households').doc(hid).collection('requests').doc(uid).set({
+      name,
+      contact,
+      status:    'pending',
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+
+    logger.info('requestJoin', { uid, hid });
+    return { success: true, householdName: (tokenData['householdName'] as string) ?? '' };
+  },
+);
+
+// ── approveMember(uid) ────────────────────────────────────────────────────────
+export const approveMember = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const targetUid = ((request.data?.['uid'] as string | undefined) ?? '').trim();
+    if (!targetUid) throw new HttpsError('invalid-argument', 'uid is required.');
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hRef  = db.collection('households').doc(hid);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can approve members.');
+    }
+
+    const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+    if (memberUids.length >= 6) {
+      throw new HttpsError('resource-exhausted', 'Household is full (max 6 members).');
+    }
+    if (memberUids.includes(targetUid)) {
+      throw new HttpsError('already-exists', 'User is already a member.');
+    }
+
+    const targetCustRef  = db.collection('customers').doc(targetUid);
+    const targetCustSnap = await targetCustRef.get();
+    if (targetCustSnap.data()?.['householdId']) {
+      throw new HttpsError('already-exists', 'This person is already in another household.');
+    }
+
+    const reqRef = db.collection('households').doc(hid).collection('requests').doc(targetUid);
+    await db.runTransaction(async (tx) => {
+      tx.update(hRef, {
+        memberUids: FieldValue.arrayUnion(targetUid),
+        updatedAt:  FieldValue.serverTimestamp(),
+      });
+      tx.update(targetCustRef, {
+        householdId:   hid,
+        householdRole: 'member',
+        updatedAt:     FieldValue.serverTimestamp(),
+      });
+      tx.update(reqRef, { status: 'approved', updatedAt: FieldValue.serverTimestamp() });
+    });
+
+    logger.info('approveMember', { uid, targetUid, hid });
+    return { success: true };
+  },
+);
+
+// ── declineMember(uid) ────────────────────────────────────────────────────────
+export const declineMember = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const targetUid = ((request.data?.['uid'] as string | undefined) ?? '').trim();
+    if (!targetUid) throw new HttpsError('invalid-argument', 'uid is required.');
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hSnap = await db.collection('households').doc(hid).get();
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can decline requests.');
+    }
+
+    await db.collection('households').doc(hid).collection('requests').doc(targetUid).update({
+      status:    'declined',
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return { success: true };
+  },
+);
+
+// ── removeMember(uid) ─────────────────────────────────────────────────────────
+export const removeMember = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const targetUid = ((request.data?.['uid'] as string | undefined) ?? '').trim();
+    if (!targetUid) throw new HttpsError('invalid-argument', 'uid is required.');
+    if (targetUid === uid) {
+      throw new HttpsError('invalid-argument',
+        'Use leaveHousehold() to remove yourself. Remove all members before leaving as owner.');
+    }
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid      = custSnap.data()?.['householdId'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hRef  = db.collection('households').doc(hid);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+    if (hSnap.data()?.['ownerUid'] !== uid) {
+      throw new HttpsError('permission-denied', 'Only the owner can remove members.');
+    }
+
+    const targetCustRef = db.collection('customers').doc(targetUid);
+    await db.runTransaction(async (tx) => {
+      tx.update(hRef, {
+        memberUids: FieldValue.arrayRemove(targetUid),
+        updatedAt:  FieldValue.serverTimestamp(),
+      });
+      tx.update(targetCustRef, {
+        householdId:   FieldValue.delete(),
+        householdRole: FieldValue.delete(),
+        updatedAt:     FieldValue.serverTimestamp(),
+      });
+    });
+
+    logger.info('removeMember', { uid, targetUid, hid });
+    return { success: true };
+  },
+);
+
+// ── leaveHousehold() ──────────────────────────────────────────────────────────
+export const leaveHousehold = onCall(
+  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const custRef  = db.collection('customers').doc(uid);
+    const custSnap = await custRef.get();
+    if (!custSnap.exists) throw new HttpsError('not-found', 'Customer record not found.');
+
+    const hid  = custSnap.data()?.['householdId'] as string | undefined;
+    const role = custSnap.data()?.['householdRole'] as string | undefined;
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+
+    const hRef  = db.collection('households').doc(hid);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+
+    if (role === 'owner') {
+      const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+      if (memberUids.length > 1) {
+        throw new HttpsError('failed-precondition',
+          'Remove all other members before leaving as the owner.');
+      }
+      // Dissolve household (only owner remaining)
+      await db.runTransaction(async (tx) => {
+        tx.update(hRef, { memberUids: [], updatedAt: FieldValue.serverTimestamp() });
+        tx.update(custRef, {
+          householdId:   FieldValue.delete(),
+          householdRole: FieldValue.delete(),
+          updatedAt:     FieldValue.serverTimestamp(),
+        });
+      });
+    } else {
+      await db.runTransaction(async (tx) => {
+        tx.update(hRef, {
+          memberUids: FieldValue.arrayRemove(uid),
+          updatedAt:  FieldValue.serverTimestamp(),
+        });
+        tx.update(custRef, {
+          householdId:   FieldValue.delete(),
+          householdRole: FieldValue.delete(),
+          updatedAt:     FieldValue.serverTimestamp(),
+        });
+      });
+    }
+
+    logger.info('leaveHousehold', { uid, hid });
+    return { success: true };
   },
 );

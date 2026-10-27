@@ -49,6 +49,8 @@ class OrderModel {
   // Customer feedback after delivery — {rating: int, comment: string, createdAt: Timestamp}
   final Map<String, dynamic>? feedback;
   final bool feedbackSkipped;
+  // Set when the ordering customer belongs to a household.
+  final String householdId;
 
   const OrderModel({
     this.id,
@@ -91,6 +93,7 @@ class OrderModel {
     this.handledByName = '',
     this.feedback,
     this.feedbackSkipped = false,
+    this.householdId = '',
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -137,6 +140,7 @@ class OrderModel {
                            ? Map<String, dynamic>.from(d['feedback'] as Map)
                            : null,
     feedbackSkipped:     d['feedbackSkipped'] as bool? ?? false,
+    householdId:         d['householdId']     as String? ?? '',
   );
 
   Map<String, dynamic> toMap() => {
@@ -167,6 +171,7 @@ class OrderModel {
     if (cancelledBy      != null) 'cancelledBy':      cancelledBy,
     if (cancelledByName  != null) 'cancelledByName':  cancelledByName,
     if (refundDue)                'refundDue':         true,
+    if (householdId.isNotEmpty)   'householdId':       householdId,
   };
 
   bool get isRefill => orderCategory == 'Refill';

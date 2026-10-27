@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -9,6 +11,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
+import 'package:flutter_application_1/features/household/models/household_model.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
   const CustomerProfileScreen({super.key});
@@ -44,6 +47,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
   StreamSubscription<DocumentSnapshot>? _sub;
 
+  // Household state
+  String  _householdId   = '';
+  String  _householdRole = '';
+  HouseholdModel?                              _household;
+  List<HouseholdRequestModel>                  _pendingRequests = [];
+  StreamSubscription<DocumentSnapshot>?        _householdSub;
+  StreamSubscription<QuerySnapshot>?           _requestsSub;
+
   @override
   void initState() {
     super.initState();
@@ -62,12 +73,25 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         .listen((snap) {
       if (!mounted) return;
       final data = snap.data() ?? {};
-      final v  = (data['verified']       as bool?)   ?? false;
-      final ub = (data['unpaidBalance']  as num?)?.toDouble() ?? 0.0;
-      final uc = (data['unpaidCount']    as num?)?.toInt()    ?? 0;
-      if (v != _verified || ub != _unpaidBalance || uc != _unpaidCount) {
-        setState(() { _verified = v; _unpaidBalance = ub; _unpaidCount = uc; });
+      final v   = (data['verified']       as bool?)   ?? false;
+      final ub  = (data['unpaidBalance']  as num?)?.toDouble() ?? 0.0;
+      final uc  = (data['unpaidCount']    as num?)?.toInt()    ?? 0;
+      final hid = (data['householdId']   as String?) ?? '';
+      final hr  = (data['householdRole'] as String?) ?? '';
+      final prevHid = _householdId;
+      if (v != _verified || ub != _unpaidBalance || uc != _unpaidCount ||
+          hid != _householdId || hr != _householdRole) {
+        setState(() {
+          _verified      = v;
+          _unpaidBalance = ub;
+          _unpaidCount   = uc;
+          _householdId   = hid;
+          _householdRole = hr;
+        });
       }
+      // Start/stop household stream when householdId changes
+      if (hid.isNotEmpty && hid != prevHid) _listenHousehold(hid);
+      if (hid.isEmpty && prevHid.isNotEmpty) _stopHouseholdListeners();
       // Sync name from firstName/lastName if available, else fullName.
       final fn = (data['firstName'] ?? '') as String;
       final ln = (data['lastName']  ?? '') as String;
@@ -99,9 +123,59 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
   }
 
+  void _listenHousehold(String hid) {
+    _householdSub?.cancel();
+    _requestsSub?.cancel();
+    final db = FirebaseFirestore.instance;
+    _householdSub = db.collection('households').doc(hid).snapshots().listen((snap) {
+      if (!mounted) return;
+      if (!snap.exists) {
+        setState(() { _household = null; _pendingRequests = []; });
+        return;
+      }
+      setState(() => _household = HouseholdModel.fromMap(snap.id, snap.data()!));
+    });
+    _requestsSub = db.collection('households').doc(hid)
+        .collection('requests')
+        .where('status', isEqualTo: 'pending')
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      setState(() => _pendingRequests = snap.docs
+          .map((d) => HouseholdRequestModel.fromMap(d.id, d.data()))
+          .toList());
+    });
+  }
+
+  void _stopHouseholdListeners() {
+    _householdSub?.cancel();
+    _requestsSub?.cancel();
+    _householdSub = null;
+    _requestsSub  = null;
+    if (mounted) setState(() { _household = null; _pendingRequests = []; });
+  }
+
+  Future<void> _callHousehold(String fn, Map<String, dynamic> data) async {
+    try {
+      await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable(fn)
+          .call(data);
+    } on FirebaseFunctionsException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.message ?? 'Error: $fn failed.'),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+      rethrow;
+    }
+  }
+
   @override
   void dispose() {
     _sub?.cancel();
+    _householdSub?.cancel();
+    _requestsSub?.cancel();
     _resendTimer?.cancel();
     themeNotifier.removeListener(_onTheme);
     _firstNameCtrl.dispose();
@@ -676,6 +750,16 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               ),
               const SizedBox(height: 16),
 
+              // ── Household card ────────────────────────────────────────
+              _HouseholdCard(
+                householdId:    _householdId,
+                householdRole:  _householdRole,
+                household:      _household,
+                pendingRequests: _pendingRequests,
+                onCall:         _callHousehold,
+              ),
+              const SizedBox(height: 16),
+
               // ── Terms & Privacy ───────────────────────────────────────
               Container(
                 padding: const EdgeInsets.all(16),
@@ -857,4 +941,497 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     ),
     child: Text(msg, style: AppTextStyles.bodySmall.copyWith(color: color)),
   );
+}
+
+// ── Household Card ─────────────────────────────────────────────────────────────
+
+class _HouseholdCard extends StatefulWidget {
+  final String householdId;
+  final String householdRole;
+  final HouseholdModel? household;
+  final List<HouseholdRequestModel> pendingRequests;
+  final Future<void> Function(String fn, Map<String, dynamic> data) onCall;
+
+  const _HouseholdCard({
+    required this.householdId,
+    required this.householdRole,
+    required this.household,
+    required this.pendingRequests,
+    required this.onCall,
+  });
+
+  @override
+  State<_HouseholdCard> createState() => _HouseholdCardState();
+}
+
+class _HouseholdCardState extends State<_HouseholdCard> {
+  bool    _busy          = false;
+  String? _inviteLink;
+  final _nameCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _create() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty || name.length > 40) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onCall('createHousehold', {'name': name});
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _rename() async {
+    final ctrl = TextEditingController(text: widget.household?.name ?? '');
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Rename Household', style: TextStyle(color: AppColors.text, fontSize: 15)),
+        content: TextField(
+          controller: ctrl,
+          maxLength: 40,
+          decoration: InputDecoration(
+            hintText: 'New name',
+            counterText: '',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: AppColors.border)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: AppColors.border)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide(color: AppColors.accent)),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+          style: TextStyle(color: AppColors.text, fontSize: 14),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancel', style: TextStyle(color: AppColors.muted))),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final newName = ctrl.text.trim();
+    if (newName.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await widget.onCall('renameHousehold', {'name': newName});
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _createInvite() async {
+    setState(() => _busy = true);
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('createInvite')
+          .call({});
+      if (mounted) setState(() => _inviteLink = res.data['link'] as String?);
+    } on FirebaseFunctionsException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.message ?? 'Failed to create invite link.'),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revokeInvite(String token) async {
+    setState(() => _busy = true);
+    try {
+      await widget.onCall('revokeInvite', {'token': token});
+      if (mounted) setState(() => _inviteLink = null);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _approve(String uid) async {
+    setState(() => _busy = true);
+    try { await widget.onCall('approveMember', {'uid': uid}); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _decline(String uid) async {
+    setState(() => _busy = true);
+    try { await widget.onCall('declineMember', {'uid': uid}); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _remove(String uid, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Remove Member?', style: TextStyle(color: AppColors.text, fontSize: 15)),
+        content: Text('Remove $name from the household?',
+            style: TextStyle(color: AppColors.text2, fontSize: 13)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancel', style: TextStyle(color: AppColors.muted))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try { await widget.onCall('removeMember', {'uid': uid}); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  Future<void> _leave() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Leave Household?', style: TextStyle(color: AppColors.text, fontSize: 15)),
+        content: Text('You will be removed from the household.',
+            style: TextStyle(color: AppColors.text2, fontSize: 13)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancel', style: TextStyle(color: AppColors.muted))),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try { await widget.onCall('leaveHousehold', {}); }
+    finally { if (mounted) setState(() => _busy = false); }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final noHousehold = widget.householdId.isEmpty;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.people_rounded, size: 15, color: AppColors.accent),
+          const SizedBox(width: 8),
+          Text('Household',
+              style: AppTextStyles.labelMd.copyWith(color: AppColors.text2)),
+          if (widget.householdRole == 'owner') ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text('Owner',
+                  style: TextStyle(fontSize: 10, color: AppColors.accent,
+                      fontWeight: FontWeight.w600)),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 12),
+
+        if (noHousehold) ...[
+          Text('Share orders and track deliveries with family.',
+              style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _nameCtrl,
+                maxLength: 40,
+                style: TextStyle(fontSize: 13, color: AppColors.text),
+                decoration: InputDecoration(
+                  hintText: 'e.g. Rivera Family',
+                  hintStyle: TextStyle(color: AppColors.muted, fontSize: 12),
+                  counterText: '',
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.border)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.border)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide(color: AppColors.accent)),
+                  filled: true, fillColor: AppColors.surface2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ElevatedButton(
+              onPressed: _busy ? null : _create,
+              child: _busy
+                  ? SizedBox(width: 16, height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Text('Create'),
+            ),
+          ]),
+        ] else if (widget.household != null) ...[
+          // Household name + rename
+          Row(children: [
+            Expanded(child: Text(widget.household!.name,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+                    color: AppColors.text))),
+            if (widget.householdRole == 'owner')
+              TextButton.icon(
+                onPressed: _busy ? null : _rename,
+                icon: Icon(Icons.edit_outlined, size: 14, color: AppColors.accent),
+                label: Text('Rename', style: TextStyle(fontSize: 12, color: AppColors.accent)),
+              ),
+          ]),
+          const SizedBox(height: 10),
+
+          // Invite section (owner only)
+          if (widget.householdRole == 'owner') ...[
+            if (_inviteLink == null)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _createInvite,
+                  icon: Icon(Icons.link_rounded, size: 15),
+                  label: const Text('Invite Family'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.accent,
+                    side: BorderSide(color: AppColors.accent),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+              )
+            else ...[
+              Text('Invite Link', style: TextStyle(fontSize: 11, color: AppColors.muted,
+                  fontWeight: FontWeight.w500)),
+              const SizedBox(height: 4),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.surface2,
+                  border: Border.all(color: AppColors.border),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(children: [
+                  Expanded(child: Text(_inviteLink!,
+                      style: TextStyle(fontSize: 11, color: AppColors.accent),
+                      overflow: TextOverflow.ellipsis)),
+                  const SizedBox(width: 6),
+                  InkWell(
+                    onTap: () {
+                      final messenger = ScaffoldMessenger.of(context);
+                      Clipboard.setData(ClipboardData(text: _inviteLink!)).then((_) {
+                        messenger.showSnackBar(
+                          const SnackBar(content: Text('Link copied!')));
+                      });
+                    },
+                    child: Icon(Icons.copy_rounded, size: 15, color: AppColors.muted),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: _busy ? null : () {
+                      final token = _inviteLink!.split('/').last;
+                      _revokeInvite(token);
+                    },
+                    child: Icon(Icons.link_off_rounded, size: 15, color: AppColors.danger),
+                  ),
+                ]),
+              ),
+            ],
+            const SizedBox(height: 12),
+
+            // Pending requests
+            if (widget.pendingRequests.isNotEmpty) ...[
+              Text('Pending Requests (${widget.pendingRequests.length})',
+                  style: TextStyle(fontSize: 11, color: AppColors.warn,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              ...widget.pendingRequests.map((r) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(r.name,
+                        style: TextStyle(fontSize: 13, color: AppColors.text,
+                            fontWeight: FontWeight.w600)),
+                    Text(r.contact,
+                        style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  ])),
+                  TextButton(
+                    onPressed: _busy ? null : () => _approve(r.uid),
+                    style: TextButton.styleFrom(
+                        foregroundColor: AppColors.accent2,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    child: const Text('Approve', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 4),
+                  TextButton(
+                    onPressed: _busy ? null : () => _decline(r.uid),
+                    style: TextButton.styleFrom(
+                        foregroundColor: AppColors.muted,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    child: const Text('Decline', style: TextStyle(fontSize: 12)),
+                  ),
+                ]),
+              )),
+              const Divider(height: 16),
+            ],
+          ],
+
+          // Members list
+          Text('Members (${widget.household!.memberUids.length}/6)',
+              style: TextStyle(fontSize: 11, color: AppColors.muted,
+                  fontWeight: FontWeight.w500)),
+          const SizedBox(height: 6),
+          _MembersList(
+            householdId:   widget.householdId,
+            ownerUid:      widget.household!.ownerUid,
+            memberUids:    widget.household!.memberUids,
+            currentRole:   widget.householdRole,
+            busy:          _busy,
+            onRemove:      _remove,
+          ),
+          const SizedBox(height: 10),
+
+          // Leave button (member only)
+          if (widget.householdRole == 'member')
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _busy ? null : _leave,
+                icon: Icon(Icons.exit_to_app_rounded, size: 15, color: AppColors.danger),
+                label: Text('Leave Household',
+                    style: TextStyle(fontSize: 13, color: AppColors.danger)),
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: AppColors.danger.withValues(alpha: 0.5)),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+              ),
+            ),
+        ],
+      ]),
+    );
+  }
+}
+
+// Shows member rows, loading each customer's name from Firestore
+class _MembersList extends StatefulWidget {
+  final String householdId;
+  final String ownerUid;
+  final List<String> memberUids;
+  final String currentRole;
+  final bool   busy;
+  final Future<void> Function(String uid, String name) onRemove;
+
+  const _MembersList({
+    required this.householdId,
+    required this.ownerUid,
+    required this.memberUids,
+    required this.currentRole,
+    required this.busy,
+    required this.onRemove,
+  });
+
+  @override
+  State<_MembersList> createState() => _MembersListState();
+}
+
+class _MembersListState extends State<_MembersList> {
+  final Map<String, String> _names = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadNames();
+  }
+
+  @override
+  void didUpdateWidget(_MembersList old) {
+    super.didUpdateWidget(old);
+    if (old.memberUids != widget.memberUids) _loadNames();
+  }
+
+  Future<void> _loadNames() async {
+    for (final uid in widget.memberUids) {
+      if (_names.containsKey(uid)) continue;
+      try {
+        final snap = await FirebaseFirestore.instance
+            .collection('customers').doc(uid).get();
+        if (mounted) {
+          setState(() =>
+            _names[uid] = snap.data()?['fullName'] as String? ?? uid);
+        }
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentUid = AuthService.currentUser?.uid ?? '';
+    return Column(children: widget.memberUids.map((uid) {
+      final name    = _names[uid] ?? '…';
+      final isOwner = uid == widget.ownerUid;
+      final isMe    = uid == currentUid;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Row(children: [
+          Container(
+            width: 30, height: 30,
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.08),
+              shape: BoxShape.circle,
+              border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
+            ),
+            child: Center(child: Text(
+              name.isNotEmpty ? name[0].toUpperCase() : '?',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                  color: AppColors.accent),
+            )),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text('$name${isMe ? ' (you)' : ''}',
+              style: TextStyle(fontSize: 13, color: AppColors.text))),
+          if (isOwner)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text('Owner',
+                  style: TextStyle(fontSize: 10, color: AppColors.accent)),
+            ),
+          if (!isOwner && widget.currentRole == 'owner')
+            InkWell(
+              onTap: widget.busy ? null : () => widget.onRemove(uid, name),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Icon(Icons.close_rounded, size: 16, color: AppColors.muted),
+              ),
+            ),
+        ]),
+      );
+    }).toList());
+  }
 }

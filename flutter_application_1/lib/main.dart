@@ -9,6 +9,7 @@ import 'core/services/firestore_service.dart';
 import 'core/widgets/app_logo.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
+import 'features/household/screens/join_household_screen.dart';
 import 'layout/main_layout.dart';
 import 'layout/customer_layout.dart';
 
@@ -17,13 +18,21 @@ import 'layout/customer_layout.dart';
 @JS('_alReady')
 external void _jsAlReady();
 
-/// Reads the URL path and returns the portal: 'admin', 'staff', 'customer', or 'register'.
+/// Reads the URL path and returns the portal: 'admin', 'staff', 'customer', 'register', or 'join'.
 String _getPortal() {
   final path = Uri.base.path.toLowerCase();
-  if (path.startsWith('/admin')) return 'admin';
-  if (path.startsWith('/staff')) return 'staff';
+  if (path.startsWith('/admin'))    return 'admin';
+  if (path.startsWith('/staff'))    return 'staff';
   if (path.startsWith('/register')) return 'register';
+  if (path.startsWith('/join/'))    return 'join';
   return 'customer';
+}
+
+/// Extracts the invite token from a /join/{token} URL.
+String _getJoinToken() {
+  final path = Uri.base.path;
+  if (!path.startsWith('/join/')) return '';
+  return path.substring('/join/'.length).split('/').first;
 }
 
 // Injected at build time via --dart-define=BUILD_TIME=<timestamp>.
@@ -51,12 +60,13 @@ void main() async {
   );
   FirestoreService.initPricing();
   FirestoreService.initStamps();
-  runApp(AquaLinkApp(portal: _getPortal()));
+  runApp(AquaLinkApp(portal: _getPortal(), joinToken: _getJoinToken()));
 }
 
 class AquaLinkApp extends StatefulWidget {
   final String portal;
-  const AquaLinkApp({super.key, required this.portal});
+  final String joinToken;
+  const AquaLinkApp({super.key, required this.portal, this.joinToken = ''});
   @override
   State<AquaLinkApp> createState() => _AquaLinkAppState();
 }
@@ -188,7 +198,7 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
       // No named routes — _AuthGate's StreamBuilder handles all routing.
       // Logout in any layout just calls AuthService.signOut() and the
       // StreamBuilder rebuilds automatically to show LoginScreen.
-      home: _AuthGate(portal: widget.portal),
+      home: _AuthGate(portal: widget.portal, joinToken: widget.joinToken),
     );
   }
 }
@@ -208,7 +218,8 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
 //   new Future on every build, resetting FutureBuilder to waiting each time.
 class _AuthGate extends StatefulWidget {
   final String portal;
-  const _AuthGate({required this.portal});
+  final String joinToken;
+  const _AuthGate({required this.portal, this.joinToken = ''});
   @override
   State<_AuthGate> createState() => _AuthGateState();
 }
@@ -360,6 +371,10 @@ class _AuthGateState extends State<_AuthGate> {
             _notifyReady();
             return const RegisterScreen();
           }
+          if (widget.portal == 'join') {
+            _notifyReady();
+            return JoinHouseholdScreen(token: widget.joinToken);
+          }
           _notifyReady();
           return LoginScreen(
             portal: widget.portal,
@@ -370,6 +385,11 @@ class _AuthGateState extends State<_AuthGate> {
         if (widget.portal == 'register') {
           _notifyReady();
           return const RegisterScreen();
+        }
+
+        if (widget.portal == 'join') {
+          _notifyReady();
+          return JoinHouseholdScreen(token: widget.joinToken);
         }
 
         final uid = user.uid;

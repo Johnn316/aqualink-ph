@@ -20,23 +20,45 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   final Set<String> _cancellingIds   = {};
   final Set<String> _confirmingIds   = {};
   int _trackPage = 0;
+  String _householdName = '';
+
+  static const _activeStatuses = [
+    'Pending', 'Confirmed', 'On the Way to Pick Up',
+    'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
+    'Delivered', 'Picked Up',
+  ];
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _initStream();
+  }
+
+  Future<void> _initStream() async {
     final uid = AuthService.currentUser?.uid;
-    if (uid != null) {
+    if (uid == null) return;
+    final custSnap = await FirebaseFirestore.instance
+        .collection('customers').doc(uid).get();
+    final householdId = custSnap.data()?['householdId'] as String? ?? '';
+    if (householdId.isNotEmpty) {
+      final hSnap = await FirebaseFirestore.instance
+          .collection('households').doc(householdId).get();
+      final name = hSnap.data()?['name'] as String? ?? '';
+      if (mounted) setState(() => _householdName = name);
+      _activeOrdersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('householdId', isEqualTo: householdId)
+          .where('status', whereIn: _activeStatuses)
+          .snapshots();
+    } else {
       _activeOrdersStream = FirebaseFirestore.instance
           .collection('orders')
           .where('customerId', isEqualTo: uid)
-          .where('status', whereIn: [
-            'Pending', 'Confirmed', 'On the Way to Pick Up',
-            'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
-            'Delivered', 'Picked Up',
-          ])
+          .where('status', whereIn: _activeStatuses)
           .snapshots();
     }
+    if (mounted) setState(() {});
   }
 
   @override
@@ -338,8 +360,12 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             Text('Track Delivery',
                 style: AppTextStyles.heading1),
             const SizedBox(height: 4),
-            Text('Live status of your active orders.',
-                style: AppTextStyles.bodySmall),
+            Text(
+              _householdName.isNotEmpty
+                  ? 'Showing orders for $_householdName.'
+                  : 'Live status of your active orders.',
+              style: AppTextStyles.bodySmall,
+            ),
             const SizedBox(height: 20),
             if (docs.isEmpty)
               _emptyState()
