@@ -12,6 +12,10 @@ import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
   const CustomerProfileScreen({super.key});
+
+  static bool _pendingFocusAddress = false;
+  static void requestAddressFocus() => _pendingFocusAddress = true;
+
   @override
   State<CustomerProfileScreen> createState() => _CustomerProfileScreenState();
 }
@@ -21,6 +25,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   final _lastNameCtrl  = TextEditingController();
   final _contactCtrl   = TextEditingController();
   final _addressCtrl   = TextEditingController();
+  final _addressFocus  = FocusNode();
 
   bool    _loading       = true;
   bool    _saving        = false;
@@ -97,6 +102,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     _lastNameCtrl.dispose();
     _contactCtrl.dispose();
     _addressCtrl.dispose();
+    _addressFocus.dispose();
     super.dispose();
   }
 
@@ -453,6 +459,12 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (CustomerProfileScreen._pendingFocusAddress) {
+      CustomerProfileScreen._pendingFocusAddress = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _addressFocus.requestFocus();
+      });
+    }
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: Center(
@@ -568,6 +580,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                   const SizedBox(height: 14),
                   _field(
                     controller: _addressCtrl,
+                    focusNode: _addressFocus,
                     label: 'Default Delivery Address',
                     hint: 'House No., Street, Barangay, City',
                     icon: Icons.location_on_outlined,
@@ -757,6 +770,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     required String label,
     required String hint,
     required IconData icon,
+    FocusNode? focusNode,
     TextInputType inputType = TextInputType.text,
     int maxLines = 1,
     ValueChanged<String>? onChanged,
@@ -767,6 +781,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       const SizedBox(height: 4),
       TextField(
         controller: controller,
+        focusNode: focusNode,
         keyboardType: inputType,
         maxLines: maxLines,
         style: AppTextStyles.bodyCustomer.copyWith(color: AppColors.text),

@@ -456,9 +456,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                   style: TextStyle(color: AppColors.text2, fontSize: 12),
                                   overflow: TextOverflow.ellipsis))),
                               // Address — largest column
-                              DataCell(SizedBox(width: wAddress, child: Text(c.address,
-                                  style: TextStyle(color: AppColors.text2, fontSize: 12),
-                                  overflow: TextOverflow.ellipsis))),
+                              DataCell(SizedBox(width: wAddress, child: c.address.isEmpty
+                                  ? Text('No address yet',
+                                      style: TextStyle(
+                                          color: AppColors.muted,
+                                          fontSize: 12,
+                                          fontStyle: FontStyle.italic))
+                                  : Text(c.address,
+                                      style: TextStyle(color: AppColors.text2, fontSize: 12),
+                                      overflow: TextOverflow.ellipsis))),
                               // Type chip — Align prevents Container from stretching to column width
                               DataCell(SizedBox(width: wType, child: Align(
                                 alignment: Alignment.centerLeft,

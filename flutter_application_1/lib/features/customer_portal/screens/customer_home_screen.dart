@@ -1,17 +1,20 @@
 ﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onPlaceOrder;
   final VoidCallback? onTrackOrder;
   final VoidCallback? onRewards;
   final VoidCallback? onMessage;
+  final VoidCallback? onProfile;
 
   const CustomerHomeScreen({
     super.key,
@@ -19,6 +22,7 @@ class CustomerHomeScreen extends StatefulWidget {
     this.onTrackOrder,
     this.onRewards,
     this.onMessage,
+    this.onProfile,
   });
 
   @override
@@ -26,8 +30,10 @@ class CustomerHomeScreen extends StatefulWidget {
 }
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
-  String _name   = '';
-  int    _points = 0;
+  String _name    = '';
+  int    _points  = 0;
+  String _address = '';
+  bool   _bannerDismissed = false;
   StreamSubscription<DocumentSnapshot>? _nameSub;
   StreamSubscription<DocumentSnapshot>? _customerSub;
   Stream<QuerySnapshot>? _ordersStream;
@@ -226,6 +232,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
+    _loadBannerState();
     final uid = AuthService.currentUser?.uid;
     if (uid != null) {
       _ordersStream = FirebaseFirestore.instance
@@ -272,10 +279,39 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         .snapshots()
         .listen((snap) {
       if (!mounted) return;
-      final pts = snap.data()?['points'] as int? ?? 0;
-      if (pts != _points) setState(() => _points = pts);
+      final data = snap.data() ?? {};
+      final pts  = data['points'] as int? ?? 0;
+      final addr = data['address'] as String? ?? '';
+      setState(() {
+        _points  = pts;
+        _address = addr;
+      });
     });
   }
+
+  static const _kBannerDismissKey = 'aq_addr_banner_dismissed';
+
+  void _loadBannerState() {
+    try {
+      final ts = web.window.localStorage.getItem(_kBannerDismissKey);
+      if (ts != null) {
+        final dt = DateTime.tryParse(ts);
+        if (dt != null && DateTime.now().difference(dt).inDays < 7) {
+          _bannerDismissed = true;
+        }
+      }
+    } catch (_) {}
+  }
+
+  void _dismissBanner() {
+    setState(() => _bannerDismissed = true);
+    try {
+      web.window.localStorage.setItem(
+          _kBannerDismissKey, DateTime.now().toIso8601String());
+    } catch (_) {}
+  }
+
+  bool get _showAddressBanner => _address.isEmpty && !_bannerDismissed;
 
   String get _greeting {
     final h = DateTime.now().hour;
@@ -328,6 +364,58 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               constraints: const BoxConstraints(maxWidth: 560),
               child:
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+                // ── Address nudge banner ─────────────────────────────────
+                if (_showAddressBanner) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: AppColors.accent.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Icon(Icons.location_on_outlined,
+                          size: 18, color: AppColors.accent),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          Text('Add your delivery address so ordering is faster.',
+                              style: AppTextStyles.bodySmall
+                                  .copyWith(color: AppColors.text)),
+                          const SizedBox(height: 6),
+                          TextButton(
+                            onPressed: () {
+                              CustomerProfileScreen.requestAddressFocus();
+                              widget.onProfile?.call();
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: AppColors.accent,
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: const Text('Add address',
+                                style: TextStyle(
+                                    fontSize: 13, fontWeight: FontWeight.w600)),
+                          ),
+                        ]),
+                      ),
+                      IconButton(
+                        onPressed: _dismissBanner,
+                        icon: Icon(Icons.close, size: 16, color: AppColors.muted),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        tooltip: 'Dismiss',
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(height: 14),
+                ],
 
                 // ── Hero banner ──────────────────────────────────────────
                 Container(

@@ -56,6 +56,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         onTrackOrder: () => setState(() => _selectedIndex = 4),
         onRewards:    () => setState(() => _selectedIndex = 5),
         onMessage:    () => setState(() => _selectedIndex = 6),
+        onProfile:    () => setState(() => _selectedIndex = _profileIndex),
       ),
       CustomerOrderScreen(
         onTrackOrder: () => setState(() => _selectedIndex = 4),
