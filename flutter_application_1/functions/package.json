@@ -12,7 +12,7 @@
     "test:rules": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx/esm node_modules/mocha/bin/mocha.js --timeout 15000 test/rules.test.ts\""
   },
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "main": "lib/index.js",
   "dependencies": {
