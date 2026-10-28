@@ -798,6 +798,71 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   },
                 ),
 
+                // ── Water quality & permits ────────────────────────────
+                StreamBuilder<DocumentSnapshot>(
+                  stream: FirestoreService.streamTrust(),
+                  builder: (ctx, snap) {
+                    if (!snap.hasData) return const SizedBox.shrink();
+                    final data = snap.data!.data() as Map<String, dynamic>? ?? {};
+                    const labels = <String, String>{
+                      'tdsLevel':       'TDS Level',
+                      'phLevel':        'pH Level',
+                      'turbidity':      'Turbidity',
+                      'permitNo':       'Sanitary Permit No.',
+                      'permitExpiry':   'Permit Expiry',
+                      'lastInspection': 'Last DOH Inspection',
+                      'certNotes':      'Certification Notes',
+                    };
+                    final rows = [
+                      for (final e in labels.entries)
+                        if ((data[e.key] as String? ?? '').trim().isNotEmpty)
+                          (e.value, (data[e.key] as String).trim()),
+                    ];
+                    if (rows.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionLabel('Water Quality & Permits'),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(children: [
+                            for (int i = 0; i < rows.length; i++) ...[
+                              if (i > 0) Divider(height: 14, color: AppColors.border),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 5,
+                                    child: Text(rows[i].$1,
+                                        style: AppTextStyles.bodySmall.copyWith(
+                                            color: AppColors.muted)),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    flex: 7,
+                                    child: Text(rows[i].$2,
+                                        style: AppTextStyles.bodySmall.copyWith(
+                                            color: AppColors.text,
+                                            fontWeight: FontWeight.w600)),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ]),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
+                    );
+                  },
+                ),
+
                 // ── Business hours ─────────────────────────────────────
                 _sectionLabel('Business Hours'),
                 const SizedBox(height: 10),

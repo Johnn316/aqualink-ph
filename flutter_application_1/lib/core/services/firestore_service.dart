@@ -1185,6 +1185,17 @@ class FirestoreService {
       setConfigAudited('config/faq', {'items': items},
           action: 'update', what: 'FAQ');
 
+  // ── Trust / Water Quality & Permits ────────────────────────────────────────
+
+  /// Live stream of the config/trust document.
+  static Stream<DocumentSnapshot> streamTrust() =>
+      _db.doc('config/trust').snapshots();
+
+  /// Saves water quality / permit fields (admin only).
+  static Future<void> saveTrust(Map<String, String> fields) =>
+      setConfigAudited('config/trust', fields,
+          action: 'update', what: 'Water Quality & Permits');
+
   // ── SMS ────────────────────────────────────────────────────────────────────
 
   /// Live stream of the config/sms document — used to gate SMS UI everywhere.
