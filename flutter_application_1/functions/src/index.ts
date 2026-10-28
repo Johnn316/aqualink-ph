@@ -132,14 +132,17 @@ export const notifyCustomerSms = onCall(
       throw new HttpsError('permission-denied', 'Only admin or staff can send SMS.');
     }
 
+    const configSnap2     = await db.doc('config/sms').get();
+    const smsConfig2      = (configSnap2.data() ?? {}) as Record<string, unknown>;
+    const demoMode2       = (smsConfig2['demoMode'] as boolean) ?? true;
+    const maxManualPerDay = (smsConfig2['maxManualPerDay'] as number) ?? 200;
     const today           = new Date().toISOString().split('T')[0];
     const staffLimitRef   = db.doc(`smsManualLimit/${request.auth.uid}_${today}`);
-    const staffLimitSnap  = await staffLimitRef.get();
-    const staffSentToday  = (staffLimitSnap.data()?.['count'] as number) ?? 0;
-    if (staffSentToday >= 30) {
+    const staffSentToday  = demoMode2 ? 0 : ((await staffLimitRef.get()).data()?.['count'] as number) ?? 0;
+    if (!demoMode2 && staffSentToday >= maxManualPerDay) {
       throw new HttpsError(
         'resource-exhausted',
-        'Daily manual SMS limit (30) reached. Try again tomorrow.',
+        `Daily manual SMS limit (${maxManualPerDay}) reached. Try again tomorrow.`,
       );
     }
 
@@ -161,6 +164,25 @@ export const notifyCustomerSms = onCall(
     }
 
     return { success: true, smsSent: result.sent, reason: result.reason };
+  },
+);
+
+// ── Callable: fetch UniSMS credit balance ────────────────────────────────────
+export const getSmsCredits = onCall(
+  { secrets: [uniSmsKey], region: 'asia-southeast1', maxInstances: 3, timeoutSeconds: 15 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Authentication required.');
+    }
+    const db       = getFirestore();
+    const userSnap = await db.collection('users').doc(request.auth.uid).get();
+    const role     = userSnap.data()?.['role'] as string | undefined;
+    if (role !== 'admin' && role !== 'staff') {
+      throw new HttpsError('permission-denied', 'Only admin or staff can check credits.');
+    }
+    const { fetchUniSmsCredits } = await import('./sms');
+    const credits = await fetchUniSmsCredits(uniSmsKey.value());
+    return { credits };
   },
 );
 

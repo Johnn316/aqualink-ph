@@ -4,28 +4,28 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 // Status values that have SMS templates (mirrors resolveStatusKey in sms.ts).
 const _smsStatusKeys = <String, String>{
+  'Confirmed':             'confirmed',
   'On the Way to Pick Up': 'onTheWayToPickUp',
   'Ready for Pickup':      'readyForPickup',
   'Delivered':             'delivered',
+  'Picked Up':             'delivered',
   // 'In Transit' is category-aware — handled separately below.
 };
 
 // Mirrors FALLBACK_TEMPLATES in sms.ts — keep in sync.
 const _smsFallbacks = <String, String>{
+  'confirmed':
+    "Edelycalie: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
   'onTheWayToPickUp':
-    'Hi {{firstName}}, your AquaLink driver is on the way to pick up your gallon for {{orderId}}.',
+    'Edelycalie: Our rider is on the way to pick up your gallons for {{orderId}}.',
   'inTransit':
-    'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. '
-    'Driver is heading to your location.',
+    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
   'inTransitRefill':
-    "Hi {{firstName}}, your refilled AquaLink gallon {{orderId}} is on its way back. "
-    "We'll be there shortly.",
+    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
   'readyForPickup':
-    'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup '
-    'at the station. See you soon!',
+    'Edelycalie: Order {{orderId}} is ready for pickup at the station.',
   'delivered':
-    'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. '
-    'Thank you for choosing AquaLink.',
+    'Edelycalie: Order {{orderId}} completed. Thank you!',
 };
 
 /// Builds the SMS preview text that the Cloud Function would send for this
@@ -45,14 +45,11 @@ String? buildSmsPreview(OrderModel o, Map<String, dynamic> smsConfig) {
   final template  = (templates[statusKey] as String?) ?? _smsFallbacks[statusKey] ?? '';
   if (template.isEmpty) return null;
 
-  final nameParts  = o.customerName.split(' ');
-  final firstName  = nameParts.isNotEmpty && nameParts.first.isNotEmpty
-      ? nameParts.first
-      : 'Customer';
-  final displayId  = 'ORD-${o.id!.substring(0, 6).toUpperCase()}';
+  final displayId = 'ORD-${o.id!.substring(0, 6).toUpperCase()}';
+  final amountStr = o.amount.toStringAsFixed(0);
 
-  final senderRaw      = (smsConfig['senderId'] as String?) ?? 'Unisoft';
-  final senderLower    = senderRaw.trim().toLowerCase();
+  final senderRaw       = (smsConfig['senderId'] as String?) ?? 'Unisoft';
+  final senderLower     = senderRaw.trim().toLowerCase();
   final senderIsDefault =
       senderLower.isEmpty || senderLower == 'unisoft' || senderLower == 'system';
   final linksEnabled =
@@ -63,8 +60,10 @@ String? buildSmsPreview(OrderModel o, Map<String, dynamic> smsConfig) {
       : ' Check status on the AquaLink website.';
 
   return template
-      .replaceAll('{{firstName}}', firstName)
+      .replaceAll('{{firstName}}', '')
       .replaceAll('{{orderId}}', displayId)
+      .replaceAll('{{amount}}', amountStr)
+      .replaceAll('{{unpaidLine}}', '')
     + reminder;
 }
 
@@ -77,9 +76,12 @@ enum SmsOutcome { sent, notSent, failed }
 // Reason codes stored in errorMessage that indicate an intentional skip.
 const _skipCodes = {
   'invalid_phone',
-  'rate_limit_exceeded',
-  'per_order_limit_reached',
-  'network_not_supported',  // may appear in older log entries
+  'limit_daily',
+  'limit_order',
+  'event_disabled',
+  'rate_limit_exceeded',      // legacy — kept for old log entries
+  'per_order_limit_reached',  // legacy — kept for old log entries
+  'network_not_supported',
 };
 
 /// Classifies an smsLog document into SENT / NOT SENT / FAILED.
@@ -121,17 +123,18 @@ String smsOutcomeLabel(SmsOutcome outcome) => switch (outcome) {
 /// Never shows raw reason codes.
 String smsBlockReason(String? reason) {
   return switch (reason) {
-    'per_order_limit_reached' =>
-        'Limit reached — this order has already received 2 SMS messages.',
-    'rate_limit_exceeded' =>
-        'Daily limit reached for this phone number.',
-    'network_not_supported' =>
+    'limit_order'             => 'Per-order limit reached for this order.',
+    'limit_daily'             => 'Daily limit reached for this phone number.',
+    'per_order_limit_reached' => 'Per-order limit reached for this order.',   // legacy
+    'rate_limit_exceeded'     => 'Daily limit reached for this phone number.', // legacy
+    'event_disabled'          => 'This SMS event is disabled in settings.',
+    'disabled'                => 'SMS notifications are currently disabled.',
+    'sms_disabled'            => 'SMS notifications are currently disabled.',  // legacy
+    'network_not_supported'   =>
         'Network not supported. Globe and DITO only with default Sender ID.',
     'invalid_phone'     => 'Invalid or missing phone number.',
-    'sms_disabled'      => 'SMS notifications are currently disabled.',
     'no_template'       => 'No SMS template for the current order status.',
-    'idempotency_guard' =>
-        'Auto-trigger already attempted for this status.',
+    'idempotency_guard' => 'Auto-trigger already attempted for this status.',
     _ => reason ?? 'SMS was not sent.',
   };
 }

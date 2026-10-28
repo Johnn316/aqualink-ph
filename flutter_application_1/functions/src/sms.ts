@@ -2,62 +2,49 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions/v2';
 import axios from 'axios';
 
-// Maps Firestore status values → template keys stored in config/sms.templates.
-// 'In Transit' and 'Delivered' are NOT in this map — they are category-aware.
+// Direct status → template key (non-category-aware).
 const STATUS_KEY: Record<string, string> = {
+  'Confirmed':             'confirmed',
   'On the Way to Pick Up': 'onTheWayToPickUp',
   'Ready for Pickup':      'readyForPickup',
 };
 
-// Resolved per-flow:
-//   New Gallon delivery  → In Transit (inTransit)    + Delivered
-//   Refill delivery      → On the Way to Pick Up     + In Transit (inTransitRefill)
-//                          (Delivered is intentionally skipped — no SMS for final step)
-//   Walk-in / Pick-up    → Ready for Pickup only
+// Category-aware resolution for In Transit, Delivered, Picked Up.
 function resolveStatusKey(
   status: string,
   orderData: Record<string, unknown>,
 ): string | null {
   const cat  = (orderData['orderCategory'] as string) ?? 'New Gallon';
-  const type = (orderData['type']          as string) ?? 'Delivery';
   if (status === 'In Transit') {
     return cat === 'Refill' ? 'inTransitRefill' : 'inTransit';
   }
-  if (status === 'Delivered') {
-    // Refill+Delivery customers already received an 'inTransitRefill' SMS.
-    // Skipping 'Delivered' avoids wasteful "Not sent" log entries.
-    if (cat === 'Refill' && type === 'Delivery') return null;
+  if (status === 'Delivered' || status === 'Picked Up') {
     return 'delivered';
   }
   return STATUS_KEY[status] ?? null;
 }
 
-// No emojis, no URLs.
-// All verified ≤154 chars with 15-char name + worst-case " Amt: P3,500" (12) + short reminder (38).
+// GSM-7, under 160 chars (checked with worst-case values + reminder suffix).
+// {{orderId}} = ORD-ABCDEF (10), {{amount}} = 3500 (4), {{unpaidLine}} = 0 or " Balance due: P3500" (18)
 const FALLBACK_TEMPLATES: Record<string, string> = {
+  confirmed:
+    "Edelycalie: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
   onTheWayToPickUp:
-    'Hi {{firstName}}, our rider is on the way to pick up your empty gallons for order {{orderId}}. Please prepare them.',
+    'Edelycalie: Our rider is on the way to pick up your gallons for {{orderId}}.',
   inTransit:
-    'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. ' +
-    'Driver is heading to your location.',
+    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
   inTransitRefill:
-    'Hi {{firstName}}, your refilled AquaLink gallon {{orderId}} is on its way back. ' +
-    "We'll be there shortly.",
+    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
   readyForPickup:
-    'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup ' +
-    'at the station. See you soon!',
+    'Edelycalie: Order {{orderId}} is ready for pickup at the station.',
   delivered:
-    'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. ' +
-    'Thank you for choosing AquaLink.',
+    'Edelycalie: Order {{orderId}} completed. Thank you!{{unpaidLine}}',
 };
 
 // Philippine Smart/TNT/Sun prefixes in E.164 (+639XX → check chars [3..5]).
-// UniSMS default Sender ID (Unisoft) supports Globe and DITO only.
 const SMART_TNT_SUN_PREFIXES = new Set([
-  // Smart / TNT
   '908','910','911','912','913','914','918','919','920','921',
   '928','929','930','938','939','940','942','946','947','948','949','998','999',
-  // Sun (now under Smart/PLDT)
   '922','923','924','925','931','932','933','934','944',
 ]);
 
@@ -71,7 +58,6 @@ export function normalizePhone(raw: string): string | null {
 }
 
 function isSmartTntSun(phone: string): boolean {
-  // phone = '+639XXXXXXXXX' → prefix is phone[3..5], e.g. '+639181234567' → '918'
   return phone.length >= 6 && SMART_TNT_SUN_PREFIXES.has(phone.substring(3, 6));
 }
 
@@ -79,10 +65,18 @@ function shortId(docId: string): string {
   return 'ORD-' + docId.substring(0, 6).toUpperCase();
 }
 
-function fillTemplate(template: string, firstName: string, orderId: string): string {
+function fillTemplate(
+  template: string,
+  orderId: string,
+  amount: string,
+  unpaidLine: string,
+): string {
+  // {{firstName}} kept for backward-compat with admin-set custom templates.
   return template
-    .replace(/\{\{firstName\}\}/g, firstName)
-    .replace(/\{\{orderId\}\}/g, orderId);
+    .replace(/\{\{orderId\}\}/g, orderId)
+    .replace(/\{\{amount\}\}/g, amount)
+    .replace(/\{\{unpaidLine\}\}/g, unpaidLine)
+    .replace(/\{\{firstName\}\}/g, ''); // legacy placeholder — no-op for new templates
 }
 
 export interface SendSmsOptions {
@@ -108,9 +102,7 @@ export async function sendSms(
   const statusKey = resolveStatusKey(status, orderData);
   if (!statusKey) {
     logger.info('sendSms: skip — no SMS template for this status', {
-      orderId,
-      status,
-      orderCategory: orderData['orderCategory'] ?? '(missing)',
+      orderId, status, orderCategory: orderData['orderCategory'] ?? '(missing)',
     });
     return { sent: false, reason: 'no_template' };
   }
@@ -119,36 +111,48 @@ export async function sendSms(
   const configSnap = await db.doc('config/sms').get();
   const config     = (configSnap.data() ?? {}) as Record<string, unknown>;
   if (!config['enabled']) {
-    logger.info('sendSms: skip — SMS disabled or config/sms missing', {
-      orderId,
-      statusKey,
-      configDocExists: configSnap.exists,
-      enabledValue: config['enabled'] ?? '(field missing)',
-    });
-    return { sent: false, reason: 'sms_disabled' };
+    logger.info('sendSms: skip — SMS disabled', { orderId, statusKey });
+    return { sent: false, reason: 'disabled' };
   }
+
+  // 2b. Per-event toggle (default ON when absent).
+  const events       = (config['events'] as Record<string, boolean>) ?? {};
+  const eventEnabled = events[statusKey] !== false;
+  if (!eventEnabled) {
+    logger.info('sendSms: skip — event disabled by config', { orderId, statusKey });
+    return { sent: false, reason: 'event_disabled' };
+  }
+
+  // 2c. Demo mode and limit config.
+  const demoMode           = (config['demoMode']           as boolean) ?? true;
+  const maxPerOrder        = (config['maxPerOrder']        as number)  ?? 10;
+  const maxPerNumberPerDay = (config['maxPerNumberPerDay'] as number)  ?? 100;
+
   logger.info('sendSms: config OK — proceeding', {
-    orderId,
-    statusKey,
-    senderId:     config['senderId']     ?? '(missing)',
+    orderId, statusKey, demoMode,
+    senderId:     config['senderId'] ?? '(missing)',
     linksEnabled: config['linksEnabled'] ?? false,
     manual:       options.manual,
   });
 
-  // 3. Resolve phone number: prefer customer's CURRENT contact over the order snapshot.
-  //    Falls back to the snapshot for walk-in / manual orders that have no customerId.
+  // 3. Resolve phone: prefer customer's CURRENT contact.
   const customerId = (orderData['customerId'] as string) ?? '';
   let rawPhone = (orderData['customerContact'] as string) ?? '';
+  let unpaidBalance = 0;
   if (customerId) {
     try {
       const customerSnap = await db.collection('customers').doc(customerId).get();
-      const currentContact = (customerSnap.data()?.['contact'] as string | undefined) ?? '';
+      const cd = customerSnap.data() ?? {};
+      const currentContact = (cd['contact'] as string | undefined) ?? '';
       if (currentContact) rawPhone = currentContact;
+      if (statusKey === 'delivered') {
+        unpaidBalance = (cd['unpaidBalance'] as number | undefined) ?? 0;
+      }
     } catch {
       // keep rawPhone from order snapshot
     }
   }
-  const phone    = normalizePhone(rawPhone);
+  const phone = normalizePhone(rawPhone);
   if (!phone) {
     logger.warn('sendSms: skip — invalid/missing phone', {
       orderId, statusKey, rawPhone: rawPhone || '(empty)',
@@ -165,25 +169,20 @@ export async function sendSms(
     orderId, statusKey, phoneSuffix: phone.slice(-4),
   });
 
-  // 4. Smart/TNT/Sun detection — not reachable with default Sender ID (Globe/DITO only).
+  // 4. Smart/TNT/Sun detection.
   if (isSmartTntSun(phone)) {
-    logger.info('sendSms: skip — Smart/TNT/Sun number, incompatible with default Sender ID', {
+    logger.info('sendSms: skip — Smart/TNT/Sun number', {
       orderId, statusKey, prefix: phone.substring(3, 6),
     });
     await logSms({
-      orderId, orderData, status, statusKey,
-      phone, content: '',
+      orderId, orderData, status, statusKey, phone, content: '',
       manual: options.manual, success: false,
-      errorMessage: 'Network not supported by current Sender ID (Globe/DITO only)',
-      referenceId: null, staffUid: options.staffUid,
+      errorMessage: 'network_not_supported', referenceId: null, staffUid: options.staffUid,
     });
     return { sent: false, reason: 'network_not_supported' };
   }
 
   // 5. Idempotency guard for automatic triggers (at-most-once per status per order).
-  //    NOTE: the flag is set before the send attempt. If the API call later fails,
-  //    the order will not receive another auto-trigger SMS for this status.
-  //    Staff can always resend via the manual "Notify" button, which bypasses this guard.
   if (!options.manual) {
     const alreadySent = await db.runTransaction(async (tx) => {
       const orderRef  = db.collection('orders').doc(orderId);
@@ -195,59 +194,60 @@ export async function sendSms(
       return false;
     });
     if (alreadySent) {
-      logger.info('sendSms: skip — idempotency guard: already attempted for this status', {
-        orderId, statusKey,
-        note: 'Use manual Notify button to retry regardless of this guard.',
-      });
+      logger.info('sendSms: skip — idempotency guard', { orderId, statusKey });
       return { sent: false, reason: 'idempotency_guard' };
     }
   }
 
-  // 6. Per-phone daily rate limit — at most 5 SMS per phone number per calendar day.
-  const today         = new Date().toISOString().split('T')[0];
-  const rateLimitRef  = db.doc(`smsRateLimit/${phone.replace('+', '')}_${today}`);
-  const rateLimitSnap = await rateLimitRef.get();
-  const dailyCount    = (rateLimitSnap.data()?.['count'] as number) ?? 0;
-  if (dailyCount >= 5) {
-    logger.info('sendSms: skip — per-phone daily rate limit reached', {
-      orderId, statusKey, dailyCount, today,
-    });
-    await logSms({
-      orderId, orderData, status, statusKey, phone, content: '',
-      manual: options.manual, success: false,
-      errorMessage: 'rate_limit_exceeded', referenceId: null, staffUid: options.staffUid,
-    });
-    return { sent: false, reason: 'rate_limit_exceeded' };
+  // 6. Per-phone daily rate limit (skipped in demo mode).
+  const today        = new Date().toISOString().split('T')[0];
+  const rateLimitRef = db.doc(`smsRateLimit/${phone.replace('+', '')}_${today}`);
+  let dailyCount = 0;
+  if (!demoMode) {
+    const rateLimitSnap = await rateLimitRef.get();
+    dailyCount = (rateLimitSnap.data()?.['count'] as number) ?? 0;
+    if (dailyCount >= maxPerNumberPerDay) {
+      logger.info('sendSms: skip — per-phone daily limit reached', {
+        orderId, statusKey, dailyCount, today,
+      });
+      await logSms({
+        orderId, orderData, status, statusKey, phone, content: '',
+        manual: options.manual, success: false,
+        errorMessage: 'limit_daily', referenceId: null, staffUid: options.staffUid,
+      });
+      return { sent: false, reason: 'limit_daily' };
+    }
   }
 
-  // 7. Per-order cap — at most 2 SMS per order (auto + manual combined).
-  const orderSnap = await db.collection('orders').doc(orderId).get();
-  const smsTotal  = (orderSnap.data()?.['smsTotal'] as number) ?? 0;
-  if (smsTotal >= 2) {
-    logger.info('sendSms: skip — per-order SMS cap reached', {
-      orderId, statusKey, smsTotal,
-    });
-    await logSms({
-      orderId, orderData, status, statusKey, phone, content: '',
-      manual: options.manual, success: false,
-      errorMessage: 'per_order_limit_reached', referenceId: null, staffUid: options.staffUid,
-    });
-    return { sent: false, reason: 'per_order_limit_reached' };
+  // 7. Per-order SMS cap (skipped in demo mode).
+  let smsTotal = 0;
+  if (!demoMode) {
+    const orderSnap = await db.collection('orders').doc(orderId).get();
+    smsTotal = (orderSnap.data()?.['smsTotal'] as number) ?? 0;
+    if (smsTotal >= maxPerOrder) {
+      logger.info('sendSms: skip — per-order SMS cap reached', {
+        orderId, statusKey, smsTotal,
+      });
+      await logSms({
+        orderId, orderData, status, statusKey, phone, content: '',
+        manual: options.manual, success: false,
+        errorMessage: 'limit_order', referenceId: null, staffUid: options.staffUid,
+      });
+      return { sent: false, reason: 'limit_order' };
+    }
   }
 
-  // 8. Build message content from Firestore config template or fallback,
-  //    then append the tracking reminder (with or without link per config).
+  // 8. Build message content.
   const templates = (config['templates'] as Record<string, string>) ?? {};
   const template  = templates[statusKey] ?? FALLBACK_TEMPLATES[statusKey] ?? '';
-  const firstName = ((orderData['customerName'] as string) ?? '').split(' ')[0] || 'Customer';
 
-  // sender_id: use config value (default "Unisoft"). Omit if explicitly set to "system".
+  const amount     = (orderData['amount'] as number | undefined);
+  const amountStr  = amount !== undefined ? Math.round(amount).toString() : '';
+  const unpaidLine = unpaidBalance > 0 ? ` Balance due: P${Math.round(unpaidBalance)}` : '';
+
   const senderId     = (config['senderId'] as string | undefined) ?? 'Unisoft';
   const senderLower  = senderId.trim().toLowerCase();
   const senderIsDefault = !senderLower || senderLower === 'unisoft' || senderLower === 'system';
-
-  // Links are only permitted with a registered Sender ID — UniSMS returns 422 otherwise.
-  // This mirrors _linksAllowed on the admin screen; enforce it server-side too.
   const linksEnabledRaw = (config['linksEnabled'] as boolean) ?? false;
   if (linksEnabledRaw && senderIsDefault) {
     logger.warn('sendSms: linksEnabled=true but sender is default — forcing no-link reminder', {
@@ -257,23 +257,19 @@ export async function sendSms(
   }
   const linksEnabled = linksEnabledRaw && !senderIsDefault;
   const siteUrl      = (config['siteUrl'] as string) ?? 'aqualink-ph.com';
-  // Shortened reminder keeps worst-case (base + Amt: P3,500 + reminder) ≤ 154 GSM chars.
-  const reminder = linksEnabled && siteUrl
+  const reminder     = linksEnabled && siteUrl
     ? ` Track it here: ${siteUrl}`
     : ' Check status on the AquaLink website.';
-  const content  = fillTemplate(template, firstName, shortId(orderId)) + reminder;
+  const content = fillTemplate(template, shortId(orderId), amountStr, unpaidLine) + reminder;
 
   logger.info('sendSms: sending', {
     orderId, statusKey,
     senderId: senderId !== 'system' ? senderId : '(omitted)',
     contentLength: content.length,
-    dailyCount,
-    smsTotal,
+    demoMode, dailyCount, smsTotal,
   });
 
   // 9. Call UniSMS API.
-  //    Confirmed field names from UniSMS docs: recipient, content, sender_id.
-  //    Auth: HTTP Basic, secret key as username, empty password.
   let success      = false;
   let errorMessage: string | null = null;
   let referenceId:  string | null = null;
@@ -305,7 +301,7 @@ export async function sendSms(
     });
   }
 
-  // 10. Append an immutable audit log entry.
+  // 10. Audit log.
   await logSms({
     orderId, orderData, status, statusKey, phone, content,
     manual: options.manual, success, errorMessage, referenceId, staffUid: options.staffUid,
@@ -320,6 +316,26 @@ export async function sendSms(
   }
 
   return { sent: success, reason: success ? null : errorMessage };
+}
+
+// Credits check — called by getSmsCredits callable in index.ts.
+export async function fetchUniSmsCredits(apiKey: string): Promise<number | null> {
+  try {
+    const response = await axios.get('https://unismsapi.com/api/balance', {
+      auth:    { username: apiKey, password: '' },
+      timeout: 8_000,
+    });
+    // Accept { balance: N }, { credits: N }, or { data: { balance: N } }
+    const d = response.data as Record<string, unknown>;
+    const credits =
+      (d['balance']           as number | undefined) ??
+      (d['credits']           as number | undefined) ??
+      ((d['data'] as Record<string, unknown> | undefined)?.['balance'] as number | undefined) ??
+      null;
+    return credits;
+  } catch {
+    return null;
+  }
 }
 
 interface LogParams {

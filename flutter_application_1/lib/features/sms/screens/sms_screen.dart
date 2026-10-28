@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -146,6 +147,9 @@ class _SmsLogTabState extends State<_SmsLogTab> {
   SmsOutcome? _filter; // null = All
   final _scrollCtrl = ScrollController();
   late final Stream<QuerySnapshot> _stream;
+  int?  _credits;
+  bool  _creditsLoading = false;
+  bool  _demoMode       = false;
 
   @override
   void initState() {
@@ -158,6 +162,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
         .orderBy('sentAt', descending: true)
         .limit(500)
         .snapshots();
+    _fetchCreditsAndMode();
   }
 
   @override
@@ -172,6 +177,134 @@ class _SmsLogTabState extends State<_SmsLogTab> {
       _scrollCtrl.animateTo(0,
           duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
     }
+  }
+
+  Future<void> _fetchCreditsAndMode() async {
+    setState(() => _creditsLoading = true);
+    try {
+      final configSnap = await _db.doc('config/sms').get();
+      final data = configSnap.data() ?? {};
+      final demo = data['demoMode'] as bool? ?? true;
+      int? credits;
+      try {
+        final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+            .httpsCallable('getSmsCredits');
+        final result = await fn.call();
+        final Map<dynamic, dynamic> d2 = result.data;
+        credits = (d2['credits'] as num?)?.toInt();
+      } catch (_) {
+        // credits unavailable — non-fatal
+      }
+      if (mounted) {
+        setState(() {
+          _demoMode       = demo;
+          _credits        = credits;
+          _creditsLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _creditsLoading = false);
+    }
+  }
+
+  Widget _statusBar(bool compact) {
+    if (_creditsLoading) return const SizedBox.shrink();
+    final lowCredits = _credits != null && _credits! < 100;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, compact ? 8 : 10),
+          child: Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _demoMode
+                    ? AppColors.accent.withValues(alpha: 0.08)
+                    : AppColors.surface2,
+                border: Border.all(
+                  color: _demoMode
+                      ? AppColors.accent.withValues(alpha: 0.4)
+                      : AppColors.border,
+                ),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(
+                  _demoMode ? Icons.science_outlined : Icons.shield_outlined,
+                  size: 11,
+                  color: _demoMode ? AppColors.accent : AppColors.muted,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  _demoMode ? 'Demo mode: no limits' : 'Limits active',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: _demoMode ? AppColors.accent : AppColors.muted,
+                      fontWeight: FontWeight.w500),
+                ),
+              ]),
+            ),
+            if (_credits != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: lowCredits
+                      ? AppColors.warn.withValues(alpha: 0.10)
+                      : AppColors.surface2,
+                  border: Border.all(
+                    color: lowCredits
+                        ? AppColors.warn.withValues(alpha: 0.4)
+                        : AppColors.border,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.sms_outlined, size: 11,
+                      color: lowCredits ? AppColors.warn : AppColors.muted),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$_credits UniSMS credits',
+                    style: TextStyle(
+                        fontSize: 11,
+                        color: lowCredits ? AppColors.warn : AppColors.muted,
+                        fontWeight: FontWeight.w500),
+                  ),
+                ]),
+              ),
+            ],
+          ]),
+        ),
+        if (lowCredits)
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, compact ? 8 : 10),
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.warn.withValues(alpha: 0.08),
+                border: Border.all(
+                    color: AppColors.warn.withValues(alpha: 0.35)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(children: [
+                Icon(Icons.warning_amber_outlined,
+                    size: 14, color: AppColors.warn),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'UniSMS credits are low ($_credits remaining). '
+                    'Top up to ensure delivery.',
+                    style: TextStyle(
+                        fontSize: 12, color: AppColors.warn, height: 1.4),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+      ],
+    );
   }
 
   void _showMessageDialog(
@@ -368,6 +501,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             ),
           ),
 
+          _statusBar(isPhone),
           // Table or cards
           Expanded(
             child: isPhone
@@ -871,6 +1005,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
   final  _siteUrlCtrl  = TextEditingController(text: 'aqualink-ph.com');
 
   final Map<String, TextEditingController> _tplCtrl = {
+    'confirmed':        TextEditingController(),
     'onTheWayToPickUp': TextEditingController(),
     'inTransitRefill':  TextEditingController(),
     'inTransit':        TextEditingController(),
@@ -882,30 +1017,43 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
   bool _dirty  = false;
   bool _loaded = false;
 
+  bool              _demoMode           = true;
+  int               _maxPerOrder        = 10;
+  int               _maxPerNumberPerDay = 100;
+  int               _maxManualPerDay    = 200;
+  Map<String, bool> _events             = {};
+
   static const _tplLabels = {
+    'confirmed':        'Confirmed               (all orders)',
     'onTheWayToPickUp': 'On the Way to Pick Up  (Refill #1)',
     'inTransitRefill':  'In Transit — Refill     (Refill #2)',
     'inTransit':        'In Transit — New Gallon (Delivery #2)',
     'readyForPickup':   'Ready for Pickup        (Walk-in #1)',
-    'delivered':        'Delivered               (Delivery #2)',
+    'delivered':        'Delivered / Picked Up',
+  };
+
+  static const _eventLabels = <String, String>{
+    'confirmed':        'Confirmed',
+    'onTheWayToPickUp': 'On the Way to Pick Up',
+    'inTransit':        'In Transit (New Gallon)',
+    'inTransitRefill':  'In Transit (Refill)',
+    'readyForPickup':   'Ready for Pickup',
+    'delivered':        'Delivered / Picked Up',
   };
 
   static const _defaultTemplates = {
+    'confirmed':
+        "Edelycalie: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
     'onTheWayToPickUp':
-        'Hi {{firstName}}, your AquaLink driver is on the way to pick up '
-        'your gallon for {{orderId}}.',
+        'Edelycalie: Our rider is on the way to pick up your gallons for {{orderId}}.',
     'inTransitRefill':
-        'Hi {{firstName}}, your refilled AquaLink gallon {{orderId}} is on '
-        "its way back. We'll be there shortly.",
+        'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
     'inTransit':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} is on its way. '
-        'Driver is heading to your location.',
+        'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
     'readyForPickup':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} is ready for pickup '
-        'at the station. See you soon!',
+        'Edelycalie: Order {{orderId}} is ready for pickup at the station.',
     'delivered':
-        'Hi {{firstName}}, your AquaLink order {{orderId}} has been delivered. '
-        'Thank you for choosing AquaLink.',
+        'Edelycalie: Order {{orderId}} completed. Thank you!',
   };
 
   @override
@@ -920,9 +1068,17 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
         _senderId     = data['senderId']     as String? ?? 'system';
         _linksEnabled = data['linksEnabled'] as bool?   ?? false;
         _siteUrlCtrl.text = data['siteUrl'] as String? ?? 'aqualink-ph.com';
+        _demoMode           = data['demoMode']           as bool? ?? true;
+        _maxPerOrder        = (data['maxPerOrder']        as num?)?.toInt() ?? 10;
+        _maxPerNumberPerDay = (data['maxPerNumberPerDay'] as num?)?.toInt() ?? 100;
+        _maxManualPerDay    = (data['maxManualPerDay']    as num?)?.toInt() ?? 200;
+        final eventsRaw = data['events'] as Map<String, dynamic>? ?? {};
+        _events = {
+          for (final k in _eventLabels.keys) k: eventsRaw[k] as bool? ?? true,
+        };
         for (final key in _tplCtrl.keys) {
           _tplCtrl[key]!.text =
-              (templates[key] as String?) ?? _defaultTemplates[key]!;
+              (templates[key] as String?) ?? _defaultTemplates[key] ?? '';
         }
         _loaded = true;
         _dirty  = false;
@@ -954,14 +1110,19 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
         for (final e in _tplCtrl.entries) e.key: e.value.text.trim(),
       };
       await FirebaseFirestore.instance.doc('config/sms').set({
-        'enabled':      _enabled,
-        'senderId':     _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
-        'linksEnabled': _linksEnabled && _linksAllowed,
-        'siteUrl':      _siteUrlCtrl.text.trim().isEmpty
+        'enabled':            _enabled,
+        'demoMode':           _demoMode,
+        'maxPerOrder':        _maxPerOrder,
+        'maxPerNumberPerDay': _maxPerNumberPerDay,
+        'maxManualPerDay':    _maxManualPerDay,
+        'events':             _events,
+        'senderId':           _senderId.trim().isEmpty ? 'system' : _senderId.trim(),
+        'linksEnabled':       _linksEnabled && _linksAllowed,
+        'siteUrl':            _siteUrlCtrl.text.trim().isEmpty
             ? 'aqualink-ph.com'
             : _siteUrlCtrl.text.trim(),
-        'templates': templates,
-        'updatedAt': FieldValue.serverTimestamp(),
+        'templates':  templates,
+        'updatedAt':  FieldValue.serverTimestamp(),
       });
       if (mounted) {
         setState(() { _saving = false; _dirty = false; });
@@ -1048,6 +1209,92 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
           ),
           const SizedBox(height: 16),
 
+          // ── Demo Mode ──────────────────────────────────────────────
+          _card(
+            child: Row(children: [
+              Expanded(child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Demo Mode',
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14)),
+                const SizedBox(height: 4),
+                Text(
+                  _demoMode
+                      ? 'ON — per-order and per-number limits are skipped'
+                      : 'OFF — limits enforced (see below)',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12),
+                ),
+              ])),
+              Switch(
+                value: _demoMode,
+                activeThumbColor: AppColors.accent,
+                onChanged: (v) {
+                  setState(() => _demoMode = v);
+                  _markDirty();
+                },
+              ),
+            ]),
+          ),
+          const SizedBox(height: 16),
+
+          // ── Rate limits (only when demo mode is OFF) ───────────────
+          if (!_demoMode) ...[
+            _card(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _sectionLabel('Rate Limits'),
+                const SizedBox(height: 12),
+                _limitRow('Max SMS per order', _maxPerOrder,
+                    (v) { setState(() { _maxPerOrder = v; _dirty = true; }); }),
+                const SizedBox(height: 10),
+                _limitRow('Max SMS per number / day', _maxPerNumberPerDay,
+                    (v) { setState(() { _maxPerNumberPerDay = v; _dirty = true; }); }),
+                const SizedBox(height: 10),
+                _limitRow('Max manual SMS per staff / day', _maxManualPerDay,
+                    (v) { setState(() { _maxManualPerDay = v; _dirty = true; }); }),
+              ]),
+            ),
+            const SizedBox(height: 16),
+          ],
+
+          // ── Per-event toggles ──────────────────────────────────────
+          _card(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              _sectionLabel('Event Toggles'),
+              const SizedBox(height: 8),
+              Text(
+                'Disable individual events to skip SMS for that status.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+              const SizedBox(height: 12),
+              ..._eventLabels.entries.map((e) {
+                final key     = e.key;
+                final label   = e.value;
+                final enabled = _events[key] ?? true;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    Expanded(child: Text(label,
+                        style: TextStyle(
+                            fontSize: 13, color: AppColors.text))),
+                    Switch(
+                      value: enabled,
+                      activeThumbColor: AppColors.accent,
+                      onChanged: (v) {
+                        setState(() => _events = { ..._events, key: v });
+                        _markDirty();
+                      },
+                    ),
+                  ]),
+                );
+              }),
+            ]),
+          ),
+          const SizedBox(height: 16),
+
           // ── Sender ID ──────────────────────────────────────────────
           _card(
             child: Column(
@@ -1082,7 +1329,8 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
           _sectionLabel('Message Templates'),
           const SizedBox(height: 4),
           Text(
-            'Use {{firstName}} and {{orderId}} as placeholders. '
+            'Placeholders: {{orderId}}, {{amount}} (order total), '
+            '{{unpaidLine}} (shows balance only when > 0). '
             'A tracking reminder is appended automatically.',
             style: TextStyle(fontSize: 12, color: AppColors.muted),
           ),
@@ -1128,11 +1376,11 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
       Expanded(
         child: Text(
           'Texts are sent automatically when an order reaches '
-          'On the Way to Pick Up, In Transit, Ready for Pickup, '
-          'or Delivered status. '
-          'Limits: 2 SMS per order, 5 per phone number per day. '
-          'Staff can also send manual SMS from the order detail '
-          '(subject to limits).',
+          'Confirmed, On the Way to Pick Up, In Transit, Ready for Pickup, '
+          'or Delivered / Picked Up status. '
+          'When Demo Mode is ON, only the master switch and UniSMS credits '
+          'can block a send. When OFF, per-order and per-number limits apply. '
+          'Staff can also send manual SMS from the order detail.',
           style: TextStyle(
               fontSize: 12, color: AppColors.text2, height: 1.5),
         ),
@@ -1215,6 +1463,28 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
         ],
       ]),
     );
+  }
+
+  Widget _limitRow(
+      String label, int value, void Function(int) onChanged) {
+    return Row(children: [
+      Expanded(child: Text(label,
+          style: TextStyle(fontSize: 13, color: AppColors.text))),
+      SizedBox(
+        width: 80,
+        child: TextField(
+          controller: TextEditingController(text: value.toString()),
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 13, color: AppColors.text),
+          decoration: _inputDec(hint: ''),
+          onChanged: (v) {
+            final n = int.tryParse(v);
+            if (n != null && n > 0) onChanged(n);
+          },
+        ),
+      ),
+    ]);
   }
 
   Widget _card({required Widget child}) => Container(
