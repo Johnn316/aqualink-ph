@@ -1,6 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_application_1/core/services/audit_service.dart';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/models/staff_role.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -25,6 +32,13 @@ class AdminManageStaffScreen extends StatefulWidget {
 }
 
 class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
+  // 10 accounts per page.
+  final _staffPager =
+      LocalPager<QueryDocumentSnapshot<Map<String, dynamic>>>(pageSize: 10);
+  void _onStaffPage() {
+    if (mounted) setState(() {});
+  }
+
   final Set<String> _busyUids = {};
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _stream;
 
@@ -32,6 +46,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _staffPager.addListener(_onStaffPage);
     _stream = FirebaseFirestore.instance
         .collection('users')
         .where('role', whereIn: ['staff', 'admin'])
@@ -41,6 +56,8 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _staffPager.removeListener(_onStaffPage);
+    _staffPager.dispose();
     super.dispose();
   }
 
@@ -65,11 +82,102 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     if (!ok) return;
     setState(() => _busyUids.add(uid));
     try {
-      await FirebaseFirestore.instance
-          .collection('users').doc(uid)
-          .update({'role': next});
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'role': next});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'role_change', targetType: 'staff', targetId: uid,
+          summary: 'Changed role from ${_cap(currentRole)} to ${_cap(next)}',
+          before: 'role: $currentRole', after: 'role: $next'));
+      await batch.commit();
     } catch (e) {
       _snack('Failed to change role: ${friendlyError(e)}', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
+    }
+  }
+
+  /// Staff role (Cashier / Rider / Refiller / Staff (all)): limits screens
+  /// and actions; firestore.rules enforces the key boundaries.
+  Future<void> _setStaffRole(String uid, String name, String current) async {
+    var picked = current;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Staff role · $name',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: RadioGroup<String>(
+            groupValue: picked,
+            onChanged: (v) => setS(() => picked = v!),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final r in StaffRole.values)
+                RadioListTile<String>(
+                  value: r,
+                  title: Text(r, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: Text(StaffRole.describe(r), style: const TextStyle(fontSize: 12)),
+                ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      )),
+    );
+    if (ok != true || picked == current) return;
+    setState(() => _busyUids.add(uid));
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'staffRole': picked});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'role_change', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: 'Changed $name\'s staff role from $current to $picked',
+          before: 'staffRole: $current', after: 'staffRole: $picked'));
+      await batch.commit();
+      _snack('$name is now $picked. They see the change at their next sign-in.', AppColors.accent2);
+    } catch (e) {
+      _snack('Failed to change staff role: ${friendlyError(e)}', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
+    }
+  }
+
+  /// "Chrome on Windows · Oct 28, 9:41 AM" (newest login wins — one device).
+  Widget _lastActive(Map<String, dynamic> d, Timestamp? added) {
+    final device = d['sessionDevice'] as String?;
+    final at = (d['lastActiveAt'] as Timestamp?)?.toDate();
+    final revoked = (d['activeSessionId'] as String? ?? '').startsWith('revoked-');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(at == null ? 'Never signed in' : fmtDateTime(at),
+          style: TextStyle(fontSize: 13, color: AppColors.text2)),
+      Text(revoked ? 'Signed out everywhere' : (device ?? (added != null ? 'Added ${_fmtDate(added)}' : '—')),
+          style: TextStyle(fontSize: 12, color: AppColors.muted), overflow: TextOverflow.ellipsis),
+    ]);
+  }
+
+  Future<void> _signOutEverywhere(String uid, String name) async {
+    final ok = await _confirm(
+      title: 'Sign out everywhere',
+      body: 'Sign $name out on every device now? They can sign in again with their password.',
+      action: 'Sign out',
+      color: AppColors.warn,
+    );
+    if (!ok) return;
+    setState(() => _busyUids.add(uid));
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid),
+          SessionService.revokeFields());
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'sign_out_everywhere', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: 'Signed $name out on every device'));
+      await batch.commit();
+      _snack('$name was signed out everywhere.', AppColors.accent2);
+    } catch (e) {
+      _snack('Failed: ${friendlyError(e)}', AppColors.danger);
     } finally {
       if (mounted) setState(() => _busyUids.remove(uid));
     }
@@ -93,9 +201,13 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     if (_busyUids.contains(uid)) return;
     setState(() => _busyUids.add(uid));
     try {
-      await FirebaseFirestore.instance
-          .collection('users').doc(uid)
-          .update({'active': makeActive});
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'active': makeActive});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'staff_status', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: '${makeActive ? 'Reactivated' : 'Deactivated'} $name',
+          before: 'active: ${!makeActive}', after: 'active: $makeActive'));
+      await batch.commit();
     } catch (e) {
       _snack('Failed to update account: ${friendlyError(e)}', AppColors.danger);
     } finally {
@@ -334,9 +446,15 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         (d.data()['active'] as bool? ?? true))
                     .length;
 
-                return isPhone
-                    ? _phoneCards(docs, adminUid, activeAdminCount)
-                    : _desktopTable(docs, adminUid, activeAdminCount);
+                _staffPager.setItems(docs);
+                final pageDocs = _staffPager.items;
+                return Column(children: [
+                  Expanded(child: isPhone
+                      ? _phoneCards(pageDocs, adminUid, activeAdminCount)
+                      : _desktopTable(pageDocs, adminUid, activeAdminCount)),
+                  if (_staffPager.pageCount > 1)
+                    PageNav(pager: _staffPager, label: 'accounts'),
+                ]);
               },
             ),
           ),
@@ -380,7 +498,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                 _colHdr('Email', flex: 28),
                 _colHdr('Role', flex: 12),
                 _colHdr('Status', flex: 12),
-                _colHdr('Added', flex: 16),
+                _colHdr('Last active', flex: 16),
                 Expanded(flex: 8, child: const SizedBox()), // actions column
               ]),
             ),
@@ -480,18 +598,17 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         // Role chip (12 %)
         Expanded(
           flex: 12,
-          child: _roleBadge(role),
+          child: _roleBadge(role, d['staffRole'] as String?),
         ),
         // Status chip (12 %)
         Expanded(
           flex: 12,
           child: _statusBadge(active),
         ),
-        // Added date (16 %)
+        // Last active device / time (16 %)
         Expanded(
           flex: 16,
-          child: Text(_fmtDate(ts),
-              style: TextStyle(fontSize: 14, color: AppColors.text2)),
+          child: _lastActive(d, ts),
         ),
         // Actions ⋮ (8 %)
         Expanded(
@@ -504,6 +621,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         strokeWidth: 2, color: AppColors.accent))
                 : _actionsMenu(
                     uid: uid, name: name, role: role,
+                    staffRole: d['staffRole'] as String?,
                     active: active, isSelf: isSelf,
                     isOnlyActiveAdmin: isOnlyActiveAdmin),
           ),
@@ -575,16 +693,11 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         style: TextStyle(
                             fontSize: 11, color: AppColors.muted),
                         overflow: TextOverflow.ellipsis),
-                    if (ts != null) ...[
-                      const SizedBox(height: 2),
-                      Text('Added ${_fmtDate(ts)}',
-                          style: TextStyle(
-                              fontSize: 10,
-                              color: AppColors.border)),
-                    ],
+                    const SizedBox(height: 4),
+                    _lastActive(d, ts),
                     const SizedBox(height: 8),
                     Row(children: [
-                      _roleBadge(role),
+                      _roleBadge(role, d['staffRole'] as String?),
                       const SizedBox(width: 6),
                       _statusBadge(active),
                     ]),
@@ -601,6 +714,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                     )
                   : _actionsMenu(
                       uid: doc.id, name: name, role: role,
+                      staffRole: d['staffRole'] as String?,
                       active: active, isSelf: isSelf,
                       isOnlyActiveAdmin: isOnlyActiveAdmin),
             ],
@@ -616,6 +730,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     required String uid,
     required String name,
     required String role,
+    String? staffRole,
     required bool   active,
     required bool   isSelf,
     required bool   isOnlyActiveAdmin,
@@ -633,9 +748,24 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       ),
       onSelected: (val) {
         if (val == 'role')   _changeRole(uid, role);
+        if (val == 'staffRole') _setStaffRole(uid, name, StaffRole.of(staffRole));
         if (val == 'toggle') _setActive(uid, name, !active);
+        if (val == 'signout') _signOutEverywhere(uid, name);
+        if (val == 'archive') {
+          showArchiveDialog(context, type: 'staff', id: uid, noun: 'staff account',
+              label: name);
+        }
       },
       itemBuilder: (_) => [
+        if (role == 'staff')
+          PopupMenuItem<String>(
+            value: 'staffRole',
+            child: Row(children: [
+              Icon(Icons.assignment_ind_outlined, size: 14, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Text('Set staff role', style: TextStyle(fontSize: 12, color: AppColors.accent)),
+            ]),
+          ),
         PopupMenuItem<String>(
           value: canChangeRole ? 'role' : null,
           enabled: canChangeRole,
@@ -675,15 +805,35 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
             ),
           ]),
         ),
+        PopupMenuItem<String>(
+          value: 'signout',
+          child: Row(children: [
+            Icon(Icons.logout, size: 14, color: AppColors.warn),
+            const SizedBox(width: 8),
+            Text('Sign out everywhere', style: TextStyle(fontSize: 12, color: AppColors.warn)),
+          ]),
+        ),
+        PopupMenuItem<String>(
+          value: canChangeRole ? 'archive' : null,
+          enabled: canChangeRole,
+          child: Row(children: [
+            Icon(Icons.archive_outlined, size: 14,
+                color: canChangeRole ? AppColors.danger : AppColors.muted),
+            const SizedBox(width: 8),
+            Text('Archive account', style: TextStyle(fontSize: 12,
+                color: canChangeRole ? AppColors.danger : AppColors.muted)),
+          ]),
+        ),
       ],
     );
   }
 
   // ── Chip / badge helpers ───────────────────────────────────────────────────
 
-  Widget _roleBadge(String role) {
+  Widget _roleBadge(String role, [String? staffRole]) {
     // Admin = accent (blue/teal); Staff = text2 (neutral slate) — distinct from green status chip
     final color = role == 'admin' ? AppColors.accent : AppColors.text2;
+    final label = role == 'staff' ? StaffRole.of(staffRole) : _cap(role);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -692,7 +842,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           border: Border.all(color: color.withValues(alpha: 0.4)),
           borderRadius: BorderRadius.circular(20),
         ),
-        child: Text(_cap(role),
+        child: Text(label,
             style: TextStyle(
                 fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       ),

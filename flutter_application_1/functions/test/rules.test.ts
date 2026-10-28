@@ -268,8 +268,8 @@ describe('users/{uid}', () => {
     await assertFails(deleteDoc(doc(asStaff().firestore(), 'users', UID.cust)));
   });
 
-  it('allow: admin can delete user', async () => {
-    await assertSucceeds(deleteDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
+  it('deny: admin hard-deletes a user (accounts are archived via archiveItem)', async () => {
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
   });
 });
 
@@ -4113,5 +4113,195 @@ describe('customer cancel — paid GCash orders go through the station', () => {
   it('allow: customer cancels a Pending unpaid GCash order', async () => {
     await seedOrder('gcx-unpaid', 'Unpaid');
     await assertSucceeds(updateDoc(doc(asCust().firestore(), 'orders', 'gcx-unpaid'), cancelPayload()));
+  });
+});
+
+// ══ Recycle bin + audit log ═══════════════════════════════════════════════════
+
+describe('archive — no client hard deletes', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'orders', 'ar-o1'), { customerId: UID.cust, status: 'Pending',
+        amount: 35, quantity: 1, isHistorical: false });
+      await setDoc(doc(db, 'gallons', 'ar-g1'), { customerId: UID.cust, gallonCode: 'GAL-AR' });
+      await setDoc(doc(db, 'expenses', 'ar-e1'), { amount: 100, category: 'Fuel' });
+      await setDoc(doc(db, 'archive', 'orders__x'), { type: 'order', label: 'x', archived: true });
+    });
+  });
+  for (const [who, ctx] of [['staff', () => asStaff()], ['admin', () => asAdmin()]] as const) {
+    it(`deny: ${who} deletes an order, customer, gallon or expense`, async () => {
+      const db = ctx().firestore();
+      await assertFails(deleteDoc(doc(db, 'orders', 'ar-o1')));
+      await assertFails(deleteDoc(doc(db, 'customers', UID.cust)));
+      await assertFails(deleteDoc(doc(db, 'gallons', 'ar-g1')));
+      await assertFails(deleteDoc(doc(db, 'expenses', 'ar-e1')));
+    });
+  }
+  it('archive: only admin reads; nobody writes from the client', async () => {
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'archive', 'orders__x')));
+    await assertFails(getDoc(doc(asStaff().firestore(), 'archive', 'orders__x')));
+    await assertFails(getDoc(doc(asCust().firestore(), 'archive', 'orders__x')));
+    await assertFails(setDoc(doc(asAdmin().firestore(), 'archive', 'orders__y'), { type: 'order' }));
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'archive', 'orders__x')));
+  });
+});
+
+describe('auditLog — append-only', () => {
+  beforeEach(seed);
+  const entry = (uid: string, role: string, extra: Record<string, unknown> = {}) => ({
+    at: serverTimestamp(), actorUid: uid, actorName: 'X', actorRole: role,
+    action: 'price_change', targetType: 'config', targetId: 'pricing',
+    targetLabel: '', summary: 'Changed prices', before: 'refillPrice: 35',
+    after: 'refillPrice: 40', source: 'client', ...extra,
+  });
+  it('allow: admin and staff add an entry naming themselves, real role, server time', async () => {
+    await assertSucceeds(addDoc(collection(asAdmin().firestore(), 'auditLog'), entry(UID.admin, 'admin')));
+    await assertSucceeds(addDoc(collection(asStaff().firestore(), 'auditLog'),
+      entry(UID.staff, 'staff', { action: 'payment_edit' })));
+  });
+  it('deny: forged actor, forged role, client time, unknown action, server-only action, extra field', async () => {
+    const db = asStaff().firestore();
+    const add = (e: Record<string, unknown>) => addDoc(collection(db, 'auditLog'), e);
+    await assertFails(add(entry(UID.admin, 'admin')));
+    await assertFails(add(entry(UID.staff, 'admin')));
+    await assertFails(add(entry(UID.staff, 'staff', { at: Timestamp.now() })));
+    await assertFails(add(entry(UID.staff, 'staff', { action: 'whatever' })));
+    await assertFails(add(entry(UID.staff, 'staff', { action: 'archive' })));
+    await assertFails(add(entry(UID.staff, 'staff', { source: 'server' })));
+    await assertFails(add(entry(UID.staff, 'staff', { hacked: true })));
+  });
+  it('deny: customers write; anyone edits or deletes; staff reads', async () => {
+    await assertFails(addDoc(collection(asCust().firestore(), 'auditLog'), entry(UID.cust, 'customer')));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'auditLog', 'a1'), { summary: 's', action: 'refund' });
+    });
+    await assertFails(updateDoc(doc(asAdmin().firestore(), 'auditLog', 'a1'), { summary: 'x' }));
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'auditLog', 'a1')));
+    await assertFails(getDoc(doc(asStaff().firestore(), 'auditLog', 'a1')));
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'auditLog', 'a1')));
+  });
+});
+
+// ══ Staff roles ═══════════════════════════════════════════════════════════════
+
+describe('staff roles — key boundaries', () => {
+  const R = { cashier: 'sr-cashier', rider: 'sr-rider', refiller: 'sr-refiller', all: 'sr-all' };
+  const as = (uid: string) => env.authenticatedContext(uid, {}).firestore();
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', R.cashier),  { role: 'staff', active: true, staffRole: 'Cashier' });
+      await setDoc(doc(db, 'users', R.rider),    { role: 'staff', active: true, staffRole: 'Rider' });
+      await setDoc(doc(db, 'users', R.refiller), { role: 'staff', active: true, staffRole: 'Refiller' });
+      await setDoc(doc(db, 'users', R.all),      { role: 'staff', active: true, staffRole: 'Staff (all)' });
+      await setDoc(doc(db, 'orders', 'sr-o1'), { customerId: UID.cust, status: 'Refilling',
+        type: 'Delivery', paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 35,
+        quantity: 1, isHistorical: false });
+      await setDoc(doc(db, 'inventory', 'sr-inv'), { name: '5-Gallon Container', total: 100,
+        available: 50, outInUse: 10, damaged: 0 });
+      await setDoc(doc(db, 'expenses', 'sr-e1'), { amount: 10, category: 'Fuel' });
+    });
+  });
+  const walkIn = () => ({ customerId: '', customerName: 'Walk-in', status: 'Completed',
+    type: 'Walk-in', paymentStatus: 'Paid', amount: 35, quantity: 1, isHistorical: false,
+    orderCategory: 'Refill', createdAt: serverTimestamp() });
+
+  it('Quick Sale: cashier and all-access staff yes; rider and refiller no', async () => {
+    await assertSucceeds(addDoc(collection(as(R.cashier), 'orders'), walkIn()));
+    await assertSucceeds(addDoc(collection(as(R.all), 'orders'), walkIn()));
+    await assertSucceeds(addDoc(collection(as(UID.staff), 'orders'), walkIn())); // no staffRole = all
+    await assertFails(addDoc(collection(as(R.rider), 'orders'), walkIn()));
+    await assertFails(addDoc(collection(as(R.refiller), 'orders'), walkIn()));
+  });
+  it('payments: rider collects at delivery; refiller cannot touch payment fields', async () => {
+    await assertFails(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { paymentStatus: 'Paid' }));
+    await assertFails(addDoc(collection(as(R.refiller), 'orders', 'sr-o1', 'paymentLog'), { status: 'Paid' }));
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
+      { status: 'In Transit' }));
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
+      { status: 'Delivered', paymentStatus: 'Paid' }));
+  });
+  it('status steps per role', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { status: 'Ready for Pickup' }));
+    await assertFails(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { status: 'Delivered' }));
+    await assertFails(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'), { status: 'Cancelled' }));
+    await assertFails(updateDoc(doc(as(R.cashier), 'orders', 'sr-o1'), { status: 'Refilling' }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'orders', 'sr-o1'), { status: 'Cancelled' }));
+  });
+  it('inventory totals: refiller yes', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.refiller), 'inventory', 'sr-inv'), { total: 120, available: 70 }));
+  });
+  it('inventory totals: rider and cashier only zero-sum moves', async () => {
+    await assertFails(updateDoc(doc(as(R.rider), 'inventory', 'sr-inv'), { total: 999 }));
+    await assertFails(updateDoc(doc(as(R.cashier), 'inventory', 'sr-inv'), { available: 99 }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'inventory', 'sr-inv'),
+      { available: 49, outInUse: 11 }));
+    await assertFails(deleteDoc(doc(as(R.rider), 'inventory', 'sr-inv')));
+  });
+  it('prices/settings, expenses and audit stay admin-only for every staff role', async () => {
+    for (const uid of Object.values(R)) {
+      await assertFails(setDoc(doc(as(uid), 'config', 'pricing'), { refillPrice: 1 }));
+      await assertFails(getDoc(doc(as(uid), 'expenses', 'sr-e1')));
+      await assertFails(getDocs(collection(as(uid), 'auditLog')));
+    }
+  });
+  it('customers: rider may only verify/block; refiller may not edit', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'customers', UID.cust), { verified: true }));
+    await assertFails(updateDoc(doc(as(R.rider), 'customers', UID.cust), { address: 'x' }));
+    await assertFails(updateDoc(doc(as(R.refiller), 'customers', UID.cust), { verified: false }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'customers', UID.cust), { address: 'New St' }));
+  });
+});
+
+// ══ Sessions — newest login wins ══════════════════════════════════════════════
+
+describe('sessions — stale device writes are rejected', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await updateDoc(doc(db, 'users', UID.cust), { activeSessionId: 'sess-B' });
+      await updateDoc(doc(db, 'users', UID.staff), { activeSessionId: 'staff-B' });
+      await setDoc(doc(db, 'orders', 'ss-o1'), { customerId: UID.cust, status: 'Pending',
+        type: 'Pick-up', paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 35,
+        quantity: 1, isHistorical: false });
+    });
+  });
+  const cancel = (sessionId?: string) => ({
+    status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+    cancelReason: 'Changed my mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    ...(sessionId ? { sessionId } : {}),
+  });
+  it('customer create: current session allowed; old session or none denied', async () => {
+    const db = asCust().firestore();
+    await assertSucceeds(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), sessionId: 'sess-B' }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), sessionId: 'sess-A' }));
+    await assertFails(addDoc(collection(db, 'orders'), validNewGallonOrder(UID.cust)));
+  });
+  it('customer cancel from the replaced device is denied; from the current one allowed', async () => {
+    const ref = doc(asCust().firestore(), 'orders', 'ss-o1');
+    await assertFails(updateDoc(ref, cancel('sess-A')));
+    await assertSucceeds(updateDoc(ref, cancel('sess-B')));
+  });
+  it('staff status/payment update needs the current session', async () => {
+    const ref = doc(asStaff().firestore(), 'orders', 'ss-o1');
+    await assertFails(updateDoc(ref, { status: 'Confirmed', sessionId: 'staff-A' }));
+    await assertFails(updateDoc(ref, { paymentStatus: 'Paid' }));
+    await assertSucceeds(updateDoc(ref, { status: 'Confirmed', sessionId: 'staff-B' }));
+  });
+  it('accounts without an activeSessionId (older app) are not blocked', async () => {
+    await assertSucceeds(addDoc(collection(asCust(UID.cust2).firestore(), 'orders'),
+      validNewGallonOrder(UID.cust2)));
+  });
+  it('a user may set their own activeSessionId but not their staffRole', async () => {
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'users', UID.cust),
+      { activeSessionId: 'sess-C', sessionDevice: 'Chrome on Windows', lastActiveAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(asStaff().firestore(), 'users', UID.staff), { staffRole: 'Staff (all)' }));
+    await assertFails(updateDoc(doc(asCust().firestore(), 'users', UID.staff), { activeSessionId: 'x' }));
+    await assertSucceeds(updateDoc(doc(asAdmin().firestore(), 'users', UID.staff),
+      { activeSessionId: 'revoked-123' }));
   });
 });

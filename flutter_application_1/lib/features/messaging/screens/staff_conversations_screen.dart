@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -46,6 +48,8 @@ class _StaffConversationsScreenState
   String? _openId;
   String  _openName = '';
   late final Stream<QuerySnapshot> _conversationsStream;
+  // Conversation list: 10 per page (live — newest message first).
+  final _convPager = LocalPager<QueryDocumentSnapshot>(pageSize: 10);
   Map<String, String> _contactMap = {};
   StreamSubscription<QuerySnapshot>? _customerSub;
 
@@ -109,6 +113,7 @@ class _StaffConversationsScreenState
             onSelect:    _openConversation,
             stream:      _conversationsStream,
             contactMap:  _contactMap,
+            pager:       _convPager,
           ),
         ),
         VerticalDivider(
@@ -143,6 +148,7 @@ class _StaffConversationsScreenState
       onSelect:    _openConversation,
       stream:      _conversationsStream,
       contactMap:  _contactMap,
+      pager:       _convPager,
     );
   }
 }
@@ -184,11 +190,13 @@ class _ConversationList extends StatelessWidget {
   final void Function(String id, String name) onSelect;
   final Stream<QuerySnapshot> stream;
   final Map<String, String> contactMap;
+  final LocalPager<QueryDocumentSnapshot> pager;
 
   const _ConversationList({
     required this.selectedId,
     required this.onSelect,
     required this.stream,
+    required this.pager,
     this.contactMap = const {},
   });
 
@@ -274,11 +282,15 @@ class _ConversationList extends StatelessWidget {
                 }
               }
 
-              return ListView.builder(
-                itemCount: docs.length,
+              pager.setItems(docs);
+              return ListenableBuilder(listenable: pager, builder: (ctx, _) {
+                final pageDocs = pager.items;
+                return Column(children: [
+                Expanded(child: ListView.builder(
+                itemCount: pageDocs.length,
                 itemBuilder: (ctx, i) {
                   final data =
-                      docs[i].data() as Map<String, dynamic>;
+                      pageDocs[i].data() as Map<String, dynamic>;
                   final cid      = data['customerId']   as String? ?? '';
                   final name     = data['customerName'] as String? ?? 'Unknown';
                   final last     = data['lastMessage']  as String? ?? '';
@@ -304,7 +316,10 @@ class _ConversationList extends StatelessWidget {
                     onTap:     () => onSelect(cid, name),
                   );
                 },
-              );
+                )),
+                if (pager.pageCount > 1) PageNav(pager: pager, label: 'conversations'),
+                ]);
+              });
             },
           ),
         ),

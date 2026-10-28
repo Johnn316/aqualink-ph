@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
@@ -144,7 +145,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
   static final _db = FirebaseFirestore.instance;
 
   int _currentPage = 1;
-  int _pageSize    = 25;
+  final int _pageSize = 10; // fixed: 10 rows per page on every list
   SmsOutcome? _filter; // null = All
   final _scrollCtrl = ScrollController();
   late final Stream<QuerySnapshot> _stream;
@@ -190,7 +191,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
       try {
         final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
             .httpsCallable('getSmsCredits');
-        final result = await fn.call();
+        final result = await fn.call(SessionService.stamp(<String, dynamic>{}));
         final Map<dynamic, dynamic> d2 = result.data;
         credits = (d2['credits'] as num?)?.toInt();
       } catch (_) {
@@ -515,10 +516,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             totalItems:        filtered.length,
             pageSize:          _pageSize,
             onPageChanged:     _onPageChanged,
-            onPageSizeChanged: (s) => setState(() {
-              _pageSize    = s;
-              _currentPage = 1;
-            }),
+
           ),
         ]);
       },
@@ -1110,7 +1108,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
       final templates = {
         for (final e in _tplCtrl.entries) e.key: e.value.text.trim(),
       };
-      await FirebaseFirestore.instance.doc('config/sms').set({
+      await FirestoreService.setConfigAudited('config/sms', action: 'settings_change', what: 'SMS settings', {
         'enabled':            _enabled,
         'demoMode':           _demoMode,
         'maxPerOrder':        _maxPerOrder,

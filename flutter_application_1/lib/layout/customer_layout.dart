@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/debug/test_hooks.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -53,6 +54,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    if (kUseEmulators) TestHooks.screenRequest.addListener(_onTestScreen);
     // Order screen follows the optional credit limit (config/credit).
     FirestoreService.initCredit();
     _loadName();
@@ -96,8 +98,16 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     ];
   }
 
+  void _onTestScreen() {
+    final id = TestHooks.screenRequest.value?.toLowerCase();
+    final i = _navItems.indexWhere((n) =>
+        n.label.toLowerCase() == id || n.shortLabel.toLowerCase() == id);
+    if (i >= 0 && mounted) setState(() => _selectedIndex = i);
+  }
+
   @override
   void dispose() {
+    TestHooks.screenRequest.removeListener(_onTestScreen);
     themeNotifier.removeListener(_onTheme);
     _statusSub?.cancel();
     CustomerOrderNotificationService.instance.unconfirmedCount

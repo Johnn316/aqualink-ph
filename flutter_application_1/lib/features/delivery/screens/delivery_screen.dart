@@ -1,6 +1,12 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/orders/order_filters.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
+import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
+import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
@@ -52,7 +58,26 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busySmsSend  = {};
   final Set<String> _busyStatus   = {};
 
-  String _activeFilter = 'All';
+  // Toolbar filters (type is always Delivery here) and paging: 5 cards per
+  // page on every screen size — the screen is used on tablets.
+  static const _pageSize = 5;
+  final _filters = OrderFilters()..type = 'Delivery';
+  final _activePager = LocalPager<OrderModel>(pageSize: _pageSize);
+  late final PagedQuery<OrderModel> _history = PagedQuery(
+    query: _filters.query(kFinishedStatuses),
+    map: (d) => OrderModel.fromMap(d.id, d.data()!),
+    pageSize: _pageSize,
+  );
+  bool _historyEmpty = false;
+  Timer? _historyRefresh;
+
+  void _applyFilters() {
+    final st = _filters.statusesWithin(kFinishedStatuses);
+    _historyEmpty = st.isEmpty;
+    if (!_historyEmpty) _history.setQuery(_filters.query(st));
+    _activePager.page = 0;
+    setState(() {});
+  }
 
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
@@ -69,6 +94,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _listenCustomers();
     _listenSmsConfig();
     _loadCurrentUser();
+    _history.first();
   }
 
   Future<void> _loadCurrentUser() async {
@@ -91,6 +117,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     for (final sub in _orderSubs) {
       sub.cancel();
     }
+    _historyRefresh?.cancel();
+    _history.dispose();
+    _activePager.dispose();
     super.dispose();
   }
 
@@ -111,6 +140,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       for (final c in snap.docChanges) {
         if (c.type == DocumentChangeType.removed) {
           into.remove(c.doc.id);
+          // Left the in-progress list (delivered/cancelled) → history page.
+          if (identical(into, _activeOrders)) {
+            _historyRefresh?.cancel();
+            _historyRefresh = Timer(const Duration(seconds: 2), () {
+              if (mounted && !_historyEmpty) _history.refresh();
+            });
+          }
           continue;
         }
         final o = OrderModel.fromMap(c.doc.id, c.doc.data() as Map<String, dynamic>);
@@ -236,15 +272,14 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 o.status != 'Cancelled')
             .toList();
 
-        final active = _activeFilter == 'All'
-            ? allActive
-            : allActive.where((o) {
-                final chip = OrderFlow.stageChip(o);
-                if (_activeFilter == 'To pick up')  return chip == 'Pick-up';
-                if (_activeFilter == 'Refilling')    return chip == 'Refilling' || chip == 'Preparing';
-                if (_activeFilter == 'To deliver')   return chip == 'Out for Delivery';
-                return true;
-              }).toList();
+        // Stop numbers follow the full queue; the toolbar narrows what shows.
+        final stopOf = {for (var i = 0; i < allActive.length; i++) allActive[i].id: i + 1};
+        final active = allActive
+            .where((o) => _filters.matches(o,
+                contact: (_customerMap[o.customerId]?['contact'] as String?) ?? ''))
+            .toList()
+          ..sort(_filters.compare);
+        _activePager.setItems(active);
 
         final now = DateTime.now();
         final completedToday = allOrders.where((o) {
@@ -360,42 +395,40 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     }),
                     const SizedBox(height: 12),
 
-                    // ── Filter tabs ─────────────────────────────────────────
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(children: [
-                        for (final f in const ['All', 'To pick up', 'Refilling', 'To deliver'])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: GestureDetector(
-                              onTap: () => setState(() => _activeFilter = f),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 150),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 7),
-                                decoration: BoxDecoration(
-                                  color: _activeFilter == f
-                                      ? AppColors.accent
-                                      : AppColors.surface2,
-                                  border: Border.all(
-                                      color: _activeFilter == f
-                                          ? AppColors.accent
-                                          : AppColors.border),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(f,
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: _activeFilter == f
-                                            ? Colors.white
-                                            : AppColors.muted)),
-                              ),
-                            ),
-                          ),
-                      ]),
+                    // ── Toolbar ─────────────────────────────────────────────
+                    ListToolbar(
+                      searchHint: 'Search name, ORD-…, phone, gallon',
+                      search: _filters.search,
+                      onSearch: (v) { _filters.search = v; _applyFilters(); },
+                      sortOptions: OrderFilters.sortOptions,
+                      sort: _filters.sort,
+                      onSort: (v) { _filters.sort = v; _applyFilters(); },
+                      filters: OrderFilters.toolbarFilters(statuses: const [
+                        'Pending', 'Confirmed', 'On the Way to Pick Up', 'Gallons Collected',
+                        'Refilling', 'In Transit', 'Delivered', 'Cancelled',
+                      ]).where((f) => f.key != 'type').toList(),
+                      values: _filters.values,
+                      onFilter: (k, v) { _filters.set(k, v); _applyFilters(); },
+                      showDate: true,
+                      date: _filters.date,
+                      onDate: (d) { _filters.date = d; _applyFilters(); },
+                      onClearAll: () {
+                        _filters.clear();
+                        _filters.type = 'Delivery';
+                        _applyFilters();
+                      },
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Text('To deliver', style: AppTextStyles.cardTitle.copyWith(fontSize: 15)),
+                      const SizedBox(width: 6),
+                      Text('(${active.length})', style: AppTextStyles.bodySmall),
+                      const SizedBox(width: 8),
+                      Icon(Icons.circle, size: 8, color: AppColors.accent2),
+                      const SizedBox(width: 4),
+                      Text('Live', style: AppTextStyles.labelMd.copyWith(color: AppColors.accent2)),
+                    ]),
+                    const SizedBox(height: 8),
 
                     // ── Empty state ─────────────────────────────────────────
                     if (active.isEmpty)
@@ -412,7 +445,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                               size: 48,
                               color: AppColors.muted.withValues(alpha: 0.4)),
                           const SizedBox(height: 12),
-                          Text('No active deliveries',
+                          Text(_filters.search.isEmpty && _filters.status.isEmpty &&
+                                  _filters.payment.isEmpty && _filters.date == null
+                                  ? 'No active deliveries'
+                                  : 'No active deliveries match these filters',
                               style: TextStyle(
                                   fontSize: 15,
                                   color: AppColors.muted,
@@ -427,23 +463,96 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ),
               ),
 
-              // ── Delivery cards — lazy SliverList ──────────────────────────
+              // ── Delivery cards — 5 per page ───────────────────────────────
               if (active.isNotEmpty)
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (_, i) => _cachedCard(context, i + 1, active[i]),
-                      childCount: active.length,
+                  sliver: SliverToBoxAdapter(
+                    child: ListenableBuilder(
+                      listenable: _activePager,
+                      builder: (context, _) => Column(children: [
+                        for (final o in _activePager.items)
+                          _cachedCard(context, stopOf[o.id] ?? 0, o),
+                        if (_activePager.pageCount > 1)
+                          PageNav(pager: _activePager, label: 'deliveries'),
+                      ]),
                     ),
                   ),
                 ),
+
+              // ── Finished deliveries — server pages of 5 ───────────────────
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                sliver: SliverToBoxAdapter(child: _historySection()),
+              ),
 
               const SliverPadding(padding: EdgeInsets.only(bottom: 20)),
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _historySection() {
+    Widget box(String t) => Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+      decoration: BoxDecoration(color: AppColors.surface,
+          border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(12)),
+      child: Text(t, textAlign: TextAlign.center,
+          style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted)),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Delivered & cancelled', style: AppTextStyles.cardTitle.copyWith(fontSize: 15)),
+      const SizedBox(height: 8),
+      if (_historyEmpty)
+        box('These filters only match deliveries in progress.')
+      else
+        ListenableBuilder(listenable: _history, builder: (context, _) {
+          if (_history.loading && _history.items.isEmpty) {
+            return const PageSkeleton(rows: 3, rowHeight: 72);
+          }
+          if (_history.error != null) return box(friendlyError(_history.error!));
+          if (_history.items.isEmpty) return box('No finished deliveries match these filters.');
+          return Column(children: [
+            for (final o in _history.items) _historyRow(o),
+            PageNav(pager: _history, label: 'finished deliveries'),
+          ]);
+        }),
+    ]);
+  }
+
+  Widget _historyRow(OrderModel o) {
+    final paid = o.paymentStatus == 'Paid';
+    final cancelled = o.status == 'Cancelled';
+    final c = cancelled ? AppColors.danger : AppColors.accent2;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(color: AppColors.surface,
+          border: Border.all(color: c.withValues(alpha: 0.3)),
+          borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Text(o.displayId, style: TextStyle(fontSize: 13, color: AppColors.accent,
+              fontWeight: FontWeight.w700)),
+          const SizedBox(width: 10),
+          Expanded(child: Text(o.customerName, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text))),
+          Text(o.status, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: c)),
+          const SizedBox(width: 12),
+          Text(pesoFmt(o.amount), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700,
+              color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
+        ]),
+        const SizedBox(height: 6),
+        Text('${o.categoryLabel} ×${o.quantity} · '
+            '${paid ? 'Paid' : paymentLabel(o)} (${o.paymentMethod}) · '
+            '${o.createdAt != null ? fmtDateTime(o.createdAt) : '—'}'
+            '${o.address.isNotEmpty ? ' · ${o.address}' : ''}',
+            style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted),
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+      ]),
     );
   }
 
@@ -787,7 +896,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             // Primary action — driven by OrderFlow
             Builder(builder: (_) {
               final nextSt  = OrderFlow.nextStatus(o);
-              if (nextSt == null) return const SizedBox.shrink();
+              if (nextSt == null || !Can.setStatus(nextSt)) return const SizedBox.shrink();
               final isBusy  = _busyStatus.contains(o.id);
               final othersHandled = o.handledBy.isNotEmpty && o.handledBy != _currentUid;
 
@@ -927,7 +1036,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             // Secondary row — Mark Paid / GCash QR + Receipt
             const SizedBox(height: 8),
             Row(children: [
-              if (!isPaid && o.paymentMethod != 'GCash') ...[
+              if (!isPaid && o.paymentMethod != 'GCash' && Can.takePayment) ...[
                 Expanded(child: _smallBtn(
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
@@ -974,7 +1083,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 )),
             ]),
             // Verify GCash for any unpaid order — customer may switch to GCash at door
-            if (!isPaid && !o.overpaid) ...[
+            if (!isPaid && !o.overpaid && Can.takePayment) ...[
               const SizedBox(height: 8),
               _smallBtn(
                 label: 'Verify GCash',

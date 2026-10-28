@@ -14,10 +14,11 @@ import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate, type Firestore, type Query,
+  getCountFromServer, getAggregateFromServer, sum, startAfter, endBefore, limitToLast,
 } from 'firebase/firestore';
 import {
-  admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
+  admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
   type Client, StaleOrderError,
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
@@ -857,6 +858,235 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('m) Archive (recycle bin) + audit log', function () {
+  this.timeout(180_000);
+  let X: Client;
+  let orderId = '';
+  const aid = () => `orders__${orderId}`;
+  before(async () => {
+    await createUser('e2e-x', 'customer', 'Xena Archive');
+    X = await clientFor('e2e-x', 'Xena Archive');
+  });
+  it('staff archives an unpaid delivered order → gone from orders, balance 0, audit entry', async () => {
+    orderId = await appPlaceNewGallon(X, { qty: 1 });
+    await appStatusTx(staff, orderId, 'Confirmed', 'Pending');
+    await appStatusTx(staff, orderId, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, orderId, 'In Transit', 'Refilling');
+    await appDeliverPayLater(staff, orderId, 'Delivered', 'In Transit');
+    await waitFor('X debt', async () => (await balances('customers/e2e-x'))[1] === 250);
+    await staff.call('archiveItem', { type: 'order', id: orderId, reason: 'Duplicate entry' });
+    assert.strictEqual((await admin.doc(`orders/${orderId}`).get()).exists, false);
+    const a = await data(`archive/${aid()}`);
+    assert.strictEqual(a['type'], 'order');
+    assert.strictEqual(a['archivedByName'], 'Sam Staff');
+    assert.strictEqual(a['archiveReason'], 'Duplicate entry');
+    assert.strictEqual(a['data']['amount'], 250);
+    await waitFor('balance excludes archived', async () => (await balances('customers/e2e-x'))[1] === 0);
+    const audit = await admin.collection('auditLog').where('targetId', '==', orderId).get();
+    assert.ok(audit.docs.some((d) => d.data()['action'] === 'archive' && d.data()['actorRole'] === 'staff'));
+  });
+  it('staff cannot restore, delete permanently, empty or purge; cannot archive expenses or staff', async () => {
+    assert.strictEqual(await errorCode(staff.call('restoreArchivedItem', { archiveId: aid() })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('deleteArchivedItem', { archiveId: aid() })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('emptyArchive', { confirm: 'EMPTY ARCHIVE' })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('purgeArchiveNow', { dryRun: false })), 'permission-denied');
+    await admin.doc('expenses/m-e1').set({ amount: 50, category: 'Fuel' });
+    assert.strictEqual(await errorCode(staff.call('archiveItem', { type: 'expense', id: 'm-e1' })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('archiveItem', { type: 'staff', id: 'e2e-staff2' })), 'permission-denied');
+    assert.strictEqual(await errorCode(X.call('archiveItem', { type: 'order', id: 'x' })), 'permission-denied');
+  });
+  it('staff roles: a Rider or Refiller cannot archive; a Cashier can', async () => {
+    await createUser('e2e-rider', 'staff', 'Rhea Rider');
+    await admin.doc('users/e2e-rider').update({ staffRole: 'Rider' });
+    await createUser('e2e-cashier', 'staff', 'Cass Cashier');
+    await admin.doc('users/e2e-cashier').update({ staffRole: 'Cashier' });
+    const rider = await clientFor('e2e-rider', 'Rhea Rider');
+    const cashier = await clientFor('e2e-cashier', 'Cass Cashier');
+    await admin.doc('gallons/m-g1').set({ gallonCode: 'GAL-MG1', customerId: 'e2e-x' });
+    const err = await errorOf(rider.call('archiveItem', { type: 'gallon', id: 'm-g1' }));
+    assert.strictEqual(err?.code, 'permission-denied');
+    assert.match(err!.message, /Rider cannot archive/);
+    await cashier.call('archiveItem', { type: 'gallon', id: 'm-g1' });
+    assert.strictEqual((await admin.doc('archive/gallons__m-g1').get()).exists, true);
+  });
+  it('admin restores → same order back, balance back, audit entry', async () => {
+    await adminC.call('restoreArchivedItem', { archiveId: aid() });
+    const o = await data(`orders/${orderId}`);
+    assert.strictEqual(o['amount'], 250);
+    assert.strictEqual(o['status'], 'Delivered');
+    assert.strictEqual((await admin.doc(`archive/${aid()}`).get()).exists, false);
+    // Restore is a create, so the balance trigger counts it again.
+    await waitFor('debt back', async () => (await balances('customers/e2e-x'))[1] === 250);
+    const audit = await admin.collection('auditLog').where('action', '==', 'restore').get();
+    assert.ok(audit.docs.some((d) => d.data()['targetId'] === orderId));
+  });
+  it('archiving a customer disables their sign-in; restore re-enables it', async () => {
+    await adminC.call('archiveItem', { type: 'customer', id: 'e2e-x' });
+    assert.strictEqual((await adminAuth.getUser('e2e-x')).disabled, true);
+    await adminC.call('restoreArchivedItem', { archiveId: 'customers__e2e-x' });
+    assert.strictEqual((await adminAuth.getUser('e2e-x')).disabled, false);
+    assert.strictEqual((await data('customers/e2e-x'))['fullName'], 'Xena Archive');
+  });
+  it('purge: dry run lists items archived > 30 days and keeps them; real run deletes them', async () => {
+    await adminC.call('archiveItem', { type: 'expense', id: 'm-e1', reason: 'typo' });
+    await admin.doc('archive/expenses__m-e1').update({
+      archivedAt: ATs.fromMillis(Date.now() - 31 * 86_400_000) });
+    await admin.doc('expenses/m-e2').set({ amount: 70, category: 'Fuel' });
+    await adminC.call('archiveItem', { type: 'expense', id: 'm-e2' }); // recent: kept
+    const dry = await adminC.call<{ count: number; dryRun: boolean }>('purgeArchiveNow', { dryRun: true });
+    assert.deepStrictEqual([dry.dryRun, dry.count], [true, 1]);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, true);
+    const run = await adminC.call<{ count: number }>('purgeArchiveNow', { dryRun: false });
+    assert.strictEqual(run.count, 1);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, false);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e2').get()).exists, true);
+    const cfg = await data('config/archive');
+    assert.strictEqual(cfg['lastPurgeRun']['dryRun'], false);
+    const audit = await admin.collection('auditLog').where('action', '==', 'purge_dry_run').get();
+    assert.ok(audit.size >= 1);
+  });
+  it('delete permanently removes the item and its subcollections; empty archive needs the typed phrase', async () => {
+    await admin.doc('orders/m-o2').set({ customerId: 'e2e-x', amount: 35, status: 'Cancelled',
+      isHistorical: false, createdAt: ATs.now() });
+    await admin.doc('orders/m-o2/paymentLog/p1').set({ status: 'Paid' });
+    await adminC.call('archiveItem', { type: 'order', id: 'm-o2' });
+    assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, true);
+    await adminC.call('deleteArchivedItem', { archiveId: 'orders__m-o2' });
+    assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, false);
+    assert.strictEqual(await errorCode(adminC.call('emptyArchive', { confirm: 'yes' })), 'invalid-argument');
+    const r = await adminC.call<{ deleted: number }>('emptyArchive', { confirm: 'EMPTY ARCHIVE' });
+    assert.ok(r.deleted >= 1);
+    assert.strictEqual((await admin.collection('archive').get()).size, 0);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('n) Sessions: newest login wins', function () {
+  this.timeout(120_000);
+  let laptop: Client, phone: Client;
+  before(async () => {
+    await createUser('e2e-sess', 'customer', 'Sol Session');
+    await admin.doc('gallons/g-s1').set({ gallonCode: 'GAL-SSS001-01', customerId: 'e2e-sess',
+      status: 'In Use', createdAt: ATs.now() });
+    laptop = await clientFor('e2e-sess', 'Sol Session');
+    phone  = await clientFor('e2e-sess', 'Sol Session');
+  });
+  it('login on the laptop, then on the phone → the laptop is stale everywhere', async () => {
+    // SessionService.finishSignIn: each sign-in writes its own activeSessionId.
+    await updateDoc(doc(laptop.db, 'users', 'e2e-sess'), { activeSessionId: 'laptop-1',
+      sessionDevice: 'Chrome on Windows', lastActiveAt: serverTimestamp() });
+    const ok = await appPlaceNewGallon(laptop, { qty: 1, sessionId: 'laptop-1' });
+    assert.ok(ok);
+    await updateDoc(doc(phone.db, 'users', 'e2e-sess'), { activeSessionId: 'phone-1',
+      sessionDevice: 'Chrome on Android phone', lastActiveAt: serverTimestamp() });
+
+    // Stale laptop: order write and cancel refused by rules…
+    assert.strictEqual(await errorCode(appPlaceNewGallon(laptop, { qty: 1, sessionId: 'laptop-1' })),
+      'permission-denied');
+    assert.strictEqual(await errorCode(updateDoc(doc(laptop.db, 'orders', ok), {
+      status: 'Cancelled', cancelledBy: 'e2e-sess', cancelledByRole: 'customer',
+      cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      sessionId: 'laptop-1' })), 'permission-denied');
+    // …and callables refuse it with the sign-out message.
+    const err = await errorOf(appPlaceRefill(laptop, ['g-s1'], 'n-stale-0001', { sessionId: 'laptop-1' }));
+    assert.strictEqual(err?.code, 'unauthenticated');
+    assert.match(err!.message, /signed in on another device/);
+
+    // The phone (current session) works.
+    const r = await appPlaceRefill(phone, ['g-s1'], 'n-fresh-0001', { sessionId: 'phone-1' });
+    assert.ok(r);
+    await updateDoc(doc(phone.db, 'orders', ok), {
+      status: 'Cancelled', cancelledBy: 'e2e-sess', cancelledByRole: 'customer',
+      cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      sessionId: 'phone-1' });
+  });
+  it('admin "Sign out everywhere" makes every device stale', async () => {
+    await updateDoc(doc(adminC.db, 'users', 'e2e-sess'), { activeSessionId: 'revoked-xyz' });
+    assert.strictEqual(await errorCode(appPlaceNewGallon(phone, { qty: 1, sessionId: 'phone-1' })),
+      'permission-denied');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('o) True pagination: cursors, count(), search keys', function () {
+  this.timeout(180_000);
+  const N = 23;
+  const ids: string[] = [];
+  before(async () => {
+    await createUser('e2e-pg', 'customer', 'Paula Pagination');
+    const t0 = Date.now() - 50 * 60_000;
+    const batch = admin.batch();
+    for (let i = 0; i < N; i++) {
+      const ref = admin.collection('orders').doc(`pg-${String(i).padStart(2, '0')}`);
+      ids.push(ref.id);
+      batch.set(ref, {
+        customerId: 'e2e-pg', customerName: 'Paula Pagination', customerContact: '+639171112222',
+        type: 'Delivery', orderCategory: 'Refill', quantity: 1, amount: 35 + i,
+        status: i % 5 === 0 ? 'Cancelled' : 'Delivered',
+        paymentStatus: i % 2 === 0 ? 'Paid' : 'Unpaid', paymentMethod: 'Cash',
+        isHistorical: false, createdAt: ATs.fromMillis(t0 + i * 60_000),
+      });
+    }
+    await batch.commit();
+    // The search indexer fills searchKeys on every order.
+    await waitFor('search keys', async () => {
+      const s = await admin.collection('orders').where('customerId', '==', 'e2e-pg').get();
+      return s.docs.every((d) => Array.isArray(d.data()['searchKeys']) &&
+        (d.data()['searchKeys'] as string[]).includes('paula'));
+    }, 60_000);
+  });
+  // Same query PagedQuery/OrderFilters build for: history, type Delivery, search "paula".
+  const base = () => query(collection(staff.db, 'orders'),
+    where('isHistorical', '==', false),
+    where('status', 'in', ['Delivered', 'Picked Up', 'Completed', 'Cancelled']),
+    where('type', '==', 'Delivery'),
+    where('searchKeys', 'array-contains', 'paula'),
+    orderBy('createdAt', 'desc'));
+  const expected = () => [...ids].reverse(); // newest first
+
+  it('count() total and pages of 10 via startAfter cursors', async () => {
+    const total = (await getCountFromServer(base())).data().count;
+    assert.strictEqual(total, N);
+    const p1 = await getDocs(query(base(), limit(10)));
+    const p2 = await getDocs(query(base(), startAfter(p1.docs[9]), limit(10)));
+    const p3 = await getDocs(query(base(), startAfter(p2.docs[9]), limit(10)));
+    assert.deepStrictEqual(p1.docs.map((d) => d.id), expected().slice(0, 10));
+    assert.deepStrictEqual(p2.docs.map((d) => d.id), expected().slice(10, 20));
+    assert.deepStrictEqual(p3.docs.map((d) => d.id), expected().slice(20));
+    // Last: limitToLast(remainder) = page 3; Prev from it: endBefore + limitToLast(10) = page 2.
+    const last = await getDocs(query(base(), limitToLast(N - 20)));
+    assert.deepStrictEqual(last.docs.map((d) => d.id), expected().slice(20));
+    const prev = await getDocs(query(base(), endBefore(last.docs[0]), limitToLast(10)));
+    assert.deepStrictEqual(prev.docs.map((d) => d.id), expected().slice(10, 20));
+    metrics['paginationPages'] = `${p1.size}/${p2.size}/${p3.size} of ${total}`;
+  });
+  it('a filter change gives a new total from page 1 (Paid only, Amount sort)', async () => {
+    const paidQ = query(collection(staff.db, 'orders'),
+      where('isHistorical', '==', false),
+      where('status', 'in', ['Delivered', 'Picked Up', 'Completed', 'Cancelled']),
+      where('paymentStatus', '==', 'Paid'),
+      where('searchKeys', 'array-contains', 'paula'),
+      orderBy('amount', 'desc'), orderBy('createdAt', 'desc'));
+    const total = (await getCountFromServer(paidQ)).data().count;
+    assert.strictEqual(total, 12);
+    const p1 = await getDocs(query(paidQ, limit(10)));
+    assert.strictEqual(p1.docs[0].data()['amount'], 35 + 22);
+    // Totals come from aggregates, not the page.
+    const agg = await getAggregateFromServer(paidQ, { sales: sum('amount') });
+    const want = ids.filter((_, i) => i % 2 === 0).reduce((t, _, k) => t + 35 + k * 2, 0);
+    assert.strictEqual(agg.data().sales, want);
+  });
+  it('search by order code and phone last 4 digits', async () => {
+    const byCode = await getDocs(query(collection(staff.db, 'orders'),
+      where('searchKeys', 'array-contains', 'ord-pg-01')));
+    assert.deepStrictEqual(byCode.docs.map((d) => d.id), ['pg-01']);
+    const byPhone = await getCountFromServer(query(collection(staff.db, 'orders'),
+      where('searchKeys', 'array-contains', '2222')));
+    assert.strictEqual(byPhone.data().count, N);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 describe('j) SMS (dry run)', function () {
   this.timeout(180_000);
   async function logsFor(orderId: string) {
@@ -999,14 +1229,28 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
     }
     // Fresh signed-in client: long-lived Node gRPC streams from earlier
     // scenarios can be left in a bad state by the emulator.
-    const fresh = await clientFor('e2e-staff', 'Sam Staff');
-    const newOrders = await getDocsFromServer(query(collection(fresh.db, 'orders'),
+    // A server read can still fail transiently ("Failed to get documents from
+    // server") under the emulator's load; retry on a new client, max 3 times.
+    const fromServer = async (build: (db: Firestore) => Query) => {
+      for (let attempt = 1; ; attempt++) {
+        const c = await clientFor('e2e-staff', 'Sam Staff');
+        try {
+          return await getDocsFromServer(build(c.db));
+        } catch (e) {
+          if (attempt >= 3) throw e;
+          await sleep(1000);
+        } finally {
+          await terminate(c.db);
+        }
+      }
+    };
+    const newOrders = await fromServer((db) => query(collection(db, 'orders'),
       where('isHistorical', '==', false), where('status', '==', 'Pending'),
       orderBy('createdAt', 'desc'), limit(50)));
-    const newCustomers = await getDocsFromServer(query(collection(fresh.db, 'customers'),
+    const newCustomers = await fromServer((db) => query(collection(db, 'customers'),
       where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 3 * 86400_000))),
       orderBy('createdAt', 'desc'), limit(50)));
-    const inbox = await getDocsFromServer(query(collection(fresh.db, 'conversations'),
+    const inbox = await fromServer((db) => query(collection(db, 'conversations'),
       where('unreadByStaff', '==', true), limit(50)));
     metrics['listenerNewOrders'] = newOrders.size;
     metrics['listenerNewCustomers'] = newCustomers.size;

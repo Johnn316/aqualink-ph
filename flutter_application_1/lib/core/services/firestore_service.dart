@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
+import 'package:flutter_application_1/core/services/audit_service.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 
@@ -35,6 +37,7 @@ class FirestoreService {
 
   static Future<DocumentReference> addOrder(Map<String, dynamic> data) =>
       orders.add({
+        'sessionId': ?SessionService.currentId,
         ...data,
         'isHistorical': false,
         'createdAt': FieldValue.serverTimestamp(),
@@ -138,7 +141,7 @@ class FirestoreService {
   }) async {
     final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('placeRefillOrder')
-        .call({
+        .call(SessionService.stamp({
           'gallonIds':       gallonIds,
           'orderType':       orderType,
           'paymentMethod':   paymentMethod,
@@ -148,7 +151,7 @@ class FirestoreService {
           'clientRequestId': clientRequestId,
           'cashTendered': ?cashTendered,
           'amountSent':   ?amountSent,
-        });
+        }));
     return (res.data as Map<dynamic, dynamic>)['orderId'] as String;
   }
 
@@ -157,6 +160,7 @@ class FirestoreService {
   /// by the caller always setting status:'Delivered' and isHistorical:true.
   static Future<void> addHistoricalOrder(Map<String, dynamic> data) =>
       orders.add({
+        'sessionId': ?SessionService.currentId,
         ...data,
         'isHistorical': true,
         'updatedAt':    FieldValue.serverTimestamp(),
@@ -419,6 +423,7 @@ class FirestoreService {
         'fillCount':   FieldValue.increment(1),
         'status':      'In Use',
         'lastUpdated': FieldValue.serverTimestamp(),
+        'lastFilledAt': FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
@@ -507,6 +512,7 @@ class FirestoreService {
         throw Exception('stale');
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':        newStatus,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -532,6 +538,7 @@ class FirestoreService {
   /// transaction (FieldPath keys are not supported inside transactions).
   static void _writeStatusHistory(DocumentReference ref, String status, String byName) {
     ref.update(<Object, Object?>{
+      'sessionId': ?SessionService.currentId,
       FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${status}_by']): byName,
     }).catchError((Object e) {
@@ -544,6 +551,7 @@ class FirestoreService {
   /// "awaiting confirmation" view.
   static Future<void> confirmOrderReceived(String orderId) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'customerConfirmedAt': FieldValue.serverTimestamp(),
         'updatedAt':           FieldValue.serverTimestamp(),
       });
@@ -575,6 +583,7 @@ class FirestoreService {
         .fold(0.0, (t, m) => t + (m['amount'] as num? ?? 0).toDouble());
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
+      'sessionId': ?SessionService.currentId,
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
       // Undoing a payment: reverse what the entries recorded so the ledger
@@ -618,8 +627,17 @@ class FirestoreService {
       'byName': name,
       'at':     FieldValue.serverTimestamp(),
     });
+    AuditService.addTo(batch, AuditService.entry(
+      action: 'payment_edit', targetType: 'order', targetId: id, targetLabel: _ord(id),
+      summary: 'Marked ${_ord(id)} $paymentStatus'
+          '${paymentMethod != null ? ' ($paymentMethod)' : ''}',
+      before: 'paymentStatus: ${cur['paymentStatus'] ?? '—'}', after: 'paymentStatus: $paymentStatus',
+    ));
     await batch.commit();
   }
+
+  static String _ord(String id) =>
+      'ORD-${id.substring(0, id.length < 6 ? id.length : 6).toUpperCase()}';
 
   /// Marks an order as [status] (Delivered/Picked Up) AND paid in one transaction,
   /// then awards loyalty points.
@@ -662,6 +680,7 @@ class FirestoreService {
         }
       }
       final orderUpdate = <String, Object?>{
+        'sessionId': ?SessionService.currentId,
         // A partly-paid order: record the remainder as its own payment so
         // the ledger counts only what was received today.
         if (paidSoFar < amount0 &&
@@ -732,6 +751,7 @@ class FirestoreService {
         }
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':        status,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -764,12 +784,12 @@ class FirestoreService {
   }) async {
     final callable = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('redeemRewardOrder');
-    await callable.call(<String, dynamic>{
+    await callable.call(SessionService.stamp(<String, dynamic>{
       'rewardItem':      rewardItem,
       'orderType':       orderType,
       'deliveryAddress': deliveryAddress,
       'notes':           notes,
-    });
+    }));
   }
 
   /// Stores a 1–5 star rating and optional comment on the order.
@@ -778,6 +798,7 @@ class FirestoreService {
   static Future<void> submitOrderFeedback(
       String orderId, int rating, String comment) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'feedback': {
           'rating':    rating,
           'comment':   comment.trim(),
@@ -789,6 +810,7 @@ class FirestoreService {
   /// Marks feedback as permanently skipped so the prompt never shows again.
   static Future<void> skipOrderFeedback(String orderId) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'feedbackSkipped': true,
         'updatedAt':       FieldValue.serverTimestamp(),
       });
@@ -820,6 +842,7 @@ class FirestoreService {
             'message them to change it.');
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':                  'Cancelled',
         'cancelledBy':             uid,
         'cancelledByRole':         'customer',
@@ -874,6 +897,7 @@ class FirestoreService {
 
       // ── WRITE PHASE ─────────────────────────────────────────────────────
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':          'Cancelled',
         'cancelledBy':     cancelledByUid,
         'cancelledByRole': cancelledByRole,
@@ -908,6 +932,7 @@ class FirestoreService {
     });
     // Transaction.update doesn't support FieldPath — write statusHistory after.
     await orders.doc(orderId).update(<Object, Object?>{
+      'sessionId': ?SessionService.currentId,
       FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', 'Cancelled_by']): cancelledByName,
     });
@@ -1040,6 +1065,7 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
       tx.set(orderRef, {
+        'sessionId': ?SessionService.currentId,
         ...orderData,
         'isHistorical': false,
         'createdAt':    FieldValue.serverTimestamp(),
@@ -1067,25 +1093,55 @@ class FirestoreService {
     required String updatedBy,
     String stationContactNumber = '',
   }) =>
-      _db.doc('config/app').set({
+      setConfigAudited('config/app', {
         'gcashAccountName':      name,
         'gcashAccountNumber':    number,
         'stationContactNumber':  stationContactNumber,
         'updatedAt':             FieldValue.serverTimestamp(),
         'updatedBy':             updatedBy,
-      }, SetOptions(merge: true));
+      }, action: 'settings_change', what: 'GCash account', merge: true);
 
   /// Stores the QR base64 data URL in config/gcashQr (separate doc keeps config/app small).
   static Future<void> saveGcashQr(String dataUrl, String updatedBy) =>
-      _db.doc('config/gcashQr').set({
+      setConfigAudited('config/gcashQr', {
         'image':     dataUrl,
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': updatedBy,
-      });
+      }, action: 'settings_change', what: 'GCash QR image', ignore: const {'image'});
 
   /// Removes the QR image from config/gcashQr.
-  static Future<void> removeGcashQr() =>
-      _db.doc('config/gcashQr').delete();
+  static Future<void> removeGcashQr() async {
+    final batch = _db.batch();
+    batch.delete(_db.doc('config/gcashQr'));
+    AuditService.addTo(batch, AuditService.entry(action: 'settings_change',
+        targetType: 'config', targetId: 'gcashQr', summary: 'Removed the GCash QR image'));
+    await batch.commit();
+  }
+
+  /// Writes a config doc and, in the same batch, an audit entry with the
+  /// fields that changed (before → after). [ignore] keeps big values (images)
+  /// out of the summary.
+  static Future<void> setConfigAudited(String path, Map<String, dynamic> data, {
+    required String action, required String what, bool merge = false,
+    Set<String> ignore = const {},
+  }) async {
+    final ref = _db.doc(path);
+    final before = (await ref.get()).data() ?? {};
+    Map<String, dynamic> plain(Map<String, dynamic> m) => {
+      for (final e in m.entries)
+        if (e.value is! FieldValue && !ignore.contains(e.key)) e.key: e.value,
+    };
+    final after = merge ? {...before, ...data} : data;
+    final (b, a) = AuditService.diff(plain(before), plain(after));
+    final batch = _db.batch();
+    batch.set(ref, data, SetOptions(merge: merge));
+    AuditService.addTo(batch, AuditService.entry(
+      action: action, targetType: 'config', targetId: path.split('/').last,
+      summary: a.isEmpty && ignore.isEmpty ? '$what saved (no changes)' : 'Changed $what',
+      before: b, after: a,
+    ));
+    await batch.commit();
+  }
 
   /// Checks whether [ref] has already been used on another order.
   /// Returns the display ID ('ORD-XXXXXX') of the conflicting order,
@@ -1124,7 +1180,8 @@ class FirestoreService {
 
   /// All conversations, newest activity first.
   static Stream<QuerySnapshot> streamConversations() =>
-      _conversations.orderBy('lastMessageAt', descending: true).snapshots();
+      // Bounded live listener (the inbox pages these 10 at a time).
+      _conversations.orderBy('lastMessageAt', descending: true).limit(200).snapshots();
 
   /// Messages for one conversation in chronological order.
   static Stream<QuerySnapshot> streamMessages(String customerId) =>
@@ -1194,7 +1251,7 @@ class FirestoreService {
     final callable = FirebaseFunctions
         .instanceFor(region: 'asia-southeast1')
         .httpsCallable('notifyCustomerSms');
-    final result = await callable.call({'orderId': orderId});
+    final result = await callable.call(SessionService.stamp({'orderId': orderId}));
     return Map<String, dynamic>.from(result.data as Map);
   }
 
@@ -1210,14 +1267,14 @@ class FirestoreService {
     final callable = FirebaseFunctions
         .instanceFor(region: 'asia-southeast1')
         .httpsCallable('setTemporaryPassword');
-    final result = await callable.call({
+    final result = await callable.call(SessionService.stamp({
       'uid': uid,
       'verificationChecks': {
         'phone':   verifiedPhone,
         'address': verifiedAddress,
         'order':   verifiedOrder,
       },
-    });
+    }));
     return Map<String, dynamic>.from(result.data as Map);
   }
 
@@ -1274,7 +1331,7 @@ class FirestoreService {
 
   static Future<void> savePricing(
       PricingModel pricing, String uid, String? byName) =>
-      _db.doc('config/pricing').set({
+      setConfigAudited('config/pricing', action: 'price_change', what: 'prices', {
         'refillPrice':      pricing.refillPrice,
         'halfRefillPrice':  pricing.halfRefillPrice,
         'newGallonPrice':   pricing.newGallonPrice,
@@ -1305,11 +1362,11 @@ class FirestoreService {
   }
 
   static Future<void> saveStampCosts(StampCosts costs, String uid) =>
-      _db.doc('config/rewards').set({
+      setConfigAudited('config/rewards', {
         ...costs.toMap(),
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': uid,
-      });
+      }, action: 'settings_change', what: 'reward stamp costs');
 
   // ── Credit limit ────────────────────────────────────────────────────────────
 
@@ -1332,12 +1389,12 @@ class FirestoreService {
 
   static Future<void> saveCreditLimit(
       CreditLimitModel limit, String uid, String? byName) =>
-      _db.doc('config/credit').set({
+      setConfigAudited('config/credit', {
         ...limit.toMap(),
         'updatedAt':    FieldValue.serverTimestamp(),
         'updatedBy':    uid,
         'updatedByName': byName ?? 'Admin',
-      });
+      }, action: 'settings_change', what: 'credit limit');
 
   // ── Unpaid orders ────────────────────────────────────────────────────────────
 
@@ -1390,6 +1447,7 @@ class FirestoreService {
         budget -= pay;
         final full = pay >= remaining;
         final update = <String, dynamic>{
+          'sessionId':     ?SessionService.currentId,
           'amountPaid':    paidSoFar + pay,
           'payments':      FieldValue.arrayUnion([{
             'amount': pay, 'method': paymentMethod, 'kind': 'payment',
@@ -1417,6 +1475,15 @@ class FirestoreService {
           'note':   full ? 'Collected later' : 'Partial payment',
           'at':     FieldValue.serverTimestamp(),
         });
+        AuditService.addToTx(tx, AuditService.entry(
+          action: 'payment_edit', targetType: 'order', targetId: orderIds[i],
+          targetLabel: _ord(orderIds[i]),
+          summary: '${full ? 'Collected' : 'Partial payment'} ₱${pay.toStringAsFixed(0)} '
+              '$paymentMethod on ${_ord(orderIds[i])}',
+          before: 'amountPaid: ${paidSoFar.toStringAsFixed(0)}',
+          after: 'amountPaid: ${(paidSoFar + pay).toStringAsFixed(0)}'
+              '${full ? ', paymentStatus: Paid' : ''}',
+        ));
       }
     });
     // Stamps are awarded server-side once each order is Paid + delivered.
@@ -1451,6 +1518,7 @@ class FirestoreService {
       final amount = (d['amount'] as num? ?? 0).toDouble();
       final sent   = (d['amountSent'] as num? ?? amount).toDouble();
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'overpaymentStatus': 'Confirmed',
         'paymentStatus':     'Paid',
         'paidBy':            byUid,
@@ -1464,6 +1532,10 @@ class FirestoreService {
         'status': 'Paid', 'amount': sent, 'by': byUid, 'byName': byName,
         'note': 'GCash overpayment confirmed', 'at': FieldValue.serverTimestamp(),
       });
+      AuditService.addToTx(tx, AuditService.entry(
+        action: 'overpayment', targetType: 'order', targetId: id, targetLabel: _ord(id),
+        summary: 'Confirmed GCash overpayment on ${_ord(id)}: sent ₱${sent.toStringAsFixed(0)} '
+            'for ₱${amount.toStringAsFixed(0)}'));
     });
   }
 
@@ -1480,6 +1552,7 @@ class FirestoreService {
       }
       final due = (d['changeDue'] as num? ?? 0).toDouble();
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'overpaymentStatus': 'Change given',
         'changeGiven': {
           'amount': d['changeDue'], 'by': byUid, 'byName': byName, 'at': Timestamp.now(),
@@ -1487,6 +1560,9 @@ class FirestoreService {
         'payments':  FieldValue.arrayUnion([_entry(-due, 'Cash', 'change', byUid, byName)]),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      AuditService.addToTx(tx, AuditService.entry(
+        action: 'overpayment', targetType: 'order', targetId: id, targetLabel: _ord(id),
+        summary: 'Gave ₱${due.toStringAsFixed(0)} change on ${_ord(id)}'));
     });
   }
 
@@ -1504,6 +1580,7 @@ class FirestoreService {
             : 'No refund is due on this order.');
       }
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'refundStatus': 'Refunded',
         'refund': {
           'amount': amount, 'method': method,
@@ -1517,6 +1594,11 @@ class FirestoreService {
         'status': 'Refunded', 'amount': amount, 'method': method,
         'by': byUid, 'byName': byName, 'at': FieldValue.serverTimestamp(),
       });
+      AuditService.addToTx(tx, AuditService.entry(
+        action: 'refund', targetType: 'order', targetId: id, targetLabel: _ord(id),
+        summary: 'Refunded ₱${amount.toStringAsFixed(0)} via $method on ${_ord(id)}'
+            '${gcashRef != null && method == 'GCash' ? ' (ref $gcashRef)' : ''}',
+        before: 'refundStatus: Pending', after: 'refundStatus: Refunded'));
     });
   }
 

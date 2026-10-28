@@ -9,12 +9,21 @@ import { logger, setGlobalOptions } from 'firebase-functions/v2';
 
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB', cpu: 'gcf_gen1' });
 import {
-  getFirestore, FieldValue, Timestamp, DocumentReference, QueryDocumentSnapshot,
+  getFirestore, FieldValue, Timestamp, DocumentReference, QueryDocumentSnapshot, DocumentData,
 } from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
 import { parseRefillRequest, placeRefillOrderCore, orderCode } from './refill';
+import {
+  actorFor, archiveItemCore, restoreItemCore, deleteArchivedCore, emptyArchiveCore,
+  purgeArchiveCore, requireAdmin, writeAudit,
+} from './archive';
+import { requireSession } from './session';
+import {
+  orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
+  customerListFields, gallonListFields,
+} from './search';
 
 // ── Stamp reward key mapping ──────────────────────────────────────────────────
 const REWARD_STAMP_KEY: Record<string, string> = {
@@ -131,6 +140,8 @@ export const notifyCustomerSms = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const orderId = request.data?.['orderId'] as string | undefined;
     if (!orderId) {
@@ -187,6 +198,8 @@ export const getSmsCredits = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db       = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
     const role     = userSnap.data()?.['role'] as string | undefined;
@@ -206,6 +219,8 @@ export const setTemporaryPassword = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const db         = getFirestore();
     const callerSnap = await db.collection('users').doc(request.auth.uid).get();
@@ -301,6 +316,8 @@ export const redeemRewardOrder = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const db  = getFirestore();
     const uid = request.auth.uid;
@@ -452,6 +469,8 @@ export const reconcileStampBalances = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const callerSnap = await db.collection('users').doc(request.auth.uid).get();
     if (callerSnap.data()?.['role'] !== 'admin') {
@@ -1514,6 +1533,8 @@ export const backfillRewardOrders = onCall(
   { maxInstances: 1, timeoutSeconds: 300 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     if ((await db.collection('users').doc(request.auth.uid).get()).data()?.['role'] !== 'admin') {
       throw new HttpsError('permission-denied', 'Admin access required.');
@@ -1606,6 +1627,8 @@ export const backfillGallonHouseholds = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db  = getFirestore();
     const uid = request.auth.uid;
 
@@ -1697,6 +1720,8 @@ export const recomputeAllBalances = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
     if (userSnap.data()?.['role'] !== 'admin') {
@@ -1779,6 +1804,13 @@ export const recomputeAllBalances = onCall(
       dryRun, customers: customerChanges.length, households: householdChanges.length,
       historicalUnpaid,
     });
+    if (!dryRun) {
+      const a = await actorFor(db, request.auth.uid);
+      await writeAudit(db, a, 'recompute_balances', { type: 'balances', id: 'all' },
+        `Recomputed balances: ${customerChanges.length} customer(s), ${householdChanges.length} household(s) changed`,
+        { before: customerChanges.slice(0, 20).map((c) => `${c.name}: ₱${c.from}`).join(', '),
+          after: customerChanges.slice(0, 20).map((c) => `${c.name}: ₱${c.to}`).join(', ') });
+    }
     customerChanges.sort((a, b) => Math.abs(b.from - b.to) - Math.abs(a.from - a.to));
     return {
       dryRun,
@@ -1843,6 +1875,8 @@ export const placeRefillOrder = onCall(
   { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db  = getFirestore();
     const uid = request.auth.uid;
     await requireCustomerRole(db, uid);
@@ -1861,6 +1895,8 @@ export const findDuplicateGallonOrders = onCall(
   { timeoutSeconds: 60 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const role = (await db.collection('users').doc(request.auth.uid).get()).data()?.['role'];
     if (role !== 'admin' && role !== 'staff') {
@@ -1899,3 +1935,91 @@ export const findDuplicateGallonOrders = onCall(
     };
   },
 );
+
+
+// ── Recycle bin (archive) ────────────────────────────────────────────────────
+// See archive.ts. Staff may archive; only an admin restores or deletes.
+export const archiveItem = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  const actor = await actorFor(db, request.auth.uid);
+  return archiveItemCore(db, actor, {
+    type: request.data?.['type'], id: request.data?.['id'], reason: request.data?.['reason'],
+  });
+});
+
+export const restoreArchivedItem = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  await restoreItemCore(db, await actorFor(db, request.auth.uid), String(request.data?.['archiveId'] ?? ''));
+  return { ok: true };
+});
+
+export const deleteArchivedItem = onCall({ timeoutSeconds: 60 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  await deleteArchivedCore(db, await actorFor(db, request.auth.uid), String(request.data?.['archiveId'] ?? ''));
+  return { ok: true };
+});
+
+export const emptyArchive = onCall({ maxInstances: 1, timeoutSeconds: 300 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  return emptyArchiveCore(db, await actorFor(db, request.auth.uid), String(request.data?.['confirm'] ?? ''));
+});
+
+/** Admin preview (dryRun, default) or run of the 30-day purge. */
+export const purgeArchiveNow = onCall({ maxInstances: 1, timeoutSeconds: 300 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  const actor = await actorFor(db, request.auth.uid);
+  requireAdmin(actor);
+  const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+  return purgeArchiveCore(db, { dryRun, actor });
+});
+
+// Daily. Deletes items archived over 30 days ago only when the admin turned
+// on config/archive.autoPurge; otherwise it is a dry run (logged + audited).
+export const purgeArchive = onSchedule(
+  { schedule: 'every day 03:17', timeZone: 'Asia/Manila', timeoutSeconds: 300 },
+  async () => {
+    const db = getFirestore();
+    const cfg = (await db.doc('config/archive').get()).data() ?? {};
+    await purgeArchiveCore(db, { dryRun: cfg['autoPurge'] !== true });
+  },
+);
+
+
+// ── Search keys (server-side, paginated search) ──────────────────────────────
+// Keeps searchKeys in sync on every write; writes only when they change, so
+// the follow-up write ends the loop. See search.ts.
+function searchIndexer(coll: string, fn: (id: string, d: DocumentData) => string[],
+    extra: (d: DocumentData) => Record<string, unknown> = () => ({})) {
+  return onDocumentWritten({ document: `${coll}/{id}`, timeoutSeconds: 30 }, async (event) => {
+    const after = event.data?.after;
+    if (!after?.exists) return;
+    const d = after.data()!;
+    const keys = fn(after.id, d);
+    const more = extra(d);
+    if (sameKeys(d['searchKeys'], keys) && Object.keys(more).length === 0) return;
+    await after.ref.update({ searchKeys: keys, ...more });
+  });
+}
+export const indexOrderSearch    = searchIndexer('orders', orderSearchKeys);
+export const indexCustomerSearch = searchIndexer('customers', customerSearchKeys, customerListFields);
+export const indexGallonSearch   = searchIndexer('gallons', gallonSearchKeys, gallonListFields);
+
+/** Admin: build searchKeys for records written before search existed. */
+export const backfillSearchKeys = onCall({ maxInstances: 1, timeoutSeconds: 540 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  requireAdmin(await actorFor(db, request.auth.uid));
+  const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+  return backfillSearchKeysCore(db, dryRun);
+});

@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/services/permissions.dart';
+import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -14,7 +19,6 @@ import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
-import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -29,11 +33,6 @@ class CustomersScreen extends StatefulWidget {
 }
 
 class _CustomersScreenState extends State<CustomersScreen> {
-  // ── Search ────────────────────────────────────────────────────────────────
-  String _searchQuery = '';
-  final _searchCtrl = TextEditingController();
-  Timer? _debounce;
-  late final Stream<QuerySnapshot> _customersStream;
   bool _seederRunning = false;
 
   // ── Sort & NEW badge ──────────────────────────────────────────────────────
@@ -42,40 +41,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
   final Set<String> _openedIds = {};
   Timer? _clearNewTimer;
 
-  // ── Pagination ────────────────────────────────────────────────────────────
-  int _currentPage = 1;
-  int _pageSize    = 25;
   final _scrollCtrl = ScrollController();
-
-  void _onPageChanged(int page) {
-    setState(() => _currentPage = page);
-    if (_scrollCtrl.hasClients) {
-      _scrollCtrl.animateTo(0,
-          duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-    }
-  }
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    _customersStream = FirestoreService.streamCustomers();
-    _searchCtrl.addListener(() {
-      _debounce?.cancel();
-      _debounce = Timer(const Duration(milliseconds: 250), () {
-        if (mounted) {
-          setState(() {
-            _searchQuery = _searchCtrl.text;
-            _currentPage = 1;
-          });
-        }
-      });
-    });
     // Sort preference (not per-user — it's a display pref)
     try {
       final s = web.window.localStorage.getItem('aq_cust_sort_v2');
       if (s == 'oldest' || s == 'name') _sort = s!;
     } catch (_) {}
+    _pager.setQuery(_query());
+    _loadKpis();
     // Load last-seen-at for NEW badge; start auto-clear timer
     final uid = AuthService.currentUser?.uid;
     if (uid != null) {
@@ -94,112 +72,120 @@ class _CustomersScreenState extends State<CustomersScreen> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
-    _debounce?.cancel();
     _clearNewTimer?.cancel();
-    _searchCtrl.dispose();
     _scrollCtrl.dispose();
+    _pager.dispose();
     super.dispose();
   }
 
   void _onTheme() => setState(() {});
 
-  Widget _streamError() => Container(
-    color: AppColors.bg,
-    child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.cloud_off_outlined, size: 48,
-          color: AppColors.muted.withValues(alpha: 0.5)),
-      const SizedBox(height: 12),
-      Text('Could not load customers.',
-          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
-      const SizedBox(height: 4),
-      Text('Check your connection and try refreshing.',
-          style: TextStyle(color: AppColors.muted, fontSize: 12)),
-    ])),
+
+  // ── Server-side list: filters + cursor pages of 10 ───────────────────────
+  static const _pageSize = 10;
+  String _search = '';
+  String _type = '';       // Regular | New
+  String _verifiedF = '';  // yes | no
+  String _flag = '';       // balance | blocked | household
+  late final PagedQuery<CustomerModel> _pager = PagedQuery(
+    query: _query(),
+    map: (d) => CustomerModel.fromMap(d.id, d.data()!),
+    pageSize: _pageSize,
   );
+  int _kTotal = 0, _kRegular = 0, _kNew = 0, _kVerified = 0;
+
+  CollectionReference<Map<String, dynamic>> get _col =>
+      FirebaseFirestore.instance.collection('customers');
+
+  Query<Map<String, dynamic>> _query({bool sorted = true}) {
+    Query<Map<String, dynamic>> q = _col;
+    if (_type.isNotEmpty) q = q.where('type', isEqualTo: _type);
+    if (_verifiedF == 'yes') q = q.where('verified', isEqualTo: true);
+    if (_verifiedF == 'no') q = q.where('verified', isEqualTo: false);
+    if (_flag == 'blocked') q = q.where('blocked', isEqualTo: true);
+    if (_flag == 'household') q = q.where('householdRole', whereIn: ['owner', 'member']);
+    final token = _search.toLowerCase().trim().split(RegExp(r'\s+'))
+        .firstWhere((w) => w.isNotEmpty, orElse: () => '');
+    if (token.isNotEmpty) q = q.where('searchKeys', arrayContains: token);
+    if (_flag == 'balance') {
+      // A range filter must be the first sort: largest balance first.
+      q = q.where('unpaidBalance', isGreaterThan: 0);
+      return sorted ? q.orderBy('unpaidBalance', descending: true) : q;
+    }
+    if (!sorted) return q;
+    return switch (_sort) {
+      'oldest' => q.orderBy('createdAt'),
+      'name'   => q.orderBy('nameLower'),
+      _        => q.orderBy('createdAt', descending: true),
+    };
+  }
+
+  void _reload() {
+    _pager.setQuery(_query());
+    setState(() {});
+  }
+
+  Future<void> _loadKpis() async {
+    try {
+      final r = await Future.wait([
+        _col.count().get(),
+        _col.where('type', whereIn: ['Regular', 'Subscribed']).count().get(),
+        _col.where('type', isEqualTo: 'New').count().get(),
+        _col.where('verified', isEqualTo: true).count().get(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _kTotal = r[0].count ?? 0;
+        _kRegular = r[1].count ?? 0;
+        _kNew = r[2].count ?? 0;
+        _kVerified = r[3].count ?? 0;
+      });
+    } catch (_) {}
+  }
+
+  Future<Map<String, int>> _optionCounts(String key) async {
+    Future<int> c(Query<Map<String, dynamic>> q) async => (await q.count().get()).count ?? 0;
+    switch (key) {
+      case 'type':
+        return {'Regular': await c(_col.where('type', isEqualTo: 'Regular')),
+                'New': await c(_col.where('type', isEqualTo: 'New'))};
+      case 'verified':
+        return {'yes': await c(_col.where('verified', isEqualTo: true)),
+                'no': await c(_col.where('verified', isEqualTo: false))};
+      default:
+        return {'balance': await c(_col.where('unpaidBalance', isGreaterThan: 0)),
+                'blocked': await c(_col.where('blocked', isEqualTo: true)),
+                'household': await c(_col.where('householdRole', whereIn: ['owner', 'member']))};
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final isPhone = width < 700;
+    final pad = isPhone ? 16.0 : 24.0;
     return Container(
       color: AppColors.bg,
-      child: LayoutBuilder(
-        builder: (context, constraints) => StreamBuilder<QuerySnapshot>(
-        stream: _customersStream,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) return _streamError();
-          final customers = (snapshot.data?.docs ?? [])
-              .map((d) => CustomerModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-              .toList();
-          final total    = customers.length;
-          final regular  = customers.where((c) => c.type == 'Regular' || c.type == 'Subscribed').length;
-          final newCount = customers.where((c) => c.type == 'New').length;
-          final verified = customers.where((c) => c.verified).length;
-
-          final q = _searchQuery.trim().toLowerCase();
-          final displayedCustomers = (q.isEmpty
-              ? List<CustomerModel>.from(customers)
-              : customers.where((c) {
-                  final digits = c.contact.replaceAll(RegExp(r'[^\d]'), '');
-                  final l4 = digits.length >= 4
-                      ? digits.substring(digits.length - 4)
-                      : digits;
-                  return c.fullName.toLowerCase().contains(q) ||
-                      c.contact.toLowerCase().contains(q) ||
-                      c.address.toLowerCase().contains(q) ||
-                      c.customerCode.toLowerCase().contains(q) ||
-                      l4.contains(q);
-                }).toList())
-            ..sort((a, b) {
-              switch (_sort) {
-                case 'newest':
-                  if (a.createdAt == null && b.createdAt == null) return 0;
-                  if (a.createdAt == null) return 1;
-                  if (b.createdAt == null) return -1;
-                  return b.createdAt!.compareTo(a.createdAt!);
-                case 'oldest':
-                  if (a.createdAt == null && b.createdAt == null) return 0;
-                  if (a.createdAt == null) return 1;
-                  if (b.createdAt == null) return -1;
-                  return a.createdAt!.compareTo(b.createdAt!);
-                default:
-                  final cmp = a.fullName.trim().toLowerCase()
-                      .compareTo(b.fullName.trim().toLowerCase());
-                  if (cmp != 0) return cmp;
-                  if (a.createdAt == null && b.createdAt == null) return 0;
-                  if (a.createdAt == null) return 1;
-                  if (b.createdAt == null) return -1;
-                  return b.createdAt!.compareTo(a.createdAt!);
-              }
-            });
-
-          // Use the content-area width (window minus sidebar) so landscape
-          // tablets with a 200 px sidebar still get the list view up to 1100 px.
-          final contentWidth = constraints.maxWidth;
-          final isNarrow = contentWidth < 1100;
-          final isPhone  = MediaQuery.sizeOf(context).width < 600;
-          if (isNarrow) {
-            return _buildListLayout(
-                context, customers, displayedCustomers,
-                total, regular, newCount, verified,
-                isPhone: isPhone);
-          }
-
-          return SingleChildScrollView(
-            controller: _scrollCtrl,
-            padding: const EdgeInsets.all(24),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('Customer Management', style: AppTextStyles.pageTitle),
-                  Text('View and manage registered customer accounts.',
-                      style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                ])),
-                const SizedBox(width: 8),
+      child: ListView(
+        controller: _scrollCtrl,
+        padding: EdgeInsets.fromLTRB(pad, pad, pad, 32),
+        children: [
+          Wrap(
+            spacing: 16, runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('Customer Management', style: AppTextStyles.pageTitle),
+                Text('View and manage registered customer accounts.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+              ]),
+              Wrap(spacing: 8, runSpacing: 8, children: [
                 if (widget.role == 'admin') ...[
-                  OutlinedButton.icon(
+                  SizedBox(height: 44, child: OutlinedButton.icon(
                     onPressed: _seederRunning ? null : () => _normalizePhones(context),
                     icon: _seederRunning
-                        ? const SizedBox(
-                            width: 14, height: 14,
+                        ? const SizedBox(width: 14, height: 14,
                             child: CircularProgressIndicator(strokeWidth: 2))
                         : const Icon(Icons.auto_fix_high, size: 16),
                     label: const Text('Migrate Phones'),
@@ -207,584 +193,208 @@ class _CustomersScreenState extends State<CustomersScreen> {
                       foregroundColor: AppColors.muted,
                       side: BorderSide(color: AppColors.border),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  OutlinedButton.icon(
-                    onPressed: () => _showDuplicatesReport(context, customers),
+                  )),
+                  SizedBox(height: 44, child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final snap = await _col.get();
+                      if (!context.mounted) return;
+                      _showDuplicatesReport(context, [
+                        for (final d in snap.docs) CustomerModel.fromMap(d.id, d.data()),
+                      ]);
+                    },
                     icon: const Icon(Icons.content_copy, size: 16),
                     label: const Text('Duplicates'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: AppColors.warn,
                       side: BorderSide(color: AppColors.warn.withValues(alpha: 0.4)),
                     ),
-                  ),
-                  const SizedBox(width: 8),
+                  )),
                 ],
-                ElevatedButton.icon(
+                SizedBox(height: 44, child: ElevatedButton.icon(
                   onPressed: () => _showAddDialog(context),
                   icon: const Icon(Icons.person_add, size: 16),
                   label: const Text('Add Customer'),
                   style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.accent, foregroundColor: AppColors.onAccent),
-                ),
+                )),
               ]),
-              const SizedBox(height: 16),
-
-              // ── KPI row ─────────────────────────────────────────────────
-              Row(children: [
-                Expanded(child: KpiCard(label: 'TOTAL',    value: total.toString(),    accentColor: AppColors.accent,  iconData: Icons.people,           horizontal: true)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(label: 'REGULAR',  value: regular.toString(),  accentColor: AppColors.accent2, iconData: Icons.person,           horizontal: true)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(label: 'NEW TYPE', value: newCount.toString(), accentColor: AppColors.warn,    iconData: Icons.person_add,       horizontal: true)),
-                const SizedBox(width: 12),
-                Expanded(child: KpiCard(label: 'VERIFIED', value: verified.toString(), accentColor: AppColors.accent2, iconData: Icons.verified_user,    horizontal: true)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(builder: (context, c) {
+            final perRow = c.maxWidth < 560 ? 2 : 4;
+            const gap = 12.0;
+            final w = (c.maxWidth - gap * (perRow - 1)) / perRow;
+            final cards = [
+              KpiCard(label: 'Total', value: '$_kTotal', accentColor: AppColors.accent, iconData: Icons.people),
+              KpiCard(label: 'Regular', value: '$_kRegular', accentColor: AppColors.accent2, iconData: Icons.person),
+              KpiCard(label: 'New type', value: '$_kNew', accentColor: AppColors.warn, iconData: Icons.person_add),
+              KpiCard(label: 'Verified', value: '$_kVerified', accentColor: AppColors.accent2, iconData: Icons.verified_user),
+            ];
+            return Wrap(spacing: gap, runSpacing: gap, children: [
+              for (final k in cards) SizedBox(width: w, child: k),
+            ]);
+          }),
+          const SizedBox(height: 16),
+          ListToolbar(
+            searchHint: 'Search name, AQ-…, phone, household',
+            search: _search,
+            onSearch: (v) { _search = v; _reload(); },
+            sortOptions: const [
+              ToolbarOption('newest', 'Newest'),
+              ToolbarOption('oldest', 'Oldest'),
+              ToolbarOption('name', 'Name A–Z'),
+            ],
+            sort: _sort,
+            onSort: (v) {
+              _sort = v;
+              try { web.window.localStorage.setItem('aq_cust_sort_v2', v); } catch (_) {}
+              _reload();
+            },
+            filters: const [
+              ToolbarFilter(key: 'type', label: 'Type', icon: Icons.badge_outlined, options: [
+                ToolbarOption('Regular', 'Regular'), ToolbarOption('New', 'New'),
               ]),
-              const SizedBox(height: 16),
-
-              // ── Admin: orphaned-account repair note ──────────────────────
-              if (widget.role == 'admin') ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    border: Border.all(color: AppColors.border),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.info_outline, size: 13, color: AppColors.muted),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(
-                      'Orphaned account (email already registered but no record here)? '
-                      'Delete from Firebase Console → Authentication, then ask the customer to register again.',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted),
-                    )),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // ── Customer table ───────────────────────────────────────────
-              Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border.all(color: AppColors.border),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text('Customer List', style: AppTextStyles.cardTitle),
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                              _sortChip('Newest', 'newest'),
-                              const SizedBox(width: 4),
-                              _sortChip('Oldest', 'oldest'),
-                              const SizedBox(width: 4),
-                              _sortChip('Name A–Z', 'name'),
-                              const SizedBox(width: 12),
-                              Text(
-                                _searchQuery.isNotEmpty
-                                    ? '${displayedCustomers.length} of $total'
-                                    : '$total record${total == 1 ? "" : "s"}',
-                                style: TextStyle(fontSize: 11, color: AppColors.muted)),
-                            ]),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          height: 36,
-                          child: TextField(
-                            controller: _searchCtrl,
-                            style: TextStyle(fontSize: 13, color: AppColors.text),
-                            decoration: InputDecoration(
-                              hintText: 'Search by name, code, phone, or address…',
-                              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                              prefixIcon: Icon(Icons.search, size: 15, color: AppColors.muted),
-                              prefixIconConstraints:
-                                  const BoxConstraints(minWidth: 36, minHeight: 36),
-                              suffixIcon: _searchQuery.isNotEmpty
-                                  ? IconButton(
-                                      icon: Icon(Icons.close, size: 15,
-                                          color: AppColors.muted),
-                                      onPressed: () {
-                                        _searchCtrl.clear();
-                                        setState(() => _searchQuery = '');
-                                      },
-                                      style: IconButton.styleFrom(
-                                        minimumSize: const Size(28, 28),
-                                        fixedSize: const Size(28, 28),
-                                        padding: EdgeInsets.zero,
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                    )
-                                  : null,
-                              filled: true,
-                              fillColor: AppColors.surface2,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 8),
-                              border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: BorderSide(color: AppColors.border)),
-                              enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: BorderSide(color: AppColors.border)),
-                              focusedBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide:
-                                      BorderSide(color: AppColors.accent, width: 1.5)),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Divider(color: AppColors.border, height: 1),
-                  if (customers.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(48),
-                      child: Center(child: Column(children: [
-                        Icon(Icons.people_outline, size: 48, color: AppColors.muted),
-                        const SizedBox(height: 12),
-                        Text('No customers yet',
-                            style: TextStyle(fontSize: 14, color: AppColors.muted)),
-                        Text('Click Add Customer to get started',
-                            style: TextStyle(fontSize: 12, color: AppColors.border)),
-                      ])),
-                    )
-                  else if (displayedCustomers.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.all(48),
-                      child: Center(child: Column(children: [
-                        Icon(Icons.search_off, size: 48, color: AppColors.muted),
-                        const SizedBox(height: 12),
-                        Text('No results for "${_searchQuery.trim()}"',
-                            style: TextStyle(fontSize: 14, color: AppColors.muted)),
-                        const SizedBox(height: 4),
-                        Text('Try a different name, phone, or address',
-                            style: TextStyle(fontSize: 12, color: AppColors.border)),
-                      ])),
-                    )
-                  else ...[
-                    LayoutBuilder(builder: (_, lc) {
-                      final totalPg = (displayedCustomers.length / _pageSize).ceil().clamp(1, 999999);
-                      final pg      = _currentPage.clamp(1, totalPg);
-                      final pagedC  = displayedCustomers
-                          .skip((pg - 1) * _pageSize)
-                          .take(_pageSize)
-                          .toList();
-                      // Overhead = 2×horizontalMargin + (cols-1)×columnSpacing
-                      //          = 2×16 + 7×8 = 88px (8 cols)
-                      const double hMargin    = 16;
-                      const double colGap     = 8;
-                      final double colsWidth  = lc.maxWidth - (2 * hMargin + 7 * colGap);
-                      final double wCustomer  = colsWidth * 0.17;
-                      final double wContact   = colsWidth * 0.11;
-                      final double wAddress   = colsWidth * 0.19;
-                      final double wType      = colsWidth * 0.07;
-                      final double wVerified  = colsWidth * 0.11;
-                      final double wRegistered = colsWidth * 0.14;
-                      final double wBalance   = colsWidth * 0.09;
-                      final double wActions   = colsWidth * 0.12;
-
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(minWidth: lc.maxWidth),
-                          child: DataTable(
-                            headingRowColor: WidgetStateProperty.all(AppColors.surface2),
-                            dataRowColor: WidgetStateProperty.all(AppColors.surface),
-                            columnSpacing: colGap,
-                            horizontalMargin: hMargin,
-                            columns: [
-                              DataColumn(label: SizedBox(width: wCustomer,   child: Text('Customer',   style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wContact,    child: Text('Contact',    style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wAddress,    child: Text('Address',    style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wType,       child: Text('Type',       style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wVerified,   child: Text('Verified',   style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wRegistered, child: Text('Registered', style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wBalance,    child: Text('Balance',    style: _colStyle()))),
-                              DataColumn(label: SizedBox(width: wActions,    child: Text('Actions',    style: _colStyle()))),
-                            ],
-                            rows: pagedC.map((c) => DataRow(cells: [
-                              // Customer name + avatar — Expanded clips long names gracefully
-                              DataCell(SizedBox(width: wCustomer, child: Row(children: [
-                                CircleAvatar(
-                                  radius: 16,
-                                  backgroundColor: AppColors.accent.withValues(alpha: 0.15),
-                                  child: Text(
-                                    c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
-                                    style: TextStyle(color: AppColors.accent,
-                                        fontSize: 12, fontWeight: FontWeight.bold),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Row(children: [
-                                      Flexible(child: Text(c.fullName,
-                                          style: TextStyle(color: AppColors.text,
-                                              fontSize: 13, fontWeight: FontWeight.w500),
-                                          overflow: TextOverflow.ellipsis, maxLines: 1)),
-                                      if (_isNew(c)) ...[
-                                        const SizedBox(width: 4),
-                                        _newPill(),
-                                      ],
-                                    ]),
-                                    Wrap(spacing: 4,
-                                        crossAxisAlignment: WrapCrossAlignment.center,
-                                        children: [
-                                      Text(CustomerModel.subLine(c.id, c.contact),
-                                          style: AppTextStyles.labelMd.copyWith(
-                                              color: AppColors.text2),
-                                          overflow: TextOverflow.ellipsis, maxLines: 1),
-                                      if (_isNew(c) && !c.verified)
-                                        _needsVerifChip(),
-                                      if (c.householdName.isNotEmpty)
-                                        _householdChip(c.householdName),
-                                    ]),
-                                  ],
-                                )),
-                              ]))),
-                              // Contact
-                              DataCell(SizedBox(width: wContact, child: Text(
-                                  formatPHPhone(c.contact),
-                                  style: TextStyle(color: AppColors.text2, fontSize: 12),
-                                  overflow: TextOverflow.ellipsis))),
-                              // Address — largest column
-                              DataCell(SizedBox(width: wAddress, child: c.address.isEmpty
-                                  ? Text('No address yet',
-                                      style: TextStyle(
-                                          color: AppColors.muted,
-                                          fontSize: 12,
-                                          fontStyle: FontStyle.italic))
-                                  : Text(c.address,
-                                      style: TextStyle(color: AppColors.text2, fontSize: 12),
-                                      overflow: TextOverflow.ellipsis))),
-                              // Type chip — Align prevents Container from stretching to column width
-                              DataCell(SizedBox(width: wType, child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: _typeChip(c.type),
-                              ))),
-                              // Verified badge — Align keeps it content-wide; tap to toggle
-                              DataCell(SizedBox(width: wVerified, child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: GestureDetector(
-                                  onTap: () => _toggleVerify(context, c),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 8, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: c.verified
-                                          ? AppColors.accent2.withValues(alpha: 0.12)
-                                          : AppColors.surface2,
-                                      border: Border.all(
-                                          color: c.verified
-                                              ? AppColors.accent2.withValues(alpha: 0.4)
-                                              : AppColors.border),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                      Icon(
-                                        c.verified
-                                            ? Icons.verified_user
-                                            : Icons.radio_button_unchecked,
-                                        size: 12,
-                                        color: c.verified ? AppColors.accent2 : AppColors.muted,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        c.verified ? 'Verified' : 'Unverified',
-                                        style: TextStyle(
-                                            fontSize: 10, fontWeight: FontWeight.w600,
-                                            color: c.verified ? AppColors.accent2 : AppColors.muted),
-                                      ),
-                                    ]),
-                                  ),
-                                ),
-                              ))),
-                              // Registered timestamp + source label
-                              DataCell(SizedBox(width: wRegistered, child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    c.createdAt != null ? fmtDateTime(c.createdAt) : '—',
-                                    style: TextStyle(color: AppColors.text2, fontSize: 11),
-                                    overflow: TextOverflow.ellipsis, maxLines: 1),
-                                  if (c.createdAt != null)
-                                    Text(
-                                      c.termsAcceptedAt != null
-                                          ? 'Self-registered'
-                                          : 'Added by staff',
-                                      style: TextStyle(
-                                          color: AppColors.muted, fontSize: 10),
-                                      overflow: TextOverflow.ellipsis, maxLines: 1),
-                                ],
-                              ))),
-                              // Balance — shows unpaid balance if > 0
-                              DataCell(SizedBox(width: wBalance, child: c.unpaidBalance > 0
-                                  ? Text(
-                                      pesoFmt(c.unpaidBalance),
-                                      style: TextStyle(
-                                          fontSize: 12, color: AppColors.danger,
-                                          fontWeight: FontWeight.w600,
-                                          fontFeatures: const [FontFeature('tnum')]),
-                                    )
-                                  : Text('—',
-                                      style: TextStyle(fontSize: 12, color: AppColors.muted)))),
-                              // Actions — compact, stays right-sized
-                              DataCell(SizedBox(width: wActions, child: Row(
-                                  mainAxisSize: MainAxisSize.min, children: [
-                                if (c.unpaidBalance > 0) ...[
-                                  _iconBtn(Icons.payments_outlined, AppColors.danger,
-                                    'Collect', () => _showCollect(context, c)),
-                                  const SizedBox(width: 4),
-                                ],
-                                _iconBtn(Icons.water_drop_outlined, AppColors.accent,
-                                    'Gallons', () => _showGallonsDialog(context, c)),
-                                const SizedBox(width: 4),
-                                _iconBtn(Icons.edit, AppColors.muted, 'Edit',
-                                    () => _showEditDialog(context, c)),
-                                const SizedBox(width: 4),
-                                _iconBtn(Icons.delete, AppColors.danger, 'Delete',
-                                    () => _confirmDelete(context, c)),
-                              ]))),
-                            ])).toList(),
-                          ),
-                        ),
-                      );
-                    }),
-                    PaginationBar(
-                      currentPage:       _currentPage.clamp(1, (displayedCustomers.length / _pageSize).ceil().clamp(1, 999999)),
-                      totalItems:        displayedCustomers.length,
-                      pageSize:          _pageSize,
-                      onPageChanged:     _onPageChanged,
-                      onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
-                      label: 'customers',
-                    ),
-                  ],
-                ]),
-              ),
-            ]),
-          );
-        },
-      ),
+              ToolbarFilter(key: 'verified', label: 'Verified', icon: Icons.verified_outlined, options: [
+                ToolbarOption('yes', 'Verified'), ToolbarOption('no', 'Unverified'),
+              ]),
+              ToolbarFilter(key: 'flag', label: 'Account', icon: Icons.flag_outlined, options: [
+                ToolbarOption('balance', 'Has balance'),
+                ToolbarOption('blocked', 'Blocked'),
+                ToolbarOption('household', 'In a household'),
+              ]),
+            ],
+            values: {'type': _type, 'verified': _verifiedF, 'flag': _flag},
+            onFilter: (k, v) {
+              if (k == 'type') _type = v;
+              if (k == 'verified') _verifiedF = v;
+              if (k == 'flag') _flag = v;
+              _reload();
+            },
+            counts: _optionCounts,
+            onClearAll: () {
+              _search = ''; _type = ''; _verifiedF = ''; _flag = '';
+              _reload();
+            },
+          ),
+          if (_flag == 'balance') ...[
+            const SizedBox(height: 6),
+            Text('Sorted by balance, largest first.', style: AppTextStyles.bodySmall),
+          ],
+          const SizedBox(height: 12),
+          ListenableBuilder(listenable: _pager, builder: (context, _) {
+            if (_pager.loading && _pager.items.isEmpty) {
+              return const PageSkeleton(rows: 5, rowHeight: 72);
+            }
+            if (_pager.error != null) {
+              return _narrowEmptyState(Icons.cloud_off_outlined, 'Could not load customers.',
+                  friendlyError(_pager.error!));
+            }
+            if (_pager.items.isEmpty) {
+              return _kTotal == 0 && _search.isEmpty
+                  ? _narrowEmptyState(Icons.people_outline, 'No customers yet',
+                      'Tap Add Customer to get started')
+                  : _narrowEmptyState(Icons.search_off, 'No customers match',
+                      'Try a different name, AQ code or the last 4 digits of the phone');
+            }
+            final nameCounts = <String, int>{};
+            for (final c in _pager.items) {
+              nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
+            }
+            return AnimatedOpacity(
+              opacity: _pager.loading ? 0.5 : 1,
+              duration: const Duration(milliseconds: 150),
+              child: Column(children: [
+                for (final c in _pager.items)
+                  _customerRow(context, c, (nameCounts[c.fullName] ?? 0) > 1, isPhone),
+                PageNav(pager: _pager, label: 'customers'),
+              ]),
+            );
+          }),
+        ],
       ),
     );
   }
 
-  // ── Narrow layout (phone < 600 and tablet < 1100 content-area) ───────────
-
-  Widget _buildListLayout(
-    BuildContext context,
-    List<CustomerModel> all,
-    List<CustomerModel> displayed,
-    int total, int regular, int newCount, int verified, {
-    required bool isPhone,
-  }) {
-    final totalPg = (displayed.length / _pageSize).ceil().clamp(1, 999999);
-    final pg      = _currentPage.clamp(1, totalPg);
-    final paged   = displayed.skip((pg - 1) * _pageSize).take(_pageSize).toList();
-    final nameCounts = <String, int>{};
-    for (final c in paged) {
-      nameCounts[c.fullName] = (nameCounts[c.fullName] ?? 0) + 1;
-    }
-    final showEmpty = all.isEmpty || displayed.isEmpty;
-
-    return CustomScrollView(
-      controller: _scrollCtrl,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          sliver: SliverToBoxAdapter(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              // ── Page header ────────────────────────────────────────────
-              Text('Customer Management', style: AppTextStyles.pageTitle),
-              Text('View and manage registered customer accounts.',
-                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
-              const SizedBox(height: 10),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                if (widget.role == 'admin') ...[
-                  OutlinedButton.icon(
-                    onPressed: _seederRunning ? null : () => _normalizePhones(context),
-                    icon: _seederRunning
-                        ? const SizedBox(
-                            width: 14, height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.auto_fix_high, size: 16),
-                    label: const Text('Migrate Phones'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.muted,
-                      side: BorderSide(color: AppColors.border),
-                    ),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => _showDuplicatesReport(context, all),
-                    icon: const Icon(Icons.content_copy, size: 16),
-                    label: const Text('Duplicates'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.warn,
-                      side: BorderSide(color: AppColors.warn.withValues(alpha: 0.4)),
-                    ),
-                  ),
-                ],
-                ElevatedButton.icon(
-                  onPressed: () => _showAddDialog(context),
-                  icon: const Icon(Icons.person_add, size: 16),
-                  label: const Text('Add Customer'),
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent,
-                      foregroundColor: AppColors.onAccent),
-                ),
-              ]),
-              const SizedBox(height: 16),
-
-              // ── KPI grid — 2-col on phone, 4-col on tablet ─────────────
-              if (isPhone) ...[
-                Row(children: [
-                  Expanded(child: KpiCard(label: 'Total',   value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people)),
-                  const SizedBox(width: 10),
-                  Expanded(child: KpiCard(label: 'Regular', value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person)),
-                ]),
-                const SizedBox(height: 10),
-                Row(children: [
-                  Expanded(child: KpiCard(label: 'New type', value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add)),
-                  const SizedBox(width: 10),
-                  Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user)),
-                ]),
-              ] else
-                Row(children: [
-                  Expanded(child: KpiCard(label: 'Total',    value: '$total',    accentColor: AppColors.accent,  iconData: Icons.people,        horizontal: true)),
-                  const SizedBox(width: 12),
-                  Expanded(child: KpiCard(label: 'Regular',  value: '$regular',  accentColor: AppColors.accent2, iconData: Icons.person,        horizontal: true)),
-                  const SizedBox(width: 12),
-                  Expanded(child: KpiCard(label: 'New type', value: '$newCount', accentColor: AppColors.warn,    iconData: Icons.person_add,    horizontal: true)),
-                  const SizedBox(width: 12),
-                  Expanded(child: KpiCard(label: 'Verified', value: '$verified', accentColor: AppColors.accent2, iconData: Icons.verified_user, horizontal: true)),
-                ]),
-              const SizedBox(height: 16),
-
-              // ── Subscribed-type migration reminder ──────────────────────
-              if (all.any((c) => c.type == 'Subscribed')) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: AppColors.warn.withValues(alpha: 0.08),
-                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.info_outline, size: 13, color: AppColors.warn),
-                    const SizedBox(width: 8),
-                    Expanded(child: Text(
-                      'Some customers still have type "Subscribed". '
-                      'Run the seeder\'s Subscribed→Regular migration to fix this.',
-                      style: TextStyle(fontSize: 11, color: AppColors.warn),
-                    )),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-              ],
-
-              // ── Search bar ──────────────────────────────────────────────
-              SizedBox(
-                height: 40,
-                child: TextField(
-                  controller: _searchCtrl,
-                  style: TextStyle(fontSize: 13, color: AppColors.text),
-                  decoration: InputDecoration(
-                    hintText: 'Search customers…',
-                    hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                    prefixIcon: Icon(Icons.search, size: 16, color: AppColors.muted),
-                    prefixIconConstraints:
-                        const BoxConstraints(minWidth: 40, minHeight: 40),
-                    suffixIcon: _searchQuery.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.close, size: 16, color: AppColors.muted),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() => _searchQuery = '');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: AppColors.surface2,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: AppColors.border)),
-                    enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: AppColors.border)),
-                    focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: BorderSide(color: AppColors.accent, width: 1.5)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(spacing: 4, children: [
-                _sortChip('Newest', 'newest'),
-                _sortChip('Oldest', 'oldest'),
-                _sortChip('Name A–Z', 'name'),
-              ]),
-              const SizedBox(height: 8),
-
-              // ── Empty states ────────────────────────────────────────────
-              if (all.isEmpty)
-                _narrowEmptyState(Icons.people_outline, 'No customers yet',
-                    'Tap Add Customer to get started')
-              else if (displayed.isEmpty)
-                _narrowEmptyState(
-                    Icons.search_off,
-                    'No results for "${_searchQuery.trim()}"',
-                    'Try a different name, phone, or address'),
-            ]),
+  /// Two-line row: name, code, verified, balance / phone · address · type ·
+  /// household · registered. Actions on the right (wide) or below (narrow).
+  Widget _customerRow(BuildContext context, CustomerModel c, bool showCode, bool isPhone) {
+    final isNew = _isNew(c);
+    final line1 = Row(children: [
+      CircleAvatar(
+        radius: 18,
+        backgroundColor: AppColors.accent.withValues(alpha: 0.15),
+        child: Text(c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
+            style: TextStyle(color: AppColors.accent, fontSize: 14, fontWeight: FontWeight.bold)),
+      ),
+      const SizedBox(width: 12),
+      Expanded(child: Text(c.fullName,
+          style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w700),
+          overflow: TextOverflow.ellipsis)),
+      if (isNew) ...[_newPill(), const SizedBox(width: 6)],
+      if (c.unpaidBalance > 0) ...[
+        Text(pesoFmt(c.unpaidBalance), style: TextStyle(fontSize: 14, color: AppColors.danger,
+            fontWeight: FontWeight.w700, fontFeatures: const [FontFeature('tnum')])),
+        const SizedBox(width: 8),
+      ],
+      _verifiedBadge(c.verified),
+    ]);
+    final line2 = Padding(
+      padding: const EdgeInsets.only(left: 48),
+      child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text(isPhone && !showCode ? PhPhone.mask(c.contact) : CustomerModel.subLine(c.id, c.contact),
+            style: AppTextStyles.bodySmall),
+        _typeChip(c.type),
+        if (isNew && !c.verified) _needsVerifChip(),
+        if (c.householdName.isNotEmpty) _householdChip(c.householdName),
+        if (c.address.isNotEmpty)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Text(c.address, style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted),
+                overflow: TextOverflow.ellipsis),
+          ),
+        if (c.createdAt != null)
+          Text('Registered ${fmtDateTime(c.createdAt)}',
+              style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted)),
+      ]),
+    );
+    final actions = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (c.unpaidBalance > 0)
+        _iconBtn(Icons.payments_outlined, AppColors.danger, 'Collect', () => _showCollect(context, c)),
+      _iconBtn(Icons.water_drop_outlined, AppColors.accent, 'Gallons', () => _showGallonsDialog(context, c)),
+      _iconBtn(Icons.edit, AppColors.muted, 'Edit', () => _showEditDialog(context, c)),
+      if (Can.archive)
+        _iconBtn(Icons.archive_outlined, AppColors.danger, 'Archive', () => _confirmDelete(context, c)),
+    ]);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: isNew ? AppColors.accent.withValues(alpha: 0.04) : AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: AppColors.border)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () {
+            _markOpened(c);
+            _showDetailCard(context, c, isPhone);
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+            child: LayoutBuilder(builder: (context, k) {
+              final body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                line1, const SizedBox(height: 6), line2,
+              ]);
+              if (k.maxWidth >= 860) {
+                return Row(children: [Expanded(child: body), const SizedBox(width: 12), actions]);
+              }
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                body, const SizedBox(height: 6),
+                Align(alignment: Alignment.centerRight, child: actions),
+              ]);
+            }),
           ),
         ),
-
-        // ── Customer list — lazy SliverList ───────────────────────────
-        if (!showEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-            sliver: SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (_, i) {
-                  final c = paged[i];
-                  final showCode = (nameCounts[c.fullName] ?? 0) > 1;
-                  return _listRow(context, c, showCode, isPhone);
-                },
-                childCount: paged.length,
-              ),
-            ),
-          ),
-
-        if (!showEmpty)
-          SliverToBoxAdapter(
-            child: PaginationBar(
-              currentPage:       pg,
-              totalItems:        displayed.length,
-              pageSize:          _pageSize,
-              onPageChanged:     _onPageChanged,
-              onPageSizeChanged: (s) => setState(() { _pageSize = s; _currentPage = 1; }),
-              label: 'customers',
-            ),
-          ),
-        const SliverPadding(padding: EdgeInsets.only(bottom: 32)),
-      ],
+      ),
     );
   }
 
@@ -803,98 +413,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ),
       );
 
-  Widget _listRow(BuildContext context, CustomerModel c,
-      bool showCode, bool isPhone) {
-    final isNew = _isNew(c);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: InkWell(
-        onTap: () {
-          _markOpened(c);
-          _showDetailCard(context, c, isPhone);
-        },
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 64),
-          decoration: BoxDecoration(
-            color: isNew
-                ? AppColors.accent.withValues(alpha: 0.04)
-                : AppColors.surface,
-            border: isNew
-                ? Border(
-                    left:   BorderSide(color: AppColors.accent, width: 3),
-                    right:  BorderSide(color: AppColors.border),
-                    top:    BorderSide(color: AppColors.border),
-                    bottom: BorderSide(color: AppColors.border),
-                  )
-                : Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundColor: AppColors.accent.withValues(alpha: 0.15),
-              child: Text(
-                c.fullName.isNotEmpty ? c.fullName[0].toUpperCase() : '?',
-                style: TextStyle(color: AppColors.accent, fontSize: 15,
-                    fontWeight: FontWeight.bold),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(c.fullName,
-                      style: TextStyle(color: AppColors.text, fontSize: 14,
-                          fontWeight: FontWeight.w600),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1),
-                  if (showCode)
-                    Text(CustomerModel.codeFromId(c.id),
-                        style: TextStyle(color: AppColors.muted, fontSize: 11)),
-                  if (isNew || c.householdName.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Wrap(spacing: 4, children: [
-                      if (isNew) _newPill(),
-                      if (isNew && !c.verified) _needsVerifChip(),
-                      if (c.householdName.isNotEmpty)
-                        _householdChip(c.householdName),
-                    ]),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            if (c.unpaidBalance > 0) ...[
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                      color: AppColors.danger.withValues(alpha: 0.3)),
-                ),
-                child: Text(
-                  pesoFmt(c.unpaidBalance),
-                  style: TextStyle(
-                      fontSize: 10, color: AppColors.danger,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature('tnum')]),
-                ),
-              ),
-              const SizedBox(width: 6),
-            ],
-            _verifiedBadge(c.verified),
-            const SizedBox(width: 6),
-            Icon(Icons.chevron_right, color: AppColors.muted, size: 20),
-          ]),
-        ),
-      ),
-    );
-  }
 
   Widget _verifiedBadge(bool verified) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -1122,40 +640,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
     ]),
   );
 
-  Widget _sortChip(String label, String value) {
-    final active = _sort == value;
-    return GestureDetector(
-      onTap: () {
-        setState(() { _sort = value; _currentPage = 1; });
-        try {
-          web.window.localStorage.setItem('aq_cust_sort_v2', value);
-        } catch (_) {}
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: active
-              ? AppColors.accent.withValues(alpha: 0.12)
-              : AppColors.surface2,
-          border: Border.all(
-              color: active
-                  ? AppColors.accent.withValues(alpha: 0.4)
-                  : AppColors.border),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        child: Text(label, style: TextStyle(
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-            color: active ? AppColors.accent : AppColors.muted)),
-      ),
-    );
-  }
 
   // ── Widgets ───────────────────────────────────────────────────────────────
 
-  TextStyle _colStyle() => TextStyle(
-      fontSize: 10, color: AppColors.muted,
-      fontWeight: FontWeight.w600, letterSpacing: 0.5);
 
   Widget _typeChip(String type) {
     final display = _displayType(type);
@@ -1942,65 +1429,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   void _confirmDelete(BuildContext context, CustomerModel c) {
-    showDialog(context: context, builder: (_) => Dialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
-          const SizedBox(height: 12),
-          Text('Delete Customer?', style: TextStyle(color: AppColors.text,
-              fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text('This will permanently delete ${c.fullName}.',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
-              textAlign: TextAlign.center),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.warn.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
-            ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(Icons.info_outline, size: 14, color: AppColors.warn),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Their login account and order history will NOT be deleted automatically. Remove access from Firebase Authentication if needed.',
-                  style: TextStyle(fontSize: 11, color: AppColors.warn),
-                ),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 20),
-          Row(children: [
-            Expanded(child: OutlinedButton(
-              onPressed: () => Navigator.pop(context),
-              style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
-                  side: BorderSide(color: AppColors.border)),
-              child: const Text('Cancel'),
-            )),
-            const SizedBox(width: 12),
-            Expanded(child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0),
-              onPressed: () async {
-                await FirestoreService.customers.doc(c.id).delete();
-                if (context.mounted) Navigator.pop(context);
-              },
-              child: const Text('Delete'),
-            )),
-          ]),
-        ]),
-      )),
-    ));
+    showArchiveDialog(context, type: 'customer', id: c.id!, noun: 'customer',
+        label: '${c.fullName} · ${c.contact}');
   }
 }
 
@@ -2786,10 +2216,10 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
                 PopupMenuItem(
                   value: 'delete',
                   child: Row(children: [
-                    Icon(Icons.delete_outline,
+                    Icon(Icons.archive_outlined,
                         color: AppColors.danger, size: 16),
                     const SizedBox(width: 8),
-                    Text('Delete',
+                    Text('Archive',
                         style: TextStyle(
                             color: AppColors.danger, fontSize: 13)),
                   ]),

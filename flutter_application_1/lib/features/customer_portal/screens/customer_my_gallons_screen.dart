@@ -161,7 +161,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
               _emptyState()
             else ...[
               () {
-                const pageSize = 5;
+                const pageSize = 10;
                 final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
                 final page     = _gallonsPage.clamp(0, totalPages - 1);
                 final start    = page * pageSize;
