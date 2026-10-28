@@ -398,6 +398,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     final amount        = (data['amount']       as num?    ?? 0).toDouble();
     final orderCategory = data['orderCategory'] as String? ?? 'New Gallon';
     final isRefill      = orderCategory == 'Refill';
+    final gallonCodes   = (data['gallonCodes'] as List<dynamic>? ?? []).cast<String>();
     // Household orders placed by another member are view-only: the rules
     // only let the person who placed an order cancel or confirm it.
     final isOwn = (data['customerId'] as String? ?? '') ==
@@ -557,6 +558,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           ),
         ]),
         const SizedBox(height: 4),
+        if (isRefill && gallonCodes.isNotEmpty)
+          Text(gallonCodes.join(', '),
+              style: AppTextStyles.labelMd.copyWith(color: AppColors.text2,
+                  fontFeatures: const [FontFeature('tnum')])),
         Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
             style: AppTextStyles.bodySmall),
         const SizedBox(height: 2),

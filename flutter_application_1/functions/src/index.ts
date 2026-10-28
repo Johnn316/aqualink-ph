@@ -14,6 +14,7 @@ import {
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
+import { parseRefillRequest, placeRefillOrderCore, orderCode } from './refill';
 
 // ── Stamp reward key mapping ──────────────────────────────────────────────────
 const REWARD_STAMP_KEY: Record<string, string> = {
@@ -655,6 +656,21 @@ async function recomputeBalances(
   }
 }
 
+// Display info for the household card, kept on the household doc because
+// members cannot read each other's customer docs.
+function memberEntry(name: string, role: 'owner' | 'member', joinedAt?: unknown) {
+  // undefined = now; null = unknown (pre-existing members).
+  return { name, role, joinedAt: joinedAt === undefined ? FieldValue.serverTimestamp() : joinedAt };
+}
+
+// The requester's own view of their latest join request, on their customer
+// doc (server-managed; rules block client writes). Drives the Home banner:
+// pending / approved / declined.
+function joinRequestState(hid: string, householdName: string,
+    status: 'pending' | 'approved' | 'declined') {
+  return { householdId: hid, householdName, status, updatedAt: FieldValue.serverTimestamp() };
+}
+
 // ── createHousehold(name) ─────────────────────────────────────────────────────
 export const createHousehold = onCall(
   { timeoutSeconds: 30 },
@@ -684,6 +700,10 @@ export const createHousehold = onCall(
         name,
         ownerUid:      uid,
         memberUids:    [uid],
+        members: {
+          [uid]: memberEntry(
+            (custSnap.data()?.['fullName'] as string | undefined) ?? '', 'owner'),
+        },
         address,
         createdAt:     FieldValue.serverTimestamp(),
         updatedAt:     FieldValue.serverTimestamp(),
@@ -913,6 +933,10 @@ export const requestJoin = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
 
+    await db.collection('customers').doc(uid).update({
+      joinRequest: joinRequestState(hid, targetName, 'pending'),
+    });
+
     logger.info('requestJoin', { uid, hid, leavingHouseholdId });
     return { success: true, householdName: targetName };
   },
@@ -1001,13 +1025,18 @@ export const approveMember = onCall(
       }
 
       // ── Writes ──
+      const memberName = (targetCustSnap.data()?.['fullName'] as string | undefined) ||
+        ((reqSnap.data()?.['name'] as string | undefined) ?? '');
       tx.update(hRef, {
         memberUids: FieldValue.arrayUnion(targetUid),
+        [`members.${targetUid}`]: memberEntry(memberName, 'member'),
         updatedAt:  FieldValue.serverTimestamp(),
       });
       tx.update(targetCustRef, {
         householdId:   hid,
         householdRole: 'member',
+        joinRequest:   joinRequestState(hid,
+          (hSnap.data()?.['name'] as string | undefined) ?? '', 'approved'),
         updatedAt:     FieldValue.serverTimestamp(),
       });
       tx.update(reqRef, { status: 'approved', updatedAt: FieldValue.serverTimestamp() });
@@ -1056,6 +1085,15 @@ export const declineMember = onCall(
       status:    'declined',
       updatedAt: FieldValue.serverTimestamp(),
     });
+    // Tell the requester — unless they have since requested another household.
+    const targetCustRef = db.collection('customers').doc(targetUid);
+    const targetCust    = await targetCustRef.get();
+    if (targetCust.data()?.['joinRequest']?.['householdId'] === hid) {
+      await targetCustRef.update({
+        joinRequest: joinRequestState(hid,
+          (hSnap.data()?.['name'] as string | undefined) ?? '', 'declined'),
+      });
+    }
 
     return { success: true };
   },
@@ -1092,6 +1130,7 @@ export const removeMember = onCall(
     await db.runTransaction(async (tx) => {
       tx.update(hRef, {
         memberUids: FieldValue.arrayRemove(targetUid),
+        [`members.${targetUid}`]: FieldValue.delete(),
         updatedAt:  FieldValue.serverTimestamp(),
       });
       tx.update(targetCustRef, {
@@ -1147,7 +1186,7 @@ export const leaveHousehold = onCall(
       }
       // Dissolve household (only owner remaining)
       await db.runTransaction(async (tx) => {
-        tx.update(hRef, { memberUids: [], updatedAt: FieldValue.serverTimestamp() });
+        tx.update(hRef, { memberUids: [], members: {}, updatedAt: FieldValue.serverTimestamp() });
         tx.update(custRef, {
           householdId:   FieldValue.delete(),
           householdRole: FieldValue.delete(),
@@ -1158,6 +1197,7 @@ export const leaveHousehold = onCall(
       await db.runTransaction(async (tx) => {
         tx.update(hRef, {
           memberUids: FieldValue.arrayRemove(uid),
+          [`members.${uid}`]: FieldValue.delete(),
           updatedAt:  FieldValue.serverTimestamp(),
         });
         tx.update(custRef, {
@@ -1236,16 +1276,20 @@ export const syncGallonLocations = onDocumentWritten(
 
     const status = (after['status'] as string | undefined) ?? '';
 
-    // Terminal → release locks.
+    // Terminal → release locks this order holds (never another order's).
     if (GALLON_TERMINAL.includes(status)) {
+      const snaps = await Promise.all(
+        gallonIds.map((gid) => db.collection('gallons').doc(gid).get()));
       const batch = db.batch();
-      for (const gid of gallonIds) {
-        batch.update(db.collection('gallons').doc(gid), {
-          activeOrderId: FieldValue.delete(),
-          location:      'With customer',
-        });
+      let n = 0;
+      for (const g of snaps) {
+        if (!g.exists) continue;
+        const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
+        if (holder && holder !== orderId) continue;
+        batch.update(g.ref, { activeOrderId: FieldValue.delete(), location: 'With customer' });
+        n++;
       }
-      await batch.commit();
+      if (n > 0) await batch.commit();
       return;
     }
 
@@ -1285,12 +1329,20 @@ export const syncGallonLocations = onDocumentWritten(
       }
     }
 
-    // Lock all gallons to this order.
+    // Update location on gallons this order holds. placeRefillOrder already
+    // set activeOrderId; never take over a gallon another order holds.
+    const snaps = await Promise.all(
+      gallonIds.map((gid) => db.collection('gallons').doc(gid).get()));
     const batch = db.batch();
-    for (const gid of gallonIds) {
-      batch.update(db.collection('gallons').doc(gid), { activeOrderId: orderId, location });
+    let n = 0;
+    for (const g of snaps) {
+      if (!g.exists) continue;
+      const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
+      if (holder && holder !== orderId) continue;
+      batch.update(g.ref, { activeOrderId: orderId, location });
+      n++;
     }
-    await batch.commit();
+    if (n > 0) await batch.commit();
   },
 );
 
@@ -1566,6 +1618,113 @@ export const recomputeAllBalances = onCall(
       // Largest differences first; capped to keep the payload small.
       customers:  customerChanges.slice(0, 50),
       households: householdChanges.slice(0, 50),
+    };
+  },
+);
+
+// ── refreshHouseholdMembers() ──────────────────────────────────────────────
+// Any member may call it. Fills households/{hid}.members for current members
+// that have no entry yet (households created before the members map
+// existed). Joined date: the approved request's time, or the household's
+// creation time for the owner.
+export const refreshHouseholdMembers = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid = (custSnap.data()?.['householdId'] as string | undefined) ?? '';
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+    const hRef  = db.collection('households').doc(hid);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+
+    const ownerUid   = hSnap.data()?.['ownerUid'] as string | undefined;
+    const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+    const members    = (hSnap.data()?.['members'] as Record<string, unknown> | undefined) ?? {};
+    const update: Record<string, unknown> = {};
+    for (const m of memberUids) {
+      if (members[m]) continue;
+      const [c, r] = await Promise.all([
+        db.collection('customers').doc(m).get(),
+        hRef.collection('requests').doc(m).get(),
+      ]);
+      const role = m === ownerUid ? 'owner' : 'member';
+      const joinedAt = role === 'owner'
+        ? (hSnap.data()?.['createdAt'] ?? null)
+        : (r.data()?.['status'] === 'approved' ? (r.data()?.['updatedAt'] ?? null) : null);
+      update[`members.${m}`] = memberEntry(
+        (c.data()?.['fullName'] as string | undefined) ?? '', role, joinedAt);
+    }
+    if (Object.keys(update).length > 0) await hRef.update(update);
+    return { filled: Object.keys(update).length };
+  },
+);
+
+// ── placeRefillOrder ───────────────────────────────────────────────────────
+// The only way a customer creates a Refill order (rules deny the client
+// path). See refill.ts: ownership, price, credit limit, gallon locks and
+// clientRequestId idempotency in one transaction.
+export const placeRefillOrder = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+    const req = parseRefillRequest(request.data);
+    const res = await placeRefillOrderCore(db, uid, req);
+    logger.info('placeRefillOrder', { uid, orderId: res.orderId, duplicate: res.duplicate,
+      gallons: req.gallonIds.length });
+    return { orderId: res.orderId, orderCode: orderCode(res.orderId), duplicate: res.duplicate };
+  },
+);
+
+// ── findDuplicateGallonOrders ──────────────────────────────────────────────
+// Admin/staff check (list only, never cancels): gallons that appear in more
+// than one in-progress order.
+export const findDuplicateGallonOrders = onCall(
+  { timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    const role = (await db.collection('users').doc(request.auth.uid).get()).data()?.['role'];
+    if (role !== 'admin' && role !== 'staff') {
+      throw new HttpsError('permission-denied', 'Admin or staff access required.');
+    }
+    const snap = await db.collection('orders')
+      .where('orderCategory', '==', 'Refill')
+      .where('status', 'in', ORDER_ACTIVE_STATUSES)
+      .get();
+    const byGallon: Record<string, { orderId: string; status: string; customerName: string }[]> = {};
+    const codeOf: Record<string, string> = {};
+    for (const o of snap.docs) {
+      const d = o.data();
+      const ids   = (d['gallonIds']   as string[] | undefined) ?? [];
+      const codes = (d['gallonCodes'] as string[] | undefined) ?? [];
+      ids.forEach((gid, i) => {
+        (byGallon[gid] ??= []).push({
+          orderId: orderCode(o.id),
+          status: (d['status'] as string | undefined) ?? '',
+          customerName: (d['customerName'] as string | undefined) ?? '',
+        });
+        if (codes[i]) codeOf[gid] = codes[i];
+      });
+    }
+    const dupIds = Object.keys(byGallon).filter((g) => byGallon[g].length > 1);
+    // Fill codes for older orders that stored only gallonIds.
+    for (const gid of dupIds) {
+      if (codeOf[gid]) continue;
+      const g = await db.collection('gallons').doc(gid).get();
+      codeOf[gid] = (g.data()?.['gallonCode'] as string | undefined) ?? gid;
+    }
+    return {
+      duplicates: dupIds.map((gid) => ({
+        gallonId: gid, gallonCode: codeOf[gid], orders: byGallon[gid],
+      })),
     };
   },
 );

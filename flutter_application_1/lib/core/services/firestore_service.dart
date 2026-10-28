@@ -126,6 +126,35 @@ class FirestoreService {
   }) =>
       streamOwnAndHousehold(collection, uid, hid, refine: refine).first;
 
+  /// Places a customer REFILL order server-side (placeRefillOrder): verifies
+  /// gallon ownership, price, credit limit and gallon locks in one
+  /// transaction. Reusing [clientRequestId] returns the same order.
+  /// Returns the order id.
+  static Future<String> placeRefillOrder({
+    required List<String> gallonIds,
+    required String orderType,
+    required String paymentMethod,
+    required String address,
+    required String notes,
+    required String gcashRefNumber,
+    required String clientRequestId,
+    int? cashTendered,
+  }) async {
+    final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+        .httpsCallable('placeRefillOrder')
+        .call({
+          'gallonIds':       gallonIds,
+          'orderType':       orderType,
+          'paymentMethod':   paymentMethod,
+          'address':         address,
+          'notes':           notes,
+          'gcashRefNumber':  gcashRefNumber,
+          'clientRequestId': clientRequestId,
+          'cashTendered': ?cashTendered,
+        });
+    return (res.data as Map<dynamic, dynamic>)['orderId'] as String;
+  }
+
   /// Writes a historical order record for logbook backfill.
   /// Never touches inventory, gallons, or delivery flows — that is enforced
   /// by the caller always setting status:'Delivered' and isHistorical:true.

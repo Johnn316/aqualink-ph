@@ -70,6 +70,75 @@ class _AdminPaymentSettingsScreenState
   bool _reconcileApplyRunning = false;
   List<Map<String, dynamic>>? _reconcileDryRunReport;
 
+  // ── Duplicate gallon orders check ─────────────────────────────────────────
+  bool _dupRunning = false;
+  List<dynamic>? _dupResult; // null = not run
+
+  Future<void> _findDuplicateGallonOrders() async {
+    setState(() => _dupRunning = true);
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('findDuplicateGallonOrders')
+          .call();
+      if (!mounted) return;
+      setState(() {
+        _dupRunning = false;
+        _dupResult  = (res.data as Map<dynamic, dynamic>)['duplicates'] as List<dynamic>? ?? [];
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _dupRunning = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(friendlyError(e)),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  /// List only — never cancels anything; staff decide which order to cancel.
+  Widget _duplicateGallonsCard() {
+    final r = _dupResult;
+    return _card(children: [
+      Row(children: [
+        Icon(Icons.content_copy_outlined, size: 16, color: AppColors.danger),
+        const SizedBox(width: 8),
+        Expanded(child: Text('Find duplicate gallon orders',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                color: AppColors.text))),
+      ]),
+      const SizedBox(height: 6),
+      Text('Lists gallons that appear in more than one in-progress refill order. '
+          'Nothing is cancelled automatically.',
+          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      if (r != null) ...[
+        const SizedBox(height: 10),
+        if (r.isEmpty)
+          Text('No duplicates found.',
+              style: TextStyle(fontSize: 12, color: AppColors.accent2))
+        else
+          ...r.map((d) {
+            final m = d as Map<dynamic, dynamic>;
+            final orders = (m['orders'] as List<dynamic>? ?? [])
+                .map((o) {
+                  final om = o as Map<dynamic, dynamic>;
+                  return '${om['orderId']} (${om['status']}, ${om['customerName']})';
+                }).join(' · ');
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text('${m['gallonCode']}: $orders',
+                  style: TextStyle(fontSize: 12, color: AppColors.text)),
+            );
+          }),
+      ],
+      const SizedBox(height: 12),
+      SizedBox(height: 44, width: double.infinity, child: OutlinedButton(
+        onPressed: _dupRunning ? null : _findDuplicateGallonOrders,
+        child: Text(_dupRunning ? 'Checking…' : 'Check now'),
+      )),
+    ]);
+  }
+
   // ── Recompute balances state ───────────────────────────────────────────────
   bool _recalcRunning = false;
   Map<dynamic, dynamic>? _recalcResult; // last dry-run result (null = not run)
@@ -1582,6 +1651,8 @@ class _AdminPaymentSettingsScreenState
 
             // ── Recompute balances ────────────────────────────────────────
             _recomputeCard(),
+            const SizedBox(height: 16),
+            _duplicateGallonsCard(),
             const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────

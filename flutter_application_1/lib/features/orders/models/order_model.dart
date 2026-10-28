@@ -14,6 +14,7 @@ class OrderModel {
   final String paymentStatus;    // 'Paid' | 'Unpaid'
   final String status;           // 'Pending' | 'Confirmed' | 'In Transit' | 'Delivered' | 'Ready for Pickup' | 'Picked Up' | 'Completed' | 'Cancelled'
   final List<String> gallonIds;  // Firestore doc IDs of gallons being refilled (Refill orders only)
+  final List<String> gallonCodes; // matching gallonCode per id (set by placeRefillOrder)
   final String? notes;
   final DateTime? createdAt;
   final double? cashTendered;
@@ -71,6 +72,7 @@ class OrderModel {
     required this.paymentStatus,
     required this.status,
     this.gallonIds = const [],
+    this.gallonCodes = const [],
     this.notes,
     this.createdAt,
     this.cashTendered,
@@ -118,6 +120,7 @@ class OrderModel {
     paymentStatus:   d['paymentStatus']   as String? ?? 'Unpaid',
     status:          d['status']          as String? ?? 'Pending',
     gallonIds:       (d['gallonIds'] as List<dynamic>? ?? []).cast<String>(),
+    gallonCodes:     (d['gallonCodes'] as List<dynamic>? ?? []).cast<String>(),
     notes:           d['notes']           as String?,
     createdAt:       (d['createdAt'] as Timestamp?)?.toDate(),
     cashTendered:    (d['cashTendered'] as num?)?.toDouble(),

@@ -9,6 +9,9 @@ class HouseholdModel {
   final DateTime? createdAt;
   final int    unpaidCount;
   final double unpaidBalance;
+  /// Display info per member uid (server-maintained; may be missing for
+  /// households created before it existed — see refreshHouseholdMembers).
+  final Map<String, HouseholdMember> members;
 
   const HouseholdModel({
     required this.id,
@@ -19,6 +22,7 @@ class HouseholdModel {
     this.createdAt,
     this.unpaidCount   = 0,
     this.unpaidBalance = 0,
+    this.members       = const {},
   });
 
   factory HouseholdModel.fromMap(String id, Map<String, dynamic> d) =>
@@ -31,6 +35,12 @@ class HouseholdModel {
         createdAt:     (d['createdAt'] as Timestamp?)?.toDate(),
         unpaidCount:   (d['unpaidCount']   as num?)?.toInt()    ?? 0,
         unpaidBalance: (d['unpaidBalance'] as num?)?.toDouble() ?? 0,
+        members: {
+          for (final e in (d['members'] as Map<String, dynamic>? ?? {}).entries)
+            if (e.value is Map)
+              e.key: HouseholdMember.fromMap(
+                  Map<String, dynamic>.from(e.value as Map)),
+        },
       );
 }
 
@@ -61,4 +71,46 @@ class HouseholdRequestModel {
         createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
         leavingHouseholdId: d['leavingHouseholdId'] as String? ?? '',
       );
+}
+
+class HouseholdMember {
+  final String name;
+  final String role; // 'owner' | 'member'
+  final DateTime? joinedAt;
+
+  const HouseholdMember({required this.name, required this.role, this.joinedAt});
+
+  factory HouseholdMember.fromMap(Map<String, dynamic> d) => HouseholdMember(
+        name:     d['name'] as String? ?? '',
+        role:     d['role'] as String? ?? 'member',
+        joinedAt: (d['joinedAt'] as Timestamp?)?.toDate(),
+      );
+}
+
+/// customers/{uid}.joinRequest — the requester's view of their latest request.
+class JoinRequestState {
+  final String householdId;
+  final String householdName;
+  final String status; // 'pending' | 'approved' | 'declined'
+  final DateTime? updatedAt;
+
+  const JoinRequestState({
+    required this.householdId,
+    required this.householdName,
+    required this.status,
+    this.updatedAt,
+  });
+
+  static JoinRequestState? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final d = Map<String, dynamic>.from(raw);
+    final hid = d['householdId'] as String? ?? '';
+    if (hid.isEmpty) return null;
+    return JoinRequestState(
+      householdId:   hid,
+      householdName: d['householdName'] as String? ?? '',
+      status:        d['status'] as String? ?? 'pending',
+      updatedAt:     (d['updatedAt'] as Timestamp?)?.toDate(),
+    );
+  }
 }

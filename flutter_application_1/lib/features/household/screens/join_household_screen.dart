@@ -16,11 +16,12 @@ class JoinHouseholdScreen extends StatefulWidget {
   State<JoinHouseholdScreen> createState() => _JoinHouseholdScreenState();
 }
 
-enum _JoinState { loading, invalid, needsAuth, requesting, waiting, error }
+enum _JoinState { loading, invalid, needsAuth, requesting, waiting, member, error }
 
 class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
   _JoinState _state = _JoinState.loading;
   String _householdName = '';
+  String _tokenHid      = '';
   String _errorMsg      = '';
 
   // Auth form
@@ -78,6 +79,7 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
         return;
       }
       _householdName = data['householdName'] as String? ?? 'a household';
+      _tokenHid      = data['householdId']   as String? ?? '';
 
       // If already signed in, go straight to request
       final user = AuthService.currentUser;
@@ -105,6 +107,12 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
           .get();
       final name    = custSnap.data()?['fullName']  as String? ?? '';
       final contact = custSnap.data()?['contact']   as String? ?? '';
+      // Already in this household (e.g. reopened the link after approval).
+      if (_tokenHid.isNotEmpty &&
+          custSnap.data()?['householdId'] == _tokenHid) {
+        if (mounted) setState(() => _state = _JoinState.member);
+        return;
+      }
 
       await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('requestJoin')
@@ -304,6 +312,20 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
           Text('You\'ll see the household on your profile once approved.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.muted, fontSize: 12)),
+        ]);
+
+      case _JoinState.member:
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.check_circle_outline, size: 48, color: AppColors.accent2),
+          const SizedBox(height: 16),
+          Text('You\'re a member of "$_householdName"',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
+                  color: AppColors.text)),
+          const SizedBox(height: 8),
+          Text('Open AquaLink to see your household on your profile.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.text2, fontSize: 14)),
         ]);
 
       case _JoinState.needsAuth:

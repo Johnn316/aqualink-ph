@@ -2,6 +2,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/household_service.dart';
+import 'package:flutter_application_1/features/household/models/household_model.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -54,6 +56,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     // Order screen follows the optional credit limit (config/credit).
     FirestoreService.initCredit();
     _loadName();
+    HouseholdService.instance.init(FirebaseAuth.instance.currentUser?.uid ?? '');
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     _customerStream = FirebaseFirestore.instance
         .collection('customers')
@@ -100,6 +103,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     CustomerOrderNotificationService.instance.unconfirmedCount
         .removeListener(_onUnconfirmedChanged);
     CustomerOrderNotificationService.instance.dispose();
+    HouseholdService.instance.stop();
     for (final t in _toasts) { t.dispose(); }
     _toasts.clear();
     super.dispose();
@@ -462,24 +466,18 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(children: [
-                      ValueListenableBuilder<int>(
+                      ValueListenableBuilder<List<HouseholdRequestModel>>(
                         valueListenable:
-                            CustomerProfileScreen.pendingRequestsCount,
-                        builder: (_, cnt, _) => Stack(
+                            HouseholdService.instance.pendingRequests,
+                        builder: (_, reqs, _) => Stack(
                           clipBehavior: Clip.none,
                           children: [
                             Icon(item.icon, size: 16,
                                 color: isActive ? AppColors.accent : AppColors.muted),
-                            if (idx == _profileIndex && cnt > 0)
+                            if (idx == _profileIndex && reqs.isNotEmpty)
                               Positioned(
-                                top: -3, right: -4,
-                                child: Container(
-                                  width: 7, height: 7,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.danger,
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
+                                top: -7, right: -9,
+                                child: _countBadge(reqs.length),
                               ),
                           ],
                         ),
@@ -538,6 +536,21 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     );
   }
 
+  /// Number of pending household join requests (owner only).
+  Widget _countBadge(int n) => Container(
+    constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+    padding: const EdgeInsets.symmetric(horizontal: 5),
+    decoration: BoxDecoration(
+      color: AppColors.danger,
+      borderRadius: BorderRadius.circular(9),
+      border: Border.all(color: AppColors.surface, width: 1.5),
+    ),
+    alignment: Alignment.center,
+    child: Text(n > 9 ? '9+' : '$n',
+        style: const TextStyle(fontSize: 12, height: 1.1,
+            color: Colors.white, fontWeight: FontWeight.w700)),
+  );
+
   // ── Shared avatar button ───────────────────────────────────────────────────
 
   Widget _avatarButton() {
@@ -546,9 +559,9 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       message: 'My Profile',
       child: GestureDetector(
         onTap: () => setState(() => _selectedIndex = _profileIndex),
-        child: ValueListenableBuilder<int>(
-          valueListenable: CustomerProfileScreen.pendingRequestsCount,
-          builder: (_, cnt, _) => Stack(
+        child: ValueListenableBuilder<List<HouseholdRequestModel>>(
+          valueListenable: HouseholdService.instance.pendingRequests,
+          builder: (_, reqs, _) => Stack(
             clipBehavior: Clip.none,
             children: [
               AnimatedContainer(
@@ -577,17 +590,10 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                           fontWeight: FontWeight.bold)),
                 ),
               ),
-              if (cnt > 0)
+              if (reqs.isNotEmpty)
                 Positioned(
-                  top: -1, right: -1,
-                  child: Container(
-                    width: 9, height: 9,
-                    decoration: BoxDecoration(
-                      color: AppColors.danger,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: AppColors.surface, width: 1.5),
-                    ),
-                  ),
+                  top: -4, right: -6,
+                  child: _countBadge(reqs.length),
                 ),
             ],
           ),
