@@ -2442,9 +2442,9 @@ describe('credit limit — customer order denied when at limit', () => {
       const db = ctx.firestore();
       await setDoc(doc(db, 'users', custUid),  { role: 'customer' });
       await setDoc(doc(db, 'users', staffUid), { role: 'staff', active: true });
-      // Seed config/credit with defaults.
+      // Seed config/credit with the limit switched on.
       await setDoc(doc(db, 'config', 'credit'), {
-        maxUnpaidOrders: 2, maxUnpaidAmount: 500.0,
+        enabled: true, maxUnpaidOrders: 2, maxUnpaidAmount: 500.0,
       });
       // Seed config/pricing so price-check rule passes.
       await setDoc(doc(db, 'config', 'pricing'), {
@@ -3560,5 +3560,87 @@ describe('customer cancel / place — exact app payloads', () => {
     await assertFails(updateDoc(
       doc(env.authenticatedContext(ownerUid).firestore(), 'orders', 'fixc-ng-flag'),
       { ...appCancelFields(ownerUid, 'Changed my mind'), inventoryRestored: true }));
+  });
+});
+
+// ══ optional credit limit (config/credit.enabled) ═════════════════════════════
+
+describe('credit limit — optional (config/credit.enabled)', () => {
+  const custUid = 'cust-optional-credit';
+
+  function orderPayload() {
+    return {
+      customerId:      custUid,
+      customerName:    'Optional Credit Customer',
+      customerContact: '+639171234567',
+      address:         '123 Test St',
+      quantity:        1,
+      amount:          35.0,
+      orderCategory:   'Refill',
+      type:            'Delivery',
+      paymentMethod:   'Cash',
+      paymentStatus:   'Unpaid',
+      status:          'Pending',
+      notes:           '',
+      gallonIds:       ['gal-001'],
+      isHistorical:    false,
+      createdAt:       serverTimestamp(),
+    };
+  }
+
+  async function seedCustomer(unpaidCount: number, unpaidBalance: number,
+      credit: Record<string, unknown> | null) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', custUid), { role: 'customer' });
+      await setDoc(doc(db, 'customers', custUid), {
+        fullName: 'Optional Credit Customer', contact: '+639171234567',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+        unpaidCount, unpaidBalance,
+      });
+      await setDoc(doc(db, 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 250.0,
+      });
+      if (credit) await setDoc(doc(db, 'config', 'credit'), credit);
+    });
+  }
+
+  const place = () => addDoc(
+    collection(env.authenticatedContext(custUid).firestore(), 'orders'),
+    orderPayload());
+
+  it('allow: config/credit missing (no limit) even with many unpaid orders', async () => {
+    await seedCustomer(9, 4000, null);
+    await assertSucceeds(place());
+  });
+
+  it('allow: enabled false even when over the configured limits', async () => {
+    await seedCustomer(5, 900, { enabled: false, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    await assertSucceeds(place());
+  });
+
+  it('allow: config without "enabled" (legacy doc) does not block', async () => {
+    await seedCustomer(5, 900, { maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    await assertSucceeds(place());
+  });
+
+  it('deny: enabled true and unpaid count at the limit', async () => {
+    await seedCustomer(2, 70, { enabled: true, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    await assertFails(place());
+  });
+
+  it('deny: enabled true and unpaid balance at the limit', async () => {
+    await seedCustomer(1, 500, { enabled: true, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    await assertFails(place());
+  });
+
+  it('allow: enabled true and under both limits', async () => {
+    await seedCustomer(1, 35, { enabled: true, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    await assertSucceeds(place());
+  });
+
+  it('allow: enabled true with limits missing (no limit, never 0)', async () => {
+    await seedCustomer(7, 3000, { enabled: true });
+    await assertSucceeds(place());
   });
 });

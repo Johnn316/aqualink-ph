@@ -59,6 +59,9 @@ class _AdminPaymentSettingsScreenState
   // ── Credit limit state ────────────────────────────────────────────────────
   final _creditOrdersCtrl = TextEditingController();
   final _creditAmountCtrl = TextEditingController();
+  // Shown in both number fields while the limit is OFF.
+  final _noLimitCtrl      = TextEditingController(text: 'No limit');
+  bool    _creditEnabled = false;
   bool    _creditSaving = false;
   String? _creditError;
 
@@ -66,6 +69,10 @@ class _AdminPaymentSettingsScreenState
   bool _reconcileDryRunning   = false;
   bool _reconcileApplyRunning = false;
   List<Map<String, dynamic>>? _reconcileDryRunReport;
+
+  // ── Recompute balances state ───────────────────────────────────────────────
+  bool _recalcRunning = false;
+  Map<dynamic, dynamic>? _recalcResult; // last dry-run result (null = not run)
 
   // ── Household gallon backfill state ────────────────────────────────────────
   bool   _backfillDryRunning  = false;
@@ -109,6 +116,7 @@ class _AdminPaymentSettingsScreenState
     FirestoreService.creditNotifier.removeListener(_onCredit);
     _creditOrdersCtrl.dispose();
     _creditAmountCtrl.dispose();
+    _noLimitCtrl.dispose();
     _refillCtrl.dispose();
     _halfRefillCtrl.dispose();
     _newGallonCtrl.dispose();
@@ -138,11 +146,15 @@ class _AdminPaymentSettingsScreenState
 
   void _initCreditControllers() {
     final c = FirestoreService.creditNotifier.value;
-    _creditOrdersCtrl.text = c.maxUnpaidOrders.toString();
-    _creditAmountCtrl.text = c.maxUnpaidAmount.toStringAsFixed(0);
+    _creditEnabled = c.enabled;
+    _creditOrdersCtrl.text =
+        (c.maxUnpaidOrders ?? CreditLimitModel.defaultMaxOrders).toString();
+    _creditAmountCtrl.text =
+        (c.maxUnpaidAmount ?? CreditLimitModel.defaultMaxAmount).toStringAsFixed(0);
   }
 
   bool get _creditValid {
+    if (!_creditEnabled) return true; // "No limit" — numbers not needed
     final o = int.tryParse(_creditOrdersCtrl.text.trim());
     final a = double.tryParse(_creditAmountCtrl.text.trim());
     return o != null && o >= 1 && o <= 20 &&
@@ -155,10 +167,12 @@ class _AdminPaymentSettingsScreenState
     try {
       final uid  = FirebaseAuth.instance.currentUser?.uid ?? '';
       final name = FirebaseAuth.instance.currentUser?.displayName;
+      // When OFF, keep any valid numbers so turning it back on restores them.
       await FirestoreService.saveCreditLimit(
         CreditLimitModel(
-          maxUnpaidOrders: int.parse(_creditOrdersCtrl.text.trim()),
-          maxUnpaidAmount: double.parse(_creditAmountCtrl.text.trim()),
+          enabled:         _creditEnabled,
+          maxUnpaidOrders: int.tryParse(_creditOrdersCtrl.text.trim()),
+          maxUnpaidAmount: double.tryParse(_creditAmountCtrl.text.trim()),
         ),
         uid, name,
       );
@@ -391,6 +405,114 @@ class _AdminPaymentSettingsScreenState
         behavior: SnackBarBehavior.floating,
       ));
     }
+  }
+
+  Future<void> _runRecompute({required bool dryRun}) async {
+    if (!dryRun) {
+      final r = _recalcResult;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text('Apply recompute?',
+              style: TextStyle(fontSize: 14, color: AppColors.text)),
+          content: Text(
+              'Update ${r?['customersChanged'] ?? 0} customer and '
+              '${r?['householdsChanged'] ?? 0} household balances?',
+              style: TextStyle(fontSize: 13, color: AppColors.text2)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Apply')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _recalcRunning = true);
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('recomputeAllBalances')
+          .call({'dryRun': dryRun});
+      if (!mounted) return;
+      final data = res.data as Map<dynamic, dynamic>;
+      setState(() {
+        _recalcRunning = false;
+        _recalcResult  = dryRun ? data : null;
+      });
+      if (!dryRun) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Balances updated — ${data['customersChanged']} customers, '
+              '${data['householdsChanged']} households.'),
+          backgroundColor: AppColors.accent2,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _recalcRunning = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(friendlyError(e)),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Widget _recomputeCard() {
+    final r = _recalcResult;
+    final customers = (r?['customers'] as List<dynamic>? ?? []);
+    return _card(children: [
+      Row(children: [
+        Icon(Icons.calculate_outlined, size: 16, color: AppColors.danger),
+        const SizedBox(width: 8),
+        Expanded(child: Text('Recompute balances',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                color: AppColors.text))),
+      ]),
+      const SizedBox(height: 6),
+      Text('Rebuilds every customer and household unpaid balance from orders: '
+          'only Unpaid orders that were delivered, picked up or completed count. '
+          'Pending / in-progress cash orders (pay on delivery), cancelled orders '
+          'and logbook records are excluded. Run a dry run first.',
+          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      if (r != null) ...[
+        const SizedBox(height: 10),
+        Text(
+          'Dry run: ${r['customersChanged']} customer and '
+          '${r['householdsChanged']} household balances would change. '
+          'Logbook records excluded: ${r['historicalUnpaid']} unpaid '
+          '(₱${((r['historicalAmount'] as num?) ?? 0).toStringAsFixed(0)}).',
+          style: TextStyle(fontSize: 12, color: AppColors.text),
+        ),
+        const SizedBox(height: 6),
+        ...customers.take(10).map((c) {
+          final m = c as Map<dynamic, dynamic>;
+          return Text(
+            '${m['name']}: ₱${((m['from'] as num?) ?? 0).toStringAsFixed(0)} '
+            '(${m['fromCount']}) → ₱${((m['to'] as num?) ?? 0).toStringAsFixed(0)} '
+            '(${m['toCount']})',
+            style: TextStyle(fontSize: 12, color: AppColors.text2));
+        }),
+      ],
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: SizedBox(height: 44, child: OutlinedButton(
+          onPressed: _recalcRunning ? null : () => _runRecompute(dryRun: true),
+          child: Text(_recalcRunning ? 'Running…' : 'Dry Run'),
+        ))),
+        const SizedBox(width: 10),
+        Expanded(child: SizedBox(height: 44, child: ElevatedButton(
+          onPressed: (_recalcRunning || r == null ||
+                  ((r['customersChanged'] as num? ?? 0) == 0 &&
+                   (r['householdsChanged'] as num? ?? 0) == 0))
+              ? null
+              : () => _runRecompute(dryRun: false),
+          child: const Text('Apply'),
+        ))),
+      ]),
+    ]);
   }
 
   Future<void> _runBackfillDryRun() async {
@@ -1231,7 +1353,8 @@ class _AdminPaymentSettingsScreenState
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Credit Limit',
                       style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
-                  Text('Maximum unpaid orders and balance before new orders are blocked',
+                  Text('Optionally block new orders once a customer reaches a '
+                      'maximum of unpaid orders or balance',
                       style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ],
               )),
@@ -1240,10 +1363,26 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
 
             _card(children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Limit unpaid orders',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                subtitle: Text(
+                    _creditEnabled
+                        ? 'Customers at the limit cannot order or pay later.'
+                        : 'No limit — customers can always order and pay later.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                value: _creditEnabled,
+                activeThumbColor: AppColors.danger,
+                onChanged: (v) => setState(() => _creditEnabled = v),
+              ),
+              const SizedBox(height: 8),
               _label('MAX UNPAID ORDERS  (1–20)'),
               const SizedBox(height: 6),
               TextField(
-                controller: _creditOrdersCtrl,
+                controller: _creditEnabled ? _creditOrdersCtrl : _noLimitCtrl,
+                enabled: _creditEnabled,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: InputDecoration(
@@ -1266,14 +1405,15 @@ class _AdminPaymentSettingsScreenState
               _label('MAX UNPAID AMOUNT  (₱0–₱5,000)'),
               const SizedBox(height: 6),
               TextField(
-                controller: _creditAmountCtrl,
+                controller: _creditEnabled ? _creditAmountCtrl : _noLimitCtrl,
+                enabled: _creditEnabled,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [
                   FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))
                 ],
                 decoration: InputDecoration(
                   hintText: '500',
-                  prefixText: '₱',
+                  prefixText: _creditEnabled ? '₱' : null,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8)),
                   enabledBorder: OutlineInputBorder(
@@ -1439,6 +1579,10 @@ class _AdminPaymentSettingsScreenState
             ]),
 
             const SizedBox(height: 12),
+
+            // ── Recompute balances ────────────────────────────────────────
+            _recomputeCard(),
+            const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────
             _card(children: [

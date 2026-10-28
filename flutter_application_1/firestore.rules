@@ -31,15 +31,21 @@ service cloud.firestore {
              isValidQty(data.get('reorderLevel', 0));
     }
 
-    // Returns true if the customer is below their credit limit.
+    // Returns true if the customer may place another unpaid order.
+    // The credit limit is OPTIONAL: allowed when config/credit is missing,
+    // when enabled != true, or when a limit field is missing ("no limit" —
+    // never 0). Only blocks when enabled == true AND the unpaid count or
+    // balance is at or over a configured limit.
     // For household members, uses the household aggregate unpaid totals so the
     // entire household shares one credit limit rather than each member having
     // their own independent quota.
     function isBelowCreditLimit() {
       let creditRef = /databases/$(database)/documents/config/credit;
-      let credit = exists(creditRef)
-          ? get(creditRef).data
-          : {'maxUnpaidOrders': 2, 'maxUnpaidAmount': 500};
+      let credit = exists(creditRef) ? get(creditRef).data : {};
+      return credit.get('enabled', false) != true || isUnderUnpaidLimits(credit);
+    }
+
+    function isUnderUnpaidLimits(credit) {
       let custData = get(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
       let hid = custData.get('householdId', '');
       let unpaidCount   = hid != ''
@@ -48,8 +54,8 @@ service cloud.firestore {
       let unpaidBalance = hid != ''
           ? get(/databases/$(database)/documents/households/$(hid)).data.get('unpaidBalance', 0.0)
           : custData.get('unpaidBalance', 0.0);
-      return unpaidCount   < credit.get('maxUnpaidOrders', 2) &&
-             unpaidBalance < credit.get('maxUnpaidAmount', 500.0);
+      return (!('maxUnpaidOrders' in credit) || unpaidCount < credit.maxUnpaidOrders) &&
+             (!('maxUnpaidAmount' in credit) || unpaidBalance < credit.maxUnpaidAmount);
     }
 
     // Returns the official unit price for a customer order category from

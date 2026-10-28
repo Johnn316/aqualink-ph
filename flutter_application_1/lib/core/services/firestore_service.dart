@@ -300,6 +300,17 @@ class FirestoreService {
     }
   }
 
+  /// Live orders that are debt: Unpaid + Delivered/Picked Up/Completed,
+  /// excluding logbook (isHistorical) records. See core/orders/order_debt.dart.
+  /// Index: [isHistorical ASC, paymentStatus ASC, status ASC].
+  static Query _debtQuery() => orders
+      .where('isHistorical', isEqualTo: false)
+      .where('paymentStatus', isEqualTo: 'Unpaid')
+      .where('status', whereIn: _unpaidCompletedStatuses);
+
+  /// All-time debt orders for the Orders screen Unpaid filter.
+  static Stream<QuerySnapshot> streamDebtOrders() => _debtQuery().snapshots();
+
   /// Aggregate counts for the Orders KPI row.
   /// Each count() costs 1 read per 1000 matching docs — cheap at any scale.
   /// Returns [total, pending, inTransit, delivered, unpaid].
@@ -313,9 +324,8 @@ class FirestoreService {
           .where('status', isEqualTo: 'In Transit').count().get(),
       orders.where('isHistorical', isEqualTo: false)
           .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed']).count().get(),
-      orders.where('isHistorical', isEqualTo: false)
-          .where('paymentStatus', isEqualTo: 'Unpaid')
-          .where('status', isNotEqualTo: 'Cancelled').count().get(),
+      // Debt only — same definition as the Unpaid filter and the balances.
+      _debtQuery().count().get(),
     ]);
     return snaps.map((s) => s.count ?? 0).toList();
   }
@@ -1366,7 +1376,10 @@ class FirestoreService {
     _creditSub?.cancel();
     _creditSub = _db.doc('config/credit').snapshots().listen((snap) {
       final data = snap.data();
-      if (data != null) creditNotifier.value = CreditLimitModel.fromMap(data);
+      // Missing doc = no limit.
+      creditNotifier.value = data != null
+          ? CreditLimitModel.fromMap(data)
+          : CreditLimitModel.defaults();
     }, onError: (_) {});
   }
 
@@ -1384,9 +1397,11 @@ class FirestoreService {
   static const _unpaidCompletedStatuses = ['Delivered', 'Picked Up', 'Completed'];
 
   /// Streams a customer's unpaid completed orders (utang list).
+  /// Same debt definition as the stored balance (logbook records excluded).
   static Stream<QuerySnapshot> streamUnpaidOrders(String customerId) =>
       orders
           .where('customerId',    isEqualTo: customerId)
+          .where('isHistorical',  isEqualTo: false)
           .where('paymentStatus', isEqualTo: 'Unpaid')
           .where('status',        whereIn: _unpaidCompletedStatuses)
           .snapshots();

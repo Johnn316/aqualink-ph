@@ -643,6 +643,32 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 ]),
               ),
               const SizedBox(height: 12),
+            ] else if (FirestoreService.creditNotifier.value.enabled &&
+                       _unpaidCount > 0) ...[
+              // Limit on but not reached — informational only.
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.warn.withValues(alpha: 0.08),
+                  border: Border.all(
+                      color: AppColors.warn.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(children: [
+                  Icon(Icons.info_outline, size: 16, color: AppColors.warn),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(
+                    'Unpaid balance: ${_pesos(_unpaidBalance)} '
+                    '($_unpaidCount order${_unpaidCount == 1 ? '' : 's'}). '
+                    'You can still order — please settle with staff soon.',
+                    style: AppTextStyles.bodyCustomer
+                        .copyWith(color: AppColors.text),
+                  )),
+                ]),
+              ),
+              const SizedBox(height: 12),
             ],
 
             // ── Order Category Toggle ────────────────────────────────────

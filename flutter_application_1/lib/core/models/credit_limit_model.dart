@@ -1,15 +1,24 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+/// config/credit. The limit is OFF unless `enabled == true`; a missing doc,
+/// `enabled: false` or a missing limit field means "no limit" — mirrors
+/// isBelowCreditLimit() in firestore.rules.
 class CreditLimitModel {
-  final int    maxUnpaidOrders; // max outstanding orders a customer may have
-  final double maxUnpaidAmount; // max outstanding balance (₱)
+  final bool    enabled;
+  final int?    maxUnpaidOrders; // null = no limit on order count
+  final double? maxUnpaidAmount; // null = no limit on balance (₱)
   final DateTime? updatedAt;
   final String?   updatedBy;
   final String?   updatedByName;
 
+  /// Form defaults shown when an admin first turns the limit on.
+  static const int    defaultMaxOrders = 2;
+  static const double defaultMaxAmount = 500;
+
   const CreditLimitModel({
-    this.maxUnpaidOrders = 2,
-    this.maxUnpaidAmount = 500,
+    this.enabled = false,
+    this.maxUnpaidOrders,
+    this.maxUnpaidAmount,
     this.updatedAt,
     this.updatedBy,
     this.updatedByName,
@@ -18,25 +27,27 @@ class CreditLimitModel {
   factory CreditLimitModel.defaults() => const CreditLimitModel();
 
   factory CreditLimitModel.fromMap(Map<String, dynamic> d) => CreditLimitModel(
-    maxUnpaidOrders: (d['maxUnpaidOrders'] as num?)?.toInt()    ?? 2,
-    maxUnpaidAmount: (d['maxUnpaidAmount'] as num?)?.toDouble() ?? 500,
+    enabled:         d['enabled'] == true,
+    maxUnpaidOrders: (d['maxUnpaidOrders'] as num?)?.toInt(),
+    maxUnpaidAmount: (d['maxUnpaidAmount'] as num?)?.toDouble(),
     updatedAt:     (d['updatedAt']     as Timestamp?)?.toDate(),
     updatedBy:      d['updatedBy']      as String?,
     updatedByName:  d['updatedByName']  as String?,
   );
 
   Map<String, dynamic> toMap() => {
-    'maxUnpaidOrders': maxUnpaidOrders,
-    'maxUnpaidAmount': maxUnpaidAmount,
+    'enabled': enabled,
+    if (maxUnpaidOrders != null) 'maxUnpaidOrders': maxUnpaidOrders,
+    if (maxUnpaidAmount != null) 'maxUnpaidAmount': maxUnpaidAmount,
   };
 
-  /// True if adding one more order would breach the limit.
-  bool wouldBreachOrders(int currentCount) => currentCount >= maxUnpaidOrders;
-
-  /// True if adding [amount] would breach the balance limit.
-  bool wouldBreachAmount(double currentBalance) => currentBalance >= maxUnpaidAmount;
-
-  /// True if the customer is at or over either limit.
-  bool isAtLimit(int unpaidCount, double unpaidBalance) =>
-      unpaidCount >= maxUnpaidOrders || unpaidBalance >= maxUnpaidAmount;
+  /// True only when the limit is enabled and the customer is at or over
+  /// either configured limit.
+  bool isAtLimit(int unpaidCount, double unpaidBalance) {
+    if (!enabled) return false;
+    final orders = maxUnpaidOrders;
+    final amount = maxUnpaidAmount;
+    return (orders != null && unpaidCount >= orders) ||
+           (amount != null && unpaidBalance >= amount);
+  }
 }

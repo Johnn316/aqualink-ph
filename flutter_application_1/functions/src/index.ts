@@ -484,6 +484,31 @@ export const reconcileStampBalances = onCall(
 // and late payments are handled automatically.
 const UNPAID_COMPLETED = ['Delivered', 'Picked Up', 'Completed'];
 
+// ── Debt definition (single source of truth) ──────────────────────────────
+// An order is debt ("utang") only when it is a live (non-logbook) order,
+// paymentStatus 'Unpaid', and already handed over: Delivered / Picked Up /
+// Completed. Pending..In Transit cash orders are "Pay on delivery", not
+// debt; Cancelled orders are never debt; isHistorical (paper logbook)
+// records are excluded everywhere operational. Mirrors
+// lib/core/orders/order_debt.dart.
+function isDebtOrder(d: Record<string, unknown>): boolean {
+  return d['isHistorical'] !== true &&
+    d['paymentStatus'] === 'Unpaid' &&
+    UNPAID_COMPLETED.includes((d['status'] as string | undefined) ?? '');
+}
+
+function sumDebt(docs: QueryDocumentSnapshot[]): { count: number; balance: number } {
+  let count = 0;
+  let balance = 0;
+  for (const doc of docs) {
+    const d = doc.data();
+    if (!isDebtOrder(d)) continue;
+    count++;
+    balance += (d['amount'] as number | undefined) ?? 0;
+  }
+  return { count, balance };
+}
+
 export const recomputeUnpaidBalance = onDocumentWritten(
   { document: 'orders/{orderId}', timeoutSeconds: 30 },
   async (event) => {
@@ -506,11 +531,7 @@ export const recomputeUnpaidBalance = onDocumentWritten(
       .where('status',        'in',    UNPAID_COMPLETED)
       .get();
 
-    const unpaidCount   = snap.size;
-    const unpaidBalance = snap.docs.reduce(
-      (sum, d) => sum + ((d.data()['amount'] as number | undefined) ?? 0),
-      0,
-    );
+    const { count: unpaidCount, balance: unpaidBalance } = sumDebt(snap.docs);
 
     try {
       await db.collection('customers').doc(customerId).update({
@@ -535,10 +556,7 @@ export const recomputeUnpaidBalance = onDocumentWritten(
         .where('paymentStatus', '==', 'Unpaid')
         .where('status',        'in', UNPAID_COMPLETED)
         .get();
-      const hUnpaidCount   = hSnap.size;
-      const hUnpaidBalance = hSnap.docs.reduce(
-        (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0,
-      );
+      const { count: hUnpaidCount, balance: hUnpaidBalance } = sumDebt(hSnap.docs);
       try {
         await db.collection('households').doc(orderHouseholdId).update({
           unpaidCount:   hUnpaidCount,
@@ -614,9 +632,7 @@ async function recomputeBalances(
     .where('paymentStatus', '==', 'Unpaid')
     .where('status', 'in', UNPAID_STATUSES)
     .get();
-  const unpaidCount   = custSnap.size;
-  const unpaidBalance = custSnap.docs.reduce(
-    (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0);
+  const { count: unpaidCount, balance: unpaidBalance } = sumDebt(custSnap.docs);
   try {
     await db.collection('customers').doc(customerId).update({
       unpaidCount, unpaidBalance, updatedAt: FieldValue.serverTimestamp(),
@@ -629,9 +645,7 @@ async function recomputeBalances(
       .where('paymentStatus', '==', 'Unpaid')
       .where('status', 'in', UNPAID_STATUSES)
       .get();
-    const hCount   = hSnap.size;
-    const hBalance = hSnap.docs.reduce(
-      (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0);
+    const { count: hCount, balance: hBalance } = sumDebt(hSnap.docs);
     try {
       await db.collection('households').doc(householdId).update({
         unpaidCount: hCount, unpaidBalance: hBalance,
@@ -1446,6 +1460,112 @@ export const backfillGallonHouseholds = onCall(
       stamped:       changed,
       skipped:       galSnap.size - changed,
       ordersChanged,
+    };
+  },
+);
+
+// ── recomputeAllBalances ───────────────────────────────────────────────────
+// Admin-only one-time repair. Recomputes customers/{id}.unpaidCount /
+// unpaidBalance and households/{id}.unpaidCount / unpaidBalance from orders
+// with the shared debt definition (isDebtOrder). dryRun=true (default)
+// returns what would change without writing. Also reports how much of the
+// stored balance came from logbook (isHistorical) or other non-debt orders.
+export const recomputeAllBalances = onCall(
+  { maxInstances: 1, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    const userSnap = await db.collection('users').doc(request.auth.uid).get();
+    if (userSnap.data()?.['role'] !== 'admin') {
+      throw new HttpsError('permission-denied', 'Admin access required.');
+    }
+    const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+
+    // Every Unpaid order (debt is a subset of these).
+    const unpaidSnap = await db.collection('orders')
+      .where('paymentStatus', '==', 'Unpaid').get();
+    const byCust: Record<string, { count: number; balance: number }> = {};
+    const byHh:   Record<string, { count: number; balance: number }> = {};
+    let historicalUnpaid = 0;
+    let historicalAmount = 0;
+    for (const doc of unpaidSnap.docs) {
+      const d = doc.data();
+      if (d['isHistorical'] === true &&
+          UNPAID_COMPLETED.includes((d['status'] as string | undefined) ?? '')) {
+        historicalUnpaid++;
+        historicalAmount += (d['amount'] as number | undefined) ?? 0;
+      }
+      if (!isDebtOrder(d)) continue;
+      const amt = (d['amount'] as number | undefined) ?? 0;
+      const cid = (d['customerId'] as string | undefined) ?? '';
+      const hid = (d['householdId'] as string | undefined) ?? '';
+      if (cid) {
+        byCust[cid] ??= { count: 0, balance: 0 };
+        byCust[cid].count++;
+        byCust[cid].balance += amt;
+      }
+      if (hid) {
+        byHh[hid] ??= { count: 0, balance: 0 };
+        byHh[hid].count++;
+        byHh[hid].balance += amt;
+      }
+    }
+
+    type Change = { id: string; name: string; from: number; to: number;
+                    fromCount: number; toCount: number };
+    const customerChanges: Change[] = [];
+    const householdChanges: Change[] = [];
+    const writes: Array<[DocumentReference, Record<string, unknown>]> = [];
+
+    const custSnap = await db.collection('customers').get();
+    for (const c of custSnap.docs) {
+      const want = byCust[c.id] ?? { count: 0, balance: 0 };
+      const haveCount   = (c.data()['unpaidCount']   as number | undefined) ?? 0;
+      const haveBalance = (c.data()['unpaidBalance'] as number | undefined) ?? 0;
+      if (haveCount === want.count && Math.abs(haveBalance - want.balance) < 0.005) continue;
+      customerChanges.push({
+        id: c.id, name: (c.data()['fullName'] as string | undefined) ?? '',
+        from: haveBalance, to: want.balance, fromCount: haveCount, toCount: want.count,
+      });
+      writes.push([c.ref, { unpaidCount: want.count, unpaidBalance: want.balance }]);
+    }
+    const hhSnap = await db.collection('households').get();
+    for (const h of hhSnap.docs) {
+      const want = byHh[h.id] ?? { count: 0, balance: 0 };
+      const haveCount   = (h.data()['unpaidCount']   as number | undefined) ?? 0;
+      const haveBalance = (h.data()['unpaidBalance'] as number | undefined) ?? 0;
+      if (haveCount === want.count && Math.abs(haveBalance - want.balance) < 0.005) continue;
+      householdChanges.push({
+        id: h.id, name: (h.data()['name'] as string | undefined) ?? '',
+        from: haveBalance, to: want.balance, fromCount: haveCount, toCount: want.count,
+      });
+      writes.push([h.ref, { unpaidCount: want.count, unpaidBalance: want.balance }]);
+    }
+
+    if (!dryRun) {
+      for (let i = 0; i < writes.length; i += 400) {
+        const batch = db.batch();
+        for (const [ref, data] of writes.slice(i, i + 400)) {
+          batch.update(ref, { ...data, updatedAt: FieldValue.serverTimestamp() });
+        }
+        await batch.commit();
+      }
+    }
+
+    logger.info('recomputeAllBalances', {
+      dryRun, customers: customerChanges.length, households: householdChanges.length,
+      historicalUnpaid,
+    });
+    customerChanges.sort((a, b) => Math.abs(b.from - b.to) - Math.abs(a.from - a.to));
+    return {
+      dryRun,
+      customersChanged:  customerChanges.length,
+      householdsChanged: householdChanges.length,
+      historicalUnpaid,
+      historicalAmount,
+      // Largest differences first; capped to keep the payload small.
+      customers:  customerChanges.slice(0, 50),
+      households: householdChanges.slice(0, 50),
     };
   },
 );

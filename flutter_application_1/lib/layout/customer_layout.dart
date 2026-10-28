@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -50,6 +51,8 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    // Order screen follows the optional credit limit (config/credit).
+    FirestoreService.initCredit();
     _loadName();
     final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
     _customerStream = FirebaseFirestore.instance
