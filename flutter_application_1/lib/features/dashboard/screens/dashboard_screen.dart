@@ -160,6 +160,22 @@ class _DashboardScreenState extends State<DashboardScreen>
     ])),
   );
 
+  // "● Live · updated hh:mm" — the time the latest orders snapshot arrived.
+  Object? _lastOrdersData;
+  DateTime _lastUpdated = DateTime.now();
+  DateTime _updatedAt(AsyncSnapshot<QuerySnapshot> snap) {
+    if (snap.hasData && !identical(snap.data, _lastOrdersData)) {
+      _lastOrdersData = snap.data;
+      _lastUpdated = DateTime.now();
+    }
+    return _lastUpdated;
+  }
+
+  String _hhmm(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    return '$h:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
   // ── build ─────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
@@ -227,8 +243,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                       // ── Header ────────────────────────────────────────
                       Text('Dashboard', style: AppTextStyles.pageTitle),
                       const SizedBox(height: 2),
-                      Text('${_headerDate()} · ${LedgerCalc.liveOnlyLabel}',
-                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                      Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+                        Text('${_headerDate()} · ${LedgerCalc.liveOnlyLabel}',
+                            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                        Text('● Live · updated ${_hhmm(_updatedAt(ordSnap))}',
+                            style: TextStyle(fontSize: 12, color: AppColors.accent2,
+                                fontWeight: FontWeight.w600)),
+                      ]),
                       const SizedBox(height: 12),
 
                       // ── Low-stock banner ──────────────────────────────
@@ -268,6 +289,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         collectedTodayCash: today.collectedCash,
                         collectedTodayGCash: today.collectedGCash,
                         isPhone: isPhone,
+                        isTablet: !isPhone && outer.maxWidth <= 1024,
                       ),
                       const SizedBox(height: 16),
 
@@ -363,6 +385,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required double collectedTodayCash,
     required double collectedTodayGCash,
     required bool isPhone,
+    required bool isTablet,
   }) {
     Widget needsActionCard = AnimatedBuilder(
       animation: _pulseCtrl,
@@ -416,12 +439,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         subType: todayActive > 0 ? SubType.up : SubType.neutral,
       ),
       KpiCard(
-        label: 'Sales Today',
+        label: 'Sales today',
         value: '₱${revenue.toStringAsFixed(0)}',
-        sub: unpaid > 0
-            ? '₱${unpaid.toStringAsFixed(0)} unpaid'
-            : 'All collected',
-        subType: unpaid > 0 ? SubType.down : SubType.up,
+        sub: 'orders placed today',
+        info: 'Total of the orders placed today, paid or not'
+            '${unpaid > 0 ? ' (₱${unpaid.toStringAsFixed(0)} still unpaid)' : ''}. '
+            'Free reward orders are not sales.',
+        subType: SubType.neutral,
       ),
       needsActionCard,
       outCard,
@@ -435,41 +459,32 @@ class _DashboardScreenState extends State<DashboardScreen>
         subType: outstandingBalance > 0 ? SubType.down : SubType.up,
       ),
       KpiCard(
-        label: 'Collected Today',
+        label: 'Cash received today',
         value: '₱${collectedToday.toStringAsFixed(0)}',
-        sub: collectedToday > 0
-            ? 'Cash ₱${collectedTodayCash.toStringAsFixed(0)} · GCash ₱${collectedTodayGCash.toStringAsFixed(0)}'
-            : 'Nothing collected',
+        sub: 'including old balances',
+        info: 'Money actually received today (cash ₱${collectedTodayCash.toStringAsFixed(0)}'
+            ' · GCash ₱${collectedTodayGCash.toStringAsFixed(0)}), including payments '
+            'for older orders, minus change and refunds given today.',
         accentColor: collectedToday > 0 ? AppColors.accent2 : AppColors.muted,
-        subType: collectedToday > 0 ? SubType.up : SubType.neutral,
+        subType: SubType.neutral,
       ),
     ];
 
-    if (isPhone) {
-      return Column(children: [
-        Row(children: [
-          Expanded(child: cards[0]),
-          const SizedBox(width: 10),
-          Expanded(child: cards[1]),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: cards[2]),
-          const SizedBox(width: 10),
-          Expanded(child: cards[3]),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: cards[4]),
-          const SizedBox(width: 10),
-          Expanded(child: cards[5]),
-        ]),
-      ]);
-    }
-    return Row(children: [
-      for (int i = 0; i < cards.length; i++) ...[
-        if (i > 0) const SizedBox(width: 12),
-        Expanded(child: cards[i]),
+    // Phone 2 per row, tablet 3 per row, desktop one row; every card in a
+    // row has the same height.
+    final perRow = isPhone ? 2 : isTablet ? 3 : cards.length;
+    final gap = isPhone ? 10.0 : 12.0;
+    return Column(children: [
+      for (int r = 0; r < cards.length; r += perRow) ...[
+        if (r > 0) SizedBox(height: gap),
+        IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            for (int i = r; i < r + perRow; i++) ...[
+              if (i > r) SizedBox(width: gap),
+              Expanded(child: i < cards.length ? cards[i] : const SizedBox()),
+            ],
+          ]),
+        ),
       ],
     ]);
   }
