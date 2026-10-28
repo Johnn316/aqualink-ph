@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
+import 'package:flutter_application_1/core/analytics/busy_time_helper.dart';
 import 'package:flutter_application_1/features/household/widgets/household_banners.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
@@ -588,6 +589,66 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ]),
                 ),
                 const SizedBox(height: 20),
+
+                // ── Best time to order ─────────────────────────────────
+                StreamBuilder<DocumentSnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .doc('stats/busyTimes').snapshots(),
+                  builder: (ctx, snap) {
+                    if (!snap.hasData) return const SizedBox.shrink();
+                    final raw = Map<String, dynamic>.from(
+                        snap.data!.data() as Map? ?? {});
+                    final hourly = <String, int>{
+                      for (final e in raw.entries)
+                        if (e.key.startsWith('h'))
+                          e.key: (e.value as num).toInt(),
+                    };
+                    if (hourly.isEmpty) return const SizedBox.shrink();
+                    final off = BusyTimeHelper.offPeakHours(hourly);
+                    final label = BusyTimeHelper.hoursToLabel(off);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionLabel('Best Time to Order'),
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(children: [
+                            Container(
+                              width: 36, height: 36,
+                              decoration: BoxDecoration(
+                                color: AppColors.accent2.withValues(alpha: 0.1),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(Icons.access_time_outlined,
+                                  size: 18, color: AppColors.accent2),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Shorter wait: $label',
+                                    style: AppTextStyles.bodySmall.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: AppColors.text)),
+                                Text('Based on past order patterns',
+                                    style: AppTextStyles.labelMd.copyWith(
+                                        color: AppColors.muted)),
+                              ],
+                            )),
+                          ]),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
+                    );
+                  },
+                ),
 
                 // ── Business hours ─────────────────────────────────────
                 _sectionLabel('Business Hours'),
