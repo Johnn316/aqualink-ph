@@ -232,6 +232,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // All-time debt orders (Unpaid + handed over) — the Unpaid filter's source,
   // so its rows match the Unpaid stat card and customer balances.
   List<OrderModel> _debtOrders = [];
+  // Ids of in-progress Refill orders sharing a gallon with another one
+  // (duplicates from before server-side placement, or staff-created).
+  Set<String> _dupGallonOrderIds = {};
 
   /// Finished orders are listed for this many days; older ones load on demand
   /// ("Load older"). Active orders and the Unpaid filter are never windowed.
@@ -603,6 +606,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return tabFiltered;
   }
 
+  Set<String> _findDuplicateGallonOrders() {
+    final byGallon = <String, List<String>>{};
+    for (final o in _activeOrders) {
+      if (!o.isRefill || o.id == null) continue;
+      for (final g in o.gallonIds) {
+        (byGallon[g] ??= []).add(o.id!);
+      }
+    }
+    return {
+      for (final ids in byGallon.values)
+        if (ids.length > 1) ...ids,
+    };
+  }
+
+  bool _hasGallonConflict(OrderModel o) =>
+      o.gallonConflict || _dupGallonOrderIds.contains(o.id);
+
+  /// "GAL-ABC123-01, GAL-ABC123-02" (codes stored by placeRefillOrder).
+  Widget _gallonCodesLine(OrderModel o) => o.gallonCodes.isEmpty
+      ? const SizedBox.shrink()
+      : Text(o.gallonCodes.join(', '),
+          style: TextStyle(fontSize: 12, color: AppColors.text2,
+              fontFeatures: const [FontFeature('tnum')]));
+
   /// The loaded orders the current view draws from: all-time debt orders when
   /// the Unpaid filter is on, otherwise active + windowed finished orders.
   List<OrderModel> _sourceOrders() {
@@ -625,6 +652,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Widget build(BuildContext context) {
     if (_hasError) return _streamError();
     final orders = _sourceOrders();
+    _dupGallonOrderIds = _findDuplicateGallonOrders();
     final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|${_debtOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest|$_showUnpaidOnly';
     if (cacheKey != _cacheKey) {
       _cacheKey = cacheKey;
@@ -1147,7 +1175,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     dataRowColor: WidgetStateProperty.all(AppColors.surface),
                     columnSpacing: 20,
                     dataRowMinHeight: 52,
-                    dataRowMaxHeight: 64,
+                    dataRowMaxHeight: 84, // room for the gallon-conflict chip
                     columns: [
                       DataColumn(label: Text('Order ID',  style: _colStyle())),
                       DataColumn(label: Text('Customer',  style: _colStyle())),
@@ -1205,6 +1233,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                         fontSize: 10, color: AppColors.text2)),
                                 _customerStatusChip(o.customerId),
                                 _balanceChip(o.customerId),
+                                if (_hasGallonConflict(o)) _gallonConflictChip(),
                               ],
                             ),
                           )),
@@ -1566,10 +1595,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(height: 2),
                   _householdChip(),
                 ],
-                if (o.gallonConflict) ...[
+                if (_hasGallonConflict(o)) ...[
                   const SizedBox(height: 2),
                   _gallonConflictChip(),
                 ],
+                _gallonCodesLine(o),
                 const SizedBox(height: 2),
                 Text(o.displayId,
                     style: TextStyle(

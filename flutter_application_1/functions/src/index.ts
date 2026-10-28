@@ -14,6 +14,7 @@ import {
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
+import { parseRefillRequest, placeRefillOrderCore, orderCode } from './refill';
 
 // ── Stamp reward key mapping ──────────────────────────────────────────────────
 const REWARD_STAMP_KEY: Record<string, string> = {
@@ -1275,16 +1276,20 @@ export const syncGallonLocations = onDocumentWritten(
 
     const status = (after['status'] as string | undefined) ?? '';
 
-    // Terminal → release locks.
+    // Terminal → release locks this order holds (never another order's).
     if (GALLON_TERMINAL.includes(status)) {
+      const snaps = await Promise.all(
+        gallonIds.map((gid) => db.collection('gallons').doc(gid).get()));
       const batch = db.batch();
-      for (const gid of gallonIds) {
-        batch.update(db.collection('gallons').doc(gid), {
-          activeOrderId: FieldValue.delete(),
-          location:      'With customer',
-        });
+      let n = 0;
+      for (const g of snaps) {
+        if (!g.exists) continue;
+        const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
+        if (holder && holder !== orderId) continue;
+        batch.update(g.ref, { activeOrderId: FieldValue.delete(), location: 'With customer' });
+        n++;
       }
-      await batch.commit();
+      if (n > 0) await batch.commit();
       return;
     }
 
@@ -1324,12 +1329,20 @@ export const syncGallonLocations = onDocumentWritten(
       }
     }
 
-    // Lock all gallons to this order.
+    // Update location on gallons this order holds. placeRefillOrder already
+    // set activeOrderId; never take over a gallon another order holds.
+    const snaps = await Promise.all(
+      gallonIds.map((gid) => db.collection('gallons').doc(gid).get()));
     const batch = db.batch();
-    for (const gid of gallonIds) {
-      batch.update(db.collection('gallons').doc(gid), { activeOrderId: orderId, location });
+    let n = 0;
+    for (const g of snaps) {
+      if (!g.exists) continue;
+      const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
+      if (holder && holder !== orderId) continue;
+      batch.update(g.ref, { activeOrderId: orderId, location });
+      n++;
     }
-    await batch.commit();
+    if (n > 0) await batch.commit();
   },
 );
 
@@ -1648,5 +1661,70 @@ export const refreshHouseholdMembers = onCall(
     }
     if (Object.keys(update).length > 0) await hRef.update(update);
     return { filled: Object.keys(update).length };
+  },
+);
+
+// ── placeRefillOrder ───────────────────────────────────────────────────────
+// The only way a customer creates a Refill order (rules deny the client
+// path). See refill.ts: ownership, price, credit limit, gallon locks and
+// clientRequestId idempotency in one transaction.
+export const placeRefillOrder = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+    const req = parseRefillRequest(request.data);
+    const res = await placeRefillOrderCore(db, uid, req);
+    logger.info('placeRefillOrder', { uid, orderId: res.orderId, duplicate: res.duplicate,
+      gallons: req.gallonIds.length });
+    return { orderId: res.orderId, orderCode: orderCode(res.orderId), duplicate: res.duplicate };
+  },
+);
+
+// ── findDuplicateGallonOrders ──────────────────────────────────────────────
+// Admin/staff check (list only, never cancels): gallons that appear in more
+// than one in-progress order.
+export const findDuplicateGallonOrders = onCall(
+  { timeoutSeconds: 60 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    const role = (await db.collection('users').doc(request.auth.uid).get()).data()?.['role'];
+    if (role !== 'admin' && role !== 'staff') {
+      throw new HttpsError('permission-denied', 'Admin or staff access required.');
+    }
+    const snap = await db.collection('orders')
+      .where('orderCategory', '==', 'Refill')
+      .where('status', 'in', ORDER_ACTIVE_STATUSES)
+      .get();
+    const byGallon: Record<string, { orderId: string; status: string; customerName: string }[]> = {};
+    const codeOf: Record<string, string> = {};
+    for (const o of snap.docs) {
+      const d = o.data();
+      const ids   = (d['gallonIds']   as string[] | undefined) ?? [];
+      const codes = (d['gallonCodes'] as string[] | undefined) ?? [];
+      ids.forEach((gid, i) => {
+        (byGallon[gid] ??= []).push({
+          orderId: orderCode(o.id),
+          status: (d['status'] as string | undefined) ?? '',
+          customerName: (d['customerName'] as string | undefined) ?? '',
+        });
+        if (codes[i]) codeOf[gid] = codes[i];
+      });
+    }
+    const dupIds = Object.keys(byGallon).filter((g) => byGallon[g].length > 1);
+    // Fill codes for older orders that stored only gallonIds.
+    for (const gid of dupIds) {
+      if (codeOf[gid]) continue;
+      const g = await db.collection('gallons').doc(gid).get();
+      codeOf[gid] = (g.data()?.['gallonCode'] as string | undefined) ?? gid;
+    }
+    return {
+      duplicates: dupIds.map((gid) => ({
+        gallonId: gid, gallonCode: codeOf[gid], orders: byGallon[gid],
+      })),
+    };
   },
 );

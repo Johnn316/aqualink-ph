@@ -523,8 +523,9 @@ describe('orders/{orderId}', () => {
   });
 
   // Valid customer order creation — exact app payloads
-  it('allow: customer creates Refill+Cash+Delivery order (exact app payload)', async () => {
-    await assertSucceeds(
+  // Refill orders are created only by the placeRefillOrder Cloud Function.
+  it('deny: customer creates Refill+Cash+Delivery order directly (placeRefillOrder only)', async () => {
+    await assertFails(
       addDoc(collection(asCust().firestore(), 'orders'), validCustomerOrder(UID.cust)),
     );
   });
@@ -537,12 +538,14 @@ describe('orders/{orderId}', () => {
 
   it('allow: customer creates Pickup+Cash order (address = station placeholder)', async () => {
     await assertSucceeds(
-      addDoc(collection(asCust().firestore(), 'orders'), validPickupOrder(UID.cust)),
+      addDoc(collection(asCust().firestore(), 'orders'), {
+        ...validNewGallonOrder(UID.cust), type: 'Pickup', address: 'Pick-up — Station',
+      }),
     );
   });
 
-  it('allow: customer creates GCash+Refill+Delivery order (exact app payload)', async () => {
-    await assertSucceeds(
+  it('deny: customer creates GCash+Refill+Delivery order directly (placeRefillOrder only)', async () => {
+    await assertFails(
       addDoc(collection(asCust().firestore(), 'orders'), {
         ...validCustomerOrder(UID.cust),
         paymentMethod: 'GCash',
@@ -595,7 +598,7 @@ describe('orders/{orderId}', () => {
   it('H-4: allow: customer creates order with address exactly 200 chars', async () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validCustomerOrder(UID.cust), address: 'A'.repeat(200),
+        ...validNewGallonOrder(UID.cust), address: 'A'.repeat(200),
       }),
     );
   });
@@ -611,7 +614,7 @@ describe('orders/{orderId}', () => {
   it('H-4: allow: customer creates order with customerName exactly 50 chars', async () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validCustomerOrder(UID.cust), customerName: 'A'.repeat(50),
+        ...validNewGallonOrder(UID.cust), customerName: 'A'.repeat(50),
       }),
     );
   });
@@ -661,16 +664,17 @@ describe('orders/{orderId}', () => {
   it('allow: customer creates GCash order with gcashRefNumber', async () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validCustomerOrder(UID.cust), paymentMethod: 'GCash', gcashRefNumber: 'GCX12345',
+        ...validNewGallonOrder(UID.cust), paymentMethod: 'GCash', gcashRefNumber: 'GCX12345',
       }),
     );
   });
 
   // ── Server-side price check (config/pricing) ─────────────────────────────
 
-  it('pricing: allow: customer creates refill order with correct amount at default price', async () => {
+  // Refill pricing is now enforced by placeRefillOrder (functions/test/refill.test.ts).
+  it('pricing: deny: customer creates refill order directly even at the correct price', async () => {
     // seed() already seeds config/pricing with refillPrice=35.0
-    await assertSucceeds(
+    await assertFails(
       addDoc(collection(asCust().firestore(), 'orders'), {
         ...validCustomerOrder(UID.cust), quantity: 3, amount: 105, // 3 × 35
         gallonIds: ['g1', 'g2', 'g3'],
@@ -2424,14 +2428,14 @@ describe('credit limit — customer order denied when at limit', () => {
       customerContact: '+639171234567',
       address:       '123 Test St',
       quantity:      1,
-      amount:        35.0,
-      orderCategory: 'Refill',
+      amount:        250.0,
+      orderCategory: 'New Gallon',
       type:          'Delivery',
       paymentMethod: 'Cash',
       paymentStatus: 'Unpaid',
       status:        'Pending',
       notes:         '',
-      gallonIds:     ['gal-001'],
+      inventoryItemName: '5-Gallon Container',
       isHistorical:  false,
       createdAt:     serverTimestamp(),
     };
@@ -3515,9 +3519,9 @@ describe('customer cancel / place — exact app payloads', () => {
       }));
     });
 
-    it(`allow: ${uid} places a Refill order with gallons (householdId stamped)`, async () => {
+    it(`deny: ${uid} creates a Refill order directly (placeRefillOrder only)`, async () => {
       const db = env.authenticatedContext(uid).firestore();
-      await assertSucceeds(addDoc(collection(db, 'orders'), appOrder(uid,
+      await assertFails(addDoc(collection(db, 'orders'), appOrder(uid,
         { category: 'Refill', type: 'Pick-up', householdId: HID, gallonIds: ['fixc-gal-1'] })));
     });
   }
@@ -3575,14 +3579,14 @@ describe('credit limit — optional (config/credit.enabled)', () => {
       customerContact: '+639171234567',
       address:         '123 Test St',
       quantity:        1,
-      amount:          35.0,
-      orderCategory:   'Refill',
+      amount:          250.0,
+      orderCategory:   'New Gallon',
       type:            'Delivery',
       paymentMethod:   'Cash',
       paymentStatus:   'Unpaid',
       status:          'Pending',
       notes:           '',
-      gallonIds:       ['gal-001'],
+      inventoryItemName: '5-Gallon Container',
       isHistorical:    false,
       createdAt:       serverTimestamp(),
     };
@@ -3788,5 +3792,42 @@ describe('household request states', () => {
       fullName: 'New', termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
       householdId: HID,
     }));
+  });
+});
+
+// ══ refill placement is server-only ══════════════════════════════════════════
+
+describe('refill orders — server-only placement (placeRefillOrder)', () => {
+  beforeEach(seed);
+
+  it('deny: customer creates a Refill order directly', async () => {
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'),
+      validCustomerOrder(UID.cust)));
+  });
+
+  it('allow: customer still creates a New Gallon order directly', async () => {
+    await assertSucceeds(addDoc(collection(asCust().firestore(), 'orders'),
+      validNewGallonOrder(UID.cust)));
+  });
+
+  it('allow: staff creates a Refill order for a customer (counter path)', async () => {
+    await assertSucceeds(addDoc(collection(asStaff().firestore(), 'orders'),
+      validCustomerOrder(UID.cust)));
+  });
+
+  it('deny: customer reads or writes orderRequests (idempotency keys)', async () => {
+    const db = asCust().firestore();
+    await assertFails(getDoc(doc(db, 'orderRequests', `${UID.cust}_abc12345`)));
+    await assertFails(setDoc(doc(db, 'orderRequests', `${UID.cust}_abc12345`),
+      { orderId: 'x' }));
+  });
+
+  it('deny: customer sets activeOrderId on their gallon', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'g-lock'), {
+        customerId: UID.cust, gallonCode: 'GAL-AAAAAA-01', status: 'In Use' });
+    });
+    await assertFails(updateDoc(doc(asCust().firestore(), 'gallons', 'g-lock'),
+      { activeOrderId: 'ord-x' }));
   });
 });

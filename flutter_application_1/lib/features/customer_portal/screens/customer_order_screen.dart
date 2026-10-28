@@ -1,4 +1,6 @@
-﻿import 'dart:convert';
+﻿import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -85,6 +87,59 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   // Refill — customer's registered gallons
   List<Map<String, dynamic>> _myGallons       = [];
   Set<String>                _selectedGallonIds = {};
+  // Live gallon locks: gallons (own + household) and the status of the
+  // order each lock points to, so busy gallons are disabled immediately.
+  StreamSubscription<List<QueryDocumentSnapshot>>? _gallonsSub;
+  StreamSubscription<List<QueryDocumentSnapshot>>? _activeOrdersSub;
+  Map<String, String> _activeOrderStatus = {}; // in-progress orders: id → status
+  final Map<String, String> _lockStatus  = {}; // other lock ids: status, '' = gone
+  // One idempotency key per checkout visit: a double tap or retry returns
+  // the same order from placeRefillOrder instead of creating another.
+  String _clientRequestId = _newRequestId();
+
+  static String _newRequestId() {
+    final r = Random.secure();
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    return List.generate(24, (_) => chars[r.nextInt(chars.length)]).join();
+  }
+
+  static const _lockFreeStatuses = {'Delivered', 'Picked Up', 'Completed', 'Cancelled'};
+
+  /// "In order ORD-XXXX · Refilling" when the gallon is held by an in-progress
+  /// order; null when it can be selected (no lock, or a stale lock).
+  String? _busyLabel(Map<String, dynamic> g) {
+    final aid = (g['activeOrderId'] as String?) ?? '';
+    if (aid.isEmpty) return null;
+    final code = 'ORD-${aid.substring(0, aid.length < 6 ? aid.length : 6).toUpperCase()}';
+    final live = _activeOrderStatus[aid];
+    if (live != null) return 'In order $code · $live';
+    final known = _lockStatus[aid];
+    if (known == null || known == '?') return 'In order $code';
+    if (known.isEmpty || _lockFreeStatuses.contains(known)) return null; // stale
+    return 'In order $code · $known';
+  }
+
+  /// Looks up locks whose order is not in the live in-progress stream (e.g.
+  /// already finished, or placed by another household member).
+  Future<void> _resolveLocks() async {
+    for (final g in _myGallons) {
+      final aid = (g['activeOrderId'] as String?) ?? '';
+      if (aid.isEmpty || _activeOrderStatus.containsKey(aid) ||
+          _lockStatus.containsKey(aid)) {
+        continue;
+      }
+      _lockStatus[aid] = '?';
+      try {
+        final s = await FirestoreService.orders.doc(aid).get();
+        _lockStatus[aid] = s.exists
+            ? ((s.data() as Map<String, dynamic>?)?['status'] as String? ?? '')
+            : '';
+      } catch (_) {
+        _lockStatus[aid] = '?'; // not readable — keep it disabled
+      }
+      if (mounted) setState(() {});
+    }
+  }
   bool                       _gallonsLoading  = true;
 
   double get _refillPrice    => FirestoreService.pricingNotifier.value.refillPrice;
@@ -118,6 +173,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
   @override
   void dispose() {
+    _gallonsSub?.cancel();
+    _activeOrdersSub?.cancel();
     themeNotifier.removeListener(_onTheme);
     FirestoreService.pricingNotifier.removeListener(_onPricing);
     FirestoreService.creditNotifier.removeListener(_onPricing);
@@ -229,7 +286,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     }
   }
 
-  // ── Load customer's registered gallons (for Refill orders) ────────────────
+  // ── Customer's registered gallons (for Refill orders), live ──────────────
   Future<void> _loadMyGallons() async {
     final user = AuthService.currentUser;
     if (user == null) {
@@ -240,21 +297,45 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       // Determine household membership to include household-shared gallons.
       final custDoc = await FirestoreService.getCustomer(user.uid);
       final hid = (custDoc.data() as Map<String, dynamic>?)?['householdId'] as String? ?? '';
+      if (!mounted) return;
 
-      // Own gallons + household gallons — gallons registered before joining
-      // have no householdId. activeOrderId on each drives the busy check.
-      final docs = await FirestoreService.getOwnAndHousehold(
-          'gallons', user.uid, hid);
-      if (mounted) {
+      // Own + household gallons, live — activeOrderId flips the moment an
+      // order is placed, so a gallon can't be picked twice.
+      var first = true;
+      _gallonsSub = FirestoreService.streamOwnAndHousehold('gallons', user.uid, hid)
+          .listen((docs) {
+        if (!mounted) return;
         final gallons = docs
             .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
             .toList();
         setState(() {
           _myGallons      = gallons;
           _gallonsLoading = false;
-          if (gallons.isEmpty) _orderCategory = 'New Gallon';
+          if (first && gallons.isEmpty) _orderCategory = 'New Gallon';
+          // Drop selections that became busy.
+          _selectedGallonIds.removeWhere((id) => gallons.any(
+              (g) => g['id'] == id && _busyLabel(g) != null));
         });
-      }
+        first = false;
+        _resolveLocks();
+      }, onError: (_) {
+        if (mounted) setState(() => _gallonsLoading = false);
+      });
+      _activeOrdersSub = FirestoreService.streamOwnAndHousehold(
+        'orders', user.uid, hid,
+        refine: (q) => q.where('status', whereIn: const [
+          'Pending', 'Confirmed', 'On the Way to Pick Up', 'Gallons Collected',
+          'Refilling', 'In Transit', 'Ready for Pickup',
+        ]),
+      ).listen((docs) {
+        if (!mounted) return;
+        setState(() {
+          _activeOrderStatus = {
+            for (final d in docs)
+              d.id: (d.data() as Map<String, dynamic>)['status'] as String? ?? '',
+          };
+        });
+      }, onError: (_) {});
     } catch (_) {
       if (mounted) setState(() => _gallonsLoading = false);
     }
@@ -381,8 +462,22 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   int get _effectiveQty =>
       _orderCategory == 'Refill' ? _selectedGallonIds.length : _quantity;
 
+  // Save delivery address back to profile (best effort).
+  Future<void> _saveAddress(String uid) async {
+    if (_orderType != 'Delivery' || _addressCtrl.text.trim().isEmpty) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('customers')
+          .doc(uid)
+          .set({'address': _addressCtrl.text.trim()}, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
   // ── Place order ───────────────────────────────────────────────────────────
   Future<void> _placeOrder() async {
+    // A second tap before the button rebuilds must not submit again
+    // (placeRefillOrder is idempotent too, via _clientRequestId).
+    if (_loading) return;
     final qty   = _effectiveQty;
     final total = qty * _unitPrice;
 
@@ -514,29 +609,45 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         orderData['gcashRefNumber'] = _gcashRefCtrl.text.trim();
       }
 
-      // New Gallon: inventory deduction and order creation are a single transaction.
-      // Refill: no inventory touched — create the order directly.
-      final DocumentReference orderRef;
-      if (_orderCategory == 'New Gallon') {
-        orderRef = await FirestoreService.deductInventoryAndAddOrder(
-          inventoryItemName: '5-Gallon Container',
-          quantity: qty,
-          orderData: orderData,
+      // Refill: server-side placement — gallon lock, price and idempotency
+      // are enforced in one transaction by placeRefillOrder.
+      if (_orderCategory == 'Refill') {
+        await FirestoreService.placeRefillOrder(
+          gallonIds:       _selectedGallonIds.toList(),
+          orderType:       _orderType,
+          paymentMethod:   _paymentMethod,
+          address:         _addressCtrl.text.trim(),
+          notes:           _notesCtrl.text.trim(),
+          gcashRefNumber:  _gcashRefCtrl.text.trim(),
+          clientRequestId: _clientRequestId,
+          cashTendered:    _paymentMethod == 'Cash' && _cashTendered >= total
+              ? _cashTendered.toInt() : null,
         );
-      } else {
-        orderRef = await FirestoreService.addOrder(orderData);
+        await _saveAddress(user.uid);
+        if (!mounted) return;
+        setState(() {
+          _clientRequestId   = _newRequestId(); // next checkout = new order
+          _selectedGallonIds = {};
+          _notesCtrl.clear();
+          _billCtrl.clear();
+          _gcashRefCtrl.clear();
+          _cashTendered  = 0;
+          _showBillInput = false;
+          _error         = null;
+        });
+        widget.onTrackOrder?.call();
+        return;
       }
 
-      // Save delivery address back to profile
-      if (_orderType == 'Delivery' && _addressCtrl.text.trim().isNotEmpty) {
-        try {
-          await FirebaseFirestore.instance
-              .collection('customers')
-              .doc(user.uid)
-              .set({'address': _addressCtrl.text.trim()},
-                  SetOptions(merge: true));
-        } catch (_) {}
-      }
+      // New Gallon: inventory deduction and order creation are a single transaction.
+      final DocumentReference orderRef =
+          await FirestoreService.deductInventoryAndAddOrder(
+        inventoryItemName: '5-Gallon Container',
+        quantity: qty,
+        orderData: orderData,
+      );
+
+      await _saveAddress(user.uid);
 
       _loadStock();
 
@@ -798,8 +909,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               else ...[
                 // All-gallons-busy banner
                 if (_myGallons.isNotEmpty &&
-                    _myGallons.every((g) =>
-                        ((g['activeOrderId'] as String?) ?? '').isNotEmpty)) ...[
+                    _myGallons.every((g) => _busyLabel(g) != null)) ...[
                   Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 12, vertical: 10),
@@ -834,9 +944,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                       final code          = g['gallonCode']    as String? ?? id;
                       final status        = g['status']        as String? ?? 'Available';
                       final fills         = g['fillCount']     as int?    ?? 0;
-                      final activeOrderId = (g['activeOrderId'] as String?) ?? '';
                       final location      = (g['location']      as String?) ?? '';
-                      final isBusy        = activeOrderId.isNotEmpty;
+                      final busyLabel     = _busyLabel(g);
+                      final isBusy        = busyLabel != null;
                       final selected      = _selectedGallonIds.contains(id);
                       final isLast        = entry.key == _myGallons.length - 1;
 
@@ -909,8 +1019,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                                       fontFeatures: const [FontFeature('tnum')])),
                                   Text('Fills: $fills  ·  Status: $status',
                                       style: AppTextStyles.labelMd),
-                                  if (isBusy && location.isNotEmpty)
-                                    Text(location,
+                                  if (isBusy)
+                                    Text(
+                                        location.isNotEmpty
+                                            ? '$busyLabel · $location'
+                                            : busyLabel,
                                         style: AppTextStyles.labelMd.copyWith(
                                             color: AppColors.warn)),
                                 ],

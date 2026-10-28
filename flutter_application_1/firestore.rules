@@ -244,7 +244,9 @@ service cloud.firestore {
          request.resource.data.quantity is int &&
          request.resource.data.quantity >= 1 &&
          request.resource.data.quantity <= 10 &&
-         request.resource.data.orderCategory in ['Refill', 'New Gallon'] &&
+         // Refill orders are created only by the placeRefillOrder Cloud
+         // Function (gallon lock + idempotency in one transaction).
+         request.resource.data.orderCategory == 'New Gallon' &&
          request.resource.data.amount is number &&
          isValidOrderAmount(request.resource.data.quantity,
                             request.resource.data.amount,
@@ -493,6 +495,12 @@ service cloud.firestore {
                      );
         allow write: if false;
       }
+    }
+
+    // ── Refill idempotency keys ─────────────────────────────────────────────
+    // orderRequests/{uid_clientRequestId} — written only by placeRefillOrder.
+    match /orderRequests/{key} {
+      allow read, write: if false;
     }
 
     // ── Invite token lookup ────────────────────────────────────────────────────
