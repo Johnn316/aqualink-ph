@@ -22,6 +22,8 @@ import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
+import 'package:flutter_application_1/core/utils/csv.dart';
+import 'package:flutter_application_1/core/utils/maps_link.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) =>
@@ -723,16 +725,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
           'Payment Method,Payment Status,Status');
       for (final o in filtered) {
         buf.writeln([
-          _csvField(fmtDateTime(o.createdAt)),
-          _csvField(o.displayId),
-          _csvField(o.customerName),
-          _csvField(o.type),
-          _csvField(o.orderCategory),
+          csvDate(o.createdAt),
+          csvCell(o.displayId),
+          csvCell(o.customerName),
+          csvCell(o.type),
+          csvCell(o.orderCategory),
           '${o.quantity}',
           o.amount.toStringAsFixed(2),
-          _csvField(o.paymentMethod),
-          _csvField(o.paymentStatus),
-          _csvField(o.status),
+          csvCell(o.paymentMethod),
+          csvCell(o.paymentStatus),
+          csvCell(o.status),
         ].join(','));
       }
       final csv = '\u{FEFF}${buf.toString()}';
@@ -759,12 +761,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
-  String _csvField(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
-  }
 
   // ── Tablet card layout (600–768px): lazy CustomScrollView ────────────────
 
@@ -3800,6 +3796,20 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     if (o.address.isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Delivery Address', o.address, icon: Icons.location_on_outlined),
+      if (hasMappableAddress(o.type, o.address))
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => openInGoogleMaps(o.address),
+            icon: const Icon(Icons.map_outlined, size: 16),
+            label: const Text('Open in Google Maps',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            style: TextButton.styleFrom(
+              foregroundColor: AppColors.accent,
+              minimumSize: const Size(0, 44),
+            ),
+          ),
+        ),
     ],
     if (o.notes != null && o.notes!.isNotEmpty) ...[
       const SizedBox(height: 10),
@@ -4749,8 +4759,6 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
           'change': change.toInt(),
       };
       final ref = await FirestoreService.addOrder(data);
-      // Quick Sale: born Paid+Completed. Award points (no-op if customerId is '').
-      await FirestoreService.awardPointsForOrder(ref.id);
       if (!mounted) return;
       nav.pop(OrderModel.fromMap(ref.id, {...data, 'createdAt': Timestamp.now()}));
     } catch (e) {

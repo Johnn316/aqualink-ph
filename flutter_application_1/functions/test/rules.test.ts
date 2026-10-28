@@ -3831,3 +3831,52 @@ describe('refill orders — server-only placement (placeRefillOrder)', () => {
       { activeOrderId: 'ord-x' }));
   });
 });
+
+// ══ audit fixes (system verification) ════════════════════════════════════════
+
+describe('audit: expenses edit + inventory without outInUse', () => {
+  beforeEach(seed);
+
+  it('allow: admin edits an expense (updateExpense was always denied)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'expenses', 'exp-1'), {
+        amount: 100, category: 'Supplies', description: 'x', date: Timestamp.now(), createdBy: UID.admin,
+      });
+    });
+    await assertSucceeds(updateDoc(doc(asAdmin().firestore(), 'expenses', 'exp-1'), {
+      amount: 120, description: 'corrected',
+    }));
+  });
+
+  it('deny: staff and customers cannot edit expenses', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'expenses', 'exp-2'), {
+        amount: 100, category: 'Supplies', description: 'x', date: Timestamp.now(), createdBy: UID.admin,
+      });
+    });
+    await assertFails(updateDoc(doc(asStaff().firestore(), 'expenses', 'exp-2'), { amount: 1 }));
+    await assertFails(updateDoc(doc(asCust().firestore(), 'expenses', 'exp-2'), { amount: 1 }));
+  });
+
+  it('allow: customer New Gallon deduct on an inventory doc that has no outInUse yet', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'inventory', 'inv-old'), {
+        name: '5-Gallon Container', total: 20, available: 10,
+      });
+    });
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'inventory', 'inv-old'), {
+      available: 9, outInUse: 1, updatedAt: serverTimestamp(),
+    }));
+  });
+
+  it('deny: the conservation rule still holds without outInUse (no free stock)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'inventory', 'inv-old2'), {
+        name: '5-Gallon Container', total: 20, available: 10,
+      });
+    });
+    await assertFails(updateDoc(doc(asCust().firestore(), 'inventory', 'inv-old2'), {
+      available: 9, outInUse: 0, updatedAt: serverTimestamp(),
+    }));
+  });
+});

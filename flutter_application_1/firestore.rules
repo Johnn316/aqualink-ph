@@ -384,7 +384,7 @@ service cloud.firestore {
          request.resource.data.available < resource.data.available &&
          request.resource.data.available >= 0 &&
          (resource.data.available - request.resource.data.available) ==
-           (request.resource.data.outInUse - resource.data.outInUse)) ||
+           (request.resource.data.outInUse - resource.data.get('outInUse', 0))) ||
         // Cancel-order restore: available increases, outInUse decreases (zero-sum).
         // cancelOrderId links to the order being cancelled in the same transaction;
         // getAfter confirms it is genuinely a customer-initiated cancel.
@@ -394,7 +394,7 @@ service cloud.firestore {
          request.resource.data.available > resource.data.available &&
          request.resource.data.outInUse >= 0 &&
          (request.resource.data.available - resource.data.available) ==
-           (resource.data.outInUse - request.resource.data.outInUse) &&
+           (resource.data.get('outInUse', 0) - request.resource.data.outInUse) &&
          canCustomerRestoreInventory(
            request.resource.data.cancelOrderId,
            request.resource.data.available - resource.data.available));
@@ -406,6 +406,9 @@ service cloud.firestore {
     match /expenses/{expenseId} {
       allow read:   if isAdmin();
       allow create: if isAdmin();
+      // Edit expense (ExpensesScreen → FirestoreService.updateExpense) was
+      // always denied before — there was no update rule.
+      allow update: if isAdmin();
       allow delete: if isAdmin();
     }
 

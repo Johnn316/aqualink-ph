@@ -13,8 +13,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
-  doc, getDoc, getDocs, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp,
+  doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch,
 } from 'firebase/firestore';
 import {
   admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -235,6 +235,27 @@ describe('d) Customer cancel restores inventory / releases gallons', function ()
     await settle(invAvailable);
     assert.strictEqual(await invAvailable(), inv0, 'still +2, not +4');
     assert.strictEqual((await data(`orders/${id}`))['status'], 'Cancelled');
+  });
+  it('older app build restoring stock itself on cancel → still +2 exactly once', async () => {
+    const inv0 = await invAvailable();
+    const id = await appPlaceNewGallon(D, { qty: 2 });
+    // Pre-FIX-C client: cancel + inventory restore in ONE batch (rules allow
+    // it via cancelOrderId); the server trigger must not restore again.
+    const inv = await data(INV);
+    const b = writeBatch(D.db);
+    b.update(doc(D.db, 'orders', id), {
+      status: 'Cancelled', cancelledBy: 'e2e-d', cancelledByRole: 'customer',
+      cancelReason: 'Changed my mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      'statusHistory.Cancelled': serverTimestamp(),
+    });
+    b.update(doc(D.db, 'inventory', 'inv-5gal'), {
+      available: inv['available'] + 2, outInUse: inv['outInUse'] - 2,
+      cancelOrderId: id, updatedAt: serverTimestamp(),
+    });
+    await b.commit();
+    await waitFor('flag', async () => (await data(`orders/${id}`))['inventoryRestored'] === true);
+    await settle(invAvailable);
+    assert.strictEqual(await invAvailable(), inv0, 'restored once, not twice');
   });
   it('cancel Pending Refill → gallon released', async () => {
     const id = results['c.firstD1'] as string;
@@ -685,13 +706,16 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
         customerId: `load-conv-${i}`, unreadByStaff: true, lastMessageAt: ATs.now(),
       });
     }
-    const newOrders = await getDocs(query(collection(staff.db, 'orders'),
+    // Fresh signed-in client: long-lived Node gRPC streams from earlier
+    // scenarios can be left in a bad state by the emulator.
+    const fresh = await clientFor('e2e-staff', 'Sam Staff');
+    const newOrders = await getDocsFromServer(query(collection(fresh.db, 'orders'),
       where('isHistorical', '==', false), where('status', '==', 'Pending'),
       orderBy('createdAt', 'desc'), limit(50)));
-    const newCustomers = await getDocs(query(collection(staff.db, 'customers'),
+    const newCustomers = await getDocsFromServer(query(collection(fresh.db, 'customers'),
       where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 3 * 86400_000))),
       orderBy('createdAt', 'desc'), limit(50)));
-    const inbox = await getDocs(query(collection(staff.db, 'conversations'),
+    const inbox = await getDocsFromServer(query(collection(fresh.db, 'conversations'),
       where('unreadByStaff', '==', true), limit(50)));
     metrics['listenerNewOrders'] = newOrders.size;
     metrics['listenerNewCustomers'] = newCustomers.size;

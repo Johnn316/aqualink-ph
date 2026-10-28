@@ -268,7 +268,6 @@ export async function appDeliverAndPay(s: Client, id: string, status: 'Delivered
     [`statusHistory.${status}`]: serverTimestamp(),
     [`statusHistory.${status}_by`]: s.name,
   });
-  await appAwardPoints(s, id);
 }
 
 /** FirestoreService.completeDeliveryPaymentPending ("Pay later"). */
@@ -291,32 +290,6 @@ export async function appDeliverPayLater(s: Client, id: string, status: 'Deliver
   });
 }
 
-/** FirestoreService.awardPointsForOrder (legacy points; idempotent). */
-export async function appAwardPoints(s: Client, id: string) {
-  await runTransaction(s.db, async (tx) => {
-    const oRef = doc(s.db, 'orders', id);
-    const o = await tx.get(oRef);
-    if (!o.exists()) return;
-    const d = o.data();
-    if (d['pointsAwarded'] === true) return;
-    if (d['paymentStatus'] !== 'Paid' ||
-        !['Delivered', 'Picked Up', 'Completed'].includes(d['status'])) return;
-    const cid = (d['customerId'] as string) ?? '';
-    if (!cid) return;
-    const cRef = doc(s.db, 'customers', cid);
-    const c = await tx.get(cRef);
-    if (!c.exists()) return;
-    const earned = Math.floor((d['amount'] as number) ?? 0);
-    const cur = (c.data()['points'] as number) ?? 0;
-    tx.update(cRef, { points: cur + earned, updatedAt: serverTimestamp() });
-    tx.set(doc(collection(s.db, 'customers', cid, 'pointsLog')), {
-      type: 'earned', points: earned, orderId: id, amount: d['amount'], balance: cur + earned,
-      at: serverTimestamp(), by: 'system',
-    });
-    tx.update(oRef, { pointsAwarded: true, updatedAt: serverTimestamp() });
-  });
-}
-
 /** FirestoreService.collectPayment (staff collects later). */
 export async function appCollectPayment(s: Client, ids: string[], paymentMethod = 'Cash') {
   await runTransaction(s.db, async (tx) => {
@@ -334,7 +307,6 @@ export async function appCollectPayment(s: Client, ids: string[], paymentMethod 
         { status: 'Paid', by: s.uid, byName: s.name, note: 'Collected later', at: serverTimestamp() });
     });
   });
-  for (const id of ids) await appAwardPoints(s, id);
 }
 
 /** FirestoreService.cancelOrderByCustomer (order-only write). */
@@ -393,6 +365,5 @@ export async function appQuickSale(s: Client, amount: number, gallons: number): 
     cashTendered: amount, change: 0,
     isHistorical: false, createdAt: serverTimestamp(),
   });
-  await appAwardPoints(s, ref.id);
   return ref.id;
 }

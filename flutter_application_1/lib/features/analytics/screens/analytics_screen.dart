@@ -9,10 +9,10 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/analytics/forecast.dart';
-import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
+import 'package:flutter_application_1/core/utils/csv.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key});
@@ -2278,43 +2278,43 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ];
     final buf = StringBuffer();
 
-    buf.writeln('=== Orders ($periodLabel) ===');
+    buf.writeln(csvSection('Orders ($periodLabel)'));
     buf.writeln(
         'Order ID,Date,Customer,Type,Category,Payment Method,'
         'Payment Status,Order Status,Qty,Amount (PHP)');
     for (final o in periodOrders) {
       buf.writeln([
-        _csvField(o.displayId), _csvField(fmtDateTime(o.createdAt)),
-        _csvField(o.customerName),
-        _csvField(o.type), _csvField(o.orderCategory),
-        _csvField(o.paymentMethod), _csvField(o.paymentStatus),
-        _csvField(o.status), '${o.quantity}',
+        csvCell(o.displayId), csvDate(o.createdAt),
+        csvCell(o.customerName),
+        csvCell(o.type), csvCell(o.orderCategory),
+        csvCell(o.paymentMethod), csvCell(o.paymentStatus),
+        csvCell(o.status), '${o.quantity}',
         o.amount.toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
 
-    buf.writeln('=== Expenses ($periodLabel) ===');
+    buf.writeln(csvSection('Expenses ($periodLabel)'));
     buf.writeln('Date,Category,Description,Amount (PHP)');
     for (final d in periodExpenseDocs) {
       final ts = d['date'] as Timestamp?;
       buf.writeln([
-        _csvField(fmtDateTime(ts?.toDate())),
-        _csvField((d['category'] as String?) ?? ''),
-        _csvField((d['description'] as String?) ?? ''),
+        csvDate(ts?.toDate()),
+        csvCell((d['category'] as String?) ?? ''),
+        csvCell((d['description'] as String?) ?? ''),
         ((d['amount'] as num?) ?? 0).toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
 
-    buf.writeln('=== Monthly Sales (${now.year}) ===');
+    buf.writeln(csvSection('Monthly Sales (${now.year})'));
     buf.writeln('Month,Sales (PHP)');
     for (int i = 0; i < 12; i++) {
       buf.writeln('${months[i]},${monthly[i].toStringAsFixed(2)}');
     }
     buf.writeln();
 
-    buf.writeln('=== Profit Summary ($periodLabel) ===');
+    buf.writeln(csvSection('Profit Summary ($periodLabel)'));
     buf.writeln(
         'Sales (PHP),Collected (PHP),Unpaid (PHP),Expenses (PHP),'
         'Net = Collected - Expenses (PHP),Orders,Gallons Sold');
@@ -2340,12 +2340,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     web.URL.revokeObjectURL(url);
   }
 
-  String _csvField(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
-  }
 
   String _csvPad(int n) => n.toString().padLeft(2, '0');
 

@@ -20,6 +20,7 @@ import 'package:flutter_application_1/features/customers/models/customer_model.d
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
+import 'package:flutter_application_1/core/utils/maps_link.dart';
 
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key});
@@ -546,6 +547,21 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       fontWeight: FontWeight.w500),
                   maxLines: 2, overflow: TextOverflow.ellipsis)),
             ]),
+            if (hasMappableAddress(o.type, o.address))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => openInGoogleMaps(o.address),
+                  icon: const Icon(Icons.map_outlined, size: 16),
+                  label: const Text('Open in Google Maps',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.accent,
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                ),
+              ),
             const SizedBox(height: 8),
             // Order details row
             Wrap(spacing: 8, runSpacing: 6, children: [
