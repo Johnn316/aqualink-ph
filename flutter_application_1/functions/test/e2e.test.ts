@@ -14,7 +14,7 @@ import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate,
 } from 'firebase/firestore';
 import {
   admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -707,9 +707,11 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
   // ── Item 4: Delivery lag — measure the steps behind one status tap ──
   it('perf (emulator): status tx vs statusHistory write vs listener vs callable', async () => {
     const id = await appPlaceNewGallon(M, { qty: 1 });
-    // Staff listener on active orders, as the Delivery screen now uses.
+    // Staff listener on active orders, as the Delivery screen now uses
+    // (own client, terminated after, so no stream outlives this test).
+    const watcher = await clientFor('e2e-staff2', 'Sue Staff');
     let seenAt = 0;
-    const unsub = onSnapshot(query(collection(staff.db, 'orders'),
+    const unsub = onSnapshot(query(collection(watcher.db, 'orders'),
       where('isHistorical', '==', false),
       where('status', 'in', ['Pending', 'Confirmed', 'Refilling', 'In Transit'])), (snap) => {
       const d = snap.docs.find((x) => x.id === id);
@@ -729,6 +731,7 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     const tHist = Date.now() - t1;
     await waitFor('listener sees Confirmed', async () => seenAt > 0);
     unsub();
+    await terminate(watcher.db);
     const c0 = Date.now();
     const rid = await appPlaceRefill(M, ['g-m1'], 'l-perf-call-01');
     const tCall = Date.now() - c0;

@@ -297,4 +297,20 @@ void main() {
       expect([t.sales, t.collected], [0, 250]);
     });
   });
+  test('payment undone then paid again nets to one payment', () {
+    final o = OrderModel(
+      id: 'u1', customerId: 'cust-1', customerName: 'C', customerContact: '',
+      address: '', quantity: 1, amount: 35, orderCategory: 'Refill',
+      type: 'Pick-up', paymentMethod: 'Cash', paymentStatus: 'Paid', status: 'Picked Up',
+      createdAt: d(10, 15, 8), paidAt: d(10, 15, 12), amountPaid: 35,
+      payments: [
+        OrderPayment(amount: 35, method: 'Cash', kind: 'payment', at: d(10, 15, 9)),
+        OrderPayment(amount: -35, method: 'Cash', kind: 'payment', at: d(10, 15, 10)),
+        OrderPayment(amount: 35, method: 'Cash', kind: 'payment', at: d(10, 15, 12)),
+      ],
+    );
+    final r = LedgerCalc.dayRange(d(10, 15));
+    final t = LedgerCalc.compute(orders: [o], start: r.$1, end: r.$2, includeHistorical: false);
+    expect([t.collected, t.collectedCash], [35, 35]);
+  });
 }

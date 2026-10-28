@@ -3305,18 +3305,34 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                           : () async {
                               final newStatus = isPaid ? 'Unpaid' : 'Paid';
                               final nav = Navigator.of(context);
+                              final messenger = ScaffoldMessenger.of(context);
+                              Future<void> guarded(Future<void> Function() f) async {
+                                try {
+                                  await f();
+                                } catch (e) {
+                                  messenger.showSnackBar(SnackBar(
+                                      content: Text(friendlyError(e)),
+                                      backgroundColor: AppColors.danger));
+                                  if (mounted) setState(() => _updatingPayment = false);
+                                  rethrow;
+                                }
+                              }
 
                               // GCash → Paid: collect ref number first.
                               if (o.paymentMethod == 'GCash' && newStatus == 'Paid') {
                                 final ref = await confirmGcashPayment(context, o);
                                 if (ref == null) return;
                                 setState(() => _updatingPayment = true);
-                                await FirestoreService.updateOrderPayment(
-                                    o.id!, newStatus,
-                                    byUid: widget.cancellerUid,
-                                    byName: widget.cancellerName,
-                                    gcashRefNumber: ref,
-                                    paymentMethod: 'GCash');
+                                try {
+                                  await guarded(() => FirestoreService.updateOrderPayment(
+                                      o.id!, newStatus,
+                                      byUid: widget.cancellerUid,
+                                      byName: widget.cancellerName,
+                                      gcashRefNumber: ref,
+                                      paymentMethod: 'GCash'));
+                                } catch (_) {
+                                  return;
+                                }
                                 if (mounted) {
                                   setState(() => _updatingPayment = false);
                                   nav.pop();
@@ -3328,10 +3344,14 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                   context, o, newStatus);
                               if (ok != true) return;
                               setState(() => _updatingPayment = true);
-                              await FirestoreService.updateOrderPayment(
-                                  o.id!, newStatus,
-                                  byUid: widget.cancellerUid,
-                                  byName: widget.cancellerName);
+                              try {
+                                await guarded(() => FirestoreService.updateOrderPayment(
+                                    o.id!, newStatus,
+                                    byUid: widget.cancellerUid,
+                                    byName: widget.cancellerName));
+                              } catch (_) {
+                                return;
+                              }
                               if (mounted) {
                                 setState(() => _updatingPayment = false);
                                 nav.pop();

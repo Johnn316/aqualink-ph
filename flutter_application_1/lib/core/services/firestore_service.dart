@@ -570,11 +570,28 @@ class FirestoreService {
     }
     final paidSoFar = (cur['amountPaid'] as num? ?? 0).toDouble();
     final amount    = (cur['amount'] as num? ?? 0).toDouble();
+    final entriesNet = (cur['payments'] as List? ?? const [])
+        .whereType<Map>()
+        .fold(0.0, (t, m) => t + (m['amount'] as num? ?? 0).toDouble());
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
-      if (paymentStatus == 'Paid' && paidSoFar > 0 && paidSoFar < amount) ...{
+      // Undoing a payment: reverse what the entries recorded so the ledger
+      // nets to zero, and clear amountPaid so the balance is owed again.
+      if (paymentStatus == 'Unpaid' && entriesNet != 0) ...{
+        'amountPaid': 0,
+        'payments': FieldValue.arrayUnion([{
+          'amount': -entriesNet,
+          'method': cur['paymentMethod'] ?? 'Cash',
+          'kind': 'payment', 'note': 'Payment undone',
+          'at': Timestamp.now(), 'by': uid, 'byName': name,
+        }]),
+      } else if (paymentStatus == 'Unpaid' && paidSoFar > 0) 'amountPaid': 0,
+      // Partly paid, or entries exist (e.g. an undone payment): record the
+      // rest as its own entry — the ledger then counts entries only.
+      if (paymentStatus == 'Paid' && paidSoFar < amount &&
+          (paidSoFar > 0 || (cur['payments'] as List? ?? const []).isNotEmpty)) ...{
         'amountPaid': amount,
         'payments': FieldValue.arrayUnion([{
           'amount': amount - paidSoFar,
@@ -647,7 +664,8 @@ class FirestoreService {
       final orderUpdate = <String, Object?>{
         // A partly-paid order: record the remainder as its own payment so
         // the ledger counts only what was received today.
-        if (paidSoFar > 0 && paidSoFar < amount0) ...{
+        if (paidSoFar < amount0 &&
+            (paidSoFar > 0 || (d0['payments'] as List? ?? const []).isNotEmpty)) ...{
           'amountPaid': amount0,
           'payments': FieldValue.arrayUnion([{
             'amount': amount0 - paidSoFar,
