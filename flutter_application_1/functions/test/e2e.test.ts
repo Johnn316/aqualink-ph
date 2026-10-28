@@ -14,7 +14,7 @@ import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp, writeBatch,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction,
 } from 'firebase/firestore';
 import {
   admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -702,6 +702,44 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     const code = await errorCode(appPlaceNewGallon(M, { qty: 1, cashTendered: null }));
     assert.strictEqual(code, 'permission-denied');
     assert.strictEqual(await invAvailable(), before, 'stock untouched when the order is refused');
+  });
+
+  // ── Item 4: Delivery lag — measure the steps behind one status tap ──
+  it('perf (emulator): status tx vs statusHistory write vs listener vs callable', async () => {
+    const id = await appPlaceNewGallon(M, { qty: 1 });
+    // Staff listener on active orders, as the Delivery screen now uses.
+    let seenAt = 0;
+    const unsub = onSnapshot(query(collection(staff.db, 'orders'),
+      where('isHistorical', '==', false),
+      where('status', 'in', ['Pending', 'Confirmed', 'Refilling', 'In Transit'])), (snap) => {
+      const d = snap.docs.find((x) => x.id === id);
+      if (d && d.data()['status'] === 'Confirmed' && !seenAt) seenAt = Date.now();
+    });
+    await sleep(500);
+    const t0 = Date.now();
+    await runTransaction(staff.db, async (tx) => {
+      const ref = doc(staff.db, 'orders', id);
+      await tx.get(ref);
+      tx.update(ref, { status: 'Confirmed', handledBy: staff.uid, handledByName: staff.name,
+        updatedAt: serverTimestamp() });
+    });
+    const tTx = Date.now() - t0;
+    const t1 = Date.now();
+    await updateDoc(doc(staff.db, 'orders', id), { 'statusHistory.Confirmed': serverTimestamp() });
+    const tHist = Date.now() - t1;
+    await waitFor('listener sees Confirmed', async () => seenAt > 0);
+    unsub();
+    const c0 = Date.now();
+    const rid = await appPlaceRefill(M, ['g-m1'], 'l-perf-call-01');
+    const tCall = Date.now() - c0;
+    await appCustomerCancel(M, rid);
+    await appStaffCancel(staff, id, { inventoryItemName: '5-Gallon Container' });
+    await settle(() => data('gallons/g-m1'));
+    Object.assign(metrics, {
+      perfStatusTxMs: tTx, perfStatusHistoryMs: tHist,
+      perfListenerVisibleMs: seenAt - t0, perfPlaceRefillWarmMs: tCall,
+    });
+    assert.ok(seenAt - t0 < 10_000);
   });
 
   // ── Item 6: GCash overpayment + refunds ──

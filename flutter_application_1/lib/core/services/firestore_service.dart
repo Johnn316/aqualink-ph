@@ -521,12 +521,22 @@ class FirestoreService {
 
     // Write statusHistory with FieldPath outside the transaction
     // (WriteBatch/Transaction.update doesn't support FieldPath keys in Dart SDK).
-    await orderRef.update(<Object, Object?>{
-      FieldPath(['statusHistory', newStatus]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${newStatus}_by']): byName,
-    });
+    // Not awaited: the status itself is committed; waiting for this second
+    // server round trip only delayed the button (Delivery lag).
+    _writeStatusHistory(orderRef, newStatus, byName);
     // Stamps for Paid + Delivered orders are awarded server-side
     // (awardStampsForOrder trigger).
+  }
+
+  /// statusHistory.{status} / {status}_by — fire-and-forget after the status
+  /// transaction (FieldPath keys are not supported inside transactions).
+  static void _writeStatusHistory(DocumentReference ref, String status, String byName) {
+    ref.update(<Object, Object?>{
+      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', '${status}_by']): byName,
+    }).catchError((Object e) {
+      debugPrint('statusHistory write failed for ${ref.id}: $e');
+    });
   }
 
   /// Called by the customer to confirm they received their order.
@@ -552,10 +562,26 @@ class FirestoreService {
       final rawName = snap.data()?['name'] as String?;
       name = (rawName != null && rawName.isNotEmpty) ? rawName : (user.email ?? '');
     }
+    // A partly-paid order: record the remainder as its own payment so the
+    // ledger counts only today's money (rules require amountPaid == amount).
+    final cur = (await orders.doc(id).get()).data() as Map<String, dynamic>? ?? {};
+    if (paymentStatus == 'Paid' && cur['overpaid'] == true && cur['overpaymentStatus'] == null) {
+      throw Exception('This GCash order was overpaid — use "Confirm overpayment".');
+    }
+    final paidSoFar = (cur['amountPaid'] as num? ?? 0).toDouble();
+    final amount    = (cur['amount'] as num? ?? 0).toDouble();
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
+      if (paymentStatus == 'Paid' && paidSoFar > 0 && paidSoFar < amount) ...{
+        'amountPaid': amount,
+        'payments': FieldValue.arrayUnion([{
+          'amount': amount - paidSoFar,
+          'method': paymentMethod ?? cur['paymentMethod'] ?? 'Cash',
+          'kind': 'payment', 'at': Timestamp.now(), 'by': uid, 'byName': name,
+        }]),
+      },
     };
     if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
       orderUpdate['gcashRefNumber'] = gcashRefNumber;
@@ -660,10 +686,7 @@ class FirestoreService {
     });
 
     // FieldPath keys not supported in tx.update — write statusHistory separately.
-    await orders.doc(id).update(<Object, Object?>{
-      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${status}_by']): byName,
-    });
+    _writeStatusHistory(orders.doc(id), status, byName);
   }
 
   /// Marks an order as [status] and logs payment-still-pending in one transaction.
@@ -710,10 +733,7 @@ class FirestoreService {
     });
 
     // FieldPath keys not supported in tx.update — write statusHistory separately.
-    await orders.doc(id).update(<Object, Object?>{
-      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${status}_by']): byName,
-    });
+    _writeStatusHistory(orders.doc(id), status, byName);
   }
 
   /// Redeems a stamp reward via the redeemRewardOrder Cloud Function.
