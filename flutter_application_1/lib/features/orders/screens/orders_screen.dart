@@ -30,6 +30,8 @@ import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
+import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
+import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 // '' when there is no next step or the staff role may not make it.
@@ -1630,6 +1632,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   bool _updatingPayment = false;
   bool _cancelling      = false;
   bool _notifying       = false;
+  bool _printingLabels  = false;
   Stream<QuerySnapshot>? _paymentLogStream;
   Stream<QuerySnapshot>? _smsLogStream;
 
@@ -1727,6 +1730,36 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     } catch (e) {
       if (mounted) setState(() => _notifying = false);
       messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
+    }
+  }
+
+  Future<void> _handlePrintLabels() async {
+    if (o.gallonIds.isEmpty) return;
+    setState(() => _printingLabels = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final snaps = await Future.wait(
+        o.gallonIds.map((id) =>
+            FirebaseFirestore.instance.collection('gallons').doc(id).get()),
+      );
+      final gallons = snaps
+          .where((s) => s.exists)
+          .map((s) => GallonModel.fromMap(s.id, s.data()!))
+          .toList();
+      if (gallons.isEmpty) {
+        messenger.showSnackBar(const SnackBar(
+            content: Text('No gallon data found to print.')));
+        return;
+      }
+      await printGallonLabels(gallons);
+    } catch (e) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(
+            content: Text('Print failed: ${friendlyError(e)}'),
+            backgroundColor: AppColors.danger));
+      }
+    } finally {
+      if (mounted) setState(() => _printingLabels = false);
     }
   }
 
@@ -2140,6 +2173,35 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                     },
                   ),
 
+                // ── Print labels (refill orders only) ────────────────────
+                if (o.isRefill && o.gallonIds.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Divider(color: AppColors.border, height: 1),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _printingLabels ? null : _handlePrintLabels,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent,
+                        side: BorderSide(
+                            color: AppColors.accent.withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                      icon: _printingLabels
+                          ? SizedBox(
+                              width: 14, height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: AppColors.accent))
+                          : const Icon(Icons.print_outlined, size: 16),
+                      label: Text(
+                        'Print Gallon Labels (${o.gallonIds.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ),
+                ],
+
                 const SizedBox(height: 20),
                 Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: 16),
@@ -2545,6 +2607,43 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       Expanded(child: _infoTile('Quantity', '${o.quantity} gallon${o.quantity > 1 ? "s" : ""}',
           icon: Icons.water_drop_outlined)),
     ]),
+    if (o.gallonCodes.isNotEmpty) ...[
+      const SizedBox(height: 10),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.surface2,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.water_drop_outlined, size: 13, color: AppColors.muted),
+            const SizedBox(width: 8),
+            Text('Gallons (${o.gallonCodes.length})',
+                style: TextStyle(fontSize: 9, color: AppColors.muted,
+                    letterSpacing: 0.4, fontWeight: FontWeight.w500)),
+          ]),
+          const SizedBox(height: 6),
+          Wrap(spacing: 5, runSpacing: 4, children: [
+            for (final c in o.gallonCodes)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.accent2.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: AppColors.accent2.withValues(alpha: 0.3)),
+                ),
+                child: Text(c,
+                    style: TextStyle(fontSize: 10, color: AppColors.accent2,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature('tnum')])),
+              ),
+          ]),
+        ]),
+      ),
+    ],
     if (o.address.isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Delivery Address', o.address, icon: Icons.location_on_outlined),

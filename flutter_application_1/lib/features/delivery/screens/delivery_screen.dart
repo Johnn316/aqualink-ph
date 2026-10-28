@@ -280,6 +280,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             .toList()
           ..sort(_filters.compare);
         _activePager.setItems(active);
+        // Addresses shared by 2+ active orders — used to show "Same stop" badge.
+        final addrCount = <String, int>{};
+        for (final o in allActive) {
+          final a = o.address.trim().toLowerCase();
+          if (a.isNotEmpty) addrCount[a] = (addrCount[a] ?? 0) + 1;
+        }
+        final sameStopAddresses = {
+          for (final e in addrCount.entries)
+            if (e.value > 1) e.key,
+        };
 
         final now = DateTime.now();
         final completedToday = allOrders.where((o) {
@@ -472,7 +482,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       listenable: _activePager,
                       builder: (context, _) => Column(children: [
                         for (final o in _activePager.items)
-                          _cachedCard(context, stopOf[o.id] ?? 0, o),
+                          _cachedCard(context, stopOf[o.id] ?? 0, o,
+                            sameStop: sameStopAddresses.contains(
+                                o.address.trim().toLowerCase())),
                         if (_activePager.pageCount > 1)
                           PageNav(pager: _activePager, label: 'deliveries'),
                       ]),
@@ -559,10 +571,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // Rebuild a card only when its order, busy flags, optimistic status or
   // customer fields changed — a tap or an update on one order leaves every
   // other card's widget (and element subtree) untouched.
-  Widget _cachedCard(BuildContext context, int stopNum, OrderModel o) {
+  Widget _cachedCard(BuildContext context, int stopNum, OrderModel o,
+      {bool sameStop = false}) {
     final id = o.id!;
     final sig = Object.hash(
-      identityHashCode(o), stopNum,
+      identityHashCode(o), stopNum, sameStop,
       _busyStatus.contains(id), _busyMarkPaid.contains(id), _busySmsSend.contains(id),
       _optimistic[id], identityHashCode(_customerMap[o.customerId]),
       _smsEnabled, _currentUid, NewOrderService.instance.isNew(o),
@@ -574,7 +587,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final w = Padding(
       key: ValueKey('delivery-$id'),
       padding: const EdgeInsets.only(bottom: 12),
-      child: RepaintBoundary(child: _deliveryCard(context, stopNum, o)),
+      child: RepaintBoundary(
+          child: _deliveryCard(context, stopNum, o, sameStop: sameStop)),
     );
     _cardCache[id] = (sig, w);
     return w;
@@ -582,7 +596,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   // ── Delivery card — simplified, big-button design for staff ───────────────
 
-  Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o) {
+  Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o,
+      {bool sameStop = false}) {
     final isNew       = NewOrderService.instance.isNew(o);
     final isPhone     = MediaQuery.sizeOf(context).width < 600;
     final isRefill    = o.isRefill;
@@ -662,6 +677,24 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   child: Text('👥 Household',
                       style: TextStyle(fontSize: 10, color: AppColors.accent,
                           fontWeight: FontWeight.w600)),
+                ),
+              ],
+              if (sameStop) ...[
+                const SizedBox(height: 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.warn.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.share_location_outlined, size: 10, color: AppColors.warn),
+                    const SizedBox(width: 3),
+                    Text('Same stop',
+                        style: TextStyle(fontSize: 10, color: AppColors.warn,
+                            fontWeight: FontWeight.w600)),
+                  ]),
                 ),
               ],
               Text('Placed ${_relTime(o.createdAt)}',
@@ -780,6 +813,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       ? o.categoryLabel
                       : '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
                   o.isReward ? AppColors.warn : AppColors.accent),
+              if (o.gallonCodes.isNotEmpty) ...[
+                for (final c in o.gallonCodes.take(3))
+                  _infoPill(Icons.water_drop_outlined, c, AppColors.text2),
+                if (o.gallonCodes.length > 3)
+                  _infoPill(Icons.more_horiz, '+${o.gallonCodes.length - 3}', AppColors.text2),
+              ],
               _infoPill(Icons.payments_outlined,
                   '₱${o.amount.toStringAsFixed(0)}',
                   AppColors.accent2),

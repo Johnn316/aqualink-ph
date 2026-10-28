@@ -1028,6 +1028,40 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   ]),
                 )
               else ...[
+                // "Select all available" row
+                () {
+                  final availIds = _myGallons
+                      .where((g) => _busyLabel(g) == null)
+                      .map((g) => g['id'] as String)
+                      .toList();
+                  final allSelected = availIds.isNotEmpty &&
+                      availIds.every(_selectedGallonIds.contains);
+                  if (availIds.isEmpty) return const SizedBox.shrink();
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => setState(() {
+                        if (allSelected) {
+                          _selectedGallonIds.removeAll(availIds);
+                        } else {
+                          _selectedGallonIds.addAll(availIds);
+                        }
+                      }),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.accent2,
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      ),
+                      child: Text(
+                        allSelected ? 'Deselect all' : 'Select all available',
+                        style: AppTextStyles.labelMd.copyWith(
+                            color: AppColors.accent2,
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  );
+                }(),
+                const SizedBox(height: 4),
                 // All-gallons-busy banner
                 if (_myGallons.isNotEmpty &&
                     _myGallons.every((g) => _busyLabel(g) != null)) ...[

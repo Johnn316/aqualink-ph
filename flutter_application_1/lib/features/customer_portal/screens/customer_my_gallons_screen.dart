@@ -134,6 +134,11 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
         final available  = docs.where((d) => (d.data() as Map)['status'] == 'Available').length;
         final inUse      = docs.where((d) => (d.data() as Map)['status'] == 'In Use').length;
         final inTransit  = docs.where((d) => (d.data() as Map)['status'] == 'In Transit').length;
+        final atHome     = docs.where((d) {
+          final m = d.data() as Map;
+          final loc = m['location'] as String? ?? 'With customer';
+          return loc == 'With customer' || loc.isEmpty;
+        }).length;
 
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -149,10 +154,12 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
             const SizedBox(height: 16),
 
             if (docs.isNotEmpty) ...[
-              Wrap(spacing: 8, children: [
+              Wrap(spacing: 8, runSpacing: 6, children: [
                 _statChip('Available', available, AppColors.accent2),
                 _statChip('In Use', inUse, AppColors.accent),
                 _statChip('In Transit', inTransit, AppColors.warn),
+                if (atHome > 0)
+                  _statChip('At home', atHome, AppColors.muted),
               ]),
               const SizedBox(height: 16),
             ],
