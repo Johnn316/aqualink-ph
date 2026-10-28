@@ -11,6 +11,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/core/widgets/delivery_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/payment_confirm_dialog.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
@@ -225,8 +226,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
   // ── Split orders streams ───────────────────────────────────────────────────
   StreamSubscription<QuerySnapshot>? _activeSub;
   StreamSubscription<QuerySnapshot>? _finishedSub;
+  StreamSubscription<QuerySnapshot>? _debtSub;
   List<OrderModel> _activeOrders  = [];
   List<OrderModel> _finishedOrders = [];
+  // All-time debt orders (Unpaid + handed over) — the Unpaid filter's source,
+  // so its rows match the Unpaid stat card and customer balances.
+  List<OrderModel> _debtOrders = [];
+
+  /// Finished orders are listed for this many days; older ones load on demand
+  /// ("Load older"). Active orders and the Unpaid filter are never windowed.
+  static const _kWindowDays = 30;
   bool _loading = true;
   bool _hasError = false;
 
@@ -308,7 +317,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _listenOrders() {
-    final since = DateTime.now().subtract(const Duration(days: 7));
+    final since = DateTime.now().subtract(const Duration(days: _kWindowDays));
+    _debtSub = FirestoreService.streamDebtOrders().listen((snap) {
+      if (!mounted) return;
+      setState(() {
+        _debtOrders = snap.docs
+            .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+            .where(isDebt)
+            .toList();
+        _cacheKey = null;
+      });
+    });
     _activeSub = FirestoreService.streamActiveOrders().listen(
       (snap) {
         if (!mounted) return;
@@ -347,7 +366,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     if (_olderLoading || _noMoreOlder) return;
     setState(() => _olderLoading = true);
     const limit = 25;
-    final before = DateTime.now().subtract(const Duration(days: 7));
+    final before = DateTime.now().subtract(const Duration(days: _kWindowDays));
     try {
       final snap = await FirestoreService.fetchOlderFinishedOrders(
         before: before,
@@ -384,6 +403,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
     _customerSub?.cancel();
     _activeSub?.cancel();
     _finishedSub?.cancel();
+    _debtSub?.cancel();
     _ordersScrollCtrl.dispose();
     super.dispose();
   }
@@ -544,22 +564,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
     ])),
   );
 
-  List<OrderModel> _filter(List<OrderModel> orders) {
+  /// Rows a chip shows: tab → Unpaid (debt) → search. Chip counts call this
+  /// with their own [tab] so every count equals the rows that chip lists.
+  List<OrderModel> _filter(List<OrderModel> orders, {String? tab, bool? unpaid}) {
+    final t = tab ?? _tab;
     // Step 1: tab filter
     List<OrderModel> tabFiltered;
-    if (_tab == 'All') {
+    if (t == 'All') {
       tabFiltered = List.of(orders);
-    } else if (_tab == 'Active') {
+    } else if (t == 'Active') {
       tabFiltered = orders.where((o) => !_finishedStatuses.contains(o.status)).toList();
     } else {
-      tabFiltered = orders.where((o) => o.status == _tab).toList();
+      tabFiltered = orders.where((o) => o.status == t).toList();
     }
 
-    // Step 2: unpaid filter
-    if (_showUnpaidOnly) {
-      tabFiltered = tabFiltered
-          .where((o) => o.paymentStatus == 'Unpaid' && o.status != 'Cancelled')
-          .toList();
+    // Step 2: unpaid filter — debt only (Pending..In Transit = pay on delivery).
+    if (unpaid ?? _showUnpaidOnly) {
+      tabFiltered = tabFiltered.where(isDebt).toList();
     }
 
     // Step 3: search filter
@@ -579,30 +600,38 @@ class _OrdersScreenState extends State<OrdersScreen> {
                l4.contains(q);
       }).toList();
     }
-
-    // Firestore handles the 7-day cutoff; server-side pagination via _loadOlderFinished.
-    if (_tab == 'All' || _finishedStatuses.contains(_tab)) {
-      _hasMoreOlderFinished = !_noMoreOlder;
-    } else {
-      _hasMoreOlderFinished = false;
-    }
     return tabFiltered;
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (_hasError) return _streamError();
-    final orders = [..._activeOrders, ..._finishedOrders]
+  /// The loaded orders the current view draws from: all-time debt orders when
+  /// the Unpaid filter is on, otherwise active + windowed finished orders.
+  List<OrderModel> _sourceOrders() {
+    final byId = <String, OrderModel>{};
+    final src = _showUnpaidOnly
+        ? _debtOrders
+        : [..._activeOrders, ..._finishedOrders];
+    for (final o in src) {
+      byId[o.id ?? ''] = o;
+    }
+    return byId.values.toList()
       ..sort((a, b) {
         final ta = a.createdAt?.millisecondsSinceEpoch ?? 0;
         final tb = b.createdAt?.millisecondsSinceEpoch ?? 0;
         return _sortNewest ? tb.compareTo(ta) : ta.compareTo(tb);
       });
-    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest|$_showUnpaidOnly';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hasError) return _streamError();
+    final orders = _sourceOrders();
+    final cacheKey = '${_activeOrders.hashCode}|${_finishedOrders.hashCode}|${_debtOrders.hashCode}|$_tab|$_searchQuery|$_sortNewest|$_showUnpaidOnly';
     if (cacheKey != _cacheKey) {
       _cacheKey = cacheKey;
       _filteredCache = _filter(orders);
     }
+    // Older finished orders can still be paged in for windowed views.
+    _hasMoreOlderFinished = _isWindowedView && !_noMoreOlder;
     final isPhone = MediaQuery.sizeOf(context).width < 600;
     if (isPhone) return _buildPhonePage(context, orders);
     final isTabletCompact = MediaQuery.sizeOf(context).width < 768;
@@ -770,16 +799,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ]),
                 ]),
                 const SizedBox(height: 16),
-                Row(children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _kpiCaption(),
+                  const SizedBox(height: 6),
+                  Row(children: [
                   Expanded(child: _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined)),
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
                   const SizedBox(width: 10),
-                  Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
+                  Expanded(child: _kpi('Fulfilled', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
                   const SizedBox(width: 10),
                   Expanded(child: _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined)),
+                ]),
+                  const SizedBox(height: 10),
+                  _windowNote(),
                 ]),
                 const SizedBox(height: 16),
                 Container(
@@ -845,53 +880,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Row(children: [..._tabs.map((t) {
-                          final count = t == 'All'
-                              ? orders.length
-                              : t == 'Active'
-                                  ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
-                                  : orders.where((o) => o.status == t).length;
-                          return GestureDetector(
-                            onTap: () => setState(() {
-                              _tab = t;
-                              _noMoreOlder = false;
-                              _lastOlderDoc = null;
-                              _cacheKey = null;
-                              _currentPage = 1;
-                            }),
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 6),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: _tab == t ? AppColors.accent : AppColors.surface2,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                    color: _tab == t ? AppColors.accent : AppColors.border),
-                              ),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(t, style: TextStyle(fontSize: 12,
-                                    color: _tab == t ? Colors.white : AppColors.text2,
-                                    fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
-                                if (count > 0) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: _tab == t
-                                          ? Colors.white.withValues(alpha: 0.25)
-                                          : AppColors.border,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text('$count', style: TextStyle(
-                                        fontSize: 10,
-                                        color: _tab == t ? Colors.white : AppColors.muted,
-                                        fontWeight: FontWeight.w600)),
-                                  ),
-                                ],
-                              ]),
-                            ),
-                          );
-                        }), _unpaidFilterChip()]),
+                        child: Row(children: _filterChips(orders)),
                       ),
                     ),
                     Divider(color: AppColors.border, height: 1),
@@ -1037,16 +1026,22 @@ class _OrdersScreenState extends State<OrdersScreen> {
           const SizedBox(height: 16),
 
           // ── KPI Row ──────────────────────────────────────────────────
-          Row(children: [
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            _kpiCaption(),
+            const SizedBox(height: 6),
+            Row(children: [
             Expanded(child: _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined)),
             const SizedBox(width: 10),
             Expanded(child: _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded)),
             const SizedBox(width: 10),
             Expanded(child: _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined)),
             const SizedBox(width: 10),
-            Expanded(child: _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
+            Expanded(child: _kpi('Fulfilled', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline)),
             const SizedBox(width: 10),
             Expanded(child: _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined)),
+          ]),
+            const SizedBox(height: 10),
+            _windowNote(),
           ]),
           const SizedBox(height: 16),
 
@@ -1111,53 +1106,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: Row(children: [..._tabs.map((t) {
-                    final count = t == 'All'
-                        ? orders.length
-                        : t == 'Active'
-                            ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
-                            : orders.where((o) => o.status == t).length;
-                    return GestureDetector(
-                      onTap: () => setState(() {
-                        _tab = t;
-                        _noMoreOlder = false;
-                        _lastOlderDoc = null;
-                        _cacheKey = null;
-                        _currentPage = 1;
-                      }),
-                      child: Container(
-                        margin: const EdgeInsets.only(right: 6),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: _tab == t ? AppColors.accent : AppColors.surface2,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                              color: _tab == t ? AppColors.accent : AppColors.border),
-                        ),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          Text(t, style: TextStyle(fontSize: 12,
-                              color: _tab == t ? Colors.white : AppColors.text2,
-                              fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
-                          if (count > 0) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: _tab == t
-                                    ? Colors.white.withValues(alpha: 0.25)
-                                    : AppColors.border,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text('$count', style: TextStyle(
-                                  fontSize: 10,
-                                  color: _tab == t ? Colors.white : AppColors.muted,
-                                  fontWeight: FontWeight.w600)),
-                            ),
-                          ],
-                        ]),
-                      ),
-                    );
-                  }), _unpaidFilterChip()]),
+                  child: Row(children: _filterChips(orders)),
                 ),
               ),
               Divider(color: AppColors.border, height: 1),
@@ -1211,14 +1160,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       DataColumn(label: Text('Actions',   style: _colStyle())),
                     ],
                     rows: pagedOrders.map((o) {
-                      final hasUnpaidWarning =
-                          o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
+                      final hasUnpaidWarning = isDebt(o);
                       final isNew = NewOrderService.instance.isNew(o);
                       return DataRow(
                         color: isNew
                             ? WidgetStateProperty.all(
                                 AppColors.accent.withValues(alpha: 0.05))
-                            : hasUnpaidWarning && (o.status == 'Delivered' || o.status == 'Completed')
+                            : hasUnpaidWarning
                                 ? WidgetStateProperty.all(
                                     AppColors.danger.withValues(alpha: 0.04))
                                 : null,
@@ -1369,7 +1317,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 _exportCsvButton(),
               ]),
               const SizedBox(height: 16),
-              GridView.count(
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _kpiCaption(),
+                const SizedBox(height: 6),
+                GridView.count(
                 crossAxisCount: 2,
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -1380,10 +1331,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   _kpi('Total', '$_trueTotal', AppColors.text, Icons.receipt_long_outlined),
                   _kpi('Pending', '$_truePending', AppColors.warn, Icons.hourglass_empty_rounded),
                   _kpi('Out for Delivery', '$_trueTransit', AppColors.accent, Icons.local_shipping_outlined),
-                  _kpi('Delivered', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline),
+                  _kpi('Fulfilled', '$_trueDelivered', AppColors.accent2, Icons.check_circle_outline),
                   _kpi('Unpaid', '$_trueUnpaid', AppColors.danger, Icons.payments_outlined),
                 ],
               ),
+                const SizedBox(height: 10),
+                _windowNote(),
+              ]),
               const SizedBox(height: 16),
               // Search + tabs card (top portion — rounded-top, flat-bottom when list follows)
               Container(
@@ -1447,53 +1401,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     child: Stack(children: [
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
-                        child: Row(children: [..._tabs.map((t) {
-                          final count = t == 'All'
-                              ? orders.length
-                              : t == 'Active'
-                                  ? orders.where((o) => !_finishedStatuses.contains(o.status)).length
-                                  : orders.where((o) => o.status == t).length;
-                          return GestureDetector(
-                            onTap: () => setState(() {
-                              _tab = t;
-                              _noMoreOlder = false;
-                              _lastOlderDoc = null;
-                              _cacheKey = null;
-                              _currentPage = 1;
-                            }),
-                            child: Container(
-                              margin: const EdgeInsets.only(right: 6),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: _tab == t ? AppColors.accent : AppColors.surface2,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(
-                                    color: _tab == t ? AppColors.accent : AppColors.border),
-                              ),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(t, style: TextStyle(fontSize: 12,
-                                    color: _tab == t ? Colors.white : AppColors.text2,
-                                    fontWeight: _tab == t ? FontWeight.w600 : FontWeight.normal)),
-                                if (count > 0) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                    decoration: BoxDecoration(
-                                      color: _tab == t
-                                          ? Colors.white.withValues(alpha: 0.25)
-                                          : AppColors.border,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text('$count', style: TextStyle(
-                                        fontSize: 10,
-                                        color: _tab == t ? Colors.white : AppColors.muted,
-                                        fontWeight: FontWeight.w600)),
-                                  ),
-                                ],
-                              ]),
-                            ),
-                          );
-                        }), _unpaidFilterChip()]),
+                        child: Row(children: _filterChips(orders)),
                       ),
                       Positioned(
                         right: 0, top: 0, bottom: 0,
@@ -1728,7 +1636,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   isPaid
                       ? Icons.check_circle_outline
                       : Icons.pending_outlined,
-                  isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
+                  isPaid ? 'Paid' : '${paymentLabel(o)} (${o.paymentMethod})',
                   isPaid ? AppColors.accent2 : AppColors.warn),
               if (o.isRewardRedemption)
                 _infoPill(Icons.card_giftcard_rounded,
@@ -2073,11 +1981,64 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  /// Status tabs + the Unpaid toggle. Each count is the number of rows that
+  /// chip would list right now (same source, Unpaid toggle and search).
+  List<Widget> _filterChips(List<OrderModel> orders) => [
+    ..._tabs.map((t) {
+      final count = _filter(orders, tab: t).length;
+      final sel   = _tab == t;
+      return GestureDetector(
+        onTap: () => setState(() {
+          _tab = t;
+          _cacheKey = null;
+          _currentPage = 1;
+        }),
+        child: Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: sel ? AppColors.accent : AppColors.surface2,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: sel ? AppColors.accent : AppColors.border),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(t, style: TextStyle(fontSize: 12,
+                color: sel ? Colors.white : AppColors.text2,
+                fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
+            if (count > 0) ...[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: sel ? Colors.white.withValues(alpha: 0.25) : AppColors.border,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text('$count', style: TextStyle(
+                    fontSize: 10,
+                    color: sel ? Colors.white : AppColors.muted,
+                    fontWeight: FontWeight.w600)),
+              ),
+            ],
+          ]),
+        ),
+      );
+    }),
+    _unpaidFilterChip(),
+  ];
+
+  /// Selected = filled red; unselected = red outline (never looks "on").
   Widget _unpaidFilterChip() {
     final sel = _showUnpaidOnly;
+    // Rows the Unpaid filter shows (or would show once tapped, which jumps
+    // non-debt tabs to All) for the current search.
+    final count = _filter(_debtOrders,
+        tab: sel || kDebtStatuses.contains(_tab) ? _tab : 'All',
+        unpaid: true).length;
     return GestureDetector(
       onTap: () => setState(() {
         _showUnpaidOnly = !_showUnpaidOnly;
+        // Debt is never an active status — jump to All so rows are visible.
+        if (_showUnpaidOnly && !kDebtStatuses.contains(_tab)) _tab = 'All';
         _cacheKey = null;
         _currentPage = 1;
       }),
@@ -2085,20 +2046,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
         margin: const EdgeInsets.only(left: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
         decoration: BoxDecoration(
-          color: sel ? AppColors.danger : AppColors.surface2,
+          color: sel ? AppColors.danger : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-              color: sel ? AppColors.danger : AppColors.border),
+          border: Border.all(color: AppColors.danger, width: sel ? 1 : 1.5),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.payments_outlined, size: 11,
-              color: sel ? Colors.white : AppColors.muted),
+          Icon(sel ? Icons.check_rounded : Icons.payments_outlined, size: 12,
+              color: sel ? Colors.white : AppColors.danger),
           const SizedBox(width: 5),
           Text('Unpaid', style: TextStyle(
               fontSize: 12,
-              color: sel ? Colors.white : AppColors.text2,
-              fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
-          if (_trueUnpaid > 0) ...[
+              color: sel ? Colors.white : AppColors.danger,
+              fontWeight: FontWeight.w600)),
+          if (count > 0) ...[
             const SizedBox(width: 6),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -2108,7 +2068,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     : AppColors.danger.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text('$_trueUnpaid', style: TextStyle(
+              child: Text('$count', style: TextStyle(
                   fontSize: 10,
                   color: sel ? Colors.white : AppColors.danger,
                   fontWeight: FontWeight.w600)),
@@ -2119,22 +2079,132 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  /// Finished-order tabs (and All) are windowed unless Unpaid is on.
+  bool get _isWindowedView =>
+      !_showUnpaidOnly && (_tab == 'All' || _finishedStatuses.contains(_tab));
+
+  Widget _kpiCaption() => Text('ALL TIME',
+      style: TextStyle(fontSize: 11, color: AppColors.muted,
+          fontWeight: FontWeight.w600, letterSpacing: 0.6));
+
+  /// States exactly what the list below covers — no silent window.
+  Widget _windowNote() {
+    final String text;
+    if (_showUnpaidOnly) {
+      text = 'Showing all unpaid orders (all time) · delivered, picked up or '
+          'completed and not yet paid';
+    } else if (_isWindowedView) {
+      text = _noMoreOlder
+          ? 'Showing all finished orders (older ones loaded)'
+          : _lastOlderDoc == null
+              ? 'Showing active orders + finished orders from the last '
+                '$_kWindowDays days'
+              : 'Showing active orders + finished orders from the last '
+                '$_kWindowDays days and older pages loaded';
+    } else {
+      text = 'Showing all active orders';
+    }
+    return Row(children: [
+      Icon(Icons.filter_list_rounded, size: 14, color: AppColors.muted),
+      const SizedBox(width: 6),
+      Expanded(child: Text(text,
+          style: TextStyle(fontSize: 12, color: AppColors.muted))),
+      if (_isWindowedView && !_noMoreOlder)
+        TextButton(
+          onPressed: _olderLoading ? null : _loadOlderFinished,
+          style: TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              foregroundColor: AppColors.accent),
+          child: Text(_olderLoading ? 'Loading…' : 'Load older',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ),
+    ]);
+  }
+
+  /// Stored customers.unpaidBalance (maintained server-side with the debt
+  /// definition). Tap for the live breakdown, e.g. "₱35 · 1 order".
   Widget _balanceChip(String customerId) {
     final data    = _customerMap[customerId];
     final balance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0;
     if (balance <= 0) return const SizedBox.shrink();
-    return Container(
-      margin: const EdgeInsets.only(top: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        color: AppColors.danger.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(4),
+    return GestureDetector(
+      onTap: () => _showBalanceBreakdown(customerId, balance),
+      child: Container(
+        margin: const EdgeInsets.only(top: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(
+          color: AppColors.danger.withValues(alpha: 0.1),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(
+          'Balance ₱${balance.toStringAsFixed(0)}',
+          style: TextStyle(
+              fontSize: 9, color: AppColors.danger,
+              fontWeight: FontWeight.w600),
+        ),
       ),
-      child: Text(
-        'Balance ₱${balance.toStringAsFixed(0)}',
-        style: TextStyle(
-            fontSize: 9, color: AppColors.danger,
-            fontWeight: FontWeight.w600),
+    );
+  }
+
+  Future<void> _showBalanceBreakdown(String customerId, double stored) async {
+    final name = (_customerMap[customerId]?['fullName'] as String?) ?? 'Customer';
+    List<OrderModel> debt;
+    try {
+      final snap = await FirestoreService.streamUnpaidOrders(customerId).first;
+      debt = snap.docs
+          .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+          .where(isDebt)
+          .toList();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(friendlyError(e)), backgroundColor: AppColors.danger));
+      }
+      return;
+    }
+    if (!mounted) return;
+    final total = debt.fold<double>(0, (s, o) => s + o.amount);
+    final outOfDate = (total - stored).abs() >= 0.005;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('$name — balance',
+            style: TextStyle(fontSize: 15, color: AppColors.text)),
+        content: SizedBox(
+          width: 360,
+          child: Column(mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('₱${total.toStringAsFixed(0)} · ${debt.length} '
+                'order${debt.length == 1 ? '' : 's'}',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700,
+                    color: AppColors.danger)),
+            const SizedBox(height: 4),
+            Text('Unpaid orders that were delivered, picked up or completed.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            const SizedBox(height: 10),
+            ...debt.map((o) => Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [
+                Expanded(child: Text('${o.displayId} · ${o.status}',
+                    style: TextStyle(fontSize: 12, color: AppColors.text2))),
+                Text('₱${o.amount.toStringAsFixed(0)}',
+                    style: TextStyle(fontSize: 12, color: AppColors.text,
+                        fontWeight: FontWeight.w600)),
+              ]),
+            )),
+            if (outOfDate) ...[
+              const SizedBox(height: 10),
+              Text('The stored balance (₱${stored.toStringAsFixed(0)}) is out of '
+                  'date. An admin can fix it with Settings → Recompute balances.',
+                  style: TextStyle(fontSize: 12, color: AppColors.warn)),
+            ],
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close')),
+        ],
       ),
     );
   }
@@ -2145,7 +2215,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ? AppColors.accent2
         : o.status == 'Cancelled'
             ? AppColors.muted
-            : AppColors.danger;
+            : isPayOnDelivery(o)
+                ? AppColors.warn
+                : AppColors.danger;
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2162,7 +2234,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             Icon(isPaid ? Icons.check_circle : Icons.radio_button_unchecked,
                 size: 8, color: color),
             const SizedBox(width: 3),
-            Text(o.paymentStatus,
+            Text(paymentLabel(o),
                 style: TextStyle(fontSize: 9, color: color,
                     fontWeight: FontWeight.w600)),
           ]),

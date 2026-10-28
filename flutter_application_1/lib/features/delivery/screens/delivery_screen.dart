@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
@@ -556,7 +557,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   AppColors.accent2),
               _infoPill(
                   isPaid ? Icons.check_circle_outline : Icons.pending_outlined,
-                  isPaid ? 'Paid' : 'Unpaid (${o.paymentMethod})',
+                  isPaid ? 'Paid' : '${paymentLabel(o)} (${o.paymentMethod})',
                   isPaid ? AppColors.accent2 : AppColors.warn),
               if (_smsEnabled)
                 _infoPill(

@@ -70,6 +70,10 @@ class _AdminPaymentSettingsScreenState
   bool _reconcileApplyRunning = false;
   List<Map<String, dynamic>>? _reconcileDryRunReport;
 
+  // ── Recompute balances state ───────────────────────────────────────────────
+  bool _recalcRunning = false;
+  Map<dynamic, dynamic>? _recalcResult; // last dry-run result (null = not run)
+
   // ── Household gallon backfill state ────────────────────────────────────────
   bool   _backfillDryRunning  = false;
   bool   _backfillApplyRunning = false;
@@ -401,6 +405,114 @@ class _AdminPaymentSettingsScreenState
         behavior: SnackBarBehavior.floating,
       ));
     }
+  }
+
+  Future<void> _runRecompute({required bool dryRun}) async {
+    if (!dryRun) {
+      final r = _recalcResult;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: Text('Apply recompute?',
+              style: TextStyle(fontSize: 14, color: AppColors.text)),
+          content: Text(
+              'Update ${r?['customersChanged'] ?? 0} customer and '
+              '${r?['householdsChanged'] ?? 0} household balances?',
+              style: TextStyle(fontSize: 13, color: AppColors.text2)),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Apply')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _recalcRunning = true);
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('recomputeAllBalances')
+          .call({'dryRun': dryRun});
+      if (!mounted) return;
+      final data = res.data as Map<dynamic, dynamic>;
+      setState(() {
+        _recalcRunning = false;
+        _recalcResult  = dryRun ? data : null;
+      });
+      if (!dryRun) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Balances updated — ${data['customersChanged']} customers, '
+              '${data['householdsChanged']} households.'),
+          backgroundColor: AppColors.accent2,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _recalcRunning = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(friendlyError(e)),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Widget _recomputeCard() {
+    final r = _recalcResult;
+    final customers = (r?['customers'] as List<dynamic>? ?? []);
+    return _card(children: [
+      Row(children: [
+        Icon(Icons.calculate_outlined, size: 16, color: AppColors.danger),
+        const SizedBox(width: 8),
+        Expanded(child: Text('Recompute balances',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                color: AppColors.text))),
+      ]),
+      const SizedBox(height: 6),
+      Text('Rebuilds every customer and household unpaid balance from orders: '
+          'only Unpaid orders that were delivered, picked up or completed count. '
+          'Pending / in-progress cash orders (pay on delivery), cancelled orders '
+          'and logbook records are excluded. Run a dry run first.',
+          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      if (r != null) ...[
+        const SizedBox(height: 10),
+        Text(
+          'Dry run: ${r['customersChanged']} customer and '
+          '${r['householdsChanged']} household balances would change. '
+          'Logbook records excluded: ${r['historicalUnpaid']} unpaid '
+          '(₱${((r['historicalAmount'] as num?) ?? 0).toStringAsFixed(0)}).',
+          style: TextStyle(fontSize: 12, color: AppColors.text),
+        ),
+        const SizedBox(height: 6),
+        ...customers.take(10).map((c) {
+          final m = c as Map<dynamic, dynamic>;
+          return Text(
+            '${m['name']}: ₱${((m['from'] as num?) ?? 0).toStringAsFixed(0)} '
+            '(${m['fromCount']}) → ₱${((m['to'] as num?) ?? 0).toStringAsFixed(0)} '
+            '(${m['toCount']})',
+            style: TextStyle(fontSize: 12, color: AppColors.text2));
+        }),
+      ],
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: SizedBox(height: 44, child: OutlinedButton(
+          onPressed: _recalcRunning ? null : () => _runRecompute(dryRun: true),
+          child: Text(_recalcRunning ? 'Running…' : 'Dry Run'),
+        ))),
+        const SizedBox(width: 10),
+        Expanded(child: SizedBox(height: 44, child: ElevatedButton(
+          onPressed: (_recalcRunning || r == null ||
+                  ((r['customersChanged'] as num? ?? 0) == 0 &&
+                   (r['householdsChanged'] as num? ?? 0) == 0))
+              ? null
+              : () => _runRecompute(dryRun: false),
+          child: const Text('Apply'),
+        ))),
+      ]),
+    ]);
   }
 
   Future<void> _runBackfillDryRun() async {
@@ -1467,6 +1579,10 @@ class _AdminPaymentSettingsScreenState
             ]),
 
             const SizedBox(height: 12),
+
+            // ── Recompute balances ────────────────────────────────────────
+            _recomputeCard(),
+            const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────
             _card(children: [
