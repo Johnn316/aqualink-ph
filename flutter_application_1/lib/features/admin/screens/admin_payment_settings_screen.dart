@@ -1742,6 +1742,10 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
             _AutoLogoutCard(card: _card),
             const SizedBox(height: 16),
+            _StoreHoursCard(card: _card),
+            const SizedBox(height: 16),
+            _CapacityCard(card: _card),
+            const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────
             _card(children: [
@@ -2027,6 +2031,210 @@ class _AutoLogoutCardState extends State<_AutoLogoutCard> {
         decoration: const InputDecoration(labelText: 'Staff and admin (minutes)'),
       )),
     ]),
+    if (_msg != null) ...[
+      const SizedBox(height: 8),
+      Text(_msg!, style: TextStyle(fontSize: 12, color: AppColors.text2)),
+    ],
+    const SizedBox(height: 12),
+    SizedBox(height: 44, child: ElevatedButton(
+      onPressed: _saving ? null : _save,
+      child: Text(_saving ? 'Saving…' : 'Save'),
+    )),
+  ]);
+}
+
+// ── Item 4: Store hours settings card ─────────────────────────────────────────
+class _StoreHoursCard extends StatefulWidget {
+  const _StoreHoursCard({required this.card});
+  final Widget Function({required List<Widget> children}) card;
+  @override
+  State<_StoreHoursCard> createState() => _StoreHoursCardState();
+}
+
+class _StoreHoursCardState extends State<_StoreHoursCard> {
+  bool _enabled = false;
+  final _openCtrl  = TextEditingController(text: '06:00');
+  final _closeCtrl = TextEditingController(text: '20:00');
+  // Sun=0 … Sat=6; closedDays stored as list of ints
+  final Set<int> _closedDays = {};
+  bool _saving = false;
+  String? _msg;
+
+  static const _dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  @override
+  void initState() {
+    super.initState();
+    FirebaseFirestore.instance.doc('settings/storeHours').get().then((s) {
+      if (!mounted) return;
+      final d = s.data() ?? {};
+      setState(() {
+        _enabled = d['enabled'] == true;
+        _openCtrl.text  = (d['openTime']  as String?) ?? '06:00';
+        _closeCtrl.text = (d['closeTime'] as String?) ?? '20:00';
+        _closedDays
+          ..clear()
+          ..addAll(((d['closedDays'] as List<dynamic>?) ?? []).cast<int>());
+      });
+    }).catchError((Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _openCtrl.dispose();
+    _closeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    setState(() { _saving = true; _msg = null; });
+    try {
+      await FirebaseFirestore.instance.doc('settings/storeHours').set({
+        'enabled':    _enabled,
+        'openTime':   _openCtrl.text.trim(),
+        'closeTime':  _closeCtrl.text.trim(),
+        'closedDays': _closedDays.toList()..sort(),
+        'updatedAt':  FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) setState(() => _msg = 'Saved.');
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.card(children: [
+    Row(children: [
+      Icon(Icons.schedule_outlined, size: 16, color: AppColors.accent),
+      const SizedBox(width: 8),
+      Expanded(child: Text('Store Hours',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+              color: AppColors.text))),
+      Switch(
+        value: _enabled,
+        onChanged: (v) => setState(() => _enabled = v),
+        activeThumbColor: AppColors.accent,
+      ),
+    ]),
+    const SizedBox(height: 4),
+    Text('Blocks customer orders placed outside the window.',
+        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+    if (_enabled) ...[
+      const SizedBox(height: 12),
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        SizedBox(width: 180, child: TextField(
+          controller: _openCtrl,
+          decoration: const InputDecoration(labelText: 'Open (HH:MM)'),
+        )),
+        SizedBox(width: 180, child: TextField(
+          controller: _closeCtrl,
+          decoration: const InputDecoration(labelText: 'Close (HH:MM)'),
+        )),
+      ]),
+      const SizedBox(height: 12),
+      Text('Closed on:', style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, children: List.generate(7, (i) {
+        final on = _closedDays.contains(i);
+        return FilterChip(
+          label: Text(_dayLabels[i]),
+          selected: on,
+          onSelected: (v) => setState(() => v ? _closedDays.add(i) : _closedDays.remove(i)),
+          selectedColor: AppColors.accent.withValues(alpha: 0.15),
+        );
+      })),
+    ],
+    if (_msg != null) ...[
+      const SizedBox(height: 8),
+      Text(_msg!, style: TextStyle(fontSize: 12, color: AppColors.text2)),
+    ],
+    const SizedBox(height: 12),
+    SizedBox(height: 44, child: ElevatedButton(
+      onPressed: _saving ? null : _save,
+      child: Text(_saving ? 'Saving…' : 'Save'),
+    )),
+  ]);
+}
+
+// ── Item 5: Daily capacity settings card ─────────────────────────────────────
+class _CapacityCard extends StatefulWidget {
+  const _CapacityCard({required this.card});
+  final Widget Function({required List<Widget> children}) card;
+  @override
+  State<_CapacityCard> createState() => _CapacityCardState();
+}
+
+class _CapacityCardState extends State<_CapacityCard> {
+  bool _enabled = false;
+  final _limitCtrl = TextEditingController(text: '50');
+  bool _saving = false;
+  String? _msg;
+
+  @override
+  void initState() {
+    super.initState();
+    FirebaseFirestore.instance.doc('settings/capacity').get().then((s) {
+      if (!mounted) return;
+      final d = s.data() ?? {};
+      setState(() {
+        _enabled = d['enabled'] == true;
+        _limitCtrl.text = '${(d['dailyLimit'] as num?)?.toInt() ?? 50}';
+      });
+    }).catchError((Object _) {});
+  }
+
+  @override
+  void dispose() { _limitCtrl.dispose(); super.dispose(); }
+
+  Future<void> _save() async {
+    final limit = int.tryParse(_limitCtrl.text.trim());
+    if (limit == null || limit < 1 || limit > 999) {
+      setState(() => _msg = 'Enter a limit between 1 and 999.');
+      return;
+    }
+    setState(() { _saving = true; _msg = null; });
+    try {
+      await FirebaseFirestore.instance.doc('settings/capacity').set({
+        'enabled':    _enabled,
+        'dailyLimit': limit,
+        'updatedAt':  FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      if (mounted) setState(() => _msg = 'Saved.');
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.card(children: [
+    Row(children: [
+      Icon(Icons.event_available_outlined, size: 16, color: AppColors.accent),
+      const SizedBox(width: 8),
+      Expanded(child: Text('Daily Capacity',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+              color: AppColors.text))),
+      Switch(
+        value: _enabled,
+        onChanged: (v) => setState(() => _enabled = v),
+        activeThumbColor: AppColors.accent,
+      ),
+    ]),
+    const SizedBox(height: 4),
+    Text('Blocks new customer orders when the daily order limit is reached.',
+        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+    if (_enabled) ...[
+      const SizedBox(height: 12),
+      SizedBox(width: 180, child: TextField(
+        controller: _limitCtrl,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: const InputDecoration(labelText: 'Max orders per day'),
+      )),
+    ],
     if (_msg != null) ...[
       const SizedBox(height: 8),
       Text(_msg!, style: TextStyle(fontSize: 12, color: AppColors.text2)),

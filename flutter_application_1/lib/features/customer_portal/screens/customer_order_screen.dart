@@ -756,6 +756,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           constraints: const BoxConstraints(maxWidth: 500),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
 
+            // ── Closure / store-hours / capacity banners ─────────────────
+            _OperationalBanner(),
+
             // ── No-gallon info banner (first-timer) ──────────────────────
             if (showNoBannerYet) ...[
               Container(
@@ -2113,4 +2116,118 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           color: AppColors.text, fontWeight: FontWeight.w600)),
     ],
   );
+}
+
+// ── Items 4, 5, 7: operational banner shown above the order form ───────────────
+// Shows a single-line orange/red banner when the store is closed, outside hours,
+// or fully booked. Multiple conditions are concatenated.
+class _OperationalBanner extends StatelessWidget {
+  const _OperationalBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<DocumentSnapshot>>(
+      stream: _combinedStream(),
+      builder: (ctx, snap) {
+        if (!snap.hasData) return const SizedBox.shrink();
+        final closure    = snap.data![0];
+        final storeHrs   = snap.data![1];
+        final capSettings = snap.data![2];
+        final capCount   = snap.data![3];
+
+        final List<String> msgs = [];
+
+        // Item 7: closure
+        if (closure.exists && closure.data() != null) {
+          final d = closure.data()! as Map<String, dynamic>;
+          if (d['active'] == true) {
+            msgs.add((d['message'] as String?) ??
+                'The store is temporarily closed.');
+          }
+        }
+
+        // Item 4: store hours
+        if (msgs.isEmpty && storeHrs.exists && storeHrs.data() != null) {
+          final d = storeHrs.data()! as Map<String, dynamic>;
+          if (d['enabled'] == true) {
+            final now         = DateTime.now();
+            final manila      = now.toUtc().add(const Duration(hours: 8));
+            final hhmm        = manila.hour * 60 + manila.minute;
+            final openTime    = _parseHhmm(d['openTime']  as String? ?? '06:00');
+            final closeTime   = _parseHhmm(d['closeTime'] as String? ?? '20:00');
+            final weekday     = manila.weekday % 7; // Sun=0 … Sat=6
+            final closedDays  = ((d['closedDays'] as List<dynamic>?) ?? []).cast<int>();
+            if (closedDays.contains(weekday)) {
+              msgs.add('The store is closed today.');
+            } else if (hhmm < openTime || hhmm >= closeTime) {
+              msgs.add('Orders can be placed between '
+                  '${d['openTime'] ?? '06:00'} and ${d['closeTime'] ?? '20:00'}.');
+            }
+          }
+        }
+
+        // Item 5: capacity
+        if (capSettings.exists && capSettings.data() != null) {
+          final d = capSettings.data()! as Map<String, dynamic>;
+          if (d['enabled'] == true) {
+            final count = (capCount.data() as Map<String, dynamic>?)?['count'];
+            final cur   = (count as num?)?.toInt() ?? 0;
+            final limit = (d['dailyLimit'] as num?)?.toInt() ?? 50;
+            if (cur >= limit) msgs.add('Fully booked for today.');
+          }
+        }
+
+        if (msgs.isEmpty) return const SizedBox.shrink();
+
+        return Column(children: [
+          Container(
+            width: double.infinity,
+            padding:
+                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.08),
+              border:
+                  Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_outline, size: 16, color: AppColors.danger),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(msgs.join(' '),
+                    style: AppTextStyles.bodySmall
+                        .copyWith(color: AppColors.danger)),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 12),
+        ]);
+      },
+    );
+  }
+
+  static String _manilaDate() {
+    final now = DateTime.now().toUtc().add(const Duration(hours: 8));
+    return '${now.year}-${now.month.toString().padLeft(2, '0')}'
+        '-${now.day.toString().padLeft(2, '0')}';
+  }
+
+  static int _parseHhmm(String s) {
+    final parts = s.split(':');
+    return (int.tryParse(parts[0]) ?? 0) * 60 +
+        (parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0);
+  }
+
+  static Stream<List<DocumentSnapshot>> _combinedStream() {
+    final db = FirebaseFirestore.instance;
+    return db.collection('settings').snapshots().asyncMap((_) async {
+      final today = _manilaDate();
+      return Future.wait([
+        db.doc('settings/closure').get(),
+        db.doc('settings/storeHours').get(),
+        db.doc('settings/capacity').get(),
+        db.doc('stats/dailyCapacity/$today').get(),
+      ]);
+    });
+  }
 }
