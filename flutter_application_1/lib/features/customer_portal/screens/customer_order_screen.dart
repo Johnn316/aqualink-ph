@@ -459,7 +459,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       !_loading &&
       !_atCreditLimit &&
       !(_orderCategory == 'New Gallon' && _availableStock == 0) &&
-      !(_paymentMethod == 'GCash' && !_gcashRefValid);
+      !(_tenderRequired && _cashTendered <= 0) &&
+      !(_paymentMethod == 'GCash' &&
+          (!_gcashRefValid || _gcashSentError(_currentTotal) != null));
 
   /// Cash + Delivery: the rider needs to know what bill to expect, so the
   /// amount is required. Optional for Pick-up and not asked for GCash.
@@ -1777,6 +1779,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             : () {
                 setState(() {
                   _paymentMethod = method;
+                  _error = null;
                   if (method != 'Cash') {
                     _showBillInput = false;
                     _billCtrl.clear();
