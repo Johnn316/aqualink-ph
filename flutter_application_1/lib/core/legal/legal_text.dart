@@ -48,8 +48,9 @@ We collect the following personal information:
 • Full name (first name and last name)
 • Contact number
 • Email address
-• Delivery address
+• Delivery address and optional landmark
 • Order history and transaction records
+• Device location (latitude, longitude, accuracy in metres) when you tap "Use my current location". This is stored in your account and shared only with delivery staff.
 
 2. WHY WE COLLECT IT
 Your information is used for:

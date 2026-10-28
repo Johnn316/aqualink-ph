@@ -25,6 +25,10 @@ export interface RefillRequest {
   clientRequestId:  string;
   cashTendered?:    number;
   amountSent?:      number;
+  landmark?:        string;
+  lat?:             number;
+  lng?:             number;
+  locationAccuracy?: number;
 }
 
 /** Validates and normalises the callable payload. */
@@ -71,11 +75,22 @@ export function parseRefillRequest(data: unknown): RefillRequest {
   if (paymentMethod === 'GCash' && amountSent === undefined) {
     throw new HttpsError('invalid-argument', 'Please enter the amount you sent via GCash.');
   }
+  const landmark = typeof d['landmark'] === 'string' ? d['landmark'].trim() : '';
+  const latRaw = d['lat'];
+  const lngRaw = d['lng'];
+  const accRaw = d['locationAccuracy'];
+  const lat = typeof latRaw === 'number' && isFinite(latRaw) ? latRaw : undefined;
+  const lng = typeof lngRaw === 'number' && isFinite(lngRaw) ? lngRaw : undefined;
+  const locationAccuracy = typeof accRaw === 'number' && isFinite(accRaw) ? accRaw : undefined;
   return {
     gallonIds, orderType, paymentMethod,
     address: orderType === 'Delivery' ? address : 'Pick-up — Station',
     notes, gcashRefNumber: paymentMethod === 'GCash' ? gcashRefNumber : '',
     clientRequestId, cashTendered, amountSent,
+    ...(landmark ? { landmark } : {}),
+    ...(lat !== undefined && lng !== undefined
+      ? { lat, lng, ...(locationAccuracy !== undefined ? { locationAccuracy } : {}) }
+      : {}),
   };
 }
 
@@ -208,6 +223,11 @@ export async function placeRefillOrderCore(
       } : {}),
       ...(req.paymentMethod === 'Cash' && req.cashTendered !== undefined
         ? { cashTendered: req.cashTendered, change: req.cashTendered - amount } : {}),
+      ...(req.landmark ? { landmark: req.landmark } : {}),
+      ...(req.lat !== undefined && req.lng !== undefined ? {
+        lat: req.lat, lng: req.lng,
+        ...(req.locationAccuracy !== undefined ? { locationAccuracy: req.locationAccuracy } : {}),
+      } : {}),
       clientRequestId: req.clientRequestId,
       isHistorical:    false,
       createdAt:       FieldValue.serverTimestamp(),

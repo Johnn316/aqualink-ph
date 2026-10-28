@@ -2552,7 +2552,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: () => openInGoogleMaps(o.address),
+            onPressed: () => openBestMapsLink(address: o.address, lat: o.lat, lng: o.lng),
             icon: const Icon(Icons.map_outlined, size: 16),
             label: const Text('Open in Google Maps',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),

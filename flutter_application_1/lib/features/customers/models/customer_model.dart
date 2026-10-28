@@ -21,6 +21,11 @@ class CustomerModel {
   final String householdId;    // '' when not in a household
   final String householdRole;  // 'owner' | 'member' | ''
   final String householdName;  // denormalized for display; '' when not in a household
+  // Optional location saved by "Use my current location".
+  final double? lat;
+  final double? lng;
+  final double? locationAccuracy;  // metres
+  final String landmark;           // ≤100 chars, '' when not set
 
   String get customerCode => codeFromId(id);
 
@@ -76,6 +81,10 @@ class CustomerModel {
     this.householdId   = '',
     this.householdRole = '',
     this.householdName = '',
+    this.lat,
+    this.lng,
+    this.locationAccuracy,
+    this.landmark = '',
   });
 
   Map<String, dynamic> toMap() => {
@@ -122,6 +131,10 @@ class CustomerModel {
       householdId:     (map['householdId']     as String?) ?? '',
       householdRole:   (map['householdRole']   as String?) ?? '',
       householdName:   (map['householdName']   as String?) ?? '',
+      lat:             (map['lat']             as num?)?.toDouble(),
+      lng:             (map['lng']             as num?)?.toDouble(),
+      locationAccuracy:(map['locationAccuracy'] as num?)?.toDouble(),
+      landmark:        (map['landmark']        as String?) ?? '',
     );
   }
 }

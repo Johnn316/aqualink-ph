@@ -10,6 +10,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/geolocation_web.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
@@ -44,6 +45,7 @@ String _pesos(double v) {
 
 class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   final _addressCtrl    = TextEditingController();
+  final _landmarkCtrl   = TextEditingController();
   final _notesCtrl      = TextEditingController();
   final _billCtrl       = TextEditingController();
   final _billFocus      = FocusNode();
@@ -58,8 +60,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   String _orderType      = 'Delivery';
   String _paymentMethod  = 'Cash';
   bool   _loading        = false;
+  bool   _geoLoading     = false;
   String? _error;
   String? _success;
+  double? _orderLat;
+  double? _orderLng;
+  double? _orderAccuracy;
 
   // Order confirmation state
   bool _showConfirmation = false;
@@ -186,6 +192,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     FirestoreService.pricingNotifier.removeListener(_onPricing);
     FirestoreService.creditNotifier.removeListener(_onPricing);
     _addressCtrl.dispose();
+    _landmarkCtrl.dispose();
     _notesCtrl.dispose();
     _billCtrl.dispose();
     _billFocus.dispose();
@@ -497,6 +504,53 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   int get _effectiveQty =>
       _orderCategory == 'Refill' ? _selectedGallonIds.length : _quantity;
 
+  Future<void> _useCurrentLocation() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 420),
+        title: Text('Use Current Location?',
+            style: TextStyle(color: AppColors.text, fontSize: 15,
+                fontWeight: FontWeight.bold)),
+        content: Text(
+          'AquaLink will read your device location once to help with your '
+          'delivery. Your coordinates are stored only in your account and '
+          'used only for delivery.',
+          style: TextStyle(color: AppColors.muted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.accent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Allow'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() { _geoLoading = true; _error = null; });
+    try {
+      final result = await getCurrentLocation();
+      if (!mounted) return;
+      setState(() {
+        _orderLat      = result.lat;
+        _orderLng      = result.lng;
+        _orderAccuracy = result.accuracy;
+        _geoLoading    = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _geoLoading = false; _error = e.toString(); });
+    }
+  }
+
   // Save delivery address back to profile (best effort).
   Future<void> _saveAddress(String uid) async {
     if (_orderType != 'Delivery' || _addressCtrl.text.trim().isEmpty) return;
@@ -644,6 +698,13 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           'gallonIds': _selectedGallonIds.toList(),
         if (_orderCategory == 'New Gallon') 'inventoryItemName': '5-Gallon Container',
         if (_householdId.isNotEmpty) 'householdId': _householdId,
+        if (_orderType == 'Delivery' && _orderLat != null) ...{
+          'lat':             _orderLat,
+          'lng':             _orderLng,
+          'locationAccuracy': _orderAccuracy,
+        },
+        if (_orderType == 'Delivery' && _landmarkCtrl.text.trim().isNotEmpty)
+          'landmark': _landmarkCtrl.text.trim(),
       };
 
       if (_paymentMethod == 'Cash' && _cashTendered >= total) {
@@ -673,6 +734,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           cashTendered:    _paymentMethod == 'Cash' && _cashTendered >= total
               ? _cashTendered.toInt() : null,
           amountSent:      _paymentMethod == 'GCash' ? _gcashSent.toInt() : null,
+          landmark:        _landmarkCtrl.text.trim(),
+          lat:             _orderLat,
+          lng:             _orderLng,
+          locationAccuracy: _orderAccuracy,
         );
         await _saveAddress(user.uid);
         if (!mounted) return;
@@ -1333,6 +1398,48 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 maxLength: 200,
                 style: TextStyle(fontSize: 13, color: AppColors.text),
                 decoration: _inputDeco('Enter your complete delivery address')
+                    .copyWith(counterText: ''),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 44,
+                child: OutlinedButton.icon(
+                  onPressed: _geoLoading ? null : _useCurrentLocation,
+                  icon: _geoLoading
+                      ? SizedBox(width: 14, height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2,
+                              color: AppColors.accent))
+                      : Icon(Icons.my_location, size: 16, color: AppColors.accent),
+                  label: Text(
+                    _orderLat != null
+                        ? 'Location saved ✓ (update)'
+                        : 'Use my current location',
+                    style: TextStyle(fontSize: 12, color: AppColors.accent),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: AppColors.accent.withValues(alpha: 0.4)),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6)),
+                  ),
+                ),
+              ),
+              if (_orderLat != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Location: ${_orderLat!.toStringAsFixed(5)}, '
+                  '${_orderLng!.toStringAsFixed(5)} '
+                  '(±${_orderAccuracy!.toStringAsFixed(0)} m)',
+                  style: TextStyle(fontSize: 11, color: AppColors.muted),
+                ),
+              ],
+              const SizedBox(height: 8),
+              _label('Landmark (optional)'),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _landmarkCtrl,
+                maxLength: 100,
+                style: TextStyle(fontSize: 13, color: AppColors.text),
+                decoration: _inputDeco('e.g. Near the blue gate, beside sari-sari store')
                     .copyWith(counterText: ''),
               ),
               const SizedBox(height: 16),

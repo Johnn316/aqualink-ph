@@ -138,6 +138,10 @@ class FirestoreService {
     required String clientRequestId,
     int? cashTendered,
     int? amountSent,
+    String? landmark,
+    double? lat,
+    double? lng,
+    double? locationAccuracy,
   }) async {
     final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('placeRefillOrder')
@@ -151,6 +155,10 @@ class FirestoreService {
           'clientRequestId': clientRequestId,
           'cashTendered': ?cashTendered,
           'amountSent':   ?amountSent,
+          if (landmark != null && landmark.isNotEmpty) 'landmark': landmark,
+          if (lat != null) ...{
+            'lat': lat, 'lng': lng, 'locationAccuracy': locationAccuracy,
+          },
         }));
     return (res.data as Map<dynamic, dynamic>)['orderId'] as String;
   }

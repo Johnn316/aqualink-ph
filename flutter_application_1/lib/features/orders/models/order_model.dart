@@ -103,6 +103,11 @@ class OrderModel {
   final String? refundRef;
   final String? refundedByName;
   final DateTime? refundedAt;
+  // Optional delivery location saved by "Use my current location".
+  final double? lat;
+  final double? lng;
+  final double? locationAccuracy;
+  final String landmark;
 
   const OrderModel({
     this.id,
@@ -167,6 +172,10 @@ class OrderModel {
     this.refundRef,
     this.refundedByName,
     this.refundedAt,
+    this.lat,
+    this.lng,
+    this.locationAccuracy,
+    this.landmark = '',
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -238,6 +247,10 @@ class OrderModel {
     refundRef:           (d['refund'] as Map?)?['ref'] as String?,
     refundedByName:      (d['refund'] as Map?)?['byName'] as String?,
     refundedAt:          ((d['refund'] as Map?)?['at'] as Timestamp?)?.toDate(),
+    lat:                 (d['lat'] as num?)?.toDouble(),
+    lng:                 (d['lng'] as num?)?.toDouble(),
+    locationAccuracy:    (d['locationAccuracy'] as num?)?.toDouble(),
+    landmark:            d['landmark'] as String? ?? '',
   );
 
   Map<String, dynamic> toMap() => {
