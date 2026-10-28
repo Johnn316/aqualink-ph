@@ -92,10 +92,11 @@ class AuthService {
       return null;
     }
     final role = (data['role'] as String?)?.toLowerCase();
-    CurrentUser.uid       = user.uid;
-    CurrentUser.role      = role ?? '';
-    CurrentUser.staffRole = data['staffRole'] as String? ?? '';
-    CurrentUser.name      = data['name'] as String? ?? user.email ?? '';
+    CurrentUser.uid          = user.uid;
+    CurrentUser.role         = role ?? '';
+    CurrentUser.staffRole    = data['staffRole'] as String? ?? '';
+    CurrentUser.name         = data['name'] as String? ?? user.email ?? '';
+    CurrentUser.isSuperAdmin = data['isSuperAdmin'] as bool? ?? false;
     return role;
   }
 

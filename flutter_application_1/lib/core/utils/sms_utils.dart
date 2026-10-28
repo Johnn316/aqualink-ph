@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 // Status values that have SMS templates (mirrors resolveStatusKey in sms.ts).
@@ -13,20 +14,24 @@ const _smsStatusKeys = <String, String>{
 };
 
 // Mirrors FALLBACK_TEMPLATES in sms.ts — keep in sync.
-const _smsFallbacks = <String, String>{
-  'confirmed':
-    "Edelycalie: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
-  'onTheWayToPickUp':
-    'Edelycalie: Our rider is on the way to pick up your gallons for {{orderId}}.',
-  'inTransit':
-    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
-  'inTransitRefill':
-    'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
-  'readyForPickup':
-    'Edelycalie: Order {{orderId}} is ready for pickup at the station.',
-  'delivered':
-    'Edelycalie: Order {{orderId}} completed. Thank you!',
-};
+// Not a const so BrandingService.stationName is read at call time.
+Map<String, String> get _smsFallbacks {
+  final s = BrandingService.stationName;
+  return {
+    'confirmed':
+      "$s: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
+    'onTheWayToPickUp':
+      '$s: Our rider is on the way to pick up your gallons for {{orderId}}.',
+    'inTransit':
+      '$s: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
+    'inTransitRefill':
+      '$s: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
+    'readyForPickup':
+      '$s: Order {{orderId}} is ready for pickup at the station.',
+    'delivered':
+      '$s: Order {{orderId}} completed. Thank you!',
+  };
+}
 
 /// Builds the SMS preview text that the Cloud Function would send for this
 /// order's current status. Returns null if the status has no template.

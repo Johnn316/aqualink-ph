@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
@@ -244,7 +245,7 @@ class _ThermalReceiptPreview extends StatelessWidget {
             if (order.paidByName?.isNotEmpty ?? false)
               _kv('By', order.paidByName!),
             _dash(),
-            Text('Thank you for choosing Edelycalie!',
+            Text('Thank you for choosing ${BrandingService.stationName}!',
                 style: const TextStyle(fontSize: 5, color: Colors.black38),
                 textAlign: TextAlign.center),
           ]),
@@ -438,7 +439,7 @@ ${customerNoteOf(o).isNotEmpty ? '<div class="row"><span>Note: ${_esc(printableN
 $tendered$gcash$verified
 <hr class="dash">
 <div class="foot">
-<div>Thank you for choosing Edelycalie!</div>
+<div>Thank you for choosing ${BrandingService.stationName}!</div>
 <div>Mon–Fri  8:00 AM – 5:00 PM</div>
 <div>This receipt serves as proof of purchase.</div>
 <div style="margin-top:1mm;">Powered by <b>AquaLink PH</b></div>

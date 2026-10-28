@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_text_styles.dart';
 import '../../../core/services/firestore_service.dart';
+import '../../../core/services/branding_service.dart';
 import '../../../core/utils/date_format.dart';
 import '../../../core/widgets/kpi_card.dart';
 import '../../../core/widgets/wf_card.dart';
@@ -104,7 +105,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'July', 'August', 'September', 'October', 'November', 'December',
     ];
     return '${days[now.weekday - 1]}, ${months[now.month - 1]} ${now.day}, ${now.year}'
-        ' — Edelycalie Water Station';
+        ' — ${BrandingService.stationName}';
   }
 
   double _yInterval(double maxY) {

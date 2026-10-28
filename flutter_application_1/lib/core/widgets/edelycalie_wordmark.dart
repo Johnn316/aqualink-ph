@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../constants/app_colors.dart';
+import '../services/branding_service.dart';
 
-// Two-tone EDELYCALIE wordmark with WATER REFILLING STATION subtitle
-// and "Powered by AquaLink PH" footnote. Rebuilds on theme change.
+// Station wordmark with WATER REFILLING STATION subtitle
+// and "Powered by AquaLink PH" footnote. Rebuilds on theme/branding change.
 class EdelycalieWordmark extends StatefulWidget {
   final double titleSize;
   final bool showPoweredBy;
@@ -22,11 +23,13 @@ class _EdelycalieWordmarkState extends State<EdelycalieWordmark> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_rebuild);
+    BrandingService.notifier.addListener(_rebuild);
   }
 
   @override
   void dispose() {
     themeNotifier.removeListener(_rebuild);
+    BrandingService.notifier.removeListener(_rebuild);
     super.dispose();
   }
 
@@ -50,7 +53,7 @@ class _EdelycalieWordmarkState extends State<EdelycalieWordmark> {
           ).createShader(bounds),
           blendMode: BlendMode.srcIn,
           child: Text(
-            'EDELYCALIE',
+            BrandingService.stationName.toUpperCase(),
             style: TextStyle(
               fontSize: widget.titleSize,
               fontWeight: FontWeight.w800,
@@ -61,7 +64,7 @@ class _EdelycalieWordmarkState extends State<EdelycalieWordmark> {
         ),
         const SizedBox(height: 2),
         Text(
-          'WATER REFILLING STATION',
+          BrandingService.stationTagline.toUpperCase(),
           style: TextStyle(
             fontSize: widget.titleSize * 0.45,
             fontWeight: FontWeight.w600,

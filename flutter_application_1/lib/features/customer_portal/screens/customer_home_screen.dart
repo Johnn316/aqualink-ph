@@ -5,6 +5,7 @@ import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
@@ -887,10 +888,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       const SizedBox(width: 12),
                       Column(crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                        Text('Edelycalie Water Refilling Station',
-                            style: AppTextStyles.bodySmall.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.text)),
+                        ListenableBuilder(
+                          listenable: BrandingService.notifier,
+                          builder: (ctx, x) => Text(BrandingService.fullName,
+                              style: AppTextStyles.bodySmall.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.text)),
+                        ),
                         Text('Esguerra St., Caloocan City',
                             style: AppTextStyles.bodySmall),
                       ]),

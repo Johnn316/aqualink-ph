@@ -5,6 +5,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
@@ -1040,20 +1041,23 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
     'delivered':        'Delivered / Picked Up',
   };
 
-  static const _defaultTemplates = {
-    'confirmed':
-        "Edelycalie: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
-    'onTheWayToPickUp':
-        'Edelycalie: Our rider is on the way to pick up your gallons for {{orderId}}.',
-    'inTransitRefill':
-        'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
-    'inTransit':
-        'Edelycalie: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
-    'readyForPickup':
-        'Edelycalie: Order {{orderId}} is ready for pickup at the station.',
-    'delivered':
-        'Edelycalie: Order {{orderId}} completed. Thank you!',
-  };
+  static Map<String, String> get _defaultTemplates {
+    final s = BrandingService.stationName;
+    return {
+      'confirmed':
+          "$s: Order {{orderId}} confirmed. We'll update you on your delivery. -AquaLink PH",
+      'onTheWayToPickUp':
+          '$s: Our rider is on the way to pick up your gallons for {{orderId}}.',
+      'inTransitRefill':
+          '$s: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
+      'inTransit':
+          '$s: Order {{orderId}} is out for delivery. Please prepare P{{amount}} if paying cash.',
+      'readyForPickup':
+          '$s: Order {{orderId}} is ready for pickup at the station.',
+      'delivered':
+          '$s: Order {{orderId}} completed. Thank you!',
+    };
+  }
 
   @override
   void initState() {

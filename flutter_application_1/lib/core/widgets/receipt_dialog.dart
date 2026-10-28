@@ -3,6 +3,7 @@ import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/widgets/thermal_print.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -195,7 +196,7 @@ class ReceiptDialog extends StatelessWidget {
                 const SizedBox(height: 12),
 
                 // ── Footer ────────────────────────────────────────────────
-                Text('Thank you for choosing Edelycalie!',
+                Text('Thank you for choosing ${BrandingService.stationName}!',
                     style: TextStyle(fontSize: 12, color: AppColors.muted,
                         fontStyle: FontStyle.italic, fontWeight: FontWeight.w500),
                     textAlign: TextAlign.center),
@@ -344,7 +345,7 @@ ${customerNoteOf(o).isNotEmpty ? '<div style="font-size:11px;margin-top:4px;"><b
 $tendered
 </table>
 <div class="footer">
-  <p>Thank you for choosing Edelycalie!</p>
+  <p>Thank you for choosing ${BrandingService.stationName}!</p>
   <p>Business Hours: Mon–Fri  8:00 AM – 5:00 PM</p>
   <p>This receipt serves as proof of purchase.</p>
   <p style="margin-top:6px;">Powered by <strong>AquaLink PH</strong></p>

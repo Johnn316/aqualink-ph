@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
+import 'core/services/branding_service.dart';
 import 'core/services/firestore_service.dart';
 import 'core/debug/test_hooks.dart';
 import 'core/session/session_guard.dart';
@@ -73,6 +74,7 @@ void main() async {
   }
   FirestoreService.initPricing();
   FirestoreService.initStamps();
+  BrandingService.start();
   runApp(AquaLinkApp(portal: _getPortal(), joinToken: _getJoinToken()));
 }
 
@@ -300,7 +302,7 @@ class _AuthGateState extends State<_AuthGate> {
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold,
                       color: AppColors.text)),
               const SizedBox(height: 6),
-              Text('Edelycalie Water Refilling Station',
+              Text(BrandingService.fullName,
                   style: TextStyle(fontSize: 12, color: AppColors.accent2,
                       fontWeight: FontWeight.w500)),
               const SizedBox(height: 28),

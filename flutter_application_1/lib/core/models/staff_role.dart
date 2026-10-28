@@ -20,7 +20,7 @@ class StaffRole {
 
   /// Admin-only screens.
   static const adminOnly = {'analytics', 'expenses', 'logbook', 'staff', 'resets',
-                            'payments', 'archive', 'audit', 'faq', 'trust'};
+                            'payments', 'archive', 'audit', 'faq', 'trust', 'branding'};
 
   static bool canSee(String role, String staffRole, String screen) {
     if (role == 'admin') return true;

@@ -26,6 +26,8 @@ import 'package:flutter_application_1/features/admin/screens/admin_password_rese
 import 'package:flutter_application_1/features/admin/screens/admin_payment_settings_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_faq_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_trust_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_branding_screen.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
@@ -179,6 +181,9 @@ class _MainLayoutState extends State<MainLayout> {
         () => const AdminFaqScreen()),
       (const _NavItem(id: 'trust', icon: Icons.verified_outlined, label: 'Quality & Permits', system: true),
         () => const AdminTrustScreen()),
+      if (CurrentUser.isSuperAdmin)
+        (const _NavItem(id: 'branding', icon: Icons.edit_note_outlined, label: 'Branding', system: true),
+          () => const AdminBrandingScreen()),
     ];
     final visible = all.where((e) => can(e.$1.id)).toList();
     _navItems = [for (final e in visible) e.$1];
@@ -255,8 +260,8 @@ class _MainLayoutState extends State<MainLayout> {
     final total  = orders + inbox;
     try {
       web.document.title = total > 0
-          ? '($total) Edelycalie · AquaLink PH'
-          : 'Edelycalie Water Station · AquaLink PH';
+          ? '($total) ${BrandingService.stationName} · AquaLink PH'
+          : '${BrandingService.stationName} · AquaLink PH';
     } catch (_) {}
   }
 
@@ -572,8 +577,12 @@ class _MainLayoutState extends State<MainLayout> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Edelycalie', style: TextStyle(color: AppColors.text,
-                    fontSize: 13, fontWeight: FontWeight.bold)),
+                ListenableBuilder(
+                  listenable: BrandingService.notifier,
+                  builder: (_, x) => Text(BrandingService.stationName,
+                      style: TextStyle(color: AppColors.text,
+                          fontSize: 13, fontWeight: FontWeight.bold)),
+                ),
                 RichText(text: TextSpan(
                   style: TextStyle(fontSize: 9, color: AppColors.muted),
                   children: [
@@ -782,8 +791,12 @@ class _MainLayoutState extends State<MainLayout> {
               const SizedBox(width: 8),
               Column(crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min, children: [
-                Text('Edelycalie', style: TextStyle(color: AppColors.text,
-                    fontSize: 13, fontWeight: FontWeight.bold)),
+                ListenableBuilder(
+                  listenable: BrandingService.notifier,
+                  builder: (_, x) => Text(BrandingService.stationName,
+                      style: TextStyle(color: AppColors.text,
+                          fontSize: 13, fontWeight: FontWeight.bold)),
+                ),
                 RichText(text: TextSpan(
                   style: TextStyle(fontSize: 9, color: AppColors.muted),
                   children: [

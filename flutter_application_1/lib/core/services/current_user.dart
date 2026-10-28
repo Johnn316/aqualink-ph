@@ -5,10 +5,11 @@ class CurrentUser {
   static String role = '';        // 'admin' | 'staff' | 'customer'
   static String staffRole = '';   // see StaffRole
   static String name = '';
+  static bool isSuperAdmin = false;
 
   static bool get isAdmin => role == 'admin';
 
   static void clear() {
-    uid = ''; role = ''; staffRole = ''; name = '';
+    uid = ''; role = ''; staffRole = ''; name = ''; isSuperAdmin = false;
   }
 }
