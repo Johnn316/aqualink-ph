@@ -5,7 +5,9 @@ import { randomBytes }            from 'crypto';
 import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { onSchedule }             from 'firebase-functions/v2/scheduler';
-import { logger }                 from 'firebase-functions/v2';
+import { logger, setGlobalOptions } from 'firebase-functions/v2';
+
+setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB', cpu: 'gcf_gen1' });
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
@@ -29,8 +31,7 @@ const DEFAULT_STAMP_COSTS: Record<string, number> = {
 
 // ── Auto trigger: SMS on order status change ──────────────────────────────────
 export const onOrderStatusWrite = onDocumentUpdated(
-  { document: 'orders/{orderId}', secrets: [uniSmsKey], region: 'asia-southeast1',
-    maxInstances: 10, timeoutSeconds: 30 },
+  { document: 'orders/{orderId}', secrets: [uniSmsKey], timeoutSeconds: 30 },
   async (event) => {
     const orderId = event.params['orderId'];
     const before  = event.data?.before.data() as Record<string, unknown> | undefined;
@@ -63,8 +64,7 @@ export const onOrderStatusWrite = onDocumentUpdated(
 // 1 stamp per gallon for Refill and New Gallon orders only. Idempotent via
 // stampsAwarded field. Reward redemption orders earn 0 stamps.
 export const awardStampsForOrder = onDocumentUpdated(
-  { document: 'orders/{orderId}', region: 'asia-southeast1',
-    maxInstances: 10, timeoutSeconds: 60 },
+  { document: 'orders/{orderId}', timeoutSeconds: 60 },
   async (event) => {
     const orderId = event.params['orderId'];
     const after   = event.data?.after.data() as Record<string, unknown> | undefined;
@@ -113,7 +113,7 @@ export const awardStampsForOrder = onDocumentUpdated(
 
 // ── Manual callable: send SMS ─────────────────────────────────────────────────
 export const notifyCustomerSms = onCall(
-  { secrets: [uniSmsKey], region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { secrets: [uniSmsKey], timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -169,7 +169,7 @@ export const notifyCustomerSms = onCall(
 
 // ── Callable: fetch UniSMS credit balance ────────────────────────────────────
 export const getSmsCredits = onCall(
-  { secrets: [uniSmsKey], region: 'asia-southeast1', maxInstances: 3, timeoutSeconds: 15 },
+  { secrets: [uniSmsKey], timeoutSeconds: 15 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -188,7 +188,7 @@ export const getSmsCredits = onCall(
 
 // ── Admin: set temporary password ─────────────────────────────────────────────
 export const setTemporaryPassword = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -283,7 +283,7 @@ export const setTemporaryPassword = onCall(
 // Reads stamp cost SERVER-SIDE from config/rewards — ignores any client-sent cost.
 // Deducts from stamps (not points). Writes to stampLog (not pointsLog).
 export const redeemRewardOrder = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
@@ -397,165 +397,6 @@ export const redeemRewardOrder = onCall(
   },
 );
 
-// ── Stamp migration helpers ───────────────────────────────────────────────────
-
-type MigrationRow = {
-  uid:      string;
-  name:     string;
-  earned:   number;
-  deducted: number;
-  final:    number;
-  orderIds: string[];
-};
-
-async function computeMigrationPlan(
-  db: ReturnType<typeof getFirestore>,
-): Promise<MigrationRow[]> {
-  const rewardsSnap = await db.doc('config/rewards').get();
-  const rewardsData = rewardsSnap.exists ? (rewardsSnap.data() ?? {}) : {};
-  const costs: Record<string, number> = {};
-  for (const [item, key] of Object.entries(REWARD_STAMP_KEY)) {
-    costs[item] = (rewardsData[key] as number | undefined) ?? DEFAULT_STAMP_COSTS[key] ?? 0;
-  }
-
-  const custSnap = await db.collection('customers').get();
-  const plan: MigrationRow[] = [];
-
-  for (const custDoc of custSnap.docs) {
-    const uid      = custDoc.id;
-    const custData = custDoc.data();
-
-    const ordSnap = await db.collection('orders')
-      .where('customerId', '==', uid)
-      .where('paymentStatus', '==', 'Paid')
-      .get();
-
-    let earned = 0;
-    const orderIds: string[] = [];
-    for (const ord of ordSnap.docs) {
-      const o = ord.data();
-      if (o['stampsAwarded'] === true) continue;
-      if (o['isRewardRedemption'] === true) continue;
-      if (!['Delivered', 'Picked Up', 'Completed'].includes(o['status'] as string ?? '')) continue;
-      if (!['Refill', 'New Gallon'].includes(o['orderCategory'] as string ?? '')) continue;
-      earned += (o['quantity'] as number | undefined) ?? 1;
-      orderIds.push(ord.id);
-    }
-
-    const logSnap = await db.collection('customers').doc(uid)
-      .collection('pointsLog')
-      .where('type', '==', 'redeemed')
-      .get();
-
-    let deducted = 0;
-    for (const entry of logSnap.docs) {
-      const item = entry.data()['rewardItem'] as string | undefined;
-      if (item && costs[item] !== undefined) {
-        deducted += costs[item];
-      }
-    }
-
-    const final = Math.max(0, earned - deducted);
-
-    if (earned > 0 || deducted > 0) {
-      plan.push({
-        uid,
-        name: (custData['fullName'] as string) ?? uid,
-        earned,
-        deducted,
-        final,
-        orderIds,
-      });
-    }
-  }
-
-  return plan;
-}
-
-// ── Admin callable: dry-run stamp migration ───────────────────────────────────
-// Returns per-customer report without writing anything.
-export const stampMigrationDryRun = onCall(
-  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
-  async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
-    const db = getFirestore();
-    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
-    if (callerSnap.data()?.['role'] !== 'admin') {
-      throw new HttpsError('permission-denied', 'Admin only.');
-    }
-
-    const plan = await computeMigrationPlan(db);
-    return {
-      dryRun: true,
-      count:  plan.length,
-      report: plan.map(({ uid, name, earned, deducted, final }) =>
-        ({ uid, name, earned, deducted, final })),
-    };
-  },
-);
-
-// ── Admin callable: run stamp migration ──────────────────────────────────────
-// Applies the plan: sets stamps, marks orders stampsAwarded, writes stampLog.
-// Idempotent — orders already marked stampsAwarded are skipped.
-export const stampMigrationRun = onCall(
-  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
-  async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
-    const db = getFirestore();
-    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
-    if (callerSnap.data()?.['role'] !== 'admin') {
-      throw new HttpsError('permission-denied', 'Admin only.');
-    }
-
-    const plan = await computeMigrationPlan(db);
-
-    const BATCH_SIZE = 400;
-    let batch = db.batch();
-    let ops   = 0;
-
-    const flushIfNeeded = async () => {
-      if (ops >= BATCH_SIZE) {
-        await batch.commit();
-        batch = db.batch();
-        ops   = 0;
-      }
-    };
-
-    for (const { uid, earned, deducted, final, orderIds } of plan) {
-      const custRef = db.collection('customers').doc(uid);
-
-      batch.update(custRef, { stamps: FieldValue.increment(final), updatedAt: FieldValue.serverTimestamp() });
-      ops++;
-      await flushIfNeeded();
-
-      batch.set(custRef.collection('stampLog').doc(), {
-        type:    'migration',
-        stamps:  final,
-        balance: final,
-        note:    `Migration: ${earned} earned, ${deducted} deducted`,
-        at:      FieldValue.serverTimestamp(),
-      });
-      ops++;
-      await flushIfNeeded();
-
-      for (const ordId of orderIds) {
-        batch.update(db.collection('orders').doc(ordId), { stampsAwarded: true });
-        ops++;
-        await flushIfNeeded();
-      }
-    }
-    if (ops > 0) await batch.commit();
-
-    logger.info('stampMigrationRun: complete', { customersUpdated: plan.length });
-    return {
-      success:          true,
-      customersUpdated: plan.length,
-      report: plan.map(({ uid, name, earned, deducted, final }) =>
-        ({ uid, name, earned, deducted, final })),
-    };
-  },
-);
-
 // ── Admin callable: reconcile stamp balances ─────────────────────────────────
 // Recomputes each customer's correct balance from their stampLog and optionally
 // writes it back. Idempotent — a second dry run shows no differences.
@@ -569,7 +410,7 @@ type ReconcileRow = {
 };
 
 export const reconcileStampBalances = onCall(
-  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
     const db = getFirestore();
@@ -642,8 +483,7 @@ export const reconcileStampBalances = onCall(
 const UNPAID_COMPLETED = ['Delivered', 'Picked Up', 'Completed'];
 
 export const recomputeUnpaidBalance = onDocumentWritten(
-  { document: 'orders/{orderId}', region: 'asia-southeast1',
-    maxInstances: 20, timeoutSeconds: 30 },
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
   async (event) => {
     const after  = event.data?.after?.data()  as Record<string, unknown> | undefined;
     const before = event.data?.before?.data() as Record<string, unknown> | undefined;
@@ -715,7 +555,7 @@ export const recomputeUnpaidBalance = onDocumentWritten(
 
 // ── Auto-confirm order received after 24 h ────────────────────────────────────
 export const autoConfirmOrderReceived = onSchedule(
-  { schedule: 'every 60 minutes', region: 'asia-southeast1', timeoutSeconds: 120 },
+  { schedule: 'every 60 minutes', timeoutSeconds: 120 },
   async () => {
     const db        = getFirestore();
     const cutoff    = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -801,7 +641,7 @@ async function recomputeBalances(
 
 // ── createHousehold(name) ─────────────────────────────────────────────────────
 export const createHousehold = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -848,7 +688,7 @@ export const createHousehold = onCall(
 
 // ── renameHousehold(name) ─────────────────────────────────────────────────────
 export const renameHousehold = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -891,7 +731,7 @@ export const renameHousehold = onCall(
 
 // ── createInvite() → { token, link } ─────────────────────────────────────────
 export const createInvite = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -938,7 +778,7 @@ export const createInvite = onCall(
 
 // ── revokeInvite(token) ───────────────────────────────────────────────────────
 export const revokeInvite = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -970,7 +810,7 @@ export const revokeInvite = onCall(
 
 // ── requestJoin(token, name, contact) ────────────────────────────────────────
 export const requestJoin = onCall(
-  { region: 'asia-southeast1', maxInstances: 10, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -1028,7 +868,7 @@ export const requestJoin = onCall(
 
 // ── approveMember(uid) ────────────────────────────────────────────────────────
 export const approveMember = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -1092,7 +932,7 @@ export const approveMember = onCall(
 
 // ── declineMember(uid) ────────────────────────────────────────────────────────
 export const declineMember = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -1122,7 +962,7 @@ export const declineMember = onCall(
 
 // ── removeMember(uid) ─────────────────────────────────────────────────────────
 export const removeMember = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -1179,7 +1019,7 @@ export const removeMember = onCall(
 
 // ── leaveHousehold() ──────────────────────────────────────────────────────────
 export const leaveHousehold = onCall(
-  { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
+  { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -1261,8 +1101,7 @@ function gallonLocationForStatus(status: string): string {
 // Detects conflicts when a new order claims gallons already held by another
 // active order, and writes gallonConflict/conflictGallons/conflictWith back.
 export const syncGallonLocations = onDocumentWritten(
-  { document: 'orders/{orderId}', region: 'asia-southeast1',
-    maxInstances: 10, timeoutSeconds: 60 },
+  { document: 'orders/{orderId}', timeoutSeconds: 60 },
   async (event) => {
     const orderId = event.params['orderId'];
     const db      = getFirestore();
@@ -1355,7 +1194,7 @@ export const syncGallonLocations = onDocumentWritten(
 // the owning customer's current householdId. dryRun=true (default) reports
 // the count without writing.
 export const backfillGallonHouseholds = onCall(
-  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
