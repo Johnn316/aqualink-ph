@@ -534,6 +534,13 @@ function isDebtOrder(d: Record<string, unknown>): boolean {
     UNPAID_COMPLETED.includes((d['status'] as string | undefined) ?? '');
 }
 
+// What is still owed on an order: amount minus any partial payments so far.
+function debtAmount(d: Record<string, unknown>): number {
+  const amount = (d['amount'] as number | undefined) ?? 0;
+  const paid   = (d['amountPaid'] as number | undefined) ?? 0;
+  return Math.max(0, amount - paid);
+}
+
 function sumDebt(docs: QueryDocumentSnapshot[]): { count: number; balance: number } {
   let count = 0;
   let balance = 0;
@@ -541,7 +548,7 @@ function sumDebt(docs: QueryDocumentSnapshot[]): { count: number; balance: numbe
     const d = doc.data();
     if (!isDebtOrder(d)) continue;
     count++;
-    balance += (d['amount'] as number | undefined) ?? 0;
+    balance += debtAmount(d);
   }
   return { count, balance };
 }
@@ -557,7 +564,8 @@ export const recomputeUnpaidBalance = onDocumentWritten(
 
     // Only recompute when payment or status changed — reduces fan-out on SMS-only updates.
     const statusChanged  = before?.['status']        !== after?.['status'];
-    const paymentChanged = before?.['paymentStatus'] !== after?.['paymentStatus'];
+    const paymentChanged = before?.['paymentStatus'] !== after?.['paymentStatus'] ||
+      before?.['amountPaid'] !== after?.['amountPaid'];
     const isDelete       = !after;
     if (!statusChanged && !paymentChanged && !isDelete) return;
 
@@ -1711,7 +1719,7 @@ export const recomputeAllBalances = onCall(
         historicalAmount += (d['amount'] as number | undefined) ?? 0;
       }
       if (!isDebtOrder(d)) continue;
-      const amt = (d['amount'] as number | undefined) ?? 0;
+      const amt = debtAmount(d);
       const cid = (d['customerId'] as string | undefined) ?? '';
       const hid = (d['householdId'] as string | undefined) ?? '';
       if (cid) {

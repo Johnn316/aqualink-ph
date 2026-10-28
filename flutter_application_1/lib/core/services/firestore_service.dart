@@ -603,7 +603,21 @@ class FirestoreService {
           throw Exception('stale');
         }
       }
+      final d0 = snap.data() as Map<String, dynamic>;
+      final paidSoFar = (d0['amountPaid'] as num? ?? 0).toDouble();
+      final amount0   = (d0['amount']     as num? ?? 0).toDouble();
       final orderUpdate = <String, Object?>{
+        // A partly-paid order: record the remainder as its own payment so
+        // the ledger counts only what was received today.
+        if (paidSoFar > 0) ...{
+          'amountPaid': amount0,
+          'payments': FieldValue.arrayUnion([{
+            'amount': amount0 - paidSoFar,
+            'method': paymentMethod ?? d0['paymentMethod'] ?? 'Cash',
+            'kind': 'payment', 'at': Timestamp.now(),
+            'by': byUid, 'byName': byName,
+          }]),
+        },
         'status':        status,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -1297,34 +1311,59 @@ class FirestoreService {
     required String byUid,
     required String byName,
     String? gcashRefNumber,
+    /// Partial payment: the amount received, applied oldest order first.
+    /// null = pay every selected order in full.
+    double? amountReceived,
   }) async {
     await _db.runTransaction((tx) async {
       final refs  = orderIds.map((id) => orders.doc(id)).toList();
       final snaps = await Future.wait(refs.map((r) => tx.get(r)));
-      for (int i = 0; i < orderIds.length; i++) {
+      final idx = List.generate(orderIds.length, (i) => i)
+        ..sort((a, b) {
+          final da = (snaps[a].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
+          final db = (snaps[b].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
+          return (da?.millisecondsSinceEpoch ?? 0).compareTo(db?.millisecondsSinceEpoch ?? 0);
+        });
+      var budget = amountReceived ?? double.infinity;
+      for (final i in idx) {
         final data = snaps[i].data() as Map<String, dynamic>? ?? {};
         if ((data['paymentStatus'] as String? ?? '') != 'Unpaid') {
           throw Exception(
               'Order ${orderIds[i]} was already paid — refresh and try again.');
         }
+        if (budget <= 0) break;
+        final amount    = (data['amount']     as num? ?? 0).toDouble();
+        final paidSoFar = (data['amountPaid'] as num? ?? 0).toDouble();
+        final remaining = (amount - paidSoFar).clamp(0.0, double.infinity);
+        final pay       = budget >= remaining ? remaining : budget;
+        budget -= pay;
+        final full = pay >= remaining;
         final update = <String, dynamic>{
-          'paymentStatus':  'Paid',
-          'paidBy':         byUid,
-          'paidByName':     byName,
-          'paidAt':         FieldValue.serverTimestamp(),
-          'paymentMethod':  paymentMethod,
-          'collectedLater': true,
-          'updatedAt':      FieldValue.serverTimestamp(),
+          'amountPaid':    paidSoFar + pay,
+          'payments':      FieldValue.arrayUnion([{
+            'amount': pay, 'method': paymentMethod, 'kind': 'payment',
+            'at': Timestamp.now(), 'by': byUid, 'byName': byName,
+          }]),
+          'updatedAt':     FieldValue.serverTimestamp(),
+          if (full) ...{
+            'paymentStatus':  'Paid',
+            'paidBy':         byUid,
+            'paidByName':     byName,
+            'paidAt':         FieldValue.serverTimestamp(),
+            'paymentMethod':  paymentMethod,
+            'collectedLater': true,
+          },
         };
         if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
           update['gcashRefNumber'] = gcashRefNumber;
         }
         tx.update(refs[i], update);
         tx.set(refs[i].collection('paymentLog').doc(), {
-          'status': 'Paid',
+          'status': full ? 'Paid' : 'Partial',
+          'amount': pay,
           'by':     byUid,
           'byName': byName,
-          'note':   'Collected later',
+          'note':   full ? 'Collected later' : 'Partial payment',
           'at':     FieldValue.serverTimestamp(),
         });
       }

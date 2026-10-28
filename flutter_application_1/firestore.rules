@@ -93,6 +93,23 @@ service cloud.firestore {
             : d.type != 'Delivery');
     }
 
+    // Partial payments (staff/admin): amountPaid is a number in [0, amount],
+    // an order can only be Paid once amountPaid covers the amount (when the
+    // field is used at all), and the payments[] ledger is append-only.
+    function isValidPaymentChange() {
+      let after  = request.resource.data;
+      let before = resource.data;
+      return (!('amountPaid' in after) ||
+               (after.amountPaid is number &&
+                after.amountPaid >= 0 &&
+                after.amountPaid <= after.amount + 0.005 &&
+                (after.paymentStatus != 'Paid' ||
+                 after.amountPaid >= after.amount - 0.005))) &&
+             (!('payments' in after) ||
+               (after.payments is list &&
+                after.payments.hasAll(before.get('payments', []))));
+    }
+
     // Validates that the order amount equals qty × official unit price (±0.005
     // to absorb floating-point rounding in the client).
     function isValidOrderAmount(qty, amount, category) {
@@ -291,7 +308,10 @@ service cloud.firestore {
             get(/databases/$(database)/documents/customers/$(request.auth.uid))
               .data.get('householdId', '')) &&
          // CF-only conflict fields must not be set by the client.
-         !request.resource.data.keys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']))
+         !request.resource.data.keys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']) &&
+         // Money movements are recorded by staff only.
+         !request.resource.data.keys().hasAny(['amountPaid', 'payments', 'refund', 'refundStatus',
+             'changeGiven', 'overpaymentStatus', 'paidAt', 'paidBy', 'paidByName']))
       );
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
@@ -302,6 +322,8 @@ service cloud.firestore {
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryRestored', 'stampsRefunded', 'inventoryDeducted']) &&
                         // gallonConflict/conflictGallons/conflictWith are CF-only (syncGallonLocations).
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']) &&
+                        // amountPaid / payments[] (partial payments, GCash adjustments).
+                        isValidPaymentChange() &&
                         // Staff may only set handledBy to their own uid.
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
                           request.resource.data.handledBy == request.auth.uid)) ||

@@ -7,7 +7,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
@@ -603,28 +607,10 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
             // ── Unpaid balance banner ──────────────────────────────────
             if (_unpaidBalance > 0) ...[
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.08),
-                  border: Border.all(
-                      color: AppColors.danger.withValues(alpha: 0.3)),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(children: [
-                  Icon(Icons.account_balance_wallet_outlined,
-                      size: 16, color: AppColors.danger),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(
-                    'Unpaid balance: ₱${_unpaidBalance.toStringAsFixed(0)} '
-                    '($_unpaidCount order${_unpaidCount == 1 ? '' : 's'}). '
-                    'Please visit the station to settle.',
-                    style: AppTextStyles.bodySmall
-                        .copyWith(color: AppColors.danger),
-                  )),
-                ]),
+              _RemainingBalanceCard(
+                balance: _unpaidBalance,
+                count:   _unpaidCount,
+                customerId: AuthService.currentUser?.uid ?? '',
               ),
               const SizedBox(height: 12),
             ],
@@ -1392,5 +1378,102 @@ class _MembersListState extends State<_MembersList> {
         ]),
       );
     }).toList());
+  }
+}
+
+/// "Remaining balance ₱X" with a per-order breakdown (amount, paid so far,
+/// remaining). The total comes from customers/{uid}.unpaidBalance, which the
+/// server keeps as the sum of amount − amountPaid over debt orders.
+class _RemainingBalanceCard extends StatefulWidget {
+  final double balance;
+  final int count;
+  final String customerId;
+  const _RemainingBalanceCard({
+    required this.balance, required this.count, required this.customerId,
+  });
+
+  @override
+  State<_RemainingBalanceCard> createState() => _RemainingBalanceCardState();
+}
+
+class _RemainingBalanceCardState extends State<_RemainingBalanceCard> {
+  bool _open = false;
+  late final Stream<QuerySnapshot> _stream =
+      FirestoreService.streamUnpaidOrders(widget.customerId);
+
+  String _date(DateTime? d) => d == null ? '—' : '${d.month}/${d.day}/${d.year}';
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppColors.danger.withValues(alpha: 0.08),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          onTap: () => setState(() => _open = !_open),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(children: [
+                Icon(Icons.account_balance_wallet_outlined,
+                    size: 16, color: AppColors.danger),
+                const SizedBox(width: 10),
+                Expanded(child: Text(
+                  'Remaining balance ${pesoFmt(widget.balance)} '
+                  '(${widget.count} order${widget.count == 1 ? '' : 's'}). '
+                  'Please visit the station to settle.',
+                  style: AppTextStyles.bodySmall.copyWith(color: AppColors.danger),
+                )),
+                Icon(_open ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                    size: 18, color: AppColors.danger),
+              ]),
+            ),
+          ),
+        ),
+        if (_open)
+          StreamBuilder<QuerySnapshot>(
+            stream: _stream,
+            builder: (context, snap) {
+              if (!snap.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Center(child: SizedBox(width: 16, height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2))),
+                );
+              }
+              final list = snap.data!.docs
+                  .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+                  .where(isDebt)
+                  .toList()
+                ..sort((a, b) => (a.createdAt ?? DateTime(0)).compareTo(b.createdAt ?? DateTime(0)));
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                child: Column(children: [
+                  for (final o in list)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: Text(
+                          '${o.displayId} · ${_date(o.createdAt)} · ${o.categoryLabel} ×${o.quantity}'
+                          '${o.amountPaid > 0 ? '\n${pesoFmt(o.amount)} − paid ${pesoFmt(o.amountPaid)}' : ''}',
+                          style: AppTextStyles.labelMd.copyWith(color: AppColors.text2),
+                        )),
+                        const SizedBox(width: 8),
+                        Text(pesoFmt(o.balanceDue),
+                            style: AppTextStyles.labelMd.copyWith(
+                                color: AppColors.danger, fontWeight: FontWeight.w700)),
+                      ]),
+                    ),
+                ]),
+              );
+            },
+          ),
+      ]),
+    );
   }
 }

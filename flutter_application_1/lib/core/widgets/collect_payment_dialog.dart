@@ -130,20 +130,34 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   final   _tenderCtrl    = TextEditingController();
   final   _gcashRefCtrl  = TextEditingController();
   double  _cashTendered  = 0;
+  // Partial payment: staff record what the customer could pay now; the
+  // orders stay Unpaid until the balance is cleared.
+  bool    _partial       = false;
+  final   _partialCtrl   = TextEditingController();
+  double  _partialAmt    = 0;
   bool    _saving        = false;
   String? _error;
 
   double get _selectedTotal => [
     for (int i = 0; i < widget.orders.length; i++)
-      if (_selected[i]) widget.orders[i].amount,
+      if (_selected[i]) widget.orders[i].balanceDue,
   ].fold(0.0, (a, b) => a + b);
+
+  String? _partialErr(double total) {
+    if (!_partial) return null;
+    if (_partialAmt <= 0) return 'Enter the amount received.';
+    if (_partialAmt >= total) {
+      return 'That covers the full balance — turn off Partial payment.';
+    }
+    return null;
+  }
 
   bool get _isGcash => _paymentMethod == 'GCash';
 
   bool _isRefValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
 
   String? _tErr(double total) {
-    if (_isGcash) return null;
+    if (_isGcash || _partial) return null;
     return tenderError(_cashTendered, total, FirestoreService.pricingNotifier.value);
   }
 
@@ -155,11 +169,16 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
       final raw = _tenderCtrl.text.replaceAll(',', '');
       setState(() => _cashTendered = double.tryParse(raw) ?? 0);
     });
+    _partialCtrl.addListener(() {
+      final raw = _partialCtrl.text.replaceAll(',', '');
+      setState(() => _partialAmt = double.tryParse(raw) ?? 0);
+    });
   }
 
   @override
   void dispose() {
     _tenderCtrl.dispose();
+    _partialCtrl.dispose();
     _gcashRefCtrl.dispose();
     super.dispose();
   }
@@ -187,6 +206,11 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
       setState(() { _saving = false; _error = tErrMsg; });
       return;
     }
+    final pErrMsg = _partialErr(total);
+    if (pErrMsg != null) {
+      setState(() { _saving = false; _error = pErrMsg; });
+      return;
+    }
 
     final uid  = AuthService.currentUser?.uid ?? '';
     final name = await AuthService.getDisplayName() ?? '';
@@ -202,12 +226,16 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
         byUid:          uid,
         byName:         name,
         gcashRefNumber: _isGcash ? _gcashRefCtrl.text.trim() : null,
+        amountReceived: _partial ? _partialAmt : null,
       );
       if (mounted) {
         nav.pop();
         msg.showSnackBar(SnackBar(
-          content: Text('Payment collected for ${selectedIds.length} '
-              '${selectedIds.length == 1 ? 'order' : 'orders'}.'),
+          content: Text(_partial
+              ? 'Partial payment ${pesoFmt(_partialAmt)} recorded. '
+                'Remaining balance ${pesoFmt(total - _partialAmt)}.'
+              : 'Payment collected for ${selectedIds.length} '
+                '${selectedIds.length == 1 ? 'order' : 'orders'}.'),
           backgroundColor: AppColors.accent2,
         ));
       }
@@ -219,13 +247,15 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   @override
   Widget build(BuildContext context) {
     final total  = _selectedTotal;
-    final change = (!_isGcash && _cashTendered > 0 && _cashTendered >= total)
+    final change = (!_isGcash && !_partial && _cashTendered > 0 && _cashTendered >= total)
         ? _cashTendered - total
         : null;
     final tErrMsg = _tErr(total);
+    final pErrMsg = _partialErr(total);
     final canPay  = !_saving && _selected.contains(true) && total > 0 &&
         (_isGcash ? _isRefValid(_gcashRefCtrl.text)
-                  : tErrMsg == null && _cashTendered >= total);
+                  : _partial || (tErrMsg == null && _cashTendered >= total)) &&
+        (!_partial || pErrMsg == null);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
@@ -281,14 +311,16 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
                 style: const TextStyle(fontSize: 13),
               ),
               subtitle: Text(
-                o.address.length > 30
-                    ? '${o.address.substring(0, 30)}…'
-                    : o.address,
+                o.amountPaid > 0
+                    ? '${pesoFmt(o.amountPaid)} of ${pesoFmt(o.amount)} paid'
+                    : o.address.length > 30
+                        ? '${o.address.substring(0, 30)}…'
+                        : o.address,
                 style:
                     TextStyle(fontSize: 11, color: AppColors.muted),
               ),
               secondary: Text(
-                pesoFmt(o.amount),
+                pesoFmt(o.balanceDue),
                 style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -337,10 +369,56 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
             ]),
           ),
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 4),
+
+          // ── Partial payment ──────────────────────────────────────────────
+          SwitchListTile(
+            value: _partial,
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            title: const Text('Partial payment',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            subtitle: Text(
+                'Order stays Unpaid until the balance is paid. '
+                'Stamps are given only when fully paid.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+            onChanged: _saving ? null : (v) => setState(() {
+              _partial = v;
+              _error = null;
+              if (!v) _partialCtrl.clear();
+            }),
+          ),
+          if (_partial) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: TextField(
+                controller: _partialCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [const TenderInputFormatter()],
+                decoration: InputDecoration(
+                  labelText: 'Amount received now',
+                  hintText: '0',
+                  prefixText: '₱',
+                  helperText: pErrMsg ?? (_partialAmt > 0
+                      ? 'Remaining balance: ${pesoFmt(total - _partialAmt)}'
+                      : null),
+                  helperStyle: TextStyle(fontSize: 12,
+                      color: pErrMsg != null && _partialAmt > 0
+                          ? AppColors.danger : AppColors.muted),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 12),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          const SizedBox(height: 8),
 
           // ── Cash: tender + change ─────────────────────────────────────────
-          if (!_isGcash) ...[
+          if (!_isGcash && !_partial) ...[
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
               child: TextField(
@@ -486,7 +564,7 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
                 label: Text(
                   _saving
                       ? 'Processing…'
-                      : 'Confirm Payment ${pesoFmt(total)}',
+                      : 'Confirm Payment ${pesoFmt(_partial ? _partialAmt : total)}',
                   style: const TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 13),

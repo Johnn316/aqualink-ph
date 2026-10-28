@@ -702,6 +702,58 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     assert.strictEqual(code, 'permission-denied');
     assert.strictEqual(await invAvailable(), before, 'stock untouched when the order is refused');
   });
+
+  // ── Item 7: partial payment ──
+  let pOrder = '';
+  it('partial ₱100 of ₱250 → stays Unpaid, balance ₱150, no stamps', async () => {
+    pOrder = await appPlaceNewGallon(M, { qty: 1 });
+    await appStatusTx(staff, pOrder, 'Confirmed', 'Pending');
+    await appStatusTx(staff, pOrder, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, pOrder, 'In Transit', 'Refilling');
+    await appDeliverPayLater(staff, pOrder, 'Delivered', 'In Transit');
+    await waitFor('M debt 250', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 250;
+    });
+    const st0 = await stamps('e2e-m');
+    await appCollectPayment(staff, [pOrder], 'Cash', 100);
+    await waitFor('M balance 150', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 150;
+    });
+    const o = await data(`orders/${pOrder}`);
+    assert.strictEqual(o['paymentStatus'], 'Unpaid');
+    assert.strictEqual(o['amountPaid'], 100);
+    assert.strictEqual(o['payments'].length, 1);
+    await settle(() => stamps('e2e-m'));
+    assert.strictEqual(await stamps('e2e-m'), st0, 'no stamps while partly paid');
+    results['l.partialOrder'] = pOrder;
+  });
+  it('credit limit uses the remaining balance (₱150 < ₱200 → may order)', async () => {
+    await admin.doc('config/credit').set({ enabled: true, maxUnpaidAmount: 200 });
+    try {
+      const id = await appPlaceRefill(M, ['g-m2'], 'l-credit-ok-01');
+      await appCustomerCancel(M, id);
+      await settle(() => data('gallons/g-m2'));
+    } finally {
+      await admin.doc('config/credit').set({ enabled: false, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    }
+  });
+  it('rules refuse marking it Paid while ₱150 is still owed', async () => {
+    const code = await errorCode(updateDoc(doc(staff.db, 'orders', pOrder), { paymentStatus: 'Paid' }));
+    assert.strictEqual(code, 'permission-denied');
+  });
+  it('paying the ₱150 remainder → Paid, stamps once, balance 0', async () => {
+    const st0 = await stamps('e2e-m');
+    await appCollectPayment(staff, [pOrder], 'GCash');
+    await waitFor('M balance 0', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 0 && b === 0;
+    });
+    await waitFor('stamps when fully paid', async () => (await stamps('e2e-m')) === st0 + 1);
+    const o = await data(`orders/${pOrder}`);
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['amountPaid'], 250);
+    assert.deepStrictEqual(o['payments'].map((p: { amount: number; method: string }) =>
+      [p.amount, p.method]), [[100, 'Cash'], [150, 'GCash']]);
+  });
 });
 
 // ═════════════════════════════════════════════════════════════════════════

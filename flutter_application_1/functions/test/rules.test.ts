@@ -19,7 +19,7 @@ import * as path from 'path';
 import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
          collection, addDoc, query, where,
-         serverTimestamp, Timestamp, writeBatch,
+         serverTimestamp, Timestamp, writeBatch, arrayUnion,
          runTransaction, deleteField } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
@@ -3951,5 +3951,51 @@ describe('reward orders — server-only', () => {
     const db = asStaff().firestore();
     await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { stampsRefunded: true }));
     await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { inventoryDeducted: true }));
+  });
+});
+
+describe('partial payments — amountPaid / payments[]', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'pp-1'), {
+        customerId: UID.cust, orderCategory: 'New Gallon', status: 'Delivered',
+        paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 250, quantity: 1,
+        isHistorical: false,
+      });
+    });
+  });
+  const ref = () => doc(asStaff().firestore(), 'orders', 'pp-1');
+  const entry = (amount: number) => ({
+    amount, method: 'Cash', kind: 'payment', at: Timestamp.now(), by: UID.staff, byName: 'Staff',
+  });
+
+  it('allow: staff records ₱100 of ₱250 — order stays Unpaid', async () => {
+    await assertSucceeds(updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) }));
+  });
+  it('deny: staff marks Paid while amountPaid < amount', async () => {
+    await assertFails(updateDoc(ref(), {
+      amountPaid: 100, payments: arrayUnion(entry(100)), paymentStatus: 'Paid' }));
+  });
+  it('allow: staff pays the remainder and marks Paid', async () => {
+    await updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) });
+    await assertSucceeds(updateDoc(ref(), {
+      amountPaid: 250, payments: arrayUnion(entry(150)), paymentStatus: 'Paid' }));
+  });
+  it('deny: amountPaid above the amount or negative or non-number', async () => {
+    await assertFails(updateDoc(ref(), { amountPaid: 300 }));
+    await assertFails(updateDoc(ref(), { amountPaid: -1 }));
+    await assertFails(updateDoc(ref(), { amountPaid: '100' }));
+  });
+  it('deny: removing or rewriting earlier payment entries (append-only)', async () => {
+    await updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) });
+    await assertFails(updateDoc(ref(), { payments: [] }));
+    await assertFails(updateDoc(ref(), { payments: [entry(1)] }));
+  });
+  it('deny: customer creates an order with amountPaid / payments / paidAt', async () => {
+    const db = asCust().firestore();
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), amountPaid: 250 }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), payments: [entry(250)] }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), paidAt: Timestamp.now() }));
   });
 });

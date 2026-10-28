@@ -219,4 +219,40 @@ void main() {
       expect(LedgerCalc.historyLabel(true), 'Includes logbook history');
     });
   });
+
+  group('partial payments', () {
+    // ₱250 delivered Oct 15; ₱100 cash Oct 15, ₱150 GCash Oct 16.
+    OrderModel partial({bool second = false}) => OrderModel(
+      id: 'p1', customerId: 'cust-1', customerName: 'C', customerContact: '',
+      address: '', quantity: 1, amount: 250, orderCategory: 'New Gallon',
+      type: 'Delivery', paymentMethod: second ? 'GCash' : 'Cash',
+      paymentStatus: second ? 'Paid' : 'Unpaid', status: 'Delivered',
+      createdAt: d(10, 15, 8), paidAt: second ? d(10, 16, 9) : null,
+      amountPaid: second ? 250 : 100,
+      payments: [
+        OrderPayment(amount: 100, method: 'Cash', kind: 'payment', at: d(10, 15, 10)),
+        if (second)
+          OrderPayment(amount: 150, method: 'GCash', kind: 'payment', at: d(10, 16, 9)),
+      ],
+    );
+    test('partly paid: balanceDue is the remainder and still debt', () {
+      final o = partial();
+      expect(o.balanceDue, 150);
+      expect(isDebt(o), isTrue);
+      expect(paymentLabel(o), 'Partly paid');
+      final r = LedgerCalc.dayRange(d(10, 15));
+      final t = LedgerCalc.compute(orders: [o], start: r.$1, end: r.$2, includeHistorical: false);
+      expect([t.sales, t.collected, t.collectedCash, t.unpaid], [250, 100, 100, 150]);
+    });
+    test('each payment counts on its own day, never twice', () {
+      final o = partial(second: true);
+      final a = LedgerCalc.dayRange(d(10, 15));
+      final b = LedgerCalc.dayRange(d(10, 16));
+      final t1 = LedgerCalc.compute(orders: [o], start: a.$1, end: a.$2, includeHistorical: false);
+      final t2 = LedgerCalc.compute(orders: [o], start: b.$1, end: b.$2, includeHistorical: false);
+      expect([t1.collected, t1.collectedCash], [100, 100]);
+      expect([t2.collected, t2.collectedGCash, t2.unpaid], [150, 150, 0]);
+      expect(o.balanceDue, 0);
+    });
+  });
 }
