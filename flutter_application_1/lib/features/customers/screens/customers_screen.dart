@@ -1787,7 +1787,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
         } catch (_) {}
       }
     } catch (e) {
-      errorMsg = e.toString().replaceFirst('Exception: ', '');
+      errorMsg = friendlyError(e);
     } finally {
       if (mounted) setState(() => _seederRunning = false);
     }

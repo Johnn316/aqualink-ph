@@ -1,7 +1,6 @@
 ﻿import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/constants/rewards_catalog.dart';
@@ -565,9 +564,7 @@ class _RedeemSheetState extends State<_RedeemSheet> {
     } catch (e) {
       if (mounted) {
         setState(() => _redeeming = false);
-        final msg = e is FirebaseFunctionsException
-            ? (e.message ?? 'Redemption failed. Please try again.')
-            : friendlyError(e);
+        final msg = friendlyError(e);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(msg),
           backgroundColor: AppColors.danger,

@@ -5,6 +5,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class AdminSmsSettingsScreen extends StatefulWidget {
   const AdminSmsSettingsScreen({super.key});
@@ -133,7 +134,7 @@ class _AdminSmsSettingsScreenState extends State<AdminSmsSettingsScreen> {
       if (mounted) setState(() => _saving = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Save failed: $e')),
+          SnackBar(content: Text('Save failed: ${friendlyError(e)}')),
         );
       }
     }

@@ -172,7 +172,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     } on FirebaseFunctionsException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(e.message ?? 'Error: $fn failed.'),
+          content: Text(friendlyError(e)),
           backgroundColor: AppColors.danger,
         ));
       }
@@ -377,7 +377,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       }
     } catch (e) {
       if (mounted) {
-        if (e.toString().contains('__phone_taken__')) {
+        // Thrown inside a transaction — boxed on web, so unwrap first.
+        if (unwrapError(e).toString().contains('__phone_taken__')) {
           setState(() => _error =
               'This number is already registered to another account.');
         } else {
@@ -410,7 +411,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       if (mounted) {
         setState(() {
           _resending = false;
-          _resendMsg = e.message ?? 'Failed to send — try again later.';
+          _resendMsg = friendlyError(e);
         });
       }
     } catch (e) {
@@ -1047,7 +1048,7 @@ class _HouseholdCardState extends State<_HouseholdCard> {
     } on FirebaseFunctionsException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(e.message ?? 'Failed to create invite link.'),
+          content: Text(friendlyError(e)),
           backgroundColor: AppColors.danger,
         ));
       }

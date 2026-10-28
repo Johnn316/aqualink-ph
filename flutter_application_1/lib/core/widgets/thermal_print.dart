@@ -3,6 +3,7 @@ import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 @JS('printReceiptHtml')
 external void _jsThermalPrintHtml(String html);
@@ -158,7 +159,7 @@ class _ThermalReceiptDialogState extends State<_ThermalReceiptDialog> {
         if (mounted) Navigator.pop(context);
       }
     } catch (e) {
-      if (mounted) setState(() { _error = 'Error: $e'; });
+      if (mounted) setState(() { _error = 'Error: ${friendlyError(e)}'; });
     } finally {
       if (mounted) setState(() => _busy = false);
     }

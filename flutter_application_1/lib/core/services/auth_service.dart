@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/ph_phone.dart';
@@ -239,16 +240,9 @@ class AuthService {
     }
   }
 
-  // Flutter Web boxes Dart exceptions thrown from JS Promise callbacks as
-  // "Dart exception thrown from converted Future: Exception: <original>".
-  // Strip the wrapper so banners show the real cause.
-  static String _unwrapWebError(Object e) {
-    if (e is FirebaseException) return e.message ?? e.code;
-    var s = e.toString();
-    const box = 'Dart exception thrown from converted Future: ';
-    if (s.contains(box)) s = s.substring(s.indexOf(box) + box.length);
-    return s.replaceFirst('Exception: ', '');
-  }
+  // Flutter Web boxes Dart exceptions thrown from JS Promise callbacks;
+  // friendlyError unwraps them so banners show the real cause.
+  static String _unwrapWebError(Object e) => friendlyError(e);
 
   // Tags the error with the failing step, sets _pendingRegistrationError,
   // deletes the orphaned Auth account, and returns the tagged string for rethrowing.

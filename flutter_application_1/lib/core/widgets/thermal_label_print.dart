@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'gallon_label_print.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 @JS('printReceiptHtml')
 external void _jsThermalLabelPrintHtml(String html);
@@ -255,7 +256,7 @@ class _LabelFormatDialogState extends State<_LabelFormatDialog> {
       }
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() { _error = 'Error: $e'; });
+      if (mounted) setState(() { _error = 'Error: ${friendlyError(e)}'; });
     } finally {
       if (mounted) setState(() => _busy = false);
     }

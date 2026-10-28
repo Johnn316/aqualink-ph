@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class SmsScreen extends StatefulWidget {
   final String role;
@@ -1134,7 +1135,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
       if (mounted) setState(() => _saving = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Save failed: $e')),
+          SnackBar(content: Text('Save failed: ${friendlyError(e)}')),
         );
       }
     }

@@ -13,6 +13,7 @@ import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class QrScreen extends StatefulWidget {
   const QrScreen({super.key});
@@ -238,7 +239,7 @@ class _QrScreenState extends State<QrScreen> {
       setState(() => _scanned = gallon);
       _fetchCustomerDetails(gallon.customerId);
     } catch (e) {
-      if (mounted) setState(() => _notFound = 'Error reading registry: $e');
+      if (mounted) setState(() => _notFound = 'Error reading registry: ${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _lookingUp = false);
     }
@@ -268,7 +269,7 @@ class _QrScreenState extends State<QrScreen> {
       setState(() => _scanned = gallon);
       _fetchCustomerDetails(gallon.customerId);
     } catch (e) {
-      if (mounted) setState(() => _notFound = 'Error reading registry: $e');
+      if (mounted) setState(() => _notFound = 'Error reading registry: ${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _lookingUp = false);
     }

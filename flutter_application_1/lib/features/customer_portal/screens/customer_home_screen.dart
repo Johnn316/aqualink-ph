@@ -203,18 +203,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     setState(() => _cancellingIds.add(id));
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final isRefill =
-          (data['orderCategory'] as String?) == 'Refill';
-      final qty = data['quantity'] as int? ?? 1;
-      await FirestoreService.cancelOrderByCustomer(
-        id,
-        reason,
-        inventoryItemName: isRefill
-            ? null
-            : (data['inventoryItemName'] as String? ??
-                '5-Gallon Container'),
-        qty: qty,
-      );
+      await FirestoreService.cancelOrderByCustomer(id, reason);
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(
@@ -802,6 +791,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
   Widget _activeOrderCard(Map<String, dynamic> order, String orderId) {
     final status = order['status'] as String? ?? 'Pending';
+    // Another household member's order is view-only (rules: own orders only).
+    final isOwn = (order['customerId'] as String? ?? '') ==
+        AuthService.currentUser?.uid;
     final qty = order['quantity'] as int? ?? 1;
     final amount = (order['amount'] as num? ?? 0).toDouble();
     final type = order['type'] as String? ?? 'Delivery';
@@ -923,7 +915,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         const SizedBox(height: 8),
         // Cancel (Pending only) / Message station (post-Pending)
-        if (status == 'Pending')
+        if (status == 'Pending' && isOwn)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
