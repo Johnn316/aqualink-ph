@@ -24,11 +24,11 @@ service cloud.firestore {
     }
     // All admin/staff inventory writes must keep every quantity field in [0, 500].
     function isValidInventoryWrite(data) {
-      return isValidQty(data.total) &&
-             isValidQty(data.available) &&
-             isValidQty(data.outInUse) &&
-             isValidQty(data.damaged) &&
-             isValidQty(data.reorderLevel);
+      return isValidQty(data.get('total', 0)) &&
+             isValidQty(data.get('available', 0)) &&
+             isValidQty(data.get('outInUse', 0)) &&
+             isValidQty(data.get('damaged', 0)) &&
+             isValidQty(data.get('reorderLevel', 0));
     }
 
     // Returns true if the customer is below their credit limit.
@@ -242,8 +242,8 @@ service cloud.firestore {
               .data.get('householdId', '')))
       );
       allow update: if (isAdminOrStaff() &&
-                        // stampsAwarded is written only by the awardStampsForOrder CF.
-                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded']) &&
+                        // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded', 'feedback', 'feedbackSkipped']) &&
                         // Staff may only set handledBy to their own uid.
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
                           request.resource.data.handledBy == request.auth.uid)) ||
@@ -253,6 +253,7 @@ service cloud.firestore {
          resource.data.customerId == request.auth.uid &&
          resource.data.status == 'Pending' &&
          request.resource.data.status == 'Cancelled' &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['feedback', 'feedbackSkipped']) &&
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['status', 'cancelledBy', 'cancelledByRole',
                      'cancelReason', 'cancelledAt', 'updatedAt',
@@ -263,18 +264,23 @@ service cloud.firestore {
          request.resource.data.cancelReason.size() > 0 &&
          request.resource.data.cancelReason.size() <= 200) ||
         // Customer may confirm receipt of their own Delivered/Picked Up order.
-        // Only customerConfirmedAt and updatedAt may change.
+        // customerConfirmedAt must actually be set in this write (hasAny guard prevents
+        // other writes — e.g. a no-op feedbackSkipped re-write — from matching this branch).
         (isCustomer() &&
          resource.data.customerId == request.auth.uid &&
          resource.data.status in ['Delivered', 'Picked Up'] &&
          !('customerConfirmedAt' in resource.data) &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['feedback', 'feedbackSkipped']) &&
          request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['customerConfirmedAt', 'updatedAt'])) ||
+           .hasOnly(['customerConfirmedAt', 'updatedAt']) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasAny(['customerConfirmedAt'])) ||
         // Customer may update only customerContact (+updatedAt) on their own
         // active (non-completed) orders — used when they change their phone number.
         (isCustomer() &&
          resource.data.customerId == request.auth.uid &&
          !(resource.data.status in ['Delivered', 'Picked Up', 'Completed', 'Cancelled']) &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['feedback', 'feedbackSkipped']) &&
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['customerContact', 'updatedAt']) &&
          request.resource.data.customerContact is string &&
