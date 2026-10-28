@@ -24,6 +24,7 @@ export interface RefillRequest {
   gcashRefNumber:   string;
   clientRequestId:  string;
   cashTendered?:    number;
+  amountSent?:      number;
 }
 
 /** Validates and normalises the callable payload. */
@@ -60,11 +61,21 @@ export function parseRefillRequest(data: unknown): RefillRequest {
   const cash = d['cashTendered'];
   const cashTendered = typeof cash === 'number' && Number.isFinite(cash) && cash >= 0 && cash <= 100000
     ? Math.floor(cash) : undefined;
+  if (paymentMethod === 'Cash' && orderType === 'Delivery' && cashTendered === undefined) {
+    throw new HttpsError('invalid-argument', 'Please enter how much you will pay with.');
+  }
+  const sent = d['amountSent'];
+  const amountSent = paymentMethod === 'GCash' &&
+    typeof sent === 'number' && Number.isFinite(sent) && sent > 0 && sent <= 100000
+    ? Math.floor(sent) : undefined;
+  if (paymentMethod === 'GCash' && amountSent === undefined) {
+    throw new HttpsError('invalid-argument', 'Please enter the amount you sent via GCash.');
+  }
   return {
     gallonIds, orderType, paymentMethod,
     address: orderType === 'Delivery' ? address : 'Pick-up — Station',
     notes, gcashRefNumber: paymentMethod === 'GCash' ? gcashRefNumber : '',
-    clientRequestId, cashTendered,
+    clientRequestId, cashTendered, amountSent,
   };
 }
 
@@ -146,6 +157,30 @@ export async function placeRefillOrderCore(
     const refillPrice = (pricingSnap.data()?.['refillPrice'] as number | undefined) ?? 35;
     const quantity = req.gallonIds.length;
     const amount   = quantity * refillPrice;
+    const p   = pricingSnap.data() ?? {};
+    const cap = amount < 100 ? ((p['changeCap1'] as number | undefined) ?? 100)
+      : amount < 1000 ? ((p['changeCap2'] as number | undefined) ?? 500)
+        : ((p['changeCap3'] as number | undefined) ?? 1000);
+    if (req.paymentMethod === 'GCash' && req.amountSent !== undefined) {
+      if (req.amountSent < amount) {
+        throw new HttpsError('invalid-argument',
+          `Amount sent ₱${req.amountSent} is less than the total (₱${amount}).`);
+      }
+      if (req.amountSent > amount + cap) {
+        throw new HttpsError('invalid-argument',
+          `₱${req.amountSent} is more than we can give back as change (max ₱${cap}). Please message the station.`);
+      }
+    }
+    if (req.paymentMethod === 'Cash' && req.cashTendered !== undefined) {
+      if (req.cashTendered < amount) {
+        throw new HttpsError('invalid-argument',
+          `₱${req.cashTendered} is less than the total (₱${amount}).`);
+      }
+      if (req.cashTendered > amount + cap) {
+        throw new HttpsError('invalid-argument',
+          `₱${req.cashTendered} is too large — our rider can only bring up to ₱${cap} in change.`);
+      }
+    }
     const name     = ((cust['fullName'] as string | undefined) ?? '').slice(0, 50) || 'Customer';
 
     // ── Writes ──
@@ -166,7 +201,12 @@ export async function placeRefillOrderCore(
       gallonCodes:     codes,
       ...(hid ? { householdId: hid } : {}),
       ...(req.gcashRefNumber ? { gcashRefNumber: req.gcashRefNumber } : {}),
-      ...(req.paymentMethod === 'Cash' && req.cashTendered !== undefined && req.cashTendered >= amount
+      ...(req.paymentMethod === 'GCash' && req.amountSent !== undefined ? {
+        amountSent: req.amountSent,
+        ...(req.amountSent > amount
+          ? { overpaid: true, changeDue: req.amountSent - amount } : {}),
+      } : {}),
+      ...(req.paymentMethod === 'Cash' && req.cashTendered !== undefined
         ? { cashTendered: req.cashTendered, change: req.cashTendered - amount } : {}),
       clientRequestId: req.clientRequestId,
       isHistorical:    false,

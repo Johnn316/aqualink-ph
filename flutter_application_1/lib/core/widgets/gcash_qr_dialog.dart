@@ -53,6 +53,10 @@ Uint8List _dataUrlBytes(String dataUrl) {
   return base64Decode(dataUrl.substring(comma + 1));
 }
 
+// GCash account + QR image, cached for the session: the dialog opens
+// instantly after the first load and refreshes in the background.
+({String name, String number, String? qr})? _gcashCache;
+
 class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
   String? _qrDataUrl;
   String  _accountName   = '';
@@ -63,6 +67,13 @@ class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
   @override
   void initState() {
     super.initState();
+    final c = _gcashCache;
+    if (c != null) {
+      _accountName   = c.name;
+      _accountNumber = c.number;
+      _qrDataUrl     = c.qr;
+      _loading       = false;
+    }
     _load();
   }
 
@@ -74,6 +85,11 @@ class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
       ]);
       final appData = results[0].data() as Map<String, dynamic>?;
       final qrData  = results[1].data() as Map<String, dynamic>?;
+      _gcashCache = (
+        name:   appData?['gcashAccountName']   as String? ?? '',
+        number: appData?['gcashAccountNumber'] as String? ?? '',
+        qr:     qrData?['image']               as String?,
+      );
       if (mounted) {
         setState(() {
           _accountName   = appData?['gcashAccountName']   as String? ?? '';
@@ -83,7 +99,10 @@ class _GcashQrDialogBodyState extends State<_GcashQrDialogBody> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() { _loading = false; _error = 'Could not load GCash details.'; });
+      // Keep showing cached details if a background refresh fails.
+      if (mounted && _gcashCache == null) {
+        setState(() { _loading = false; _error = 'Could not load GCash details.'; });
+      }
     }
   }
 

@@ -799,6 +799,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     // Another household member's order is view-only (rules: own orders only).
     final isOwn = (order['customerId'] as String? ?? '') ==
         AuthService.currentUser?.uid;
+    // A paid GCash order (or one past Pending) needs a refund — staff only.
+    final isGcash   = order['paymentMethod'] == 'GCash';
+    final canCancel = status == 'Pending' &&
+        !(isGcash && order['paymentStatus'] == 'Paid');
     final qty = order['quantity'] as int? ?? 1;
     final amount = (order['amount'] as num? ?? 0).toDouble();
     final type = order['type'] as String? ?? 'Delivery';
@@ -846,7 +850,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         Row(children: [
           Icon(Icons.water_drop, size: 14, color: AppColors.accent),
           const SizedBox(width: 4),
-          Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
+          Text((order['isRewardRedemption'] == true || order['orderCategory'] == 'Reward')
+              ? 'Reward · ${order['rewardItem'] ?? 'item'} · ₱0'
+              : '$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.text)),
         ]),
         const SizedBox(height: 4),
@@ -920,7 +926,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         const SizedBox(height: 8),
         // Cancel (Pending only) / Message station (post-Pending)
-        if (status == 'Pending' && isOwn)
+        if (canCancel && isOwn)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
@@ -950,8 +956,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             Icon(Icons.chat_bubble_outline_rounded,
                 size: 13, color: AppColors.muted),
             const SizedBox(width: 6),
-            Text('Need to change this order? ',
-                style: AppTextStyles.bodySmall),
+            Flexible(child: Text(isGcash
+                    ? 'GCash order — to cancel, please message the station. '
+                    : 'Need to change this order? ',
+                style: AppTextStyles.bodySmall)),
             GestureDetector(
               onTap: widget.onMessage,
               child: Text('Message the station',

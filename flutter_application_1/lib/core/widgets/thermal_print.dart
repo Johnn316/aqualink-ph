@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/widgets/order_note.dart';
 
 @JS('printReceiptHtml')
 external void _jsThermalPrintHtml(String html);
@@ -221,9 +222,12 @@ class _ThermalReceiptPreview extends StatelessWidget {
             _dash(),
             _kv('Customer', order.customerName),
             _dash(),
-            _kv(order.orderCategory, '×${order.quantity}  ₱${order.amount.toStringAsFixed(0)}'),
+            _kv(order.categoryLabel, '×${order.quantity}  ₱${order.amount.toStringAsFixed(0)}'),
             Text('  @ ₱${unitPrice.toStringAsFixed(2)} each',
                 style: const TextStyle(fontSize: 5.5, color: Colors.black38)),
+            if (customerNoteOf(order).isNotEmpty)
+              Text('Note: ${printableNote(customerNoteOf(order))}',
+                  style: const TextStyle(fontSize: 5.5, color: Colors.black87)),
             _dash(),
             Container(
               width: double.infinity,
@@ -355,7 +359,7 @@ String buildThermalReceiptHtml(OrderModel o) {
     }
   } else {
     final unit = o.quantity > 0 ? o.amount / o.quantity : 0.0;
-    ib.write('<tr><td class="desc">${_esc(o.orderCategory)}</td>'
+    ib.write('<tr><td class="desc">${_esc(o.categoryLabel)}</td>'
         '<td class="qty">×${o.quantity}</td>'
         '<td class="amt">₱${o.amount.toStringAsFixed(2)}</td></tr>'
         '<tr><td colspan="3" class="subp">@ ₱${unit.toStringAsFixed(2)} each</td></tr>');
@@ -425,6 +429,7 @@ $addr
 <hr class="dash">
 <div class="sh">ITEMS</div>
 <table>${ib.toString()}</table>
+${customerNoteOf(o).isNotEmpty ? '<div class="row"><span>Note: ${_esc(printableNote(customerNoteOf(o)))}</span></div>' : ''}
 <hr class="dash">
 <div class="row"><span>Subtotal</span><span>₱${o.amount.toStringAsFixed(2)}</span></div>
 <div class="tbox">TOTAL  ₱${o.amount.toStringAsFixed(2)}</div>
@@ -465,7 +470,7 @@ String _orderToJson(OrderModel o) {
   } else {
     final unit = o.quantity > 0 ? o.amount / o.quantity : 0.0;
     items.add({
-      'desc':      o.orderCategory,
+      'desc':      o.categoryLabel,
       'qty':       o.quantity.toString(),
       'unitPrice': unit.toStringAsFixed(2),
       'total':     o.amount.toStringAsFixed(2),
@@ -479,6 +484,7 @@ String _orderToJson(OrderModel o) {
     'contact':      o.customerContact,
     'address':      o.address,
     'items':        items,
+    'note':         printableNote(customerNoteOf(o)),
     'total':        o.amount.toStringAsFixed(2),
     'paymentMethod':o.paymentMethod,
     'isPaid':       o.paymentStatus == 'Paid',

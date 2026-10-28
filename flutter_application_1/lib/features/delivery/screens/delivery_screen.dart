@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -21,6 +22,8 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
+import 'package:flutter_application_1/core/widgets/order_note.dart';
 
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key});
@@ -29,9 +32,22 @@ class DeliveryScreen extends StatefulWidget {
 }
 
 class _DeliveryScreenState extends State<DeliveryScreen> {
-  Map<String, dynamic> _customerMap = {};
+  final Map<String, dynamic> _customerMap = {};
   StreamSubscription<QuerySnapshot>? _customerSub;
-  late final Stream<QuerySnapshot> _ordersStream;
+  // Orders: only what this screen shows — in-progress orders plus orders
+  // finished today — instead of every live order ever. Updated per changed
+  // document so unchanged OrderModels keep their identity (card cache).
+  final Map<String, OrderModel> _activeOrders = {};
+  final Map<String, OrderModel> _todayFinished = {};
+  final List<StreamSubscription<QuerySnapshot>> _orderSubs = [];
+  bool _ordersLoaded = false;
+  Object? _ordersError;
+  // Optimistic status shown while a status write is in flight.
+  final Map<String, String> _optimistic = {};
+  final Map<String, Stopwatch> _tapClock = {};
+  // Built cards, reused while nothing they depend on changed.
+  final Map<String, (int, Widget)> _cardCache = {};
+  int _cardMisses = 0;
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
   final Set<String> _busyStatus   = {};
@@ -49,7 +65,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    _ordersStream = FirestoreService.streamLiveOrders();
+    _listenOrders();
     _listenCustomers();
     _listenSmsConfig();
     _loadCurrentUser();
@@ -72,6 +88,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
     _smsConfigSub?.cancel();
+    for (final sub in _orderSubs) {
+      sub.cancel();
+    }
     super.dispose();
   }
 
@@ -83,18 +102,71 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     });
   }
 
-  void _onTheme() => setState(() {});
+  void _onTheme() => setState(_cardCache.clear);
+
+  void _listenOrders() {
+    final now = DateTime.now();
+    void apply(QuerySnapshot snap, Map<String, OrderModel> into, String label) {
+      final sw = Stopwatch()..start();
+      for (final c in snap.docChanges) {
+        if (c.type == DocumentChangeType.removed) {
+          into.remove(c.doc.id);
+          continue;
+        }
+        final o = OrderModel.fromMap(c.doc.id, c.doc.data() as Map<String, dynamic>);
+        if (o.isHistorical) continue;
+        into[c.doc.id] = o;
+        final want = _optimistic[c.doc.id];
+        if (want != null && o.status == want) {
+          _optimistic.remove(c.doc.id);
+          final t = _tapClock.remove(c.doc.id);
+          if (t != null) {
+            debugPrint('[perf] delivery ${o.displayId} → $want visible after ${t.elapsedMilliseconds}ms');
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() => _ordersLoaded = true);
+      debugPrint('[perf] delivery $label snapshot: ${snap.docChanges.length} change(s) '
+          'of ${snap.docs.length}, applied in ${sw.elapsedMilliseconds}ms');
+    }
+    _orderSubs
+      ..add(FirestoreService.streamActiveOrders().listen(
+          (s) => apply(s, _activeOrders, 'active'),
+          onError: (Object e) { if (mounted) setState(() => _ordersError = e); }))
+      ..add(FirestoreService.streamRecentFinishedOrders(
+              since: DateTime(now.year, now.month, now.day)).listen(
+          (s) => apply(s, _todayFinished, 'today'),
+          onError: (Object e) { if (mounted) setState(() => _ordersError = e); }));
+  }
+
+  // Only the fields the cards read; a customer change that does not touch
+  // them (e.g. stamps) no longer rebuilds the screen.
+  static Map<String, dynamic> _cardFields(Map<String, dynamic> d) => {
+    'blocked':       d['blocked'],
+    'verified':      d['verified'],
+    'unpaidCount':   d['unpaidCount'],
+    'unpaidBalance': d['unpaidBalance'],
+    'fullName':      d['fullName'],
+    'contact':       d['contact'],
+  };
 
   void _listenCustomers() {
     _customerSub = FirestoreService.streamCustomers().listen((snap) {
-      if (mounted) {
-        setState(() {
-          _customerMap = {
-            for (final d in snap.docs)
-              d.id: d.data() as Map<String, dynamic>
-          };
-        });
+      if (!mounted) return;
+      var changed = _customerMap.isEmpty;
+      for (final c in snap.docChanges) {
+        final next = c.type == DocumentChangeType.removed
+            ? null : _cardFields(c.doc.data() as Map<String, dynamic>);
+        final prev = _customerMap[c.doc.id] as Map<String, dynamic>?;
+        if (next == null) {
+          if (prev != null) { _customerMap.remove(c.doc.id); changed = true; }
+        } else if (prev == null || !mapEquals(prev, next)) {
+          _customerMap[c.doc.id] = next;
+          changed = true;
+        }
       }
+      if (changed) setState(() {});
     });
   }
 
@@ -141,14 +213,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: _ordersStream,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return _streamError();
-        final allOrders = (snapshot.data?.docs ?? [])
-            .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-            .where((o) => !o.isHistorical)
-            .toList()
+    final buildClock = Stopwatch()..start();
+    _cardMisses = 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      debugPrint('[perf] delivery build+layout ${buildClock.elapsedMilliseconds}ms, '
+          'cards rebuilt $_cardMisses');
+    });
+    return Builder(
+      builder: (context) {
+        if (_ordersError != null) return _streamError();
+        if (!_ordersLoaded) {
+          return Container(color: AppColors.bg,
+              child: const Center(child: CircularProgressIndicator()));
+        }
+        final allOrders = {..._todayFinished, ..._activeOrders}.values.toList()
           ..sort(sortOrdersNewestFirst);
 
         final allActive = allOrders
@@ -355,10 +433,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
                   sliver: SliverList(
                     delegate: SliverChildBuilderDelegate(
-                      (_, i) => Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: _deliveryCard(context, i + 1, active[i]),
-                      ),
+                      (_, i) => _cachedCard(context, i + 1, active[i]),
                       childCount: active.length,
                     ),
                   ),
@@ -370,6 +445,30 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         );
       },
     );
+  }
+
+  // Rebuild a card only when its order, busy flags, optimistic status or
+  // customer fields changed — a tap or an update on one order leaves every
+  // other card's widget (and element subtree) untouched.
+  Widget _cachedCard(BuildContext context, int stopNum, OrderModel o) {
+    final id = o.id!;
+    final sig = Object.hash(
+      identityHashCode(o), stopNum,
+      _busyStatus.contains(id), _busyMarkPaid.contains(id), _busySmsSend.contains(id),
+      _optimistic[id], identityHashCode(_customerMap[o.customerId]),
+      _smsEnabled, _currentUid, NewOrderService.instance.isNew(o),
+      DateTime.now().minute ~/ 5, // relative times ("5m ago")
+    );
+    final hit = _cardCache[id];
+    if (hit != null && hit.$1 == sig) return hit.$2;
+    _cardMisses++;
+    final w = Padding(
+      key: ValueKey('delivery-$id'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: RepaintBoundary(child: _deliveryCard(context, stopNum, o)),
+    );
+    _cardCache[id] = (sig, w);
+    return w;
   }
 
   // ── Delivery card — simplified, big-button design for staff ───────────────
@@ -474,7 +573,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(color: statusColor.withValues(alpha: 0.4)),
                 ),
-                child: Text(o.status,
+                child: Text(_optimistic[o.id] ?? o.status,
                     style: TextStyle(fontSize: 11, color: statusColor,
                         fontWeight: FontWeight.w700)),
               ),
@@ -562,12 +661,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ),
                 ),
               ),
+            OrderNoteLine(order: o),
+            GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             const SizedBox(height: 8),
             // Order details row
             Wrap(spacing: 8, runSpacing: 6, children: [
-              _infoPill(Icons.water_drop_outlined,
-                  '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
-                  AppColors.accent),
+              _infoPill(o.isReward ? Icons.card_giftcard_rounded : Icons.water_drop_outlined,
+                  o.isReward
+                      ? o.categoryLabel
+                      : '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
+                  o.isReward ? AppColors.warn : AppColors.accent),
               _infoPill(Icons.payments_outlined,
                   '₱${o.amount.toStringAsFixed(0)}',
                   AppColors.accent2),
@@ -691,10 +794,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               Future<void> runStatusTx(Future<void> Function() action) async {
                 if (isBusy) return;
                 final messenger = ScaffoldMessenger.of(context);
-                setState(() => _busyStatus.add(o.id!));
+                final clock = Stopwatch()..start();
+                // Optimistic: the card shows the next status right away.
+                setState(() {
+                  _busyStatus.add(o.id!);
+                  _optimistic[o.id!] = nextSt;
+                  _tapClock[o.id!] = clock;
+                });
                 try {
                   await action();
+                  debugPrint('[perf] delivery ${o.displayId} → $nextSt: '
+                      'write ${clock.elapsedMilliseconds}ms');
                 } on StaleOrderException catch (e) {
+                  _optimistic.remove(o.id);
+                  _tapClock.remove(o.id);
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
                       content: Text(friendlyError(e)),
@@ -702,6 +815,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     ));
                   }
                 } catch (e) {
+                  _optimistic.remove(o.id);
+                  _tapClock.remove(o.id);
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
                       content: Text(friendlyError(e)),
@@ -859,7 +974,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 )),
             ]),
             // Verify GCash for any unpaid order — customer may switch to GCash at door
-            if (!isPaid) ...[
+            if (!isPaid && !o.overpaid) ...[
               const SizedBox(height: 8),
               _smallBtn(
                 label: 'Verify GCash',
@@ -966,8 +1081,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     if (confirmed != true || !mounted || o.id == null) return;
 
     setState(() => _busySmsSend.add(o.id!));
+    final clock = Stopwatch()..start();
     try {
       final result = await FirestoreService.notifyCustomerSms(o.id!);
+      debugPrint('[perf] callable notifyCustomerSms ${clock.elapsedMilliseconds}ms');
       if (!mounted) return;
       final sent   = result['smsSent'] as bool? ?? false;
       final reason = result['reason']  as String?;

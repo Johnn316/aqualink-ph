@@ -1,6 +1,6 @@
 # AquaLink PH — System Test Report
 
-_End-to-end verification and backend audit · October 28, 2026_
+_End-to-end verification and backend audit · October 28, 2026 (updated with Prompt 1 fixes)_
 
 This report covers how the whole system was tested together — ordering,
 refills with gallon locking, inventory, cancellations, unpaid orders and the
@@ -14,11 +14,11 @@ SMS provider (UniSMS) was never called.
 
 | Suite | What it checks | How to run | Result |
 |---|---|---|---|
-| End-to-end (emulator) | Whole flows with real sign-ins, the app's exact database writes, security rules, Cloud Functions and their triggers | `cd functions && npm run test:e2e` | **31 / 31 passed** (two consecutive runs) |
-| Security rules | Who may read or write each record | `npm run test:rules` | **342 / 342 passed** |
-| Refill placement | Gallon lock, idempotency, pricing, ownership | `npm run test:refill` | **10 / 10 passed** |
-| Flutter unit tests | Shared calculator, error messages, money inputs, CSV, forecast | `flutter test` | **88 / 88 passed** |
-| Browser test | Error unwrapping on the real web build | `flutter test --platform chrome test/web` | **3 / 3 passed** |
+| End-to-end (emulator) | Whole flows with real sign-ins, the app's exact database writes, security rules, Cloud Functions and their triggers | `cd functions && npm run test:e2e` | **48 / 48 passed** (two consecutive runs; one earlier run hit the known emulator "Failed to get documents from server" error in k, see §7) |
+| Security rules | Who may read or write each record | `npm run test:rules` | **373 / 373 passed** |
+| Refill placement | Gallon lock, idempotency, pricing, ownership, cash tendered, GCash amount sent | `npm run test:refill` | **13 / 13 passed** |
+| Flutter unit tests | Shared calculator (incl. partial payments, overpayment change, refunds), error messages, money inputs, CSV, forecast | `flutter test` | **94 / 94 passed** |
+| Browser tests | Error unwrapping; Dashboard KPI cards (equal heights, no mid-word wraps) | `flutter test --platform chrome test/web` | **7 / 7 passed** |
 | Static analysis | Code quality | `flutter analyze` | **No issues** |
 
 **End-to-end method.** The test signs in emulator users (1 admin, 2 staff,
@@ -66,6 +66,16 @@ function logs the message with reference `dry-run` instead of calling UniSMS.
 | j2 | Demo mode vs limits | Demo mode ignores limits; with limits on, the per-order cap applies | Second message blocked with `limit_order` | Pass |
 | j3 | SMS switched off | Status change still works; log says "disabled" | As expected | Pass |
 | k | Load: 300 orders, 50 customers, 100 expenses | Triggers settle; balances correct; notification listeners never read more than their limit | See §3 | Pass |
+| i2 | Reward redemption (bottle) | Category "Reward", ₱0, bottle stock −1, no gallons registered, no stamps earned | As expected; no stock record → nothing deducted and a note saved; out of stock refused | Pass |
+| i3 | Cancel a reward (customer or staff) | Stamps refunded once, the reward item's stock restored once, 5-Gallon stock untouched | As expected | Pass |
+| i4 | Reward backfill (admin) | Dry run lists old reward orders; apply fixes them; second dry run finds nothing | As expected | Pass |
+| l1 | Cash + Delivery without "How much will you pay with" | Refused (server for refills, rules for New Gallon); Pick-up allowed without it | As expected | Pass |
+| l2 | Cash tendered above total + change cap; exact amount | Too large refused; exact accepted with change ₱0 | As expected | Pass |
+| l3 | GCash sent ₱300 for ₱250 | Flagged overpaid, change due ₱50; delivery blocked until "Confirm overpayment" and "Change given"; then +1 stamp; money movements +₱300 GCash, −₱50 cash = ₱250 | As expected | Pass |
+| l4 | Changing change due / amount sent after checkout | Refused by rules | Refused | Pass |
+| l5 | Paid GCash order | Customer cannot cancel (message the station); staff cancel → stock back, refund Pending; GCash refund needs a valid ref; refund recorded once (−₱250) and final | As expected | Pass |
+| l6 | Partial payment ₱100 of ₱250 | Stays Unpaid, balance ₱150, no stamps; credit limit uses ₱150; cannot be marked Paid while ₱150 is owed | As expected | Pass |
+| l7 | Remaining ₱150 paid by GCash | Paid, +1 stamp once, balance 0, movements ₱100 cash + ₱150 GCash | As expected | Pass |
 
 ## 3. Load and timing (emulator, single machine)
 
@@ -83,6 +93,38 @@ function logs the message with reference `dry-run` instead of calling UniSMS.
 
 The emulator is faster than production and does not enforce the instance
 cap, so these numbers show correctness under load, not production latency.
+
+**Delivery screen lag (item 4).** Measured before changing anything:
+
+| Step behind one status tap | Emulator | What it means in production |
+|---|---|---|
+| Status transaction (read + write) | ~25 ms | 2 server round trips |
+| `statusHistory` write (was awaited) | ~15 ms | 1 more round trip before the button freed — now not awaited |
+| Change visible in the staff list | ~25 ms | listener round trip |
+| `placeRefillOrder` callable, warm | ~30 ms | warm call; cold starts are not modelled by the emulator |
+
+The main cost was on the screen itself, not the network: Delivery listened to
+**every live order ever** and **every customer**. Each change re-built every
+card, and each status tap caused at least two full rebuilds: the order
+change, then the customer balance update written by the server. Fixes: two
+small queries (in-progress orders, plus orders finished today) applied one
+changed document at a time; customer updates only rebuild when a field the
+cards show changes; each card is cached and rebuilt only when its own data
+changed; the tapped card shows the next status at once; the GCash QR and
+account details are loaded once per session. The app now prints `[perf]`
+lines in the browser console (write time, time until visible, snapshot apply
+time, build time and cards rebuilt, SMS call time), so production timings
+can be read from a staff phone.
+
+**Cold starts.** Status taps on the Delivery screen do not call Cloud
+Functions (they are direct database transactions), so a cold start cannot
+slow them. The two callables a user waits on are `placeRefillOrder` (refill
+checkout) and `notifyCustomerSms` (Send Update SMS). Keeping one warm
+instance each (`minInstances: 1`) at 256 MiB in asia-southeast1 is billed
+at the idle rate around the clock. Our estimate is about **US$3–4 per month
+per function (about US$7–8 for both)**; check the Cloud Run pricing page
+before deciding. This was **not enabled**, and the global options are
+unchanged (`maxInstances: 3`).
 
 ## 4. Do the numbers agree everywhere?
 
@@ -186,6 +228,10 @@ All 16 calculator tests pass. They also confirm that:
 
 ## 7. Known limitations
 
+- **Emulator connection error in the load test.** In 1 of 7 runs this session,
+  section k (300 orders) failed with "Failed to get documents from server".
+  That is the Node test client's connection dropping under load, not an app
+  error. Re-running passed. The two final runs passed 48 / 48.
 - **The emulator is not production.** It does not enforce indexes or the
   instance cap, it handles conflicting writes slightly differently, and it
   runs on one machine. The retry added in §5 is correct either way.
@@ -205,3 +251,24 @@ All 16 calculator tests pass. They also confirm that:
     dry run will show it.
   - Run Settings → Find duplicate gallon orders to list duplicates created
     before server-side refill placement.
+
+## 8. Live-testing fixes and money handling (Prompt 1)
+
+| Item | Change | Checked by |
+|---|---|---|
+| Reward bug | Rewards are their own category "Reward" (with the item), ₱0, never earn stamps, deduct the right stock item (none if there is no stock record, with a note), and show "Reward · item" everywhere. Analytics, Logbook and the calculator count "Rewards redeemed" separately, outside sales and gallons. Admin dry-run/apply backfill. | e2e i2–i4, rules, calculator tests |
+| Customer notes | Shown on staff Orders cards and table, Delivery cards, order details, receipts and the thermal label (long notes are shortened, with "View note") | analyze; manual layout |
+| Cash + Delivery | "How much will you pay with" is required, with an "Exact amount" button; range checked by rules / server (≥ total, ≤ total + change cap) | e2e l1–l2, rules, refill tests |
+| Delivery lag | See §3 | e2e timing, `[perf]` logs |
+| Dashboard | Tablet 3 cards per row, phone 2; equal heights; no mid-word wraps; "Sales today" (orders placed today) and "Cash received today" (including old balances), each with an (i) explanation; "● Live · updated hh:mm" | browser tests |
+| GCash | "Amount sent" at checkout; overpayment → Confirm overpayment → Change given (recorded with staff and time); refunds Pending → Mark refunded (method, GCash ref, amount, staff, time); "GCash adjustments" list (pending vs done) on Orders | e2e l3–l5, rules, calculator tests |
+| Partial payment | Collect payment accepts part of the balance; the order stays Unpaid until fully paid; stamps only when fully paid; balances and the credit limit use what is still owed; the customer profile shows "Remaining balance" with a per-order breakdown | e2e l6–l7, rules, calculator tests |
+
+**How money is recorded.** Every payment, change and refund is a separate
+entry on the order (`payments`), with amount, method, staff and time.
+The shared calculator counts each entry on the day it happened. So a refund
+reduces cash on the refund day, GCash change reduces cash when handed over,
+and a partial payment counts only what was received that day. Orders with no
+entries (all older orders) are counted as before. Rules make the entries
+append-only. Customers cannot set any of these fields. A recorded refund
+cannot be changed.

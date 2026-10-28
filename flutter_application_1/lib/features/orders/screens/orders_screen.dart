@@ -24,6 +24,8 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
+import 'package:flutter_application_1/core/widgets/order_note.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) =>
@@ -688,6 +690,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   bool _exportLoading = false;
 
+  /// Overpayments + refunds list. [compact] = icon only (header rows).
+  Widget _gcashAdjButton({bool compact = false}) => compact
+      ? Tooltip(
+          message: 'GCash adjustments (overpayments & refunds)',
+          child: SizedBox(
+            width: 44, height: 44,
+            child: OutlinedButton(
+              onPressed: () => showGcashAdjustmentsDialog(context),
+              style: OutlinedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                shape: const CircleBorder(),
+                side: BorderSide(color: AppColors.border),
+                foregroundColor: AppColors.text2,
+              ),
+              child: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+            ),
+          ),
+        )
+      : OutlinedButton.icon(
+        onPressed: () => showGcashAdjustmentsDialog(context),
+        icon: const Icon(Icons.account_balance_wallet_outlined, size: 14),
+        label: const Text('GCash adjustments'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: AppColors.border),
+          foregroundColor: AppColors.text2,
+        ),
+      );
+
   Widget _exportCsvButton() => OutlinedButton.icon(
         onPressed: _exportLoading ? null : _exportOrdersCsv,
         icon: _exportLoading
@@ -729,7 +761,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           csvCell(o.displayId),
           csvCell(o.customerName),
           csvCell(o.type),
-          csvCell(o.orderCategory),
+          csvCell(o.categoryLabel),
           '${o.quantity}',
           o.amount.toStringAsFixed(2),
           csvCell(o.paymentMethod),
@@ -821,6 +853,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ),
                     const SizedBox(width: 8),
                     _exportCsvButton(),
+                    const SizedBox(width: 8),
+                    _gcashAdjButton(compact: true),
                   ]),
                 ]),
                 const SizedBox(height: 16),
@@ -1046,6 +1080,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
               const SizedBox(width: 8),
               _exportCsvButton(),
+              const SizedBox(width: 8),
+              _gcashAdjButton(compact: true),
             ]),
           ]),
           const SizedBox(height: 16),
@@ -1206,6 +1242,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 Text(o.displayId, style: TextStyle(
                                     fontSize: 12, color: AppColors.accent,
                                     fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
+                                OrderNoteIcon(order: o),
                                 if (isNew) ...[
                                   const SizedBox(height: 2),
                                   _newPill(),
@@ -1341,6 +1378,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                 ),
                 _exportCsvButton(),
+                _gcashAdjButton(),
               ]),
               const SizedBox(height: 16),
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1667,9 +1705,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   isPaid ? AppColors.accent2 : AppColors.warn),
               if (o.isRewardRedemption)
                 _infoPill(Icons.card_giftcard_rounded,
-                    'REWARD · ${o.pointsCost ?? 0} pts',
+                    '${o.categoryLabel} · ${o.stampCost ?? 0} stamps',
                     AppColors.warn),
             ]),
+            OrderNoteLine(order: o),
+            GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             // Address — delivery orders only
             if (isDelivery && o.address.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -1972,7 +2012,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ]),
         ),
         const SizedBox(height: 3),
-        if (o.isRewardRedemption)
+        if (o.isReward)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
             decoration: BoxDecoration(
@@ -1983,7 +2023,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.card_giftcard_rounded, size: 9, color: AppColors.warn),
               const SizedBox(width: 3),
-              Text('REWARD', style: TextStyle(fontSize: 9, color: AppColors.warn,
+              Text(o.categoryLabel, style: TextStyle(fontSize: 9, color: AppColors.warn,
                   fontWeight: FontWeight.w700)),
             ]),
           )
@@ -2811,11 +2851,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
         cancelledByRole:   role,
         cancelledByName:   name,
         cancelReason:      reason ?? '',
-        inventoryItemName: o.isRefill
+        // Rewards: stamps + stock come back server-side (refundCancelledReward).
+        inventoryItemName: o.isRefill || o.isReward
             ? null
             : (o.inventoryItemName ?? '5-Gallon Container'),
         qty:               o.quantity,
-        refundDue:         o.paymentStatus == 'Paid',
+        refundDue:         o.paymentStatus == 'Paid' && !o.isReward,
         gallonIdsToRestore: gallonIdsToRestore,
       );
     } catch (e) {
@@ -3264,18 +3305,34 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                           : () async {
                               final newStatus = isPaid ? 'Unpaid' : 'Paid';
                               final nav = Navigator.of(context);
+                              final messenger = ScaffoldMessenger.of(context);
+                              Future<void> guarded(Future<void> Function() f) async {
+                                try {
+                                  await f();
+                                } catch (e) {
+                                  messenger.showSnackBar(SnackBar(
+                                      content: Text(friendlyError(e)),
+                                      backgroundColor: AppColors.danger));
+                                  if (mounted) setState(() => _updatingPayment = false);
+                                  rethrow;
+                                }
+                              }
 
                               // GCash → Paid: collect ref number first.
                               if (o.paymentMethod == 'GCash' && newStatus == 'Paid') {
                                 final ref = await confirmGcashPayment(context, o);
                                 if (ref == null) return;
                                 setState(() => _updatingPayment = true);
-                                await FirestoreService.updateOrderPayment(
-                                    o.id!, newStatus,
-                                    byUid: widget.cancellerUid,
-                                    byName: widget.cancellerName,
-                                    gcashRefNumber: ref,
-                                    paymentMethod: 'GCash');
+                                try {
+                                  await guarded(() => FirestoreService.updateOrderPayment(
+                                      o.id!, newStatus,
+                                      byUid: widget.cancellerUid,
+                                      byName: widget.cancellerName,
+                                      gcashRefNumber: ref,
+                                      paymentMethod: 'GCash'));
+                                } catch (_) {
+                                  return;
+                                }
                                 if (mounted) {
                                   setState(() => _updatingPayment = false);
                                   nav.pop();
@@ -3287,10 +3344,14 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                   context, o, newStatus);
                               if (ok != true) return;
                               setState(() => _updatingPayment = true);
-                              await FirestoreService.updateOrderPayment(
-                                  o.id!, newStatus,
-                                  byUid: widget.cancellerUid,
-                                  byName: widget.cancellerName);
+                              try {
+                                await guarded(() => FirestoreService.updateOrderPayment(
+                                    o.id!, newStatus,
+                                    byUid: widget.cancellerUid,
+                                    byName: widget.cancellerName));
+                              } catch (_) {
+                                return;
+                              }
                               if (mounted) {
                                 setState(() => _updatingPayment = false);
                                 nav.pop();
@@ -3628,11 +3689,11 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             cancelledByRole:   widget.cancellerRole,
                             cancelledByName:   widget.cancellerName,
                             cancelReason:      reason ?? '',
-                            inventoryItemName: o.isRefill
+                            inventoryItemName: o.isRefill || o.isReward
                                 ? null
                                 : (o.inventoryItemName ?? '5-Gallon Container'),
                             qty:               o.quantity,
-                            refundDue:         o.paymentStatus == 'Paid',
+                            refundDue:         o.paymentStatus == 'Paid' && !o.isReward,
                             gallonIdsToRestore: gallonIdsToRestore,
                           );
                           if (mounted) nav.pop();
@@ -3811,7 +3872,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
           ),
         ),
     ],
-    if (o.notes != null && o.notes!.isNotEmpty) ...[
+    if (customerNoteOf(o).isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Notes', o.notes!, icon: Icons.notes_outlined),
     ],
@@ -3821,6 +3882,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       const SizedBox(height: 10),
       _infoTile('GCash Ref #', o.gcashRefNumber!, icon: Icons.tag),
     ],
+    if (hasGcashAdjustment(o)) GcashOrderActions(order: o),
     if (o.paymentStatus == 'Paid' &&
         o.paidByName != null &&
         o.paidByName!.isNotEmpty) ...[

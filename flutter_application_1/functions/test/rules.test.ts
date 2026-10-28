@@ -19,7 +19,7 @@ import * as path from 'path';
 import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
          collection, addDoc, query, where,
-         serverTimestamp, Timestamp, writeBatch,
+         serverTimestamp, Timestamp, writeBatch, arrayUnion,
          runTransaction, deleteField } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
@@ -140,6 +140,7 @@ function validNewGallonOrder(uid: string) {
     status:           'Pending',
     notes:            '',
     inventoryItemName: '5-Gallon Container',
+    cashTendered:     250,        // required for Cash + Delivery (Exact amount)
     isHistorical:     false,
     createdAt:        serverTimestamp(),
   };
@@ -663,10 +664,51 @@ describe('orders/{orderId}', () => {
 
   it('allow: customer creates GCash order with gcashRefNumber', async () => {
     await assertSucceeds(
-      addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validNewGallonOrder(UID.cust), paymentMethod: 'GCash', gcashRefNumber: 'GCX12345',
-      }),
+      addDoc(collection(asCust().firestore(), 'orders'), (() => {
+        const { cashTendered: _c, ...o } = validNewGallonOrder(UID.cust);
+        return { ...o, paymentMethod: 'GCash', gcashRefNumber: 'GCX12345', amountSent: 250 };
+      })()),
     );
+  });
+
+  // ── Cash + Delivery: "How much will you pay with" is required ───────────
+  describe('cash tendered — required for Cash + Delivery', () => {
+    const base = () => {
+      const o: Record<string, unknown> = { ...validNewGallonOrder(UID.cust) };
+      delete o['cashTendered'];
+      return o;
+    };
+    const place = (extra: Record<string, unknown>) =>
+      addDoc(collection(asCust().firestore(), 'orders'), { ...base(), ...extra });
+
+    it('deny: Cash + Delivery without cashTendered', async () => {
+      await assertFails(place({}));
+    });
+    it('allow: Cash + Delivery with the exact amount', async () => {
+      await assertSucceeds(place({ cashTendered: 250 }));
+    });
+    it('allow: Cash + Delivery at total + change cap (₱500 for ₱100–999)', async () => {
+      await assertSucceeds(place({ cashTendered: 750 }));
+    });
+    it('deny: Cash + Delivery above total + change cap', async () => {
+      await assertFails(place({ cashTendered: 751 }));
+    });
+    it('deny: Cash + Delivery below the total', async () => {
+      await assertFails(place({ cashTendered: 200 }));
+    });
+    it('deny: cashTendered not an integer / not a number', async () => {
+      await assertFails(place({ cashTendered: 250.5 }));
+      await assertFails(place({ cashTendered: '250' }));
+    });
+    it('allow: Cash + Pick-up without cashTendered', async () => {
+      await assertSucceeds(place({ type: 'Pick-up', address: 'Pick-up — Station' }));
+    });
+    it('deny: GCash order carrying cashTendered', async () => {
+      await assertFails(place({ paymentMethod: 'GCash', gcashRefNumber: '1234567890', cashTendered: 250, amountSent: 250 }));
+    });
+    it('allow: GCash + Delivery without cashTendered', async () => {
+      await assertSucceeds(place({ paymentMethod: 'GCash', gcashRefNumber: '1234567890', amountSent: 250 }));
+    });
   });
 
   // ── Server-side price check (config/pricing) ─────────────────────────────
@@ -691,6 +733,7 @@ describe('orders/{orderId}', () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), {
         ...validNewGallonOrder(UID.cust), quantity: 2, amount: 600, // 2 × 300
+        cashTendered: 600,
       }),
     );
   });
@@ -1991,6 +2034,8 @@ describe('orders — customer quantity limit (max 10)', () => {
     address:       '123 Test St',
     customerName:  'Test User',
     paymentMethod: 'Cash',
+    type:          'Delivery',
+    cashTendered:  qty * 250,
     createdAt:     serverTimestamp(),
   });
 
@@ -2436,6 +2481,7 @@ describe('credit limit — customer order denied when at limit', () => {
       status:        'Pending',
       notes:         '',
       inventoryItemName: '5-Gallon Container',
+      cashTendered:  250,
       isHistorical:  false,
       createdAt:     serverTimestamp(),
     };
@@ -3378,6 +3424,7 @@ describe('customer cancel / place — exact app payloads', () => {
       notes:           '',
       ...(isRefill && opts.gallonIds ? { gallonIds: opts.gallonIds } : {}),
       ...(!isRefill ? { inventoryItemName: '5-Gallon Container' } : {}),
+      ...(opts.type === 'Delivery' ? { cashTendered: isRefill ? 35 : 250 } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),
@@ -3587,6 +3634,7 @@ describe('credit limit — optional (config/credit.enabled)', () => {
       status:          'Pending',
       notes:           '',
       inventoryItemName: '5-Gallon Container',
+      cashTendered:    250,
       isHistorical:    false,
       createdAt:       serverTimestamp(),
     };
@@ -3878,5 +3926,192 @@ describe('audit: expenses edit + inventory without outInUse', () => {
     await assertFails(updateDoc(doc(asCust().firestore(), 'inventory', 'inv-old2'), {
       available: 9, outInUse: 0, updatedAt: serverTimestamp(),
     }));
+  });
+});
+
+// ══ reward orders ════════════════════════════════════════════════════════════
+
+describe('reward orders — server-only', () => {
+  beforeEach(seed);
+
+  it('deny: customer creates an orderCategory "Reward" order directly', async () => {
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust), orderCategory: 'Reward', amount: 0,
+      rewardItem: 'Small Bottle 500ml', isRewardRedemption: true,
+    }));
+  });
+
+  it('deny: staff sets stampsRefunded or inventoryDeducted (CF-only)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'rw-1'), {
+        customerId: UID.cust, orderCategory: 'Reward', isRewardRedemption: true,
+        status: 'Cancelled', paymentStatus: 'Paid', amount: 0, isHistorical: false,
+      });
+    });
+    const db = asStaff().firestore();
+    await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { stampsRefunded: true }));
+    await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { inventoryDeducted: true }));
+  });
+});
+
+describe('partial payments — amountPaid / payments[]', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'pp-1'), {
+        customerId: UID.cust, orderCategory: 'New Gallon', status: 'Delivered',
+        paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 250, quantity: 1,
+        isHistorical: false,
+      });
+    });
+  });
+  const ref = () => doc(asStaff().firestore(), 'orders', 'pp-1');
+  const entry = (amount: number) => ({
+    amount, method: 'Cash', kind: 'payment', at: Timestamp.now(), by: UID.staff, byName: 'Staff',
+  });
+
+  it('allow: staff records ₱100 of ₱250 — order stays Unpaid', async () => {
+    await assertSucceeds(updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) }));
+  });
+  it('deny: staff marks Paid while amountPaid < amount', async () => {
+    await assertFails(updateDoc(ref(), {
+      amountPaid: 100, payments: arrayUnion(entry(100)), paymentStatus: 'Paid' }));
+  });
+  it('allow: staff pays the remainder and marks Paid', async () => {
+    await updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) });
+    await assertSucceeds(updateDoc(ref(), {
+      amountPaid: 250, payments: arrayUnion(entry(150)), paymentStatus: 'Paid' }));
+  });
+  it('deny: amountPaid above the amount or negative or non-number', async () => {
+    await assertFails(updateDoc(ref(), { amountPaid: 300 }));
+    await assertFails(updateDoc(ref(), { amountPaid: -1 }));
+    await assertFails(updateDoc(ref(), { amountPaid: '100' }));
+  });
+  it('deny: removing or rewriting earlier payment entries (append-only)', async () => {
+    await updateDoc(ref(), { amountPaid: 100, payments: arrayUnion(entry(100)) });
+    await assertFails(updateDoc(ref(), { payments: [] }));
+    await assertFails(updateDoc(ref(), { payments: [entry(1)] }));
+  });
+  it('deny: customer creates an order with amountPaid / payments / paidAt', async () => {
+    const db = asCust().firestore();
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), amountPaid: 250 }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), payments: [entry(250)] }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), paidAt: Timestamp.now() }));
+  });
+});
+
+describe('GCash amount sent, overpayment and refunds', () => {
+  beforeEach(seed);
+  const gcash = (extra: Record<string, unknown> = {}) => {
+    const { cashTendered: _c, ...o } = validNewGallonOrder(UID.cust);
+    return { ...o, paymentMethod: 'GCash', gcashRefNumber: '1234567890', ...extra };
+  };
+  const place = (extra: Record<string, unknown> = {}) =>
+    addDoc(collection(asCust().firestore(), 'orders'), gcash(extra));
+
+  it('deny: GCash checkout without amountSent', async () => {
+    await assertFails(place());
+  });
+  it('deny: amountSent below the total', async () => {
+    await assertFails(place({ amountSent: 200 }));
+  });
+  it('allow: exact amount (no overpaid flag)', async () => {
+    await assertSucceeds(place({ amountSent: 250 }));
+  });
+  it('allow: overpaid ₱300 with overpaid:true and changeDue 50', async () => {
+    await assertSucceeds(place({ amountSent: 300, overpaid: true, changeDue: 50 }));
+  });
+  it('deny: overpaid without the flag, or a wrong changeDue', async () => {
+    await assertFails(place({ amountSent: 300 }));
+    await assertFails(place({ amountSent: 300, overpaid: true, changeDue: 10 }));
+  });
+  it('deny: amountSent above total + change cap', async () => {
+    await assertFails(place({ amountSent: 751, overpaid: true, changeDue: 501 }));
+  });
+  it('deny: customer sets overpaymentStatus / refundStatus / changeGiven at checkout', async () => {
+    await assertFails(place({ amountSent: 300, overpaid: true, changeDue: 50, overpaymentStatus: 'Confirmed' }));
+    await assertFails(place({ amountSent: 250, refundStatus: 'Refunded' }));
+    await assertFails(place({ amountSent: 300, overpaid: true, changeDue: 50, changeGiven: { amount: 50 } }));
+  });
+
+  describe('staff adjustments', () => {
+    beforeEach(async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'orders', 'gc-1'), {
+          ...gcash({ amountSent: 300, overpaid: true, changeDue: 50 }),
+          status: 'Confirmed', createdAt: Timestamp.now(),
+        });
+        await setDoc(doc(ctx.firestore(), 'orders', 'gc-2'), {
+          ...gcash({ amountSent: 250 }), status: 'Cancelled', paymentStatus: 'Paid',
+          refundStatus: 'Pending', createdAt: Timestamp.now(),
+        });
+      });
+    });
+    const ref = (id: string) => doc(asStaff().firestore(), 'orders', id);
+    const pay = (amount: number, method = 'GCash', kind = 'payment') =>
+      ({ amount, method, kind, at: Timestamp.now(), by: UID.staff, byName: 'Staff' });
+
+    it('allow: Confirm overpayment → Paid with +₱300 GCash entry', async () => {
+      await assertSucceeds(updateDoc(ref('gc-1'), {
+        overpaymentStatus: 'Confirmed', paymentStatus: 'Paid', amountPaid: 250,
+        payments: arrayUnion(pay(300)) }));
+    });
+    it('allow: Change given ₱50 after confirm; deny a different amount', async () => {
+      await updateDoc(ref('gc-1'), { overpaymentStatus: 'Confirmed', paymentStatus: 'Paid',
+        amountPaid: 250, payments: arrayUnion(pay(300)) });
+      await assertFails(updateDoc(ref('gc-1'), { overpaymentStatus: 'Change given',
+        changeGiven: { amount: 40, by: UID.staff, byName: 'Staff', at: Timestamp.now() } }));
+      await assertSucceeds(updateDoc(ref('gc-1'), { overpaymentStatus: 'Change given',
+        changeGiven: { amount: 50, by: UID.staff, byName: 'Staff', at: Timestamp.now() },
+        payments: arrayUnion(pay(-50, 'Cash', 'change')) }));
+    });
+    it('deny: staff edits amountSent / changeDue, or sets overpaymentStatus on a non-overpaid order', async () => {
+      await assertFails(updateDoc(ref('gc-1'), { changeDue: 0 }));
+      await assertFails(updateDoc(ref('gc-1'), { amountSent: 250 }));
+      await assertFails(updateDoc(ref('gc-2'), { overpaymentStatus: 'Confirmed' }));
+    });
+    it('allow: Mark refunded with GCash ref; deny without a valid ref or bad method', async () => {
+      const at = Timestamp.now();
+      await assertFails(updateDoc(ref('gc-2'), { refundStatus: 'Refunded',
+        refund: { amount: 250, method: 'GCash', ref: '12', by: UID.staff, byName: 'Staff', at } }));
+      await assertFails(updateDoc(ref('gc-2'), { refundStatus: 'Refunded',
+        refund: { amount: 250, method: 'Bank', by: UID.staff, byName: 'Staff', at } }));
+      await assertSucceeds(updateDoc(ref('gc-2'), { refundStatus: 'Refunded',
+        refund: { amount: 250, method: 'GCash', ref: '9876543210', by: UID.staff, byName: 'Staff', at },
+        payments: arrayUnion(pay(-250, 'GCash', 'refund')) }));
+    });
+    it('deny: a recorded refund cannot be changed; refund only on cancelled orders', async () => {
+      const at = Timestamp.now();
+      await updateDoc(ref('gc-2'), { refundStatus: 'Refunded',
+        refund: { amount: 250, method: 'Cash', by: UID.staff, byName: 'Staff', at } });
+      await assertFails(updateDoc(ref('gc-2'), { refundStatus: 'Pending' }));
+      await assertFails(updateDoc(ref('gc-2'), {
+        refund: { amount: 1, method: 'Cash', by: UID.staff, byName: 'Staff', at } }));
+      await assertFails(updateDoc(ref('gc-1'), { refundStatus: 'Pending' }));
+    });
+  });
+});
+
+describe('customer cancel — paid GCash orders go through the station', () => {
+  beforeEach(seed);
+  const cancelPayload = () => ({
+    status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+    cancelReason: 'Changed my mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  async function seedOrder(id: string, pay: string) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', id), {
+        customerId: UID.cust, orderCategory: 'Refill', status: 'Pending', type: 'Pick-up',
+        paymentMethod: 'GCash', paymentStatus: pay, amount: 35, quantity: 1, isHistorical: false,
+      });
+    });
+  }
+  it('deny: customer cancels a Pending GCash order already marked Paid', async () => {
+    await seedOrder('gcx-paid', 'Paid');
+    await assertFails(updateDoc(doc(asCust().firestore(), 'orders', 'gcx-paid'), cancelPayload()));
+  });
+  it('allow: customer cancels a Pending unpaid GCash order', async () => {
+    await seedOrder('gcx-unpaid', 'Unpaid');
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'orders', 'gcx-unpaid'), cancelPayload()));
   });
 });

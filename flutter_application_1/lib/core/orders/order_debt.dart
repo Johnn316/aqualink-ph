@@ -20,6 +20,7 @@ bool isPayOnDelivery(OrderModel o) =>
 /// Short payment label for badges: Paid / Pay on delivery / Unpaid.
 String paymentLabel(OrderModel o) {
   if (o.paymentStatus == 'Paid') return 'Paid';
+  if (o.amountPaid > 0 && o.status != 'Cancelled') return 'Partly paid';
   if (isPayOnDelivery(o)) return 'Pay on delivery';
   if (o.status == 'Cancelled') return 'Not charged';
   return 'Unpaid';

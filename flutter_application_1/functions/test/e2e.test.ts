@@ -14,7 +14,7 @@ import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp, writeBatch,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate,
 } from 'firebase/firestore';
 import {
   admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -22,6 +22,7 @@ import {
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
   appAutoRegisterGallons, appQuickSale,
+  appStaffCancel, appConfirmOverpayment, appChangeGiven, appMarkRefunded,
 } from './e2e/harness';
 
 // ── Run results (fed into docs/system-test-report.md) ──────────────────────
@@ -562,6 +563,296 @@ describe('i) Rewards', function () {
     assert.strictEqual(await errorCode(C.call('redeemRewardOrder',
       { rewardItem: 'Refill', orderType: 'Pick-up', deliveryAddress: '' })), 'permission-denied');
     await admin.doc('customers/e2e-c').update({ verified: true });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('i2) Reward orders: own category, stock, refunds, backfill', function () {
+  this.timeout(120_000);
+  const BOTTLE = 'inventory/inv-bottle-500';
+  const redeem = (item: string, type = 'Pick-up') =>
+    C.call('redeemRewardOrder', { rewardItem: item, orderType: type, deliveryAddress: '1 Test St' });
+  async function lastReward(item: string) {
+    const s = await admin.collection('orders').where('customerId', '==', 'e2e-c')
+      .where('rewardItem', '==', item).get();
+    return s.docs.sort((a, b) =>
+      (b.data()['createdAt']?.toMillis?.() ?? 0) - (a.data()['createdAt']?.toMillis?.() ?? 0))[0];
+  }
+  before(async () => {
+    await admin.doc(BOTTLE).set({ name: 'Small Bottle 500ml', total: 50, available: 10, outInUse: 0 });
+    await admin.doc('customers/e2e-c').update({ stamps: 200, verified: true });
+  });
+  it('bottle reward: category Reward, ₱0, bottle stock −1, no gallons, no stamps earned', async () => {
+    const st0 = await stamps('e2e-c');
+    await redeem('Small Bottle 500ml');
+    const o = await lastReward('Small Bottle 500ml');
+    const d = o.data();
+    assert.strictEqual(d['orderCategory'], 'Reward');
+    assert.strictEqual(d['rewardItem'], 'Small Bottle 500ml');
+    assert.strictEqual(d['amount'], 0);
+    assert.strictEqual(d['inventoryItemName'], 'Small Bottle 500ml');
+    assert.strictEqual((await data(BOTTLE))['available'], 9);
+    assert.strictEqual(await stamps('e2e-c'), st0 - 15);
+    // Staff delivers it: it must not register gallons or earn stamps.
+    await appStatusTx(staff, o.id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, o.id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, o.id, 'Ready for Pickup', 'Refilling');
+    await appDeliverAndPay(staff, o.id, 'Picked Up', 'Ready for Pickup', 'Stamps');
+    await settle(() => stamps('e2e-c'));
+    assert.strictEqual(await stamps('e2e-c'), st0 - 15, 'rewards never earn stamps');
+    const gal = await admin.collection('gallons').where('registeredFrom', '==', o.id).get();
+    assert.strictEqual(gal.size, 0);
+  });
+  it('no stock record → nothing deducted, noted on the order', async () => {
+    await redeem('Large Bottle 1L');
+    const d = (await lastReward('Large Bottle 1L')).data();
+    assert.match(d['inventoryNote'], /No stock record for Large Bottle 1L/);
+    assert.strictEqual(d['inventoryItemName'], undefined);
+  });
+  it('out of stock → refused, stamps untouched', async () => {
+    await admin.doc(BOTTLE).update({ available: 0 });
+    const st0 = await stamps('e2e-c');
+    assert.strictEqual(await errorCode(redeem('Small Bottle 500ml')), 'resource-exhausted');
+    assert.strictEqual(await stamps('e2e-c'), st0);
+    await admin.doc(BOTTLE).update({ available: 10 });
+  });
+  it('customer cancels a reward → stamps and stock back exactly once', async () => {
+    const st0 = await stamps('e2e-c');
+    const inv0 = (await data(BOTTLE))['available'];
+    await redeem('Small Bottle 500ml');
+    const o = await lastReward('Small Bottle 500ml');
+    await appCustomerCancel(C, o.id);
+    await waitFor('refunded', async () => (await data(`orders/${o.id}`))['stampsRefunded'] === true);
+    await admin.doc(`orders/${o.id}`).update({ status: 'Pending' });
+    await admin.doc(`orders/${o.id}`).update({ status: 'Cancelled' });
+    await settle(() => stamps('e2e-c'));
+    assert.strictEqual(await stamps('e2e-c'), st0, 'stamps back once');
+    assert.strictEqual((await data(BOTTLE))['available'], inv0, 'stock back once');
+  });
+  it('staff cancels a reward → stamps back, no gallon stock touched', async () => {
+    const st0 = await stamps('e2e-c');
+    const gal0 = await invAvailable();
+    await redeem('Refill');
+    const o = await lastReward('Refill');
+    await appStatusTx(staff, o.id, 'Confirmed', 'Pending');
+    await admin.doc(`orders/${o.id}`).update({ status: 'Cancelled', cancelledByRole: 'staff' });
+    await waitFor('refunded', async () => (await data(`orders/${o.id}`))['stampsRefunded'] === true);
+    assert.strictEqual(await stamps('e2e-c'), st0);
+    assert.strictEqual(await invAvailable(), gal0);
+  });
+  it('backfill converts legacy reward orders (dry run first)', async () => {
+    const legacy = await admin.collection('orders').add({
+      customerId: 'e2e-c', customerName: 'Carla Solo', orderCategory: 'Small Bottle 500ml',
+      rewardItem: 'Small Bottle 500ml', isRewardRedemption: true, amount: 0, quantity: 1,
+      type: 'Pick-up', paymentMethod: 'Stamps', paymentStatus: 'Paid', status: 'Picked Up',
+      isHistorical: false, createdAt: ATs.now(),
+    });
+    await admin.collection('gallons').add({ gallonCode: 'GAL-LEGACY-01', customerId: 'e2e-c',
+      registeredFrom: legacy.id, status: 'In Use', createdAt: ATs.now() });
+    const dry = await adminC.call<{ toFix: number; wrongGallons: unknown[] }>('backfillRewardOrders', { dryRun: true });
+    assert.ok(dry.toFix >= 1);
+    assert.ok(dry.wrongGallons.length >= 1);
+    assert.strictEqual((await data(`orders/${legacy.id}`))['orderCategory'], 'Small Bottle 500ml', 'dry run writes nothing');
+    await adminC.call('backfillRewardOrders', { dryRun: false });
+    assert.strictEqual((await data(`orders/${legacy.id}`))['orderCategory'], 'Reward');
+    const again = await adminC.call<{ toFix: number }>('backfillRewardOrders', { dryRun: true });
+    assert.strictEqual(again.toFix, 0);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('l) Money handling: cash tendered, GCash adjustments, partial payment', function () {
+  this.timeout(180_000);
+  let M: Client;
+  before(async () => {
+    await createUser('e2e-m', 'customer', 'Mia Money');
+    for (const [id, code] of [['g-m1', 'GAL-MMM001-01'], ['g-m2', 'GAL-MMM001-02']]) {
+      await admin.doc(`gallons/${id}`).set({
+        gallonCode: code, qrCode: `AQUALINK:${code}:e2e-m`, customerId: 'e2e-m',
+        customerName: 'Mia Money', status: 'In Use', fillCount: 1, condition: 'Good',
+        createdAt: ATs.now(),
+      });
+    }
+    M = await clientFor('e2e-m', 'Mia Money');
+  });
+
+  // ── Item 3: Cash + Delivery requires "How much will you pay with" ──
+  it('Cash + Delivery refill without cash tendered → refused; Pick-up allowed', async () => {
+    const err = await errorOf(appPlaceRefill(M, ['g-m1'], 'l-tender-none-1', { cashTendered: null }));
+    assert.strictEqual(err?.code, 'invalid-argument');
+    assert.match(err!.message, /how much you will pay/);
+    const pid = await appPlaceRefill(M, ['g-m1'], 'l-tender-pick-1', { type: 'Pick-up', cashTendered: null });
+    assert.strictEqual((await data(`orders/${pid}`))['cashTendered'], undefined);
+    await appCustomerCancel(M, pid);
+    await settle(() => data('gallons/g-m1'));
+  });
+  it('cash tendered above total + change cap → refused; Exact amount accepted with change 0', async () => {
+    const err = await errorOf(appPlaceRefill(M, ['g-m1'], 'l-tender-big-1', { cashTendered: 1000 }));
+    assert.strictEqual(err?.code, 'invalid-argument');
+    assert.match(err!.message, /too large/);
+    const id = await appPlaceRefill(M, ['g-m1'], 'l-tender-exact-1', { cashTendered: 35 });
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['cashTendered'], 35);
+    assert.strictEqual(o['change'], 0);
+    await appCustomerCancel(M, id);
+    await settle(() => data('gallons/g-m1'));
+  });
+  it('New Gallon Cash + Delivery written without cashTendered → denied by rules', async () => {
+    const before = await invAvailable();
+    const code = await errorCode(appPlaceNewGallon(M, { qty: 1, cashTendered: null }));
+    assert.strictEqual(code, 'permission-denied');
+    assert.strictEqual(await invAvailable(), before, 'stock untouched when the order is refused');
+  });
+
+  // ── Item 4: Delivery lag — measure the steps behind one status tap ──
+  it('perf (emulator): status tx vs statusHistory write vs listener vs callable', async () => {
+    const id = await appPlaceNewGallon(M, { qty: 1 });
+    // Staff listener on active orders, as the Delivery screen now uses
+    // (own client, terminated after, so no stream outlives this test).
+    const watcher = await clientFor('e2e-staff2', 'Sue Staff');
+    let seenAt = 0;
+    const unsub = onSnapshot(query(collection(watcher.db, 'orders'),
+      where('isHistorical', '==', false),
+      where('status', 'in', ['Pending', 'Confirmed', 'Refilling', 'In Transit'])), (snap) => {
+      const d = snap.docs.find((x) => x.id === id);
+      if (d && d.data()['status'] === 'Confirmed' && !seenAt) seenAt = Date.now();
+    });
+    await sleep(500);
+    const t0 = Date.now();
+    await runTransaction(staff.db, async (tx) => {
+      const ref = doc(staff.db, 'orders', id);
+      await tx.get(ref);
+      tx.update(ref, { status: 'Confirmed', handledBy: staff.uid, handledByName: staff.name,
+        updatedAt: serverTimestamp() });
+    });
+    const tTx = Date.now() - t0;
+    const t1 = Date.now();
+    await updateDoc(doc(staff.db, 'orders', id), { 'statusHistory.Confirmed': serverTimestamp() });
+    const tHist = Date.now() - t1;
+    await waitFor('listener sees Confirmed', async () => seenAt > 0);
+    unsub();
+    await terminate(watcher.db);
+    const c0 = Date.now();
+    const rid = await appPlaceRefill(M, ['g-m1'], 'l-perf-call-01');
+    const tCall = Date.now() - c0;
+    await appCustomerCancel(M, rid);
+    await appStaffCancel(staff, id, { inventoryItemName: '5-Gallon Container' });
+    await settle(() => data('gallons/g-m1'));
+    Object.assign(metrics, {
+      perfStatusTxMs: tTx, perfStatusHistoryMs: tHist,
+      perfListenerVisibleMs: seenAt - t0, perfPlaceRefillWarmMs: tCall,
+    });
+    assert.ok(seenAt - t0 < 10_000);
+  });
+
+  // ── Item 6: GCash overpayment + refunds ──
+  it('GCash overpaid ₱300 for ₱250 → confirm → change given ₱50 → delivered; net ₱250', async () => {
+    const id = await appPlaceNewGallon(M, { qty: 1, paymentMethod: 'GCash', amountSent: 300 });
+    let o = await data(`orders/${id}`);
+    assert.strictEqual(o['overpaid'], true);
+    assert.strictEqual(o['changeDue'], 50);
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await assert.rejects(appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'), /Confirm overpayment/);
+    await appConfirmOverpayment(staff, id);
+    o = await data(`orders/${id}`);
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['overpaymentStatus'], 'Confirmed');
+    await assert.rejects(appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'), /change first/);
+    const st0 = await stamps('e2e-m');
+    await appChangeGiven(staff, id);
+    await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash');
+    await waitFor('stamps after delivery', async () => (await stamps('e2e-m')) === st0 + 1);
+    o = await data(`orders/${id}`);
+    assert.strictEqual(o['overpaymentStatus'], 'Change given');
+    assert.strictEqual(o['changeGiven']['amount'], 50);
+    assert.strictEqual(o['changeGiven']['byName'], 'Sam Staff');
+    const moves = (o['payments'] as { amount: number; method: string; kind: string }[])
+      .map((p) => [p.amount, p.method, p.kind]);
+    assert.deepStrictEqual(moves, [[300, 'GCash', 'payment'], [-50, 'Cash', 'change']]);
+    assert.strictEqual(moves.reduce((a, m) => a + (m[0] as number), 0), 250, 'ledger nets to the order total');
+    results['l.overpaidOrder'] = id;
+  });
+  it('a second "Change given" / editing changeDue is refused by rules', async () => {
+    const id = results['l.overpaidOrder'] as string;
+    assert.strictEqual(await errorCode(updateDoc(doc(staff.db, 'orders', id), { changeDue: 0 })), 'permission-denied');
+  });
+  it('paid GCash order: customer cannot cancel; staff cancel → refund Pending → Mark refunded', async () => {
+    const inv0 = await invAvailable();
+    const id = await appPlaceNewGallon(M, { qty: 1, paymentMethod: 'GCash' });
+    assert.strictEqual(await invAvailable(), inv0 - 1);
+    await updateDoc(doc(staff.db, 'orders', id), {
+      paymentStatus: 'Paid', paidBy: staff.uid, paidByName: staff.name, paidAt: serverTimestamp() });
+    assert.strictEqual(await errorCode(appCustomerCancel(M, id)), 'permission-denied',
+      'customer must message the station');
+    await appStaffCancel(staff, id, { refundDue: true, inventoryItemName: '5-Gallon Container' });
+    assert.strictEqual(await invAvailable(), inv0);
+    assert.strictEqual((await data(`orders/${id}`))['refundStatus'], 'Pending');
+    // GCash refund needs a valid ref (rules).
+    assert.strictEqual(await errorCode(appMarkRefunded(staff, id, 250, 'GCash', '12')), 'permission-denied');
+    await appMarkRefunded(staff, id, 250, 'GCash', '0917123456');
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['refundStatus'], 'Refunded');
+    assert.deepStrictEqual([o['refund']['amount'], o['refund']['method'], o['refund']['ref'], o['refund']['byName']],
+      [250, 'GCash', '0917123456', 'Sam Staff']);
+    assert.strictEqual(o['payments'][0]['amount'], -250);
+    assert.strictEqual(await errorCode(appMarkRefunded(staff, id, 1, 'Cash')), 'permission-denied',
+      'a recorded refund is final');
+    await settle(() => balances('customers/e2e-m'));
+    assert.deepStrictEqual(await balances('customers/e2e-m'), [0, 0]);
+  });
+
+  // ── Item 7: partial payment ──
+  let pOrder = '';
+  it('partial ₱100 of ₱250 → stays Unpaid, balance ₱150, no stamps', async () => {
+    pOrder = await appPlaceNewGallon(M, { qty: 1 });
+    await appStatusTx(staff, pOrder, 'Confirmed', 'Pending');
+    await appStatusTx(staff, pOrder, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, pOrder, 'In Transit', 'Refilling');
+    await appDeliverPayLater(staff, pOrder, 'Delivered', 'In Transit');
+    await waitFor('M debt 250', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 250;
+    });
+    const st0 = await stamps('e2e-m');
+    await appCollectPayment(staff, [pOrder], 'Cash', 100);
+    await waitFor('M balance 150', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 150;
+    });
+    const o = await data(`orders/${pOrder}`);
+    assert.strictEqual(o['paymentStatus'], 'Unpaid');
+    assert.strictEqual(o['amountPaid'], 100);
+    assert.strictEqual(o['payments'].length, 1);
+    await settle(() => stamps('e2e-m'));
+    assert.strictEqual(await stamps('e2e-m'), st0, 'no stamps while partly paid');
+    results['l.partialOrder'] = pOrder;
+  });
+  it('credit limit uses the remaining balance (₱150 < ₱200 → may order)', async () => {
+    await admin.doc('config/credit').set({ enabled: true, maxUnpaidAmount: 200 });
+    try {
+      const id = await appPlaceRefill(M, ['g-m2'], 'l-credit-ok-01');
+      await appCustomerCancel(M, id);
+      await settle(() => data('gallons/g-m2'));
+    } finally {
+      await admin.doc('config/credit').set({ enabled: false, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+    }
+  });
+  it('rules refuse marking it Paid while ₱150 is still owed', async () => {
+    const code = await errorCode(updateDoc(doc(staff.db, 'orders', pOrder), { paymentStatus: 'Paid' }));
+    assert.strictEqual(code, 'permission-denied');
+  });
+  it('paying the ₱150 remainder → Paid, stamps once, balance 0', async () => {
+    const st0 = await stamps('e2e-m');
+    await appCollectPayment(staff, [pOrder], 'GCash');
+    await waitFor('M balance 0', async () => {
+      const [c, b] = await balances('customers/e2e-m'); return c === 0 && b === 0;
+    });
+    await waitFor('stamps when fully paid', async () => (await stamps('e2e-m')) === st0 + 1);
+    const o = await data(`orders/${pOrder}`);
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['amountPaid'], 250);
+    assert.deepStrictEqual(o['payments'].map((p: { amount: number; method: string }) =>
+      [p.amount, p.method]), [[100, 'Cash'], [150, 'GCash']]);
   });
 });
 

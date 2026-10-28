@@ -1,6 +1,8 @@
-﻿import 'dart:js_interop';
+﻿import 'dart:convert';
+import 'dart:js_interop';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/thermal_print.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
@@ -132,7 +134,7 @@ class ReceiptDialog extends StatelessWidget {
                   ..._parseWalkinItems(order.notes!)
                 else ...[
                   Row(children: [
-                    Expanded(child: Text('Purified Water Gallon',
+                    Expanded(child: Text(order.isReward ? order.categoryLabel : 'Purified Water Gallon',
                         style: TextStyle(fontSize: 13, color: AppColors.text))),
                     Text('x${order.quantity}',
                         style: TextStyle(fontSize: 12, color: AppColors.muted)),
@@ -147,6 +149,10 @@ class ReceiptDialog extends StatelessWidget {
                         '  ₱${(order.quantity > 0 ? order.amount / order.quantity : 0).toStringAsFixed(2)} per unit',
                         style: TextStyle(fontSize: 11, color: AppColors.muted))),
                   ]),
+                ],
+                if (customerNoteOf(order).isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  OrderNoteLine(order: order),
                 ],
                 const SizedBox(height: 12),
                 _divider(),
@@ -273,7 +279,7 @@ class ReceiptDialog extends StatelessWidget {
     } else {
       final unitPrice = o.quantity > 0 ? o.amount / o.quantity : 0.0;
       items = '''<tr>
-        <td style="padding:4px 0;font-size:12px;">Purified Water Gallon</td>
+        <td style="padding:4px 0;font-size:12px;">${o.isReward ? o.categoryLabel : 'Purified Water Gallon'}</td>
         <td style="text-align:center;font-size:12px;">×${o.quantity}</td>
         <td style="text-align:right;font-size:12px;font-family:monospace;">₱${o.amount.toStringAsFixed(2)}</td>
       </tr>
@@ -323,6 +329,7 @@ ${o.type == 'Delivery' && o.address.isNotEmpty ? '<tr><td class="lbl">Address</t
 <hr class="divider">
 <div class="section">Items</div>
 <table>$items</table>
+${customerNoteOf(o).isNotEmpty ? '<div style="font-size:11px;margin-top:4px;"><b>Note:</b> ${const HtmlEscape().convert(printableNote(customerNoteOf(o)))}</div>' : ''}
 <hr class="divider">
 <table>
 <tr><td>Subtotal</td><td></td><td style="text-align:right;font-family:monospace;">₱${o.amount.toStringAsFixed(2)}</td></tr>

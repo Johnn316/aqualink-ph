@@ -134,6 +134,7 @@ class FirestoreService {
     required String gcashRefNumber,
     required String clientRequestId,
     int? cashTendered,
+    int? amountSent,
   }) async {
     final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('placeRefillOrder')
@@ -146,6 +147,7 @@ class FirestoreService {
           'gcashRefNumber':  gcashRefNumber,
           'clientRequestId': clientRequestId,
           'cashTendered': ?cashTendered,
+          'amountSent':   ?amountSent,
         });
     return (res.data as Map<dynamic, dynamic>)['orderId'] as String;
   }
@@ -377,6 +379,13 @@ class FirestoreService {
     required String customerName,
     required int quantity,
   }) async {
+    // Reward redemptions: only a "New Gallon" reward hands over a container.
+    final od = (await orders.doc(orderId).get()).data() as Map<String, dynamic>? ?? {};
+    if (od['isRewardRedemption'] == true || od['orderCategory'] == 'Reward') {
+      final item = od['rewardItem'] as String? ?? od['orderCategory'] as String? ?? '';
+      if (item != 'New Gallon') return;
+      quantity = 1;
+    }
     final prefix = orderId.length >= 6
         ? orderId.substring(0, 6).toUpperCase()
         : orderId.toUpperCase();
@@ -512,12 +521,22 @@ class FirestoreService {
 
     // Write statusHistory with FieldPath outside the transaction
     // (WriteBatch/Transaction.update doesn't support FieldPath keys in Dart SDK).
-    await orderRef.update(<Object, Object?>{
-      FieldPath(['statusHistory', newStatus]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${newStatus}_by']): byName,
-    });
+    // Not awaited: the status itself is committed; waiting for this second
+    // server round trip only delayed the button (Delivery lag).
+    _writeStatusHistory(orderRef, newStatus, byName);
     // Stamps for Paid + Delivered orders are awarded server-side
     // (awardStampsForOrder trigger).
+  }
+
+  /// statusHistory.{status} / {status}_by — fire-and-forget after the status
+  /// transaction (FieldPath keys are not supported inside transactions).
+  static void _writeStatusHistory(DocumentReference ref, String status, String byName) {
+    ref.update(<Object, Object?>{
+      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
+      FieldPath(['statusHistory', '${status}_by']): byName,
+    }).catchError((Object e) {
+      debugPrint('statusHistory write failed for ${ref.id}: $e');
+    });
   }
 
   /// Called by the customer to confirm they received their order.
@@ -543,10 +562,43 @@ class FirestoreService {
       final rawName = snap.data()?['name'] as String?;
       name = (rawName != null && rawName.isNotEmpty) ? rawName : (user.email ?? '');
     }
+    // A partly-paid order: record the remainder as its own payment so the
+    // ledger counts only today's money (rules require amountPaid == amount).
+    final cur = (await orders.doc(id).get()).data() as Map<String, dynamic>? ?? {};
+    if (paymentStatus == 'Paid' && cur['overpaid'] == true && cur['overpaymentStatus'] == null) {
+      throw Exception('This GCash order was overpaid — use "Confirm overpayment".');
+    }
+    final paidSoFar = (cur['amountPaid'] as num? ?? 0).toDouble();
+    final amount    = (cur['amount'] as num? ?? 0).toDouble();
+    final entriesNet = (cur['payments'] as List? ?? const [])
+        .whereType<Map>()
+        .fold(0.0, (t, m) => t + (m['amount'] as num? ?? 0).toDouble());
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
+      // Undoing a payment: reverse what the entries recorded so the ledger
+      // nets to zero, and clear amountPaid so the balance is owed again.
+      if (paymentStatus == 'Unpaid' && entriesNet != 0) ...{
+        'amountPaid': 0,
+        'payments': FieldValue.arrayUnion([{
+          'amount': -entriesNet,
+          'method': cur['paymentMethod'] ?? 'Cash',
+          'kind': 'payment', 'note': 'Payment undone',
+          'at': Timestamp.now(), 'by': uid, 'byName': name,
+        }]),
+      } else if (paymentStatus == 'Unpaid' && paidSoFar > 0) 'amountPaid': 0,
+      // Partly paid, or entries exist (e.g. an undone payment): record the
+      // rest as its own entry — the ledger then counts entries only.
+      if (paymentStatus == 'Paid' && paidSoFar < amount &&
+          (paidSoFar > 0 || (cur['payments'] as List? ?? const []).isNotEmpty)) ...{
+        'amountPaid': amount,
+        'payments': FieldValue.arrayUnion([{
+          'amount': amount - paidSoFar,
+          'method': paymentMethod ?? cur['paymentMethod'] ?? 'Cash',
+          'kind': 'payment', 'at': Timestamp.now(), 'by': uid, 'byName': name,
+        }]),
+      },
     };
     if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
       orderUpdate['gcashRefNumber'] = gcashRefNumber;
@@ -596,7 +648,32 @@ class FirestoreService {
           throw Exception('stale');
         }
       }
+      final d0 = snap.data() as Map<String, dynamic>;
+      final paidSoFar = (d0['amountPaid'] as num? ?? 0).toDouble();
+      final amount0   = (d0['amount']     as num? ?? 0).toDouble();
+      if (d0['overpaid'] == true) {
+        final ops = d0['overpaymentStatus'] as String?;
+        final due = (d0['changeDue'] as num? ?? 0).toInt();
+        if (ops == null) {
+          throw Exception('Verify the GCash reference and tap "Confirm overpayment" first.');
+        }
+        if (ops != 'Change given') {
+          throw Exception('Give the ₱$due change first (tap "Change given").');
+        }
+      }
       final orderUpdate = <String, Object?>{
+        // A partly-paid order: record the remainder as its own payment so
+        // the ledger counts only what was received today.
+        if (paidSoFar < amount0 &&
+            (paidSoFar > 0 || (d0['payments'] as List? ?? const []).isNotEmpty)) ...{
+          'amountPaid': amount0,
+          'payments': FieldValue.arrayUnion([{
+            'amount': amount0 - paidSoFar,
+            'method': paymentMethod ?? d0['paymentMethod'] ?? 'Cash',
+            'kind': 'payment', 'at': Timestamp.now(),
+            'by': byUid, 'byName': byName,
+          }]),
+        },
         'status':        status,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -627,10 +704,7 @@ class FirestoreService {
     });
 
     // FieldPath keys not supported in tx.update — write statusHistory separately.
-    await orders.doc(id).update(<Object, Object?>{
-      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${status}_by']): byName,
-    });
+    _writeStatusHistory(orders.doc(id), status, byName);
   }
 
   /// Marks an order as [status] and logs payment-still-pending in one transaction.
@@ -677,10 +751,7 @@ class FirestoreService {
     });
 
     // FieldPath keys not supported in tx.update — write statusHistory separately.
-    await orders.doc(id).update(<Object, Object?>{
-      FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', '${status}_by']): byName,
-    });
+    _writeStatusHistory(orders.doc(id), status, byName);
   }
 
   /// Redeems a stamp reward via the redeemRewardOrder Cloud Function.
@@ -811,6 +882,7 @@ class FirestoreService {
         'cancelledAt':     FieldValue.serverTimestamp(),
         'updatedAt':       FieldValue.serverTimestamp(),
         if (refundDue) 'refundDue': true,
+        if (refundDue) 'refundStatus': 'Pending',
       });
 
       if (invSnap != null && invSnap.exists) {
@@ -1290,38 +1362,162 @@ class FirestoreService {
     required String byUid,
     required String byName,
     String? gcashRefNumber,
+    /// Partial payment: the amount received, applied oldest order first.
+    /// null = pay every selected order in full.
+    double? amountReceived,
   }) async {
     await _db.runTransaction((tx) async {
       final refs  = orderIds.map((id) => orders.doc(id)).toList();
       final snaps = await Future.wait(refs.map((r) => tx.get(r)));
-      for (int i = 0; i < orderIds.length; i++) {
+      final idx = List.generate(orderIds.length, (i) => i)
+        ..sort((a, b) {
+          final da = (snaps[a].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
+          final db = (snaps[b].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
+          return (da?.millisecondsSinceEpoch ?? 0).compareTo(db?.millisecondsSinceEpoch ?? 0);
+        });
+      var budget = amountReceived ?? double.infinity;
+      for (final i in idx) {
         final data = snaps[i].data() as Map<String, dynamic>? ?? {};
         if ((data['paymentStatus'] as String? ?? '') != 'Unpaid') {
           throw Exception(
               'Order ${orderIds[i]} was already paid — refresh and try again.');
         }
+        if (budget <= 0) break;
+        final amount    = (data['amount']     as num? ?? 0).toDouble();
+        final paidSoFar = (data['amountPaid'] as num? ?? 0).toDouble();
+        final remaining = (amount - paidSoFar).clamp(0.0, double.infinity);
+        final pay       = budget >= remaining ? remaining : budget;
+        budget -= pay;
+        final full = pay >= remaining;
         final update = <String, dynamic>{
-          'paymentStatus':  'Paid',
-          'paidBy':         byUid,
-          'paidByName':     byName,
-          'paidAt':         FieldValue.serverTimestamp(),
-          'paymentMethod':  paymentMethod,
-          'collectedLater': true,
-          'updatedAt':      FieldValue.serverTimestamp(),
+          'amountPaid':    paidSoFar + pay,
+          'payments':      FieldValue.arrayUnion([{
+            'amount': pay, 'method': paymentMethod, 'kind': 'payment',
+            'at': Timestamp.now(), 'by': byUid, 'byName': byName,
+          }]),
+          'updatedAt':     FieldValue.serverTimestamp(),
+          if (full) ...{
+            'paymentStatus':  'Paid',
+            'paidBy':         byUid,
+            'paidByName':     byName,
+            'paidAt':         FieldValue.serverTimestamp(),
+            'paymentMethod':  paymentMethod,
+            'collectedLater': true,
+          },
         };
         if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
           update['gcashRefNumber'] = gcashRefNumber;
         }
         tx.update(refs[i], update);
         tx.set(refs[i].collection('paymentLog').doc(), {
-          'status': 'Paid',
+          'status': full ? 'Paid' : 'Partial',
+          'amount': pay,
           'by':     byUid,
           'byName': byName,
-          'note':   'Collected later',
+          'note':   full ? 'Collected later' : 'Partial payment',
           'at':     FieldValue.serverTimestamp(),
         });
       }
     });
     // Stamps are awarded server-side once each order is Paid + delivered.
   }
+
+  // ── GCash adjustments (overpayments + refunds) ─────────────────────────
+
+  /// Orders with a GCash overpayment or a refund, for the adjustments list.
+  static Stream<QuerySnapshot> streamOverpaidOrders() =>
+      orders.where('overpaid', isEqualTo: true).limit(200).snapshots();
+  static Stream<QuerySnapshot> streamRefundOrders() =>
+      orders.where('refundStatus', whereIn: ['Pending', 'Refunded']).limit(200).snapshots();
+
+  static Map<String, dynamic> _entry(double amount, String method, String kind,
+      String byUid, String byName) => {
+    'amount': amount, 'method': method, 'kind': kind,
+    'at': Timestamp.now(), 'by': byUid, 'byName': byName,
+  };
+
+  /// Staff verified the GCash ref of an overpaid order: the full amount sent
+  /// is received (GCash) and the order is Paid; the change is still owed.
+  static Future<void> confirmGcashOverpayment(String id,
+      {required String byUid, required String byName}) async {
+    final ref = orders.doc(id);
+    await _db.runTransaction((tx) async {
+      final d = (await tx.get(ref)).data() as Map<String, dynamic>? ?? {};
+      if (d['overpaid'] != true) throw Exception('This order is not overpaid.');
+      if (d['overpaymentStatus'] != null) {
+        throw Exception('Overpayment was already confirmed — refresh and try again.');
+      }
+      if (d['status'] == 'Cancelled') throw Exception('This order was cancelled.');
+      final amount = (d['amount'] as num? ?? 0).toDouble();
+      final sent   = (d['amountSent'] as num? ?? amount).toDouble();
+      tx.update(ref, {
+        'overpaymentStatus': 'Confirmed',
+        'paymentStatus':     'Paid',
+        'paidBy':            byUid,
+        'paidByName':        byName,
+        'paidAt':            FieldValue.serverTimestamp(),
+        'amountPaid':        amount,
+        'payments':          FieldValue.arrayUnion([_entry(sent, 'GCash', 'payment', byUid, byName)]),
+        'updatedAt':         FieldValue.serverTimestamp(),
+      });
+      tx.set(ref.collection('paymentLog').doc(), {
+        'status': 'Paid', 'amount': sent, 'by': byUid, 'byName': byName,
+        'note': 'GCash overpayment confirmed', 'at': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// The change for a confirmed GCash overpayment was handed over in cash.
+  static Future<void> markGcashChangeGiven(String id,
+      {required String byUid, required String byName}) async {
+    final ref = orders.doc(id);
+    await _db.runTransaction((tx) async {
+      final d = (await tx.get(ref)).data() as Map<String, dynamic>? ?? {};
+      if (d['overpaymentStatus'] != 'Confirmed') {
+        throw Exception(d['overpaymentStatus'] == 'Change given'
+            ? 'Change was already given — refresh and try again.'
+            : 'Confirm the overpayment first.');
+      }
+      final due = (d['changeDue'] as num? ?? 0).toDouble();
+      tx.update(ref, {
+        'overpaymentStatus': 'Change given',
+        'changeGiven': {
+          'amount': d['changeDue'], 'by': byUid, 'byName': byName, 'at': Timestamp.now(),
+        },
+        'payments':  FieldValue.arrayUnion([_entry(-due, 'Cash', 'change', byUid, byName)]),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// Records the refund of a cancelled paid order (refundStatus Pending).
+  static Future<void> markRefunded(String id, {
+    required double amount, required String method, String? gcashRef,
+    required String byUid, required String byName,
+  }) async {
+    final ref = orders.doc(id);
+    await _db.runTransaction((tx) async {
+      final d = (await tx.get(ref)).data() as Map<String, dynamic>? ?? {};
+      if (d['refundStatus'] != 'Pending') {
+        throw Exception(d['refundStatus'] == 'Refunded'
+            ? 'This refund was already recorded — refresh and try again.'
+            : 'No refund is due on this order.');
+      }
+      tx.update(ref, {
+        'refundStatus': 'Refunded',
+        'refund': {
+          'amount': amount, 'method': method,
+          if (method == 'GCash' && gcashRef != null) 'ref': gcashRef,
+          'by': byUid, 'byName': byName, 'at': Timestamp.now(),
+        },
+        'payments':  FieldValue.arrayUnion([_entry(-amount, method, 'refund', byUid, byName)]),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(ref.collection('paymentLog').doc(), {
+        'status': 'Refunded', 'amount': amount, 'method': method,
+        'by': byUid, 'byName': byName, 'at': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
 }
