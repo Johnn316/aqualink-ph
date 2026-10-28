@@ -24,6 +24,7 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/widgets/order_note.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) =>
@@ -1206,6 +1207,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 Text(o.displayId, style: TextStyle(
                                     fontSize: 12, color: AppColors.accent,
                                     fontFeatures: const [FontFeature('tnum')], fontWeight: FontWeight.w600)),
+                                OrderNoteIcon(order: o),
                                 if (isNew) ...[
                                   const SizedBox(height: 2),
                                   _newPill(),
@@ -1667,9 +1669,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   isPaid ? AppColors.accent2 : AppColors.warn),
               if (o.isRewardRedemption)
                 _infoPill(Icons.card_giftcard_rounded,
-                    'REWARD · ${o.pointsCost ?? 0} pts',
+                    '${o.categoryLabel} · ${o.stampCost ?? 0} stamps',
                     AppColors.warn),
             ]),
+            OrderNoteLine(order: o),
             // Address — delivery orders only
             if (isDelivery && o.address.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -3812,7 +3815,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
           ),
         ),
     ],
-    if (o.notes != null && o.notes!.isNotEmpty) ...[
+    if (customerNoteOf(o).isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Notes', o.notes!, icon: Icons.notes_outlined),
     ],
