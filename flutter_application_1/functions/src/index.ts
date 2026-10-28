@@ -343,6 +343,11 @@ export const redeemRewardOrder = onCall(
       throw new HttpsError('invalid-argument', 'deliveryAddress is required for Delivery orders.');
     }
 
+    // Items 4, 5, 7: block when closed / outside hours / at daily capacity.
+    await checkNotClosed(db);
+    await checkStoreOpen(db);
+    await checkDailyCapacity(db);
+
     // Read stamp cost server-side — client-sent cost is ignored.
     const rewardsSnap = await db.doc('config/rewards').get();
     const rewardsData = rewardsSnap.exists ? (rewardsSnap.data() ?? {}) : {};
@@ -1880,6 +1885,10 @@ export const placeRefillOrder = onCall(
     const db  = getFirestore();
     const uid = request.auth.uid;
     await requireCustomerRole(db, uid);
+    // Items 4, 5, 7: block when closed / outside hours / at daily capacity.
+    await checkNotClosed(db);
+    await checkStoreOpen(db);
+    await checkDailyCapacity(db);
     const req = parseRefillRequest(request.data);
     const res = await placeRefillOrderCore(db, uid, req);
     logger.info('placeRefillOrder', { uid, orderId: res.orderId, duplicate: res.duplicate,
@@ -2023,3 +2032,179 @@ export const backfillSearchKeys = onCall({ maxInstances: 1, timeoutSeconds: 540 
   const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
   return backfillSearchKeysCore(db, dryRun);
 });
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Item 2: Queue number
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Assigns a daily queue number to every new (non-historical) order.
+// The counter in stats/queueCounter resets each Manila day.
+export const assignQueueNumber = onDocumentCreated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    const orderId = event.params['orderId'];
+    const d = event.data?.data() as Record<string, unknown> | undefined;
+    if (!d || d['isHistorical'] === true) return;
+
+    const db = getFirestore();
+    // YYYY-MM-DD in Asia/Manila (UTC+8).
+    const today = new Date(Date.now() + 8 * 3_600_000)
+      .toISOString().split('T')[0]!;
+    const counterRef = db.doc('stats/queueCounter');
+    let queueNumber  = 0;
+
+    await db.runTransaction(async (tx) => {
+      const snap    = await tx.get(counterRef);
+      const data    = snap.data() ?? {};
+      const prev    = data['date'] === today ? ((data['current'] as number) ?? 0) : 0;
+      queueNumber   = prev + 1;
+      tx.set(counterRef, { current: queueNumber, date: today });
+      tx.update(db.collection('orders').doc(orderId), { queueNumber });
+    });
+
+    logger.info('assignQueueNumber', { orderId, queueNumber });
+  },
+);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Item 3: Hourly busy-times tracking
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Increments the hour bucket (h0..h23, Manila time) in stats/busyTimes
+// whenever a new (non-historical) order is created.
+export const updateBusyTimes = onDocumentCreated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    const d = event.data?.data() as Record<string, unknown> | undefined;
+    if (!d || d['isHistorical'] === true) return;
+    const manilaHour = Math.floor((Date.now() / 3_600_000 + 8) % 24);
+    const db = getFirestore();
+    await db.doc('stats/busyTimes').set(
+      { [`h${manilaHour}`]: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() },
+      { merge: true },
+    );
+    logger.info('updateBusyTimes', { hour: manilaHour });
+  },
+);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Items 4, 5, 7: Shared order-gate helpers
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Manila-local time helpers (UTC+8, no DST).
+function _manilaHhmm(): { day: number; hhmm: number } {
+  const now     = new Date(Date.now() + 8 * 3_600_000);
+  const day     = now.getUTCDay();
+  const hhmm    = now.getUTCHours() * 60 + now.getUTCMinutes();
+  return { day, hhmm };
+}
+
+export function parseHhmm(s: string): number {
+  const parts = s.split(':');
+  return (parseInt(parts[0] ?? '0', 10)) * 60 + (parseInt(parts[1] ?? '0', 10));
+}
+
+// Item 7 — throws if settings/closure.active === true.
+async function checkNotClosed(db: ReturnType<typeof getFirestore>): Promise<void> {
+  const snap = await db.doc('settings/closure').get();
+  if (snap.exists && snap.data()?.['active'] === true) {
+    const msg = (snap.data()!['message'] as string | undefined)
+      ?? 'The store is temporarily closed. Please check back later.';
+    throw new HttpsError('failed-precondition', msg);
+  }
+}
+
+// Item 4 — throws if settings/storeHours.enabled and current Manila time is
+//           outside the open window or on a closed day.
+async function checkStoreOpen(db: ReturnType<typeof getFirestore>): Promise<void> {
+  const snap = await db.doc('settings/storeHours').get();
+  if (!snap.exists || snap.data()?.['enabled'] !== true) return;
+  const d          = snap.data()!;
+  const { day, hhmm } = _manilaHhmm();
+  const closedDays = (d['closedDays'] as number[] | undefined) ?? [];
+  if (closedDays.includes(day)) {
+    throw new HttpsError('failed-precondition', 'The store is closed today.');
+  }
+  const open  = parseHhmm((d['openTime']  as string | undefined) ?? '06:00');
+  const close = parseHhmm((d['closeTime'] as string | undefined) ?? '20:00');
+  if (hhmm < open || hhmm >= close) {
+    throw new HttpsError('failed-precondition',
+      `Orders can be placed between ${d['openTime'] ?? '06:00'} and ${d['closeTime'] ?? '20:00'}.`);
+  }
+}
+
+// Item 5 — throws if settings/capacity.enabled and today's order count ≥ dailyLimit.
+async function checkDailyCapacity(db: ReturnType<typeof getFirestore>): Promise<void> {
+  const capSnap = await db.doc('settings/capacity').get();
+  if (!capSnap.exists || capSnap.data()?.['enabled'] !== true) return;
+  const limit = (capSnap.data()!['dailyLimit'] as number | undefined) ?? 50;
+  const today = new Date(Date.now() + 8 * 3_600_000).toISOString().split('T')[0]!;
+  const countSnap = await db.doc(`stats/dailyCapacity/${today}`).get();
+  const count = (countSnap.data()?.['count'] as number | undefined) ?? 0;
+  if (count >= limit) {
+    throw new HttpsError('failed-precondition',
+      'We are fully booked for today. Please try again tomorrow.');
+  }
+}
+
+// ── Item 5: Increment daily capacity counter ──────────────────────────────────
+export const trackDailyCapacity = onDocumentCreated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    const d = event.data?.data() as Record<string, unknown> | undefined;
+    if (!d || d['isHistorical'] === true) return;
+    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().split('T')[0]!;
+    const db = getFirestore();
+    await db.doc(`stats/dailyCapacity/${today}`).set(
+      { count: FieldValue.increment(1), date: today },
+      { merge: true },
+    );
+  },
+);
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Item 7: Closure announcement
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Admin callable: set or clear the store closure.
+export const setClosureStatus = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    requireAdmin(await actorFor(db, request.auth.uid));
+
+    const active      = request.data?.['active'] === true;
+    const message     = ((request.data?.['message'] as string | undefined) ?? '').trim();
+    const rawReopen   = request.data?.['autoReopenAt'] as string | null | undefined;
+
+    if (active && !message) {
+      throw new HttpsError('invalid-argument', 'A closure message is required.');
+    }
+
+    const update: Record<string, unknown> = {
+      active, message, updatedAt: FieldValue.serverTimestamp(),
+      autoReopenAt: rawReopen ? Timestamp.fromDate(new Date(rawReopen)) : null,
+    };
+    await db.doc('settings/closure').set(update, { merge: true });
+    logger.info('setClosureStatus', { active, message });
+    return { ok: true };
+  },
+);
+
+// Scheduled: lift the closure when autoReopenAt has passed.
+export const checkAutoReopen = onSchedule(
+  { schedule: 'every 30 minutes', timeoutSeconds: 30 },
+  async () => {
+    const db   = getFirestore();
+    const snap = await db.doc('settings/closure').get();
+    if (!snap.exists || snap.data()?.['active'] !== true) return;
+    const reopen = snap.data()?.['autoReopenAt'] as Timestamp | null | undefined;
+    if (!reopen || reopen.toDate() > new Date()) return;
+    await db.doc('settings/closure').update({
+      active: false, autoReopenAt: null, updatedAt: FieldValue.serverTimestamp(),
+    });
+    logger.info('checkAutoReopen: store auto-reopened');
+  },
+);

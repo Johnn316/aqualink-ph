@@ -65,6 +65,8 @@ class OrderModel {
   final bool collectedLater;
   // Written by Cloud Functions only — never included in toMap().
   final int smsTotal;
+  // Assigned by assignQueueNumber CF trigger on order creation.
+  final int? queueNumber;
   // Set by the customer (or auto after 24 h) once they confirm receipt.
   final DateTime? customerConfirmedAt;
   // Per-step timestamps written alongside each status change.
@@ -138,6 +140,7 @@ class OrderModel {
     this.paidAt,
     this.collectedLater = false,
     this.smsTotal = 0,
+    this.queueNumber,
     this.customerConfirmedAt,
     this.statusHistory = const {},
     this.handledBy = '',
@@ -202,6 +205,7 @@ class OrderModel {
     paidAt:              (d['paidAt'] as Timestamp?)?.toDate(),
     collectedLater:      d['collectedLater']      as bool?   ?? false,
     smsTotal:            d['smsTotal']            as int?    ?? 0,
+    queueNumber:         d['queueNumber']         as int?,
     customerConfirmedAt: (d['customerConfirmedAt'] as Timestamp?)?.toDate(),
     statusHistory:       Map<String, dynamic>.from(
                            d['statusHistory'] as Map? ?? {}),

@@ -397,6 +397,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     final type          = data['type']          as String? ?? 'Delivery';
     final amount        = (data['amount']       as num?    ?? 0).toDouble();
     final orderCategory = data['orderCategory'] as String? ?? 'New Gallon';
+    final queueNumber   = data['queueNumber']   as int?;
     final isRefill      = orderCategory == 'Refill';
     final gallonCodes   = (data['gallonCodes'] as List<dynamic>? ?? []).cast<String>();
     // Household orders placed by another member are view-only: the rules
@@ -560,6 +561,21 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             child: Text(type,
                 style: AppTextStyles.labelMd.copyWith(color: AppColors.accent)),
           ),
+          if (queueNumber != null &&
+              (status == 'Pending' || status == 'Confirmed')) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppColors.accent2.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: AppColors.accent2.withValues(alpha: 0.4)),
+              ),
+              child: Text('Queue #$queueNumber',
+                  style: AppTextStyles.labelMd.copyWith(
+                      color: AppColors.accent2, fontWeight: FontWeight.w600)),
+            ),
+          ],
         ]),
         const SizedBox(height: 4),
         if (isRefill && gallonCodes.isNotEmpty)
