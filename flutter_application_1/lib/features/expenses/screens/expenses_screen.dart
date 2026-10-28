@@ -10,6 +10,7 @@ import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/services/ledger_calc.dart';
 
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({super.key});
@@ -421,7 +422,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         .where((e) => e.category == _filterCategory)
                         .toList();
 
-                final totalAmt  = allExpenses.fold(0.0, (s, e) => s + e.amount);
+                // Same rule as Analytics / Dashboard (LedgerCalc.sumExpenses).
+                final (mStart, mEnd) = LedgerCalc.monthRange(_month);
+                final totalAmt  = LedgerCalc.sumExpenses(allExpenses, mStart, mEnd);
                 final topCat    = _topCategory(allExpenses);
                 final totalPgs  = (filtered.length / _pageSize)
                     .ceil()

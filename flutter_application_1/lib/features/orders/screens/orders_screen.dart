@@ -21,6 +21,7 @@ import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
+import 'package:flutter_application_1/core/services/ledger_calc.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 String _orderNextStatus(OrderModel o) =>
@@ -2113,7 +2114,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   bool get _isWindowedView =>
       !_showUnpaidOnly && (_tab == 'All' || _finishedStatuses.contains(_tab));
 
-  Widget _kpiCaption() => Text('ALL TIME',
+  Widget _kpiCaption() => Text('ALL TIME · ${LedgerCalc.liveOnlyLabel.toUpperCase()}',
       style: TextStyle(fontSize: 11, color: AppColors.muted,
           fontWeight: FontWeight.w600, letterSpacing: 0.6));
 

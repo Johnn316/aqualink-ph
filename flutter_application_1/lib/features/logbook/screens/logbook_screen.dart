@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+﻿import 'dart:async';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/services/ledger_calc.dart';
 
 class LogbookScreen extends StatefulWidget {
   const LogbookScreen({super.key});
@@ -37,6 +39,11 @@ class _LogbookScreenState extends State<LogbookScreen> {
   bool      _monthInitialized = false;
   DateTime? _earliestMonth;
   late Stream<QuerySnapshot> _logbookStream;
+  // Orders PAID this month (any creation date) — "Collected" counts money on
+  // the day it was received (LedgerCalc), so collected-later orders from an
+  // earlier month must be included.
+  StreamSubscription<QuerySnapshot>? _paidSub;
+  List<OrderModel> _paidInMonth = [];
 
   // ── View filters & day-group state ────────────────────────────────────────
   String         _sourceFilter  = 'All';  // 'All' | 'System' | 'Manual'
@@ -50,9 +57,25 @@ class _LogbookScreenState extends State<LogbookScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
-    _logbookStream = FirestoreService.streamLogbookOrdersByMonth(_logbookMonth);
+    _setMonthStreams(_logbookMonth);
     _initDefaultMonth();
     _initEarliestMonth();
+  }
+
+  void _setMonthStreams(DateTime month) {
+    _logbookStream = FirestoreService.streamLogbookOrdersByMonth(month);
+    final (start, end) = LedgerCalc.monthRange(month);
+    _paidSub?.cancel();
+    _paidSub = FirestoreService.orders
+        .where('paidAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
+        .where('paidAt', isLessThan: Timestamp.fromDate(end))
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      setState(() => _paidInMonth = snap.docs
+          .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
+          .toList());
+    }, onError: (_) {});
   }
 
   Future<void> _initDefaultMonth() async {
@@ -79,7 +102,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
           final newMonth = DateTime(d.year, d.month);
           setState(() {
             _logbookMonth  = newMonth;
-            _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
+            _setMonthStreams(newMonth);
           });
           return;
         }
@@ -89,7 +112,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
       final newMonth = DateTime(d.year, d.month);
       setState(() {
         _logbookMonth  = newMonth;
-        _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
+        _setMonthStreams(newMonth);
       });
     } catch (_) {}
     finally {
@@ -136,7 +159,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     final m = DateTime(_logbookMonth.year, _logbookMonth.month - 1);
     setState(() {
       _logbookMonth = m;
-      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m);
+      _setMonthStreams(m);
       _expandedDays.clear();
       _expandedDaysInitialized = false;
     });
@@ -149,7 +172,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     if (m.year > now.year || (m.year == now.year && m.month > now.month)) return;
     setState(() {
       _logbookMonth = m;
-      _logbookStream = FirestoreService.streamLogbookOrdersByMonth(m);
+      _setMonthStreams(m);
       _expandedDays.clear();
       _expandedDaysInitialized = false;
     });
@@ -206,7 +229,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         Navigator.pop(ctx);
                         setState(() {
                           _logbookMonth  = newMonth;
-                          _logbookStream = FirestoreService.streamLogbookOrdersByMonth(newMonth);
+                          _setMonthStreams(newMonth);
                           _expandedDays.clear();
                           _expandedDaysInitialized = false;
                         });
@@ -246,6 +269,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _paidSub?.cancel();
     _pageScrollCtrl.dispose();
     _customerCtrl.dispose();
     _contactCtrl.dispose();
@@ -553,10 +577,13 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         });
                       }
 
-                      // Revenue rule: Paid + non-cancelled (matches Analytics Month view)
-                      final revenue = allOrders
-                          .where((o) => o.paymentStatus == 'Paid')
-                          .fold(0.0, (s, o) => s + o.amount);
+                      // Shared ledger rules — same numbers as Analytics (Month).
+                      final (mStart, mEnd) = LedgerCalc.monthRange(_logbookMonth);
+                      final monthTotals = LedgerCalc.compute(
+                          orders: [...docs.map((d) => OrderModel.fromMap(
+                                      d.id, d.data() as Map<String, dynamic>)),
+                                   ..._paidInMonth],
+                          start: mStart, end: mEnd, includeHistorical: true);
 
                       final isLoading =
                           snap.connectionState == ConnectionState.waiting;
@@ -586,7 +613,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                                 allOrders:  allOrders,
                                 dayMap:     dayMap,
                                 sortedDays: sortedDays,
-                                revenue:    revenue,
+                                totals:     monthTotals,
                                 isLoading:  isLoading,
                               ),
                             ),
@@ -618,7 +645,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                               allOrders:  allOrders,
                               dayMap:     dayMap,
                               sortedDays: sortedDays,
-                              revenue:    revenue,
+                              totals:     monthTotals,
                               isLoading:  isLoading,
                             ),
                           ),
@@ -856,7 +883,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     required List<OrderModel> allOrders,
     required Map<String, List<OrderModel>> dayMap,
     required List<String> sortedDays,
-    required double revenue,
+    required LedgerTotals totals,
     required bool isLoading,
   }) {
     const months = [
@@ -864,7 +891,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
       'July','August','September','October','November','December',
     ];
     final monthLabel = '${months[_logbookMonth.month - 1]} ${_logbookMonth.year}';
-    final totalOrders = allOrders.length;
+    final totalOrders = totals.orderCount;
 
     final distinctDays = allOrders
         .where((o) => o.createdAt != null)
@@ -872,7 +899,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
             '${o.createdAt!.year}-${o.createdAt!.month}-${o.createdAt!.day}')
         .toSet()
         .length;
-    final avgPerDay = distinctDays > 0 ? revenue / distinctDays : 0.0;
+    final avgPerDay = distinctDays > 0 ? totals.sales / distinctDays : 0.0;
 
     return Container(
       decoration: BoxDecoration(
@@ -936,10 +963,14 @@ class _LogbookScreenState extends State<LogbookScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
-              _statChip('Orders',   _fmtCount(totalOrders)),
-              // Revenue rule: Paid + non-cancelled (matches Analytics Month view)
-              _statChip('Revenue',  '₱${_fmtAmt(revenue)}'),
-              _statChip('Avg / day', '₱${_fmtAmt(avgPerDay)}'),
+              // LedgerCalc totals — match Analytics (Month) exactly.
+              _statChip('Orders',    _fmtCount(totalOrders)),
+              _statChip('Sales',     '₱${_fmtAmt(totals.sales)}'),
+              _statChip('Collected', '₱${_fmtAmt(totals.collected)}'),
+              _statChip('Unpaid',    '₱${_fmtAmt(totals.unpaid)}'),
+              _statChip('Avg sales / day', '₱${_fmtAmt(avgPerDay)}'),
+              Text(totals.historyLabel,
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
             ]),
           ),
 
@@ -1102,15 +1133,13 @@ class _LogbookScreenState extends State<LogbookScreen> {
     required bool expanded,
     required VoidCallback onToggle,
   }) {
-    final cash   = orders
-        .where((o) => o.paymentMethod == 'Cash'  && o.paymentStatus == 'Paid')
-        .fold(0.0, (s, o) => s + o.amount);
-    final gcash  = orders
-        .where((o) => o.paymentMethod == 'GCash' && o.paymentStatus == 'Paid')
-        .fold(0.0, (s, o) => s + o.amount);
-    final unpaid = orders
-        .where((o) => o.paymentStatus != 'Paid')
-        .fold(0.0, (s, o) => s + o.amount);
+    // Sales and unpaid for the orders placed this day (LedgerCalc rules).
+    final dayDate = DateTime.parse(dayKey);
+    final (dStart, dEnd) = LedgerCalc.dayRange(dayDate);
+    final day = LedgerCalc.compute(
+        orders: orders, start: dStart, end: dEnd, includeHistorical: true);
+    final sales  = day.sales;
+    final unpaid = day.unpaid;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -1151,19 +1180,13 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           fontWeight: FontWeight.w700,
                           color: isToday ? AppColors.accent : AppColors.text)),
                   Text('—', style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                  if (cash > 0)
-                    Text('Cash ₱${_fmtAmt(cash)}',
-                        style: TextStyle(fontSize: 11, color: AppColors.text2)),
-                  if (cash > 0 && (gcash > 0 || unpaid > 0))
-                    Text('·', style: TextStyle(fontSize: 11, color: AppColors.muted)),
-                  if (gcash > 0)
-                    Text('GCash ₱${_fmtAmt(gcash)}',
-                        style: TextStyle(fontSize: 11, color: AppColors.text2)),
-                  if (gcash > 0 && unpaid > 0)
-                    Text('·', style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                  Text('Sales ₱${_fmtAmt(sales)}',
+                      style: TextStyle(fontSize: 12, color: AppColors.text2)),
+                  if (unpaid > 0)
+                    Text('·', style: TextStyle(fontSize: 12, color: AppColors.muted)),
                   if (unpaid > 0)
                     Text('Unpaid ₱${_fmtAmt(unpaid)}',
-                        style: TextStyle(fontSize: 11, color: AppColors.warn)),
+                        style: TextStyle(fontSize: 12, color: AppColors.warn)),
                 ],
               ),
             ),

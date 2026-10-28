@@ -14,6 +14,7 @@ import '../../../core/services/new_order_service.dart';
 import '../../orders/models/order_model.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../inventory/models/inventory_model.dart';
+import 'package:flutter_application_1/core/services/ledger_calc.dart';
 
 class DashboardScreen extends StatefulWidget {
   final VoidCallback? onNavigateToOrders;
@@ -78,26 +79,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   void _onTheme() => setState(() {});
 
   // ── helpers ──────────────────────────────────────────────────────────────
-  bool _isToday(DateTime? dt) {
-    if (dt == null) return false;
-    final now = DateTime.now();
-    return dt.year == now.year && dt.month == now.month && dt.day == now.day;
-  }
 
+  /// Gallons sold per day for the last 7 days (shared ledger rules).
   Map<int, int> _weeklySales(List<OrderModel> orders) {
     final now = DateTime.now();
     final Map<int, int> totals = {};
     for (int i = 6; i >= 0; i--) {
-      final day = now.subtract(Duration(days: i));
-      totals[6 - i] = 0;
-      for (final o in orders) {
-        if (o.createdAt == null) continue;
-        if (o.status == 'Cancelled') continue;
-        final d = o.createdAt!;
-        if (d.year == day.year && d.month == day.month && d.day == day.day) {
-          totals[6 - i] = (totals[6 - i] ?? 0) + o.quantity;
-        }
-      }
+      final (start, end) = LedgerCalc.dayRange(now.subtract(Duration(days: i)));
+      totals[6 - i] = LedgerCalc.compute(
+          orders: orders, start: start, end: end,
+          includeHistorical: false).gallonsSold;
     }
     return totals;
   }
@@ -193,34 +184,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                       d.id, d.data() as Map<String, dynamic>))
                   .toList();
 
-              // KPI calculations
-              final todayOrders    = orders.where((o) => _isToday(o.createdAt)).toList();
-              final todayActive    = todayOrders.where((o) => o.status != 'Cancelled').toList();
-              final gallonsSoldToday = todayActive.fold(0, (s, o) => s + o.quantity);
-              final revenueToday   = todayActive
-                  .where((o) => o.paymentStatus == 'Paid')
-                  .fold(0.0, (s, o) => s + o.amount);
-              final unpaidToday    = todayActive
-                  .where((o) =>
-                      (o.status == 'Delivered' ||
-                       o.status == 'Completed' ||
-                       o.status == 'Picked Up') &&
-                      o.paymentStatus == 'Unpaid')
-                  .fold(0.0, (s, o) => s + o.amount);
+              // KPI calculations — shared ledger rules (live orders only).
+              final (dayStart, dayEnd) = LedgerCalc.dayRange(DateTime.now());
+              final today = LedgerCalc.compute(
+                  orders: orders, start: dayStart, end: dayEnd,
+                  includeHistorical: false);
               final needsAction    = orders.where((o) => o.status == 'Pending').length;
               final outForDelivery = orders
                   .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
                   .length;
 
-              final collectedTodayOrders = orders.where(
-                  (o) => o.paidAt != null && _isToday(o.paidAt));
-              final collectedToday      = collectedTodayOrders.fold(0.0, (s, o) => s + o.amount);
-              final collectedTodayCash  = collectedTodayOrders
-                  .where((o) => o.paymentMethod == 'Cash')
-                  .fold(0.0, (s, o) => s + o.amount);
-              final collectedTodayGCash = collectedTodayOrders
-                  .where((o) => o.paymentMethod == 'GCash')
-                  .fold(0.0, (s, o) => s + o.amount);
 
               final lowStockItems = inventory.where((i) => i.isLowOrOut).toList();
               final weeklySales   = _weeklySales(orders);
@@ -254,7 +227,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       // ── Header ────────────────────────────────────────
                       Text('Dashboard', style: AppTextStyles.pageTitle),
                       const SizedBox(height: 2),
-                      Text(_headerDate(),
+                      Text('${_headerDate()} · ${LedgerCalc.liveOnlyLabel}',
                           style: TextStyle(fontSize: 12, color: AppColors.muted)),
                       const SizedBox(height: 12),
 
@@ -283,17 +256,17 @@ class _DashboardScreenState extends State<DashboardScreen>
 
                       // ── KPI row ───────────────────────────────────────
                       _kpiRow(
-                        todayActive: todayActive.length,
-                        gallonsSold: gallonsSoldToday,
-                        revenue: revenueToday,
-                        unpaid: unpaidToday,
+                        todayActive: today.orderCount,
+                        gallonsSold: today.gallonsSold,
+                        revenue: today.sales,
+                        unpaid: today.unpaid,
                         needsAction: needsAction,
                         outForDelivery: outForDelivery,
                         outstandingBalance: _outstandingBalance,
                         outstandingCount: _outstandingCount,
-                        collectedToday: collectedToday,
-                        collectedTodayCash: collectedTodayCash,
-                        collectedTodayGCash: collectedTodayGCash,
+                        collectedToday: today.collected,
+                        collectedTodayCash: today.collectedCash,
+                        collectedTodayGCash: today.collectedGCash,
                         isPhone: isPhone,
                       ),
                       const SizedBox(height: 16),
@@ -443,7 +416,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         subType: todayActive > 0 ? SubType.up : SubType.neutral,
       ),
       KpiCard(
-        label: 'Revenue Today',
+        label: 'Sales Today',
         value: '₱${revenue.toStringAsFixed(0)}',
         sub: unpaid > 0
             ? '₱${unpaid.toStringAsFixed(0)} unpaid'
