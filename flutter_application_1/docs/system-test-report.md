@@ -1,6 +1,6 @@
 # AquaLink PH — System Test Report
 
-_End-to-end verification and backend audit · October 28, 2026 (updated with Prompt 1 fixes)_
+_End-to-end verification and backend audit · October 28, 2026 (updated with Prompt 1 and Prompt 2)_
 
 This report covers how the whole system was tested together — ordering,
 refills with gallon locking, inventory, cancellations, unpaid orders and the
@@ -14,10 +14,10 @@ SMS provider (UniSMS) was never called.
 
 | Suite | What it checks | How to run | Result |
 |---|---|---|---|
-| End-to-end (emulator) | Whole flows with real sign-ins, the app's exact database writes, security rules, Cloud Functions and their triggers | `cd functions && npm run test:e2e` | **48 / 48 passed** (two consecutive runs; one earlier run hit the known emulator "Failed to get documents from server" error in k, see §7) |
-| Security rules | Who may read or write each record | `npm run test:rules` | **373 / 373 passed** |
+| End-to-end (emulator) | Whole flows with real sign-ins, the app's exact database writes, security rules, Cloud Functions and their triggers | `cd functions && npm run test:e2e` | **60 / 60 passed** (Prompt 2; see §9.3) |
+| Security rules | Who may read or write each record | `npm run test:rules` | **391 / 391 passed** |
 | Refill placement | Gallon lock, idempotency, pricing, ownership, cash tendered, GCash amount sent | `npm run test:refill` | **13 / 13 passed** |
-| Flutter unit tests | Shared calculator (incl. partial payments, overpayment change, refunds), error messages, money inputs, CSV, forecast | `flutter test` | **94 / 94 passed** |
+| Flutter unit tests | Shared calculator (incl. partial payments, overpayment change, refunds), error messages, money inputs, CSV, forecast | `flutter test` | **101 / 101 passed** |
 | Browser tests | Error unwrapping; Dashboard KPI cards (equal heights, no mid-word wraps) | `flutter test --platform chrome test/web` | **7 / 7 passed** |
 | Static analysis | Code quality | `flutter analyze` | **No issues** |
 
@@ -272,3 +272,81 @@ and a partial payment counts only what was received that day. Orders with no
 entries (all older orders) are counted as before. Rules make the entries
 append-only. Customers cannot set any of these fields. A recorded refund
 cannot be changed.
+
+## 9. Archive, audit, staff roles, sessions, auto logout, paging, layout (Prompt 2)
+
+### 9.1 What was added and how it was checked
+
+| Item | Change | Checked by |
+|---|---|---|
+| Recycle bin | Deleting is now **archiving**. The `archiveItem` function moves the record (order, logbook record, customer, expense, gallon, staff account) to `archive/{collection}__{id}` in one transaction, with who, when, role and reason. Archived records leave every list, search, count and ledger total automatically, because they are no longer in the original collection. Archived customer and staff accounts are also disabled in Auth. Admin → Archive has a type filter, search, Restore, Delete permanently and Empty archive (you must type `EMPTY ARCHIVE`). Staff (Cashier and Staff (all)) may archive orders, logbook records, customers and gallons, but can never delete permanently. Security rules now block hard deletes for users, customers, orders, gallons and expenses. | e2e m) (7 tests), rules "archive" suite |
+| 30-day purge | A daily job at 03:17 Manila time does a **dry run** unless the admin turns on Auto-purge (Admin → Archive). The page shows the last run (dry run or deleted, and how many items). "Preview purge" runs the same dry run on demand. | e2e m) purge test (dry run deletes nothing, then a real run deletes only items older than 30 days) |
+| Audit log | `auditLog` is append-only: rules allow creating entries but never changing or deleting them. A client entry must name the signed-in user, their real role and the server time, and use a known action. Server functions log archive, restore, delete, empty, purge and recompute. The app logs payments, refunds, overpayment change, config changes, role and status changes, and "Sign out everywhere". Admin → Audit log has action and target filters and 10 entries per page. | rules "auditLog" suite, e2e m) |
+| Staff roles | Cashier, Rider, Refiller and Staff (all). The role decides which screens appear in the menu and which buttons are shown (`StaffRole`, `Can`). The rules enforce it separately: only Cashier and Staff (all) may create orders or take payments; Refiller and Rider may change status but not money fields; only Staff (all) may change inventory totals (Cashier and Rider may only move stock between counts); Riders may only update a customer's verified/blocked flags. Staff cannot change their own role. | rules "staff roles" suite, `test/staff_role_test.dart`, e2e m) Rider/Refiller/Cashier test |
+| Sessions (newest login wins) | Signing in writes a new `activeSessionId` on the user. Every other device sees it change and signs out with "Your account was signed in on another device." Order writes carry `sessionId`, and the rules reject a write from an old session. Callables check the session the same way (`requireSession`). Manage Staff shows the last device and time, and has "Sign out everywhere". | rules "sessions" suite, e2e n) (2 tests) |
+| Auto logout | Customers are signed out after 30 minutes of inactivity and staff and admins after 15. Both values can be changed in Payment Settings → Auto logout. A "Stay signed in?" dialog counts down the last 60 seconds. | `test/inactivity_timer_test.dart` |
+| Toolbar and paging | One shared toolbar: search, sort, filters with counts, date presets or a custom range, and Clear all. Paging comes from the server (`PagedQuery`: `count()`, `startAfter`/`endBefore` + `limitToLast`, First/Prev/Next/Last). There are 10 rows per page on admin and staff lists, 5 on Delivery and 10 on customer screens. Orders and Delivery show a live "In progress" section above the paged history. Rows are two lines. Orders shows totals from `count()`/`sum()` aggregates. The QR registry adds grouping by customer and bulk label printing. Search uses `searchKeys`, kept up to date by triggers; the `backfillSearchKeys` callable fills older records. 99 indexes are in `firestore.indexes.json`. | e2e o) (3 tests, 23 orders: `count()`, pages forward with `startAfter` and back with `endBefore` + `limitToLast`, aggregate sums, a filter change resets the total, search by order code and phone) |
+
+**Logbook and Expenses page in memory.** They load one month (bounded) and
+show 10 rows per page from that month. Their month totals must include every
+record of the month, so they need the whole month anyway. All other lists page
+on the server.
+
+### 9.2 Responsive audit
+
+Breakpoints: **≥ 1600** desktop · **1100–1599** laptop · **700–1099**
+tablet · **< 700** phone.
+
+**Method.** The app ran as a debug web build against the emulators
+(`--dart-define=USE_EMULATORS=true`). The emulator-only hooks in
+`lib/core/debug/test_hooks.dart` sign in from `?login=`, switch screens and
+collect every Flutter layout error (RenderFlex overflow, unbounded size and
+so on) with its source line. A normal build does not include them. Playwright
+opened a fresh signed-in browser for every role × size combination and
+visited 30 screens: 16 admin, 6 staff and 8 customer. It saved a screenshot
+of each and recorded any layout error.
+
+Sizes: 1280×720, 1366×768, 1440×900, 1536×864 and 1920×1080, each at 100 %,
+125 % and 150 % zoom, plus 390×844 (phone) and 820×1180 (tablet). That is 17
+sizes and 510 screen checks. Browser zoom was reproduced the way the browser
+does it: the CSS viewport divided by the zoom, at a matching pixel density.
+For example, 1280×720 at 150 % is 853×480.
+
+**Found and fixed**
+
+| Screen | Problem | Fix |
+|---|---|---|
+| Sidebar (all admin/staff screens) | Menu overflowed at the bottom on short windows (striped bar under "Archive") | Sidebar scrolls when shorter than the menu; profile stays pinned at the bottom otherwise |
+| Analytics | Fixed row heights clipped charts and side panels on laptops | Natural heights, KPI rows by width, laptop stacks side panels, header wraps |
+| Expenses | Body squeezed and overflowed at 1280×720 @150 %; phone KPI grid (fixed aspect ratio) clipped cards | Page scrolls below 640 px height (`MinHeightScroll`); phone KPIs are two-per-row at natural height |
+| Logbook | Overflowed at 1280×720 and 1366×768 @150 %; phone month picker 0.5 px too wide; rows a fixed 56 px clipped wrapped chips | `MinHeightScroll`; month label flexible with ellipsis; rows have a minimum height |
+| Archive | Auto-purge controls overflowed by 77 px on phone | Controls wrap under the description |
+| Payment Settings | "Station & Payment Settings" header overflowed by 21 px on phone; switch tile ink invisible warning | Header text expands and wraps; tile wrapped in transparent `Material` |
+
+**Result after fixes:** 0 layout errors in 510 checks (17 sizes × 30 screens). The screenshots were also checked by eye for clipping that Flutter does not report as an error.
+
+### 9.3 Final runs (Prompt 2)
+
+| Suite | Result |
+|---|---|
+| `flutter analyze` | No issues |
+| `flutter test` | **101 / 101 passed** (adds staff roles and the auto-logout timer) |
+| `flutter test --platform chrome test/web` | **7 / 7 passed** |
+| `npm run test:rules` | **391 / 391 passed** (adds archive, auditLog, staff roles, sessions) |
+| `npm run test:refill` | **13 / 13 passed** |
+| `npm run test:e2e` | **60 / 60 passed** (adds m archive/audit, n sessions, o pagination) |
+| Responsive audit (`tool/responsive_audit.js`) | **510 / 510 screen checks with no layout errors** after the fixes in §9.2 (the run before the fixes found 23) |
+
+### 9.4 Limitations (Prompt 2)
+
+- The responsive audit covers each screen's main view. Dialogs and sheets were
+  not opened by the script. They use the existing scrollable dialog layout.
+- Zoom was reproduced through viewport size and pixel density, not the
+  browser's own zoom control. Flutter lays out the same way in both cases.
+- The scheduled purge and the 03:17 schedule do not run in the emulator.
+  `purgeArchiveNow` (the same code) was tested instead.
+- Session takeover is enforced on order writes and callables. Other writes
+  (for example inbox messages) are not session-checked by rules. The signed-out
+  device stops writing as soon as its listener fires.
+- The new composite indexes need `firebase deploy --only firestore:indexes`
+  before the paged lists work in production. Nothing was deployed.
