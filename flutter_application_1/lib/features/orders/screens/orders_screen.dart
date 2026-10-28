@@ -24,6 +24,7 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
@@ -689,6 +690,36 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   bool _exportLoading = false;
 
+  /// Overpayments + refunds list. [compact] = icon only (header rows).
+  Widget _gcashAdjButton({bool compact = false}) => compact
+      ? Tooltip(
+          message: 'GCash adjustments (overpayments & refunds)',
+          child: SizedBox(
+            width: 44, height: 44,
+            child: OutlinedButton(
+              onPressed: () => showGcashAdjustmentsDialog(context),
+              style: OutlinedButton.styleFrom(
+                padding: EdgeInsets.zero,
+                shape: const CircleBorder(),
+                side: BorderSide(color: AppColors.border),
+                foregroundColor: AppColors.text2,
+              ),
+              child: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+            ),
+          ),
+        )
+      : OutlinedButton.icon(
+        onPressed: () => showGcashAdjustmentsDialog(context),
+        icon: const Icon(Icons.account_balance_wallet_outlined, size: 14),
+        label: const Text('GCash adjustments'),
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 44),
+          shape: const StadiumBorder(),
+          side: BorderSide(color: AppColors.border),
+          foregroundColor: AppColors.text2,
+        ),
+      );
+
   Widget _exportCsvButton() => OutlinedButton.icon(
         onPressed: _exportLoading ? null : _exportOrdersCsv,
         icon: _exportLoading
@@ -822,6 +853,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ),
                     const SizedBox(width: 8),
                     _exportCsvButton(),
+                    const SizedBox(width: 8),
+                    _gcashAdjButton(compact: true),
                   ]),
                 ]),
                 const SizedBox(height: 16),
@@ -1047,6 +1080,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
               const SizedBox(width: 8),
               _exportCsvButton(),
+              const SizedBox(width: 8),
+              _gcashAdjButton(compact: true),
             ]),
           ]),
           const SizedBox(height: 16),
@@ -1343,6 +1378,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                 ),
                 _exportCsvButton(),
+                _gcashAdjButton(),
               ]),
               const SizedBox(height: 16),
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1673,6 +1709,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     AppColors.warn),
             ]),
             OrderNoteLine(order: o),
+            GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             // Address — delivery orders only
             if (isDelivery && o.address.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -3825,6 +3862,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       const SizedBox(height: 10),
       _infoTile('GCash Ref #', o.gcashRefNumber!, icon: Icons.tag),
     ],
+    if (hasGcashAdjustment(o)) GcashOrderActions(order: o),
     if (o.paymentStatus == 'Paid' &&
         o.paidByName != null &&
         o.paidByName!.isNotEmpty) ...[

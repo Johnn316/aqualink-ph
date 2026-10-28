@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
@@ -253,6 +254,47 @@ void main() {
       expect([t1.collected, t1.collectedCash], [100, 100]);
       expect([t2.collected, t2.collectedGCash, t2.unpaid], [150, 150, 0]);
       expect(o.balanceDue, 0);
+    });
+  });
+  group('GCash overpayment and refunds', () {
+    OrderModel base({required String status, required String pay,
+        List<OrderPayment> payments = const [], DateTime? paidAt}) => OrderModel(
+      id: 'g1', customerId: 'cust-1', customerName: 'C', customerContact: '',
+      address: '', quantity: 1, amount: 250, orderCategory: 'New Gallon',
+      type: 'Delivery', paymentMethod: 'GCash', paymentStatus: pay, status: status,
+      createdAt: d(10, 15, 8), paidAt: paidAt, payments: payments,
+    );
+    test('overpaid ₱300, change ₱50 cash → collected ₱250 (GCash 300, cash −50)', () {
+      final o = base(status: 'Delivered', pay: 'Paid', paidAt: d(10, 15, 9), payments: [
+        OrderPayment(amount: 300, method: 'GCash', kind: 'payment', at: d(10, 15, 9)),
+        OrderPayment(amount: -50, method: 'Cash', kind: 'change', at: d(10, 15, 11)),
+      ]);
+      final r = LedgerCalc.dayRange(d(10, 15));
+      final t = LedgerCalc.compute(orders: [o], start: r.$1, end: r.$2, includeHistorical: false);
+      expect([t.sales, t.collected, t.collectedGCash, t.collectedCash, t.changeGiven],
+          [250, 250, 300, 0 - 50, 50]);
+    });
+    test('refund reduces cash on the refund day, not the payment day', () {
+      final o = base(status: 'Cancelled', pay: 'Paid', paidAt: d(10, 15, 9), payments: [
+        OrderPayment(amount: -250, method: 'Cash', kind: 'refund', at: d(10, 17, 10)),
+      ]);
+      final a = LedgerCalc.dayRange(d(10, 15));
+      final b = LedgerCalc.dayRange(d(10, 17));
+      final t1 = LedgerCalc.compute(orders: [o], start: a.$1, end: a.$2, includeHistorical: false);
+      final t2 = LedgerCalc.compute(orders: [o], start: b.$1, end: b.$2, includeHistorical: false);
+      expect([t1.sales, t1.collected], [0, 250]);
+      expect([t2.collected, t2.collectedCash, t2.refunds], [-250, -250, 250]);
+    });
+    test('refund pending: money received still counts on the paid day', () {
+      final o = OrderModel.fromMap('g2', {
+        'customerId': 'cust-1', 'amount': 250, 'quantity': 1, 'orderCategory': 'New Gallon',
+        'type': 'Delivery', 'paymentMethod': 'GCash', 'paymentStatus': 'Paid',
+        'status': 'Cancelled', 'refundStatus': 'Pending',
+        'paidAt': Timestamp.fromDate(d(10, 15, 9)), 'createdAt': Timestamp.fromDate(d(10, 15, 8)),
+      });
+      final r = LedgerCalc.dayRange(d(10, 15));
+      final t = LedgerCalc.compute(orders: [o], start: r.$1, end: r.$2, includeHistorical: false);
+      expect([t.sales, t.collected], [0, 250]);
     });
   });
 }

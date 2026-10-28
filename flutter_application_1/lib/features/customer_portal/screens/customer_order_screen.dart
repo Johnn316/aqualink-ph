@@ -48,6 +48,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   final _billCtrl       = TextEditingController();
   final _billFocus      = FocusNode();
   final _gcashRefCtrl   = TextEditingController();
+  // GCash "Amount sent" — more than the total = overpaid, change at hand-over.
+  final _gcashSentCtrl  = TextEditingController();
+  double _gcashSent     = 0;
 
   // 'Refill' | 'New Gallon'
   String _orderCategory  = 'Refill';
@@ -156,6 +159,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _loadMyGallons();
     _loadAppConfig();
 
+    _gcashSentCtrl.addListener(() {
+      final v = PesoInputFormatter.parse(_gcashSentCtrl.text).toDouble();
+      if (v != _gcashSent) setState(() => _gcashSent = v);
+    });
     _billCtrl.addListener(() {
       final v = PesoInputFormatter.parse(_billCtrl.text).toDouble();
       if (v != _cashTendered) setState(() => _cashTendered = v);
@@ -183,6 +190,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     _billCtrl.dispose();
     _billFocus.dispose();
     _gcashRefCtrl.dispose();
+    _gcashSentCtrl.dispose();
     super.dispose();
   }
 
@@ -452,15 +460,34 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       !_atCreditLimit &&
       !(_orderCategory == 'New Gallon' && _availableStock == 0) &&
       !(_paymentMethod == 'GCash' && !_gcashRefValid);
+
   /// Cash + Delivery: the rider needs to know what bill to expect, so the
   /// amount is required. Optional for Pick-up and not asked for GCash.
   bool get _tenderRequired =>
       _paymentMethod == 'Cash' && _orderType == 'Delivery';
   bool get _billOpen => _tenderRequired || _showBillInput;
 
+  /// GCash "Amount sent": at least the total; an overpayment is allowed up to
+  /// the same change cap as cash (staff hand back the change).
+  String? _gcashSentError(double total) {
+    if (_gcashSent <= 0) return 'Please enter the amount you sent via GCash.';
+    if (_gcashSent < total) {
+      return 'Amount sent is less than the total (₱${total.toStringAsFixed(2)}). '
+          'Please send the full amount.';
+    }
+    final pricing = FirestoreService.pricingNotifier.value;
+    if (_gcashSent > pricing.getMaxTender(total)) {
+      return 'That is more than we can give back as change '
+          '(max ${_pesos(pricing.getChangeCap(total))}). Please message the station.';
+    }
+    return null;
+  }
+
   bool get _lowStock =>
       _orderCategory == 'New Gallon' && !_stockLoading &&
       _availableStock > 0 && _availableStock <= 5;
+
+  double get _currentTotal => _effectiveQty * _unitPrice;
 
   double get _unitPrice =>
       _orderCategory == 'Refill' ? _refillPrice : _newGallonPrice;
@@ -560,6 +587,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         setState(() => _error = 'GCash reference number must be 10–13 digits.');
         return;
       }
+      final sentErr = _gcashSentError(total);
+      if (sentErr != null) {
+        setState(() => _error = sentErr);
+        return;
+      }
       // Scoped duplicate ref check — pass customerId so the query matches the
       // Firestore rule that requires customerId == uid on customer list queries.
       // Any permission error is treated as "no duplicate" to avoid blocking checkout.
@@ -618,6 +650,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
       if (_paymentMethod == 'GCash') {
         orderData['gcashRefNumber'] = _gcashRefCtrl.text.trim();
+        orderData['amountSent']     = _gcashSent.toInt();
+        if (_gcashSent > total) {
+          orderData['overpaid']  = true;
+          orderData['changeDue'] = (_gcashSent - total).toInt();
+        }
       }
 
       // Refill: server-side placement — gallon lock, price and idempotency
@@ -633,6 +670,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           clientRequestId: _clientRequestId,
           cashTendered:    _paymentMethod == 'Cash' && _cashTendered >= total
               ? _cashTendered.toInt() : null,
+          amountSent:      _paymentMethod == 'GCash' ? _gcashSent.toInt() : null,
         );
         await _saveAddress(user.uid);
         if (!mounted) return;
@@ -642,6 +680,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           _notesCtrl.clear();
           _billCtrl.clear();
           _gcashRefCtrl.clear();
+          _gcashSentCtrl.clear();
           _cashTendered  = 0;
           _showBillInput = false;
           _error         = null;
@@ -674,6 +713,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _notesCtrl.clear();
         _billCtrl.clear();
         _gcashRefCtrl.clear();
+        _gcashSentCtrl.clear();
         _cashTendered  = 0;
         _showBillInput = false;
         _error         = null;
@@ -1350,6 +1390,47 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     'Staff will verify it upon delivery.',
                     style: AppTextStyles.labelMd.copyWith(
                         color: AppColors.muted),
+                  ),
+                const SizedBox(height: 12),
+                _label('Amount sent'),
+                const SizedBox(height: 4),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  GestureDetector(
+                    onTap: () => _gcashSentCtrl.text =
+                        PesoInputFormatter.editingText(_currentTotal.toInt()),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: _gcashSent == _currentTotal ? AppColors.accent : AppColors.surface2,
+                        border: Border.all(color: _gcashSent == _currentTotal
+                            ? AppColors.accent : AppColors.border),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text('Exact amount  ${_pesos(_currentTotal)}',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                              color: _gcashSent == _currentTotal
+                                  ? Colors.white : AppColors.text2)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _gcashSentCtrl,
+                  style: TextStyle(fontSize: 13, color: AppColors.text),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [const TenderInputFormatter()],
+                  decoration: _inputDeco('How much did you send?'),
+                ),
+                const SizedBox(height: 4),
+                if (_gcashSent > 0 && _gcashSentError(_currentTotal) != null)
+                  Text(_gcashSentError(_currentTotal)!,
+                      style: AppTextStyles.labelMd.copyWith(color: AppColors.danger))
+                else if (_gcashSent > _currentTotal)
+                  Text(
+                    'You sent ${_pesos(_gcashSent - _currentTotal)} more than the total. '
+                    'Staff will verify it and give you the change on '
+                    '${_orderType == 'Delivery' ? 'delivery' : 'pick-up'}.',
+                    style: AppTextStyles.labelMd.copyWith(color: AppColors.accent2),
                   ),
               ]),
             const SizedBox(height: 12),

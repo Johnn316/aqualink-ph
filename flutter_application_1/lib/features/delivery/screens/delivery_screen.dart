@@ -21,6 +21,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 
 class DeliveryScreen extends StatefulWidget {
@@ -564,6 +565,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ),
               ),
             OrderNoteLine(order: o),
+            GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             const SizedBox(height: 8),
             // Order details row
             Wrap(spacing: 8, runSpacing: 6, children: [

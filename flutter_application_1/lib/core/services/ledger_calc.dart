@@ -63,8 +63,11 @@ class LedgerCalc {
   static List<OrderPayment> movementsOf(OrderModel o) {
     final hasPayment = o.payments.any((p) => p.kind == 'payment');
     final hasRefund  = o.payments.any((p) => p.kind == 'refund');
+    // A cancelled paid order still received the money (counted on its paid
+    // day) when a refund is pending or recorded; the refund is its own
+    // negative movement on the refund day.
     final implicitPaid = !hasPayment && o.paymentStatus == 'Paid' &&
-        (o.status != 'Cancelled' || hasRefund);
+        (o.status != 'Cancelled' || hasRefund || o.refundStatus != null);
     return [
       if (implicitPaid)
         OrderPayment(amount: o.amount, method: o.paymentMethod,

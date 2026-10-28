@@ -171,6 +171,8 @@ export async function appPlaceNewGallon(c: Client, opts: {
   householdId?: string; price?: number;
   /** Cash only. Default: exact amount for Cash + Delivery; null omits it. */
   cashTendered?: number | null;
+  /** GCash only: "Amount sent" (default exact). */
+  amountSent?: number;
 }): Promise<string> {
   const qty = opts.qty;
   const type = opts.type ?? 'Delivery';
@@ -179,6 +181,7 @@ export async function appPlaceNewGallon(c: Client, opts: {
   const tender = method !== 'Cash' ? null
     : opts.cashTendered !== undefined ? opts.cashTendered
       : type === 'Delivery' ? qty * price : null;
+  const sent = opts.amountSent ?? qty * price;
   const inv = await getDocs(query(collection(c.db, 'inventory'),
     where('name', '==', '5-Gallon Container'), limit(1)));
   const invRef = inv.docs[0].ref;
@@ -206,6 +209,11 @@ export async function appPlaceNewGallon(c: Client, opts: {
       notes:           '',
       inventoryItemName: '5-Gallon Container',
       ...(tender !== null ? { cashTendered: tender, change: tender - qty * price } : {}),
+      ...(method === 'GCash' ? {
+        gcashRefNumber: `09${Math.floor(Math.random() * 1e10).toString().padStart(10, '0')}`.slice(0, 12),
+        amountSent: sent,
+        ...(sent > qty * price ? { overpaid: true, changeDue: sent - qty * price } : {}),
+      } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),
@@ -265,6 +273,10 @@ export async function appDeliverAndPay(s: Client, id: string, status: 'Delivered
       if (!snap.exists()) return;
       const cur = (snap.data()['status'] as string) ?? '';
       if (expected && cur !== expected) { stale = cur; throw new Error('stale'); }
+      const d0 = snap.data();
+      if (d0['overpaid'] === true && d0['overpaymentStatus'] !== 'Change given') {
+        throw new Error(d0['overpaymentStatus'] ? 'Give the change first.' : 'Confirm overpayment first.');
+      }
       tx.update(ref, {
         status, handledBy: s.uid, handledByName: s.name,
         paymentStatus: 'Paid', paidBy: s.uid, paidByName: s.name, paidAt: serverTimestamp(),
@@ -400,4 +412,79 @@ export async function appQuickSale(s: Client, amount: number, gallons: number): 
     isHistorical: false, createdAt: serverTimestamp(),
   });
   return ref.id;
+}
+
+const entry = (s: Client, amount: number, method: string, kind: string) =>
+  ({ amount, method, kind, at: Timestamp.now(), by: s.uid, byName: s.name });
+
+/** FirestoreService.cancelOrderAndRestoreInventory (staff cancel). */
+export async function appStaffCancel(s: Client, id: string, opts: {
+  refundDue?: boolean; inventoryItemName?: string; qty?: number;
+} = {}) {
+  let invRef: ReturnType<typeof doc> | null = null;
+  if (opts.inventoryItemName) {
+    const q = await getDocs(query(collection(s.db, 'inventory'),
+      where('name', '==', opts.inventoryItemName), limit(1)));
+    invRef = q.docs[0]?.ref ?? null;
+  }
+  await runTransaction(s.db, async (tx) => {
+    const ref = doc(s.db, 'orders', id);
+    await tx.get(ref);
+    const inv = invRef ? await tx.get(invRef) : null;
+    tx.update(ref, {
+      status: 'Cancelled', cancelledBy: s.uid, cancelledByRole: 'staff', cancelledByName: s.name,
+      cancelReason: 'Station cancelled', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      ...(opts.refundDue ? { refundDue: true, refundStatus: 'Pending' } : {}),
+    });
+    if (inv && inv.exists()) {
+      const q = opts.qty ?? 1;
+      tx.update(inv.ref, {
+        available: ((inv.data()['available'] as number) ?? 0) + q,
+        outInUse: Math.max(0, ((inv.data()['outInUse'] as number) ?? 0) - q),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+}
+
+/** FirestoreService.confirmGcashOverpayment. */
+export async function appConfirmOverpayment(s: Client, id: string) {
+  await runTransaction(s.db, async (tx) => {
+    const ref = doc(s.db, 'orders', id);
+    const d = (await tx.get(ref)).data() ?? {};
+    tx.update(ref, {
+      overpaymentStatus: 'Confirmed', paymentStatus: 'Paid', paidBy: s.uid, paidByName: s.name,
+      paidAt: serverTimestamp(), amountPaid: d['amount'],
+      payments: arrayUnion(entry(s, d['amountSent'] as number, 'GCash', 'payment')),
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/** FirestoreService.markGcashChangeGiven. */
+export async function appChangeGiven(s: Client, id: string) {
+  await runTransaction(s.db, async (tx) => {
+    const ref = doc(s.db, 'orders', id);
+    const d = (await tx.get(ref)).data() ?? {};
+    tx.update(ref, {
+      overpaymentStatus: 'Change given',
+      changeGiven: { amount: d['changeDue'], by: s.uid, byName: s.name, at: Timestamp.now() },
+      payments: arrayUnion(entry(s, -(d['changeDue'] as number), 'Cash', 'change')),
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
+/** FirestoreService.markRefunded. */
+export async function appMarkRefunded(s: Client, id: string, amount: number, method: string, ref?: string) {
+  await runTransaction(s.db, async (tx) => {
+    const r = doc(s.db, 'orders', id);
+    await tx.get(r);
+    tx.update(r, {
+      refundStatus: 'Refunded',
+      refund: { amount, method, ...(ref ? { ref } : {}), by: s.uid, byName: s.name, at: Timestamp.now() },
+      payments: arrayUnion(entry(s, -amount, method, 'refund')),
+      updatedAt: serverTimestamp(),
+    });
+  });
 }

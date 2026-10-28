@@ -171,7 +171,7 @@ describe('placeRefillOrderCore', () => {
   it('Cash + Delivery requires "How much will you pay with"; Pick-up / GCash do not', () => {
     assert.throws(() => req({ cashTendered: undefined }), /how much you will pay/);
     assert.doesNotThrow(() => req({ cashTendered: undefined, orderType: 'Pick-up' }));
-    assert.doesNotThrow(() => req({ cashTendered: undefined, paymentMethod: 'GCash', gcashRefNumber: '1234567890' }));
+    assert.doesNotThrow(() => req({ cashTendered: undefined, paymentMethod: 'GCash', gcashRefNumber: '1234567890', amountSent: 35 }));
   });
 
   it('cash tendered must be ≥ total and ≤ total + change cap', async () => {
@@ -184,5 +184,23 @@ describe('placeRefillOrderCore', () => {
     const o = (await db.doc(`orders/${orderId}`).get()).data()!;
     assert.strictEqual(o['cashTendered'], 35);
     assert.strictEqual(o['change'], 0);
+  });
+
+  it('GCash requires "Amount sent"; overpayment flagged with changeDue', async () => {
+    const g = (over: Record<string, unknown>) =>
+      req({ paymentMethod: 'GCash', gcashRefNumber: '1234567890', cashTendered: undefined, ...over });
+    assert.throws(() => g({}), /amount you sent/);
+    await expectError(placeRefillOrderCore(db, UID, g({ amountSent: 30 })), 'invalid-argument', /less than the total/);
+    await expectError(placeRefillOrderCore(db, UID, g({ amountSent: 136 })), 'invalid-argument', /more than we can give back/);
+    const { orderId: exact } = await placeRefillOrderCore(db, UID, g({ amountSent: 35 }));
+    const e = (await db.doc(`orders/${exact}`).get()).data()!;
+    assert.strictEqual(e['amountSent'], 35);
+    assert.strictEqual(e['overpaid'], undefined);
+    assert.strictEqual(e['cashTendered'], undefined);
+    await db.doc(`orders/${exact}`).update({ status: 'Cancelled' });
+    const { orderId: over } = await placeRefillOrderCore(db, UID, g({ amountSent: 50 }));
+    const o = (await db.doc(`orders/${over}`).get()).data()!;
+    assert.strictEqual(o['overpaid'], true);
+    assert.strictEqual(o['changeDue'], 15);
   });
 });

@@ -403,6 +403,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     // only let the person who placed an order cancel or confirm it.
     final isOwn = (data['customerId'] as String? ?? '') ==
         AuthService.currentUser?.uid;
+    // A paid GCash order (or one past Pending) needs a refund — staff only.
+    final isGcash   = data['paymentMethod'] == 'GCash';
+    final canCancel = status == 'Pending' &&
+        !(isGcash && data['paymentStatus'] == 'Paid');
     final statusHistory = Map<String, dynamic>.from(
         data['statusHistory'] as Map? ?? {});
     final steps        = _stepsFor(type, isRefill);
@@ -600,7 +604,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
         const SizedBox(height: 12),
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 10),
-        if (status == 'Pending' && isOwn)
+        if (canCancel && isOwn)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
@@ -631,8 +635,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
             Icon(Icons.chat_bubble_outline_rounded,
                 size: 13, color: AppColors.muted),
             const SizedBox(width: 6),
-            Text('Need to change this order? ',
-                style: AppTextStyles.bodySmall),
+            Flexible(child: Text(isGcash
+                    ? 'GCash order — to cancel, please message the station. '
+                    : 'Need to change this order? ',
+                style: AppTextStyles.bodySmall)),
             GestureDetector(
               onTap: widget.onMessage,
               child: Text('Message the station',

@@ -22,6 +22,7 @@ import {
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
   appAutoRegisterGallons, appQuickSale,
+  appStaffCancel, appConfirmOverpayment, appChangeGiven, appMarkRefunded,
 } from './e2e/harness';
 
 // ── Run results (fed into docs/system-test-report.md) ──────────────────────
@@ -701,6 +702,64 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     const code = await errorCode(appPlaceNewGallon(M, { qty: 1, cashTendered: null }));
     assert.strictEqual(code, 'permission-denied');
     assert.strictEqual(await invAvailable(), before, 'stock untouched when the order is refused');
+  });
+
+  // ── Item 6: GCash overpayment + refunds ──
+  it('GCash overpaid ₱300 for ₱250 → confirm → change given ₱50 → delivered; net ₱250', async () => {
+    const id = await appPlaceNewGallon(M, { qty: 1, paymentMethod: 'GCash', amountSent: 300 });
+    let o = await data(`orders/${id}`);
+    assert.strictEqual(o['overpaid'], true);
+    assert.strictEqual(o['changeDue'], 50);
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await assert.rejects(appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'), /Confirm overpayment/);
+    await appConfirmOverpayment(staff, id);
+    o = await data(`orders/${id}`);
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['overpaymentStatus'], 'Confirmed');
+    await assert.rejects(appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'), /change first/);
+    const st0 = await stamps('e2e-m');
+    await appChangeGiven(staff, id);
+    await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash');
+    await waitFor('stamps after delivery', async () => (await stamps('e2e-m')) === st0 + 1);
+    o = await data(`orders/${id}`);
+    assert.strictEqual(o['overpaymentStatus'], 'Change given');
+    assert.strictEqual(o['changeGiven']['amount'], 50);
+    assert.strictEqual(o['changeGiven']['byName'], 'Sam Staff');
+    const moves = (o['payments'] as { amount: number; method: string; kind: string }[])
+      .map((p) => [p.amount, p.method, p.kind]);
+    assert.deepStrictEqual(moves, [[300, 'GCash', 'payment'], [-50, 'Cash', 'change']]);
+    assert.strictEqual(moves.reduce((a, m) => a + (m[0] as number), 0), 250, 'ledger nets to the order total');
+    results['l.overpaidOrder'] = id;
+  });
+  it('a second "Change given" / editing changeDue is refused by rules', async () => {
+    const id = results['l.overpaidOrder'] as string;
+    assert.strictEqual(await errorCode(updateDoc(doc(staff.db, 'orders', id), { changeDue: 0 })), 'permission-denied');
+  });
+  it('paid GCash order: customer cannot cancel; staff cancel → refund Pending → Mark refunded', async () => {
+    const inv0 = await invAvailable();
+    const id = await appPlaceNewGallon(M, { qty: 1, paymentMethod: 'GCash' });
+    assert.strictEqual(await invAvailable(), inv0 - 1);
+    await updateDoc(doc(staff.db, 'orders', id), {
+      paymentStatus: 'Paid', paidBy: staff.uid, paidByName: staff.name, paidAt: serverTimestamp() });
+    assert.strictEqual(await errorCode(appCustomerCancel(M, id)), 'permission-denied',
+      'customer must message the station');
+    await appStaffCancel(staff, id, { refundDue: true, inventoryItemName: '5-Gallon Container' });
+    assert.strictEqual(await invAvailable(), inv0);
+    assert.strictEqual((await data(`orders/${id}`))['refundStatus'], 'Pending');
+    // GCash refund needs a valid ref (rules).
+    assert.strictEqual(await errorCode(appMarkRefunded(staff, id, 250, 'GCash', '12')), 'permission-denied');
+    await appMarkRefunded(staff, id, 250, 'GCash', '0917123456');
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['refundStatus'], 'Refunded');
+    assert.deepStrictEqual([o['refund']['amount'], o['refund']['method'], o['refund']['ref'], o['refund']['byName']],
+      [250, 'GCash', '0917123456', 'Sam Staff']);
+    assert.strictEqual(o['payments'][0]['amount'], -250);
+    assert.strictEqual(await errorCode(appMarkRefunded(staff, id, 1, 'Cash')), 'permission-denied',
+      'a recorded refund is final');
+    await settle(() => balances('customers/e2e-m'));
+    assert.deepStrictEqual(await balances('customers/e2e-m'), [0, 0]);
   });
 
   // ── Item 7: partial payment ──
