@@ -1,6 +1,7 @@
 ﻿import 'dart:js_interop';
 
 import 'package:flutter/material.dart';
+import 'core/routing/url_sync.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
@@ -387,6 +388,11 @@ class _AuthGateState extends State<_AuthGate> {
             _notifyReady();
             return JoinHouseholdScreen(token: widget.joinToken);
           }
+          // Save the URL the user requested, then replace with the portal
+          // root so Back never exposes the login form in browser history.
+          // saveRedirectPath uses ??= so subsequent rebuilds are no-ops.
+          UrlSync.saveRedirectPath(UrlSync.currentPath);
+          UrlSync.replace('/${widget.portal}');
           _notifyReady();
           return LoginScreen(
             portal: widget.portal,

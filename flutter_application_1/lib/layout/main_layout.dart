@@ -44,6 +44,8 @@ class _MainLayoutState extends State<MainLayout> {
   String _userName = '';
   late final bool _isAdmin;
   StreamSubscription<String>? _popSub;
+  // Set in initState when the launch URL maps to a nav item this role can't see.
+  bool _showAccessDenied = false;
 
   // Screens are keyed by id; which ones exist depends on the role and, for
   // staff, the staff role (StaffRole.canSee). -1 = not available.
@@ -177,11 +179,18 @@ class _MainLayoutState extends State<MainLayout> {
     _screens  = [for (final e in visible) e.$2()];
     if (kUseEmulators) TestHooks.screenRequest.addListener(_onTestScreen);
     // URL sync: read initial path, normalize, listen to Back/Forward.
+    // consumeRedirectPath() recovers the URL saved before login (gap c).
     UrlSync.init();
-    final initId = UrlSync.staffIdFromPath(UrlSync.currentPath, isAdmin: _isAdmin);
+    final targetPath = UrlSync.consumeRedirectPath() ?? UrlSync.currentPath;
+    final initId = UrlSync.staffIdFromPath(targetPath, isAdmin: _isAdmin);
     if (initId != null) {
       final i = _idx(initId);
-      if (i >= 0) _selectedIndex = i;
+      if (i >= 0) {
+        _selectedIndex = i;
+      } else {
+        // URL was a valid portal path but this role can't see it (gap d).
+        _showAccessDenied = true;
+      }
     }
     UrlSync.replace(UrlSync.staffPathForId(_navItems[_selectedIndex].id, isAdmin: _isAdmin));
     _popSub = UrlSync.pops.listen((path) {
@@ -189,7 +198,18 @@ class _MainLayoutState extends State<MainLayout> {
       final id = UrlSync.staffIdFromPath(path, isAdmin: _isAdmin);
       if (id == null) return;
       final i = _idx(id);
-      if (i >= 0) _selectScreen(i, fromPop: true);
+      if (i >= 0) {
+        _selectScreen(i, fromPop: true);
+      } else {
+        // Navigated (via Back/Forward) to a restricted page; stay put and normalize.
+        UrlSync.replace(UrlSync.staffPathForId(_navItems[_selectedIndex].id, isAdmin: _isAdmin));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('You don\'t have access to that page.'),
+            duration: Duration(seconds: 3),
+          ));
+        }
+      }
     });
   }
 
@@ -336,6 +356,17 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   Widget build(BuildContext context) {
+    if (_showAccessDenied) {
+      _showAccessDenied = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('You don\'t have access to that page.'),
+            duration: Duration(seconds: 3),
+          ));
+        }
+      });
+    }
     final isNarrow = MediaQuery.of(context).size.width <= 1024;
     return Scaffold(
       backgroundColor: AppColors.bg,

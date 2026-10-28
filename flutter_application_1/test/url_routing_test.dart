@@ -158,15 +158,14 @@ void main() {
       expect(UrlSyncPaths.pendingRedirectPath, '/staff/orders');
     });
 
-    test('saveRedirectPath ignores root, /register, /join', () {
-      UrlSyncPaths.saveRedirectPath('/');
-      expect(UrlSyncPaths.pendingRedirectPath, isNull);
-
-      UrlSyncPaths.saveRedirectPath('/register');
-      expect(UrlSyncPaths.pendingRedirectPath, isNull);
-
-      UrlSyncPaths.saveRedirectPath('/join/abc123');
-      expect(UrlSyncPaths.pendingRedirectPath, isNull);
+    test('saveRedirectPath ignores root, portal roots, /register, /join', () {
+      for (final ignored in ['/', '/staff', '/admin', '/customer',
+                             '/register', '/join/abc123']) {
+        UrlSyncPaths.pendingRedirectPath = null;
+        UrlSyncPaths.saveRedirectPath(ignored);
+        expect(UrlSyncPaths.pendingRedirectPath, isNull,
+            reason: '"$ignored" should be ignored');
+      }
     });
 
     test('saveRedirectPath does not overwrite an existing value', () {

@@ -82,6 +82,9 @@ class UrlSyncPaths {
 
   static void saveRedirectPath(String path) {
     if (path == '/' ||
+        path == '/staff' ||
+        path == '/admin' ||
+        path == '/customer' ||
         path.startsWith('/register') ||
         path.startsWith('/join')) {
       return;
