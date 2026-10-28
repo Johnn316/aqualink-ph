@@ -272,8 +272,10 @@ service cloud.firestore {
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded', 'feedback', 'feedbackSkipped']) &&
-                        // inventoryRestored is CF-only (restoreInventoryOnCustomerCancel).
-                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryRestored']) &&
+                        // inventoryRestored / stampsRefunded / inventoryDeducted are CF-only
+                        // (restoreInventoryOnCustomerCancel, refundCancelledReward,
+                        // redeemRewardOrder).
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['inventoryRestored', 'stampsRefunded', 'inventoryDeducted']) &&
                         // gallonConflict/conflictGallons/conflictWith are CF-only (syncGallonLocations).
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']) &&
                         // Staff may only set handledBy to their own uid.

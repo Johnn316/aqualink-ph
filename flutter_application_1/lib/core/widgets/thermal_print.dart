@@ -221,7 +221,7 @@ class _ThermalReceiptPreview extends StatelessWidget {
             _dash(),
             _kv('Customer', order.customerName),
             _dash(),
-            _kv(order.orderCategory, '×${order.quantity}  ₱${order.amount.toStringAsFixed(0)}'),
+            _kv(order.categoryLabel, '×${order.quantity}  ₱${order.amount.toStringAsFixed(0)}'),
             Text('  @ ₱${unitPrice.toStringAsFixed(2)} each',
                 style: const TextStyle(fontSize: 5.5, color: Colors.black38)),
             _dash(),
@@ -355,7 +355,7 @@ String buildThermalReceiptHtml(OrderModel o) {
     }
   } else {
     final unit = o.quantity > 0 ? o.amount / o.quantity : 0.0;
-    ib.write('<tr><td class="desc">${_esc(o.orderCategory)}</td>'
+    ib.write('<tr><td class="desc">${_esc(o.categoryLabel)}</td>'
         '<td class="qty">×${o.quantity}</td>'
         '<td class="amt">₱${o.amount.toStringAsFixed(2)}</td></tr>'
         '<tr><td colspan="3" class="subp">@ ₱${unit.toStringAsFixed(2)} each</td></tr>');
@@ -465,7 +465,7 @@ String _orderToJson(OrderModel o) {
   } else {
     final unit = o.quantity > 0 ? o.amount / o.quantity : 0.0;
     items.add({
-      'desc':      o.orderCategory,
+      'desc':      o.categoryLabel,
       'qty':       o.quantity.toString(),
       'unitPrice': unit.toStringAsFixed(2),
       'total':     o.amount.toStringAsFixed(2),

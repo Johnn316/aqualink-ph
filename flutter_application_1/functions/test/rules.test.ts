@@ -3880,3 +3880,28 @@ describe('audit: expenses edit + inventory without outInUse', () => {
     }));
   });
 });
+
+// ══ reward orders ════════════════════════════════════════════════════════════
+
+describe('reward orders — server-only', () => {
+  beforeEach(seed);
+
+  it('deny: customer creates an orderCategory "Reward" order directly', async () => {
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust), orderCategory: 'Reward', amount: 0,
+      rewardItem: 'Small Bottle 500ml', isRewardRedemption: true,
+    }));
+  });
+
+  it('deny: staff sets stampsRefunded or inventoryDeducted (CF-only)', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', 'rw-1'), {
+        customerId: UID.cust, orderCategory: 'Reward', isRewardRedemption: true,
+        status: 'Cancelled', paymentStatus: 'Paid', amount: 0, isHistorical: false,
+      });
+    });
+    const db = asStaff().firestore();
+    await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { stampsRefunded: true }));
+    await assertFails(updateDoc(doc(db, 'orders', 'rw-1'), { inventoryDeducted: true }));
+  });
+});

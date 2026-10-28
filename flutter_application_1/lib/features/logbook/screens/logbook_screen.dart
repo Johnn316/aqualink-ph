@@ -968,6 +968,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
               _statChip('Sales',     '₱${_fmtAmt(totals.sales)}'),
               _statChip('Collected', '₱${_fmtAmt(totals.collected)}'),
               _statChip('Unpaid',    '₱${_fmtAmt(totals.unpaid)}'),
+              if (totals.rewardsRedeemed > 0)
+                _statChip('Rewards redeemed', _fmtCount(totals.rewardsRedeemed)),
               _statChip('Avg sales / day', '₱${_fmtAmt(avgPerDay)}'),
               Text(totals.historyLabel,
                   style: TextStyle(fontSize: 12, color: AppColors.muted)),
@@ -1243,7 +1245,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                 const SizedBox(height: 3),
                 Wrap(spacing: 4, runSpacing: 2, children: [
                   _logChip(o.type),
-                  _logChip(o.orderCategory),
+                  _logChip(o.categoryLabel),
                   _logChip('${o.quantity} gal'),
                   _payStatusChip(o.paymentStatus),
                   if (o.paymentStatus == 'Paid') _logChip(o.paymentMethod),

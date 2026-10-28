@@ -729,7 +729,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           csvCell(o.displayId),
           csvCell(o.customerName),
           csvCell(o.type),
-          csvCell(o.orderCategory),
+          csvCell(o.categoryLabel),
           '${o.quantity}',
           o.amount.toStringAsFixed(2),
           csvCell(o.paymentMethod),
@@ -1972,7 +1972,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           ]),
         ),
         const SizedBox(height: 3),
-        if (o.isRewardRedemption)
+        if (o.isReward)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
             decoration: BoxDecoration(
@@ -1983,7 +1983,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(Icons.card_giftcard_rounded, size: 9, color: AppColors.warn),
               const SizedBox(width: 3),
-              Text('REWARD', style: TextStyle(fontSize: 9, color: AppColors.warn,
+              Text(o.categoryLabel, style: TextStyle(fontSize: 9, color: AppColors.warn,
                   fontWeight: FontWeight.w700)),
             ]),
           )
@@ -2811,11 +2811,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
         cancelledByRole:   role,
         cancelledByName:   name,
         cancelReason:      reason ?? '',
-        inventoryItemName: o.isRefill
+        // Rewards: stamps + stock come back server-side (refundCancelledReward).
+        inventoryItemName: o.isRefill || o.isReward
             ? null
             : (o.inventoryItemName ?? '5-Gallon Container'),
         qty:               o.quantity,
-        refundDue:         o.paymentStatus == 'Paid',
+        refundDue:         o.paymentStatus == 'Paid' && !o.isReward,
         gallonIdsToRestore: gallonIdsToRestore,
       );
     } catch (e) {
@@ -3628,11 +3629,11 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             cancelledByRole:   widget.cancellerRole,
                             cancelledByName:   widget.cancellerName,
                             cancelReason:      reason ?? '',
-                            inventoryItemName: o.isRefill
+                            inventoryItemName: o.isRefill || o.isReward
                                 ? null
                                 : (o.inventoryItemName ?? '5-Gallon Container'),
                             qty:               o.quantity,
-                            refundDue:         o.paymentStatus == 'Paid',
+                            refundDue:         o.paymentStatus == 'Paid' && !o.isReward,
                             gallonIdsToRestore: gallonIdsToRestore,
                           );
                           if (mounted) nav.pop();

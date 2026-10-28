@@ -377,6 +377,13 @@ class FirestoreService {
     required String customerName,
     required int quantity,
   }) async {
+    // Reward redemptions: only a "New Gallon" reward hands over a container.
+    final od = (await orders.doc(orderId).get()).data() as Map<String, dynamic>? ?? {};
+    if (od['isRewardRedemption'] == true || od['orderCategory'] == 'Reward') {
+      final item = od['rewardItem'] as String? ?? od['orderCategory'] as String? ?? '';
+      if (item != 'New Gallon') return;
+      quantity = 1;
+    }
     final prefix = orderId.length >= 6
         ? orderId.substring(0, 6).toUpperCase()
         : orderId.toUpperCase();

@@ -364,7 +364,9 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
         // ── Details row ────────────────────────────────────────────
         Row(children: [
           _chip(Icons.water_drop_outlined,
-              '$qty gallon${qty > 1 ? 's' : ''}', AppColors.accent),
+              (data['isRewardRedemption'] == true || data['orderCategory'] == 'Reward')
+                  ? 'Reward · ${data['rewardItem'] ?? 'item'}'
+                  : '$qty gallon${qty > 1 ? 's' : ''}', AppColors.accent),
           const SizedBox(width: 8),
           _chip(type == 'Delivery'
               ? Icons.delivery_dining

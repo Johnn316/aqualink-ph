@@ -277,7 +277,7 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
               dense: true,
               controlAffinity: ListTileControlAffinity.leading,
               title: Text(
-                '${_fmtDate(o.createdAt)} · ${o.orderCategory} × ${o.quantity}',
+                '${_fmtDate(o.createdAt)} · ${o.categoryLabel} × ${o.quantity}',
                 style: const TextStyle(fontSize: 13),
               ),
               subtitle: Text(

@@ -45,7 +45,10 @@ class OrderFlow {
   // ── Display labels (short, for buttons/chips) ──────────────────────────────
 
   static String displayLabel(String status, {String? orderCategory}) {
-    if (status == 'Refilling' && orderCategory == 'New Gallon') return 'Preparing';
+    // Only refills are "refilled"; New Gallon and Reward orders are prepared.
+    if (status == 'Refilling' && orderCategory != null && orderCategory != 'Refill') {
+      return 'Preparing';
+    }
     return switch (status) {
       'Pending'               => 'Pending',
       'Confirmed'             => 'Confirmed',

@@ -47,9 +47,10 @@ final fixture = <OrderModel>[
   // o8 Logbook record marked unpaid (Oct 12).
   order('o8', status: 'Delivered', pay: 'Unpaid', amount: 35, qty: 1,
       created: d(10, 12, 12), historical: true, customerId: ''),
-  // o9 Stamp reward redemption (free, counts as an order, not as gallons sold).
+  // o9 Stamp reward redemption (free): counted as "Rewards redeemed", never
+  // as a sale, an order or gallons sold.
   order('o9', status: 'Pending', pay: 'Paid', amount: 0, qty: 1,
-      created: d(10, 15), method: 'Stamps', category: 'Refill', reward: true),
+      created: d(10, 15), method: 'Stamps', category: 'Reward', reward: true),
   // o10 Pick-up, paid GCash on Oct 14.
   order('o10', status: 'Picked Up', pay: 'Paid', amount: 35, qty: 1,
       created: d(10, 14), paidAt: d(10, 14, 10), method: 'GCash', type: 'Pick-up'),
@@ -92,7 +93,8 @@ void main() {
         expect(t.expenses, 320);         // 300 + 20 (createdAt fallback)
         expect(t.net, 355);
         expect(t.gallonsSold, 8);        // reward o9 excluded
-        expect(t.orderCount, 5);
+        expect(t.orderCount, 4);         // reward o9 is not an order/sale
+        expect(t.rewardsRedeemed, 1);
       });
     }
   });
@@ -104,7 +106,8 @@ void main() {
       expect(t.collected, 850);
       expect(t.unpaid, 140);
       expect(t.gallonsSold, 14);
-      expect(t.orderCount, 8);
+      expect(t.orderCount, 7);
+      expect(t.rewardsRedeemed, 1);
       expect(t.net, 530);
     });
     test('live orders only', () {
@@ -113,7 +116,7 @@ void main() {
       expect(t.collected, 710);
       expect(t.unpaid, 105);
       expect(t.gallonsSold, 9);
-      expect(t.orderCount, 6);
+      expect(t.orderCount, 5);
       expect(t.net, 390);
     });
   });
@@ -125,7 +128,7 @@ void main() {
       expect(t.collected, 850);
       expect(t.unpaid, 140);
       expect(t.gallonsSold, 17);
-      expect(t.orderCount, 9);
+      expect(t.orderCount, 8);
       expect(t.expenses, 1320);
       expect(t.net, -470);
     });
@@ -135,7 +138,7 @@ void main() {
       expect(t.collected, 710);
       expect(t.unpaid, 105);
       expect(t.gallonsSold, 12);
-      expect(t.orderCount, 7);
+      expect(t.orderCount, 6);
       expect(t.net, -610);
     });
     test('Expenses screen total = calculator expenses', () {

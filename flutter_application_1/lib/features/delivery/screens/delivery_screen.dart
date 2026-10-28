@@ -565,9 +565,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             const SizedBox(height: 8),
             // Order details row
             Wrap(spacing: 8, runSpacing: 6, children: [
-              _infoPill(Icons.water_drop_outlined,
-                  '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
-                  AppColors.accent),
+              _infoPill(o.isReward ? Icons.card_giftcard_rounded : Icons.water_drop_outlined,
+                  o.isReward
+                      ? o.categoryLabel
+                      : '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
+                  o.isReward ? AppColors.warn : AppColors.accent),
               _infoPill(Icons.payments_outlined,
                   '₱${o.amount.toStringAsFixed(0)}',
                   AppColors.accent2),

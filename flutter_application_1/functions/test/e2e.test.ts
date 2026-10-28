@@ -566,6 +566,100 @@ describe('i) Rewards', function () {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('i2) Reward orders: own category, stock, refunds, backfill', function () {
+  this.timeout(120_000);
+  const BOTTLE = 'inventory/inv-bottle-500';
+  const redeem = (item: string, type = 'Pick-up') =>
+    C.call('redeemRewardOrder', { rewardItem: item, orderType: type, deliveryAddress: '1 Test St' });
+  async function lastReward(item: string) {
+    const s = await admin.collection('orders').where('customerId', '==', 'e2e-c')
+      .where('rewardItem', '==', item).get();
+    return s.docs.sort((a, b) =>
+      (b.data()['createdAt']?.toMillis?.() ?? 0) - (a.data()['createdAt']?.toMillis?.() ?? 0))[0];
+  }
+  before(async () => {
+    await admin.doc(BOTTLE).set({ name: 'Small Bottle 500ml', total: 50, available: 10, outInUse: 0 });
+    await admin.doc('customers/e2e-c').update({ stamps: 200, verified: true });
+  });
+  it('bottle reward: category Reward, ₱0, bottle stock −1, no gallons, no stamps earned', async () => {
+    const st0 = await stamps('e2e-c');
+    await redeem('Small Bottle 500ml');
+    const o = await lastReward('Small Bottle 500ml');
+    const d = o.data();
+    assert.strictEqual(d['orderCategory'], 'Reward');
+    assert.strictEqual(d['rewardItem'], 'Small Bottle 500ml');
+    assert.strictEqual(d['amount'], 0);
+    assert.strictEqual(d['inventoryItemName'], 'Small Bottle 500ml');
+    assert.strictEqual((await data(BOTTLE))['available'], 9);
+    assert.strictEqual(await stamps('e2e-c'), st0 - 15);
+    // Staff delivers it: it must not register gallons or earn stamps.
+    await appStatusTx(staff, o.id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, o.id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, o.id, 'Ready for Pickup', 'Refilling');
+    await appDeliverAndPay(staff, o.id, 'Picked Up', 'Ready for Pickup', 'Stamps');
+    await settle(() => stamps('e2e-c'));
+    assert.strictEqual(await stamps('e2e-c'), st0 - 15, 'rewards never earn stamps');
+    const gal = await admin.collection('gallons').where('registeredFrom', '==', o.id).get();
+    assert.strictEqual(gal.size, 0);
+  });
+  it('no stock record → nothing deducted, noted on the order', async () => {
+    await redeem('Large Bottle 1L');
+    const d = (await lastReward('Large Bottle 1L')).data();
+    assert.match(d['inventoryNote'], /No stock record for Large Bottle 1L/);
+    assert.strictEqual(d['inventoryItemName'], undefined);
+  });
+  it('out of stock → refused, stamps untouched', async () => {
+    await admin.doc(BOTTLE).update({ available: 0 });
+    const st0 = await stamps('e2e-c');
+    assert.strictEqual(await errorCode(redeem('Small Bottle 500ml')), 'resource-exhausted');
+    assert.strictEqual(await stamps('e2e-c'), st0);
+    await admin.doc(BOTTLE).update({ available: 10 });
+  });
+  it('customer cancels a reward → stamps and stock back exactly once', async () => {
+    const st0 = await stamps('e2e-c');
+    const inv0 = (await data(BOTTLE))['available'];
+    await redeem('Small Bottle 500ml');
+    const o = await lastReward('Small Bottle 500ml');
+    await appCustomerCancel(C, o.id);
+    await waitFor('refunded', async () => (await data(`orders/${o.id}`))['stampsRefunded'] === true);
+    await admin.doc(`orders/${o.id}`).update({ status: 'Pending' });
+    await admin.doc(`orders/${o.id}`).update({ status: 'Cancelled' });
+    await settle(() => stamps('e2e-c'));
+    assert.strictEqual(await stamps('e2e-c'), st0, 'stamps back once');
+    assert.strictEqual((await data(BOTTLE))['available'], inv0, 'stock back once');
+  });
+  it('staff cancels a reward → stamps back, no gallon stock touched', async () => {
+    const st0 = await stamps('e2e-c');
+    const gal0 = await invAvailable();
+    await redeem('Refill');
+    const o = await lastReward('Refill');
+    await appStatusTx(staff, o.id, 'Confirmed', 'Pending');
+    await admin.doc(`orders/${o.id}`).update({ status: 'Cancelled', cancelledByRole: 'staff' });
+    await waitFor('refunded', async () => (await data(`orders/${o.id}`))['stampsRefunded'] === true);
+    assert.strictEqual(await stamps('e2e-c'), st0);
+    assert.strictEqual(await invAvailable(), gal0);
+  });
+  it('backfill converts legacy reward orders (dry run first)', async () => {
+    const legacy = await admin.collection('orders').add({
+      customerId: 'e2e-c', customerName: 'Carla Solo', orderCategory: 'Small Bottle 500ml',
+      rewardItem: 'Small Bottle 500ml', isRewardRedemption: true, amount: 0, quantity: 1,
+      type: 'Pick-up', paymentMethod: 'Stamps', paymentStatus: 'Paid', status: 'Picked Up',
+      isHistorical: false, createdAt: ATs.now(),
+    });
+    await admin.collection('gallons').add({ gallonCode: 'GAL-LEGACY-01', customerId: 'e2e-c',
+      registeredFrom: legacy.id, status: 'In Use', createdAt: ATs.now() });
+    const dry = await adminC.call<{ toFix: number; wrongGallons: unknown[] }>('backfillRewardOrders', { dryRun: true });
+    assert.ok(dry.toFix >= 1);
+    assert.ok(dry.wrongGallons.length >= 1);
+    assert.strictEqual((await data(`orders/${legacy.id}`))['orderCategory'], 'Small Bottle 500ml', 'dry run writes nothing');
+    await adminC.call('backfillRewardOrders', { dryRun: false });
+    assert.strictEqual((await data(`orders/${legacy.id}`))['orderCategory'], 'Reward');
+    const again = await adminC.call<{ toFix: number }>('backfillRewardOrders', { dryRun: true });
+    assert.strictEqual(again.toFix, 0);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 describe('j) SMS (dry run)', function () {
   this.timeout(180_000);
   async function logsFor(orderId: string) {

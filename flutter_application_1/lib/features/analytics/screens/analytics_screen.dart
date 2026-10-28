@@ -802,7 +802,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 netProfit >= 0 ? AppColors.accent : AppColors.danger,
                 'Collected ₱${_fmt(totals.collected)} − Expenses ₱${_fmt(periodExpenses)}'),
             _kpi('Orders', '$transactions', AppColors.text,
-                '${totals.gallonsSold} gallons sold — $periodLabel'),
+                '${totals.gallonsSold} gallons sold · ${totals.rewardsRedeemed} rewards redeemed — $periodLabel'),
             _kpi(
                 'Total Orders (all time)',
                 '${active.length}',
@@ -880,7 +880,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           final dayRefill = thisPeriod
               .where((o) => o.orderCategory == 'Refill' && o.status != 'Cancelled').length;
           final dayNewGallon = thisPeriod
-              .where((o) => o.orderCategory != 'Refill' && o.status != 'Cancelled').length;
+              .where((o) => o.orderCategory == 'New Gallon' && !o.isReward && o.status != 'Cancelled').length;
           final dayNetProfit = totals.net;
 
           final dayKpiCards = [
@@ -892,7 +892,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             _kpi('Orders', '$dayOrders', AppColors.text,
                 dayPct(dayOrders, lwOrders)),
             _kpi('Gallons Sold', '$dayGallons gal', AppColors.accent,
-                'Non-cancelled'),
+                'Non-cancelled · ${totals.rewardsRedeemed} rewards redeemed'),
             _kpi('Deliveries Done', '$dayDeliveries', AppColors.text2,
                 'Completed today'),
           ];
@@ -1834,7 +1834,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ('Customer',  o.customerName),
           ('Time',      fmtTime(o.createdAt)),
           ('Type',      o.type),
-          ('Category',  o.orderCategory),
+          ('Category',  o.categoryLabel),
           ('Quantity',  '${o.quantity} gal'),
           ('Amount',    '₱${_fmt(o.amount)}'),
           ('Payment',   '${o.paymentMethod} · ${o.paymentStatus}'),
@@ -2010,7 +2010,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         style: TextStyle(fontSize: 11, color: AppColors.text2)),
                     const SizedBox(height: 2),
                     Row(children: [
-                      Expanded(child: Text('${o.type} · ${o.orderCategory} · ${o.quantity} gal',
+                      Expanded(child: Text('${o.type} · ${o.categoryLabel} · ${o.quantity}${o.isReward ? '' : ' gal'}',
                           style: TextStyle(fontSize: 11, color: AppColors.muted))),
                       Text('₱${_fmt(o.amount)}',
                           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
@@ -2066,7 +2066,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             Expanded(flex: colFlex[3], child: dataCell(
                 Text(o.type, style: AppTextStyles.micro))),
             Expanded(flex: colFlex[4], child: dataCell(
-                Text(o.orderCategory, style: AppTextStyles.micro))),
+                Text(o.categoryLabel, style: AppTextStyles.micro))),
             Expanded(flex: colFlex[5], child: dataCell(
                 Text('${o.quantity}', style: AppTextStyles.micro,
                     textAlign: TextAlign.center))),
@@ -2286,7 +2286,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       buf.writeln([
         csvCell(o.displayId), csvDate(o.createdAt),
         csvCell(o.customerName),
-        csvCell(o.type), csvCell(o.orderCategory),
+        csvCell(o.type), csvCell(o.categoryLabel),
         csvCell(o.paymentMethod), csvCell(o.paymentStatus),
         csvCell(o.status), '${o.quantity}',
         o.amount.toStringAsFixed(2),

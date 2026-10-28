@@ -132,7 +132,7 @@ class ReceiptDialog extends StatelessWidget {
                   ..._parseWalkinItems(order.notes!)
                 else ...[
                   Row(children: [
-                    Expanded(child: Text('Purified Water Gallon',
+                    Expanded(child: Text(order.isReward ? order.categoryLabel : 'Purified Water Gallon',
                         style: TextStyle(fontSize: 13, color: AppColors.text))),
                     Text('x${order.quantity}',
                         style: TextStyle(fontSize: 12, color: AppColors.muted)),
@@ -273,7 +273,7 @@ class ReceiptDialog extends StatelessWidget {
     } else {
       final unitPrice = o.quantity > 0 ? o.amount / o.quantity : 0.0;
       items = '''<tr>
-        <td style="padding:4px 0;font-size:12px;">Purified Water Gallon</td>
+        <td style="padding:4px 0;font-size:12px;">${o.isReward ? o.categoryLabel : 'Purified Water Gallon'}</td>
         <td style="text-align:center;font-size:12px;">×${o.quantity}</td>
         <td style="text-align:right;font-size:12px;font-family:monospace;">₱${o.amount.toStringAsFixed(2)}</td>
       </tr>

@@ -1,5 +1,31 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+/// One money movement on an order (orders/{id}.payments[]), dated so the
+/// ledger counts it on the day it happened:
+///  • kind 'payment' — money received (full or partial, Cash or GCash)
+///  • kind 'change'  — change handed back for a GCash overpayment (negative)
+///  • kind 'refund'  — money returned for a cancelled paid order (negative)
+class OrderPayment {
+  final double amount;   // signed: change / refund are negative
+  final String method;   // 'Cash' | 'GCash'
+  final String kind;     // 'payment' | 'change' | 'refund'
+  final DateTime? at;
+  final String byName;
+
+  const OrderPayment({
+    required this.amount, required this.method, required this.kind,
+    this.at, this.byName = '',
+  });
+
+  factory OrderPayment.fromMap(Map<String, dynamic> d) => OrderPayment(
+    amount: (d['amount'] as num? ?? 0).toDouble(),
+    method: d['method'] as String? ?? 'Cash',
+    kind:   d['kind']   as String? ?? 'payment',
+    at:     (d['at'] as Timestamp?)?.toDate(),
+    byName: d['byName'] as String? ?? '',
+  );
+}
+
 class OrderModel {
   final String? id;
   final String customerId;
@@ -8,7 +34,7 @@ class OrderModel {
   final String address;
   final int quantity;
   final double amount;
-  final String orderCategory;    // 'New Gallon' | 'Refill'
+  final String orderCategory;    // 'New Gallon' | 'Refill' | 'Reward'
   final String type;             // 'Walk-in' | 'Delivery' | 'Pick-up'
   final String paymentMethod;    // 'Cash' | 'GCash' | 'COD'
   final String paymentStatus;    // 'Paid' | 'Unpaid'
@@ -57,6 +83,24 @@ class OrderModel {
   final bool gallonConflict;
   final List<String> conflictGallons; // gallon doc IDs with conflicts
   final List<String> conflictWith;    // order IDs that hold those gallons
+  // ── Rewards ──
+  final int? stampCost;
+  final String? inventoryNote;   // set when a reward had no stock record
+  // ── Money (partial payments, GCash overpayment, refunds) ──
+  final double amountPaid;            // sum of 'payment' entries so far
+  final List<OrderPayment> payments;  // dated money movements
+  final double? amountSent;           // GCash: what the customer says they sent
+  final double changeDue;             // GCash overpayment to hand back
+  final bool overpaid;
+  final String? overpaymentStatus;    // 'Unverified' | 'Confirmed' | 'Change given'
+  final String? changeGivenByName;
+  final DateTime? changeGivenAt;
+  final String? refundStatus;         // 'Pending' | 'Refunded'
+  final double? refundAmount;
+  final String? refundMethod;
+  final String? refundRef;
+  final String? refundedByName;
+  final DateTime? refundedAt;
 
   const OrderModel({
     this.id,
@@ -104,6 +148,22 @@ class OrderModel {
     this.gallonConflict = false,
     this.conflictGallons = const [],
     this.conflictWith    = const [],
+    this.stampCost,
+    this.inventoryNote,
+    this.amountPaid = 0,
+    this.payments = const [],
+    this.amountSent,
+    this.changeDue = 0,
+    this.overpaid = false,
+    this.overpaymentStatus,
+    this.changeGivenByName,
+    this.changeGivenAt,
+    this.refundStatus,
+    this.refundAmount,
+    this.refundMethod,
+    this.refundRef,
+    this.refundedByName,
+    this.refundedAt,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -155,6 +215,25 @@ class OrderModel {
     gallonConflict:      d['gallonConflict']  as bool?   ?? false,
     conflictGallons:     (d['conflictGallons'] as List<dynamic>? ?? []).cast<String>(),
     conflictWith:        (d['conflictWith']    as List<dynamic>? ?? []).cast<String>(),
+    stampCost:           (d['stampCost'] as num?)?.toInt(),
+    inventoryNote:       d['inventoryNote'] as String?,
+    amountPaid:          (d['amountPaid'] as num? ?? 0).toDouble(),
+    payments:            [
+      for (final p in (d['payments'] as List<dynamic>? ?? []))
+        if (p is Map) OrderPayment.fromMap(Map<String, dynamic>.from(p)),
+    ],
+    amountSent:          (d['amountSent'] as num?)?.toDouble(),
+    changeDue:           (d['changeDue'] as num? ?? 0).toDouble(),
+    overpaid:            d['overpaid'] as bool? ?? false,
+    overpaymentStatus:   d['overpaymentStatus'] as String?,
+    changeGivenByName:   (d['changeGiven'] as Map?)?['byName'] as String?,
+    changeGivenAt:       ((d['changeGiven'] as Map?)?['at'] as Timestamp?)?.toDate(),
+    refundStatus:        d['refundStatus'] as String?,
+    refundAmount:        ((d['refund'] as Map?)?['amount'] as num?)?.toDouble(),
+    refundMethod:        (d['refund'] as Map?)?['method'] as String?,
+    refundRef:           (d['refund'] as Map?)?['ref'] as String?,
+    refundedByName:      (d['refund'] as Map?)?['byName'] as String?,
+    refundedAt:          ((d['refund'] as Map?)?['at'] as Timestamp?)?.toDate(),
   );
 
   Map<String, dynamic> toMap() => {
@@ -189,6 +268,20 @@ class OrderModel {
   };
 
   bool get isRefill => orderCategory == 'Refill';
+
+  /// Stamp reward redemption (new orders: orderCategory 'Reward'; older
+  /// ones stored the reward name as the category).
+  bool get isReward => isRewardRedemption || orderCategory == 'Reward';
+
+  /// "Reward · Small Bottle 500ml", "Refill", "New Gallon".
+  String get categoryLabel => isReward
+      ? 'Reward · ${rewardItem ?? (orderCategory == 'Reward' ? 'item' : orderCategory)}'
+      : orderCategory;
+
+  /// What is still owed (partial payments reduce it). 0 once Paid.
+  double get balanceDue => paymentStatus == 'Paid'
+      ? 0
+      : (amount - amountPaid).clamp(0, double.infinity).toDouble();
 
   String get displayId => id != null
       ? 'ORD-${id!.substring(0, 6).toUpperCase()}'

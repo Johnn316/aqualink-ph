@@ -70,6 +70,85 @@ class _AdminPaymentSettingsScreenState
   bool _reconcileApplyRunning = false;
   List<Map<String, dynamic>>? _reconcileDryRunReport;
 
+  // ── Reward orders backfill ────────────────────────────────────────────────
+  bool _rewardFixRunning = false;
+  Map<dynamic, dynamic>? _rewardFixResult; // last dry run (null = not run)
+
+  Future<void> _runRewardFix({required bool dryRun}) async {
+    setState(() => _rewardFixRunning = true);
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('backfillRewardOrders')
+          .call({'dryRun': dryRun});
+      if (!mounted) return;
+      final data = res.data as Map<dynamic, dynamic>;
+      setState(() {
+        _rewardFixRunning = false;
+        _rewardFixResult  = dryRun ? data : null;
+      });
+      if (!dryRun) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Fixed ${data['toFix']} reward order(s).'),
+          backgroundColor: AppColors.accent2,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _rewardFixRunning = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(friendlyError(e)),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Widget _rewardFixCard() {
+    final r = _rewardFixResult;
+    final wrong = (r?['wrongGallons'] as List<dynamic>? ?? []);
+    return _card(children: [
+      Row(children: [
+        Icon(Icons.card_giftcard_rounded, size: 16, color: AppColors.warn),
+        const SizedBox(width: 8),
+        Expanded(child: Text('Fix reward orders',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                color: AppColors.text))),
+      ]),
+      const SizedBox(height: 6),
+      Text('Older reward redemptions were saved with the reward name as the '
+          'category and showed as "New Gallon". This sets them to Reward · item '
+          'with ₱0. Gallons wrongly registered for bottle rewards are listed, '
+          'never deleted.',
+          style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      if (r != null) ...[
+        const SizedBox(height: 10),
+        Text('Dry run: ${r['toFix']} of ${r['rewardOrders']} reward orders need fixing; '
+            '${wrong.length} gallon(s) registered for bottle rewards.',
+            style: TextStyle(fontSize: 12, color: AppColors.text)),
+        ...wrong.take(10).map((w) {
+          final m = w as Map<dynamic, dynamic>;
+          return Text('${m['orderId']}: ${m['gallonCode']}',
+              style: TextStyle(fontSize: 12, color: AppColors.text2));
+        }),
+      ],
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: SizedBox(height: 44, child: OutlinedButton(
+          onPressed: _rewardFixRunning ? null : () => _runRewardFix(dryRun: true),
+          child: Text(_rewardFixRunning ? 'Running…' : 'Dry Run'),
+        ))),
+        const SizedBox(width: 10),
+        Expanded(child: SizedBox(height: 44, child: ElevatedButton(
+          onPressed: (_rewardFixRunning || r == null || (r['toFix'] as num? ?? 0) == 0)
+              ? null
+              : () => _runRewardFix(dryRun: false),
+          child: const Text('Apply'),
+        ))),
+      ]),
+    ]);
+  }
+
   // ── Duplicate gallon orders check ─────────────────────────────────────────
   bool _dupRunning = false;
   List<dynamic>? _dupResult; // null = not run
@@ -1653,6 +1732,8 @@ class _AdminPaymentSettingsScreenState
             _recomputeCard(),
             const SizedBox(height: 16),
             _duplicateGallonsCard(),
+            const SizedBox(height: 16),
+            _rewardFixCard(),
             const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────

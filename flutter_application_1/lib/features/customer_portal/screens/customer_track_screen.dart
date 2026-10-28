@@ -562,7 +562,9 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           Text(gallonCodes.join(', '),
               style: AppTextStyles.labelMd.copyWith(color: AppColors.text2,
                   fontFeatures: const [FontFeature('tnum')])),
-        Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
+        Text((data['isRewardRedemption'] == true || data['orderCategory'] == 'Reward')
+            ? 'Reward · ${data['rewardItem'] ?? 'item'} · ₱0'
+            : '$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
             style: AppTextStyles.bodySmall),
         const SizedBox(height: 2),
         Text(address,

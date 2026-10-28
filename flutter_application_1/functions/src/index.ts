@@ -24,6 +24,13 @@ const REWARD_STAMP_KEY: Record<string, string> = {
   'Refill':             'refill',
   'New Gallon':         'newGallon',
 };
+// Reward item → inventory record it consumes. Refill / Half Refill use the
+// customer's own gallon, so they deduct nothing.
+export const REWARD_INVENTORY: Record<string, string> = {
+  'Small Bottle 500ml': 'Small Bottle 500ml',
+  'Large Bottle 1L':    'Large Bottle 1L',
+  'New Gallon':         '5-Gallon Container',
+};
 const DEFAULT_STAMP_COSTS: Record<string, number> = {
   smallBottle500ml: 15,
   largeBottle1L:    25,
@@ -332,10 +339,15 @@ export const redeemRewardOrder = onCall(
     }
 
     const orderRef = db.collection('orders').doc();
+    const invName  = REWARD_INVENTORY[rewardItem];
 
     await db.runTransaction(async (tx) => {
       const customerRef  = db.collection('customers').doc(uid);
       const customerSnap = await tx.get(customerRef);
+      // Inventory read must precede every write in the transaction.
+      const invSnap = invName
+        ? await tx.get(db.collection('inventory').where('name', '==', invName).limit(1))
+        : null;
       if (!customerSnap.exists) {
         throw new HttpsError('not-found', 'Customer record not found.');
       }
@@ -360,6 +372,25 @@ export const redeemRewardOrder = onCall(
       const customerName    = (customerData['fullName'] as string) ?? '';
       const customerContact = (customerData['contact']  as string) ?? '';
 
+      // Stock: deduct one unit of the matching item; refuse when it is out of
+      // stock; with no stock record at all, deduct nothing and say so.
+      let inventoryFields: Record<string, unknown> = {};
+      if (invName && invSnap && !invSnap.empty) {
+        const inv   = invSnap.docs[0];
+        const avail = (inv.data()['available'] as number | undefined) ?? 0;
+        if (avail < 1) {
+          throw new HttpsError('resource-exhausted', `${rewardItem} is out of stock right now.`);
+        }
+        tx.update(inv.ref, {
+          available: avail - 1,
+          outInUse:  ((inv.data()['outInUse'] as number | undefined) ?? 0) + 1,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        inventoryFields = { inventoryItemName: invName, inventoryDeducted: true };
+      } else if (invName) {
+        inventoryFields = { inventoryNote: `No stock record for ${invName} — nothing deducted.` };
+      }
+
       tx.update(customerRef, { stamps: FieldValue.increment(-stampCost), updatedAt: FieldValue.serverTimestamp() });
 
       tx.set(
@@ -380,7 +411,8 @@ export const redeemRewardOrder = onCall(
         customerName,
         customerContact,
         address:            orderType === 'Delivery' ? deliveryAddress : 'Pick-up at station',
-        orderCategory:      rewardItem,
+        // Own category — never "New Gallon": rewards are not sales.
+        orderCategory:      'Reward',
         type:               orderType,
         quantity:           1,
         amount:             0,
@@ -393,6 +425,7 @@ export const redeemRewardOrder = onCall(
         stampCost,
         notes,
         stampsAwarded:      true, // reward orders earn 0 stamps
+        ...inventoryFields,
         createdAt:          FieldValue.serverTimestamp(),
         updatedAt:          FieldValue.serverTimestamp(),
       });
@@ -1408,6 +1441,113 @@ export const restoreInventoryOnCustomerCancel = onDocumentUpdated(
       tx.update(orderRef, { inventoryRestored: true });
     });
     logger.info('restoreInventoryOnCustomerCancel', { orderId: event.params['orderId'] });
+  },
+);
+
+// ── refundCancelledReward ─────────────────────────────────────────────────
+// A cancelled reward redemption (by the customer or staff) gives the stamps
+// back and returns the stock it took — once each (stampsRefunded /
+// inventoryRestored flags, both CF-only).
+export const refundCancelledReward = onDocumentUpdated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    const before = event.data?.before.data() as Record<string, unknown> | undefined;
+    const after  = event.data?.after.data()  as Record<string, unknown> | undefined;
+    if (!before || !after) return;
+    if (before['status'] === 'Cancelled' || after['status'] !== 'Cancelled') return;
+    if (after['isRewardRedemption'] !== true) return;
+
+    const db       = getFirestore();
+    const orderRef = event.data!.after.ref;
+    const orderId  = event.params['orderId'];
+    await db.runTransaction(async (tx) => {
+      const o = (await tx.get(orderRef)).data() ?? {};
+      const customerId = (o['customerId'] as string | undefined) ?? '';
+      const custRef = customerId ? db.collection('customers').doc(customerId) : null;
+      const custSnap = custRef ? await tx.get(custRef) : null;
+      const itemName = (o['inventoryItemName'] as string | undefined) ?? '';
+      const invSnap = o['inventoryDeducted'] === true && o['inventoryRestored'] !== true && itemName
+        ? await tx.get(db.collection('inventory').where('name', '==', itemName).limit(1))
+        : null;
+
+      const update: Record<string, unknown> = {};
+      const cost = (o['stampCost'] as number | undefined) ?? 0;
+      if (o['stampsRefunded'] !== true && custRef && custSnap?.exists && cost > 0) {
+        const bal = ((custSnap.data()?.['stamps'] as number | undefined) ?? 0) + cost;
+        tx.update(custRef, { stamps: FieldValue.increment(cost), updatedAt: FieldValue.serverTimestamp() });
+        tx.set(custRef.collection('stampLog').doc(), {
+          type: 'refunded', stamps: cost, balance: bal, orderId,
+          rewardItem: o['rewardItem'] ?? '', at: FieldValue.serverTimestamp(),
+        });
+        update['stampsRefunded'] = true;
+      }
+      if (invSnap && !invSnap.empty) {
+        const inv = invSnap.docs[0];
+        tx.update(inv.ref, {
+          available: ((inv.data()['available'] as number | undefined) ?? 0) + 1,
+          outInUse:  Math.max(0, ((inv.data()['outInUse'] as number | undefined) ?? 0) - 1),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        update['inventoryRestored'] = true;
+      }
+      if (Object.keys(update).length > 0) tx.update(orderRef, update);
+    });
+    logger.info('refundCancelledReward', { orderId });
+  },
+);
+
+// ── backfillRewardOrders ───────────────────────────────────────────────────
+// Admin. Reward orders created before the "Reward" category stored the
+// reward name as orderCategory (shown as "New Gallon" in the app). Sets
+// orderCategory 'Reward', keeps rewardItem, forces amount 0 and
+// stampsAwarded. Also reports gallons that were auto-registered for bottle
+// rewards (listed, never deleted). dryRun=true (default) writes nothing.
+export const backfillRewardOrders = onCall(
+  { maxInstances: 1, timeoutSeconds: 300 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    if ((await db.collection('users').doc(request.auth.uid).get()).data()?.['role'] !== 'admin') {
+      throw new HttpsError('permission-denied', 'Admin access required.');
+    }
+    const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+    const snap = await db.collection('orders').where('isRewardRedemption', '==', true).get();
+    const toFix = snap.docs.filter((d) => d.data()['orderCategory'] !== 'Reward' ||
+      (d.data()['amount'] ?? 0) !== 0 || d.data()['stampsAwarded'] !== true);
+    const wrongGallons: { orderId: string; gallonCode: string }[] = [];
+    for (const d of snap.docs) {
+      const item = (d.data()['rewardItem'] as string | undefined) ?? (d.data()['orderCategory'] as string);
+      if (item === 'New Gallon') continue;
+      const g = await db.collection('gallons').where('registeredFrom', '==', d.id).get();
+      for (const gd of g.docs) {
+        wrongGallons.push({ orderId: orderCode(d.id), gallonCode: (gd.data()['gallonCode'] as string) ?? gd.id });
+      }
+    }
+    if (!dryRun) {
+      for (let i = 0; i < toFix.length; i += 400) {
+        const batch = db.batch();
+        for (const d of toFix.slice(i, i + 400)) {
+          const item = (d.data()['rewardItem'] as string | undefined) ?? (d.data()['orderCategory'] as string);
+          batch.update(d.ref, {
+            orderCategory: 'Reward', rewardItem: item, amount: 0, stampsAwarded: true,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      }
+    }
+    logger.info('backfillRewardOrders', { dryRun, toFix: toFix.length, wrongGallons: wrongGallons.length });
+    return {
+      dryRun,
+      rewardOrders: snap.size,
+      toFix: toFix.length,
+      samples: toFix.slice(0, 20).map((d) => ({
+        orderId: orderCode(d.id),
+        from: d.data()['orderCategory'] ?? '',
+        rewardItem: d.data()['rewardItem'] ?? d.data()['orderCategory'] ?? '',
+      })),
+      wrongGallons,
+    };
   },
 );
 

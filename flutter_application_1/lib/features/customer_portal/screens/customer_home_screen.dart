@@ -846,7 +846,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         Row(children: [
           Icon(Icons.water_drop, size: 14, color: AppColors.accent),
           const SizedBox(width: 4),
-          Text('$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
+          Text((order['isRewardRedemption'] == true || order['orderCategory'] == 'Reward')
+              ? 'Reward · ${order['rewardItem'] ?? 'item'} · ₱0'
+              : '$qty gallon${qty > 1 ? 's' : ''} · ₱${amount.toStringAsFixed(0)}',
               style: AppTextStyles.bodySmall.copyWith(color: AppColors.text)),
         ]),
         const SizedBox(height: 4),

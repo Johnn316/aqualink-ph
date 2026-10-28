@@ -2972,7 +2972,7 @@ class _OrderMiniDialog extends StatelessWidget {
             const SizedBox(height: 10),
             _row('Date',    o.createdAt != null ? _fmt(o.createdAt!) : '—'),
             _row('Type',    o.type),
-            _row('Category', o.orderCategory),
+            _row('Category', o.categoryLabel),
             _row('Qty',     '${o.quantity}'),
             _row('Amount',  '₱${o.amount.toStringAsFixed(2)}'),
             _row('Payment', '${o.paymentMethod} · ${o.paymentStatus}'),

@@ -196,7 +196,9 @@ class _MainLayoutState extends State<MainLayout> {
 
   void _onNewOrder(OrderModel o) {
     if (!mounted) return;
-    final qty = '${o.quantity} gal ${o.isRefill ? 'Refill' : 'New'}';
+    final qty = o.isReward
+        ? o.categoryLabel
+        : '${o.quantity} gal ${o.isRefill ? 'Refill' : 'New'}';
     _addToast(
       id: o.id ?? 'order_${DateTime.now().millisecondsSinceEpoch}',
       isMessage: false,
