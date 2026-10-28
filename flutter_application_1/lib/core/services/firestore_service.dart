@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -16,14 +17,8 @@ class FirestoreService {
   static CollectionReference get gallons   => _db.collection('gallons');
   static CollectionReference get orders    => _db.collection('orders');
 
-  static Future<DocumentReference> addCustomer(Map<String, dynamic> data) =>
-      customers.add({...data, 'createdAt': FieldValue.serverTimestamp()});
-
   static Future<DocumentReference> addGallon(Map<String, dynamic> data) =>
       gallons.add({...data, 'createdAt': FieldValue.serverTimestamp()});
-
-  static Future<QuerySnapshot> getGallonByQr(String qrCode) =>
-      gallons.where('qrCode', isEqualTo: qrCode).get();
 
   static Future<DocumentSnapshot> getCustomer(String id) =>
       customers.doc(id).get();
@@ -314,21 +309,6 @@ class FirestoreService {
           .orderBy('createdAt', descending: true)
           .get();
 
-  /// Total count of all finished (non-historical) orders for pagination totals.
-  /// Returns 0 on error.
-  static Future<int> fetchFinishedOrdersCount() async {
-    try {
-      final snap = await orders
-          .where('isHistorical', isEqualTo: false)
-          .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed', 'Cancelled'])
-          .count()
-          .get();
-      return snap.count ?? 0;
-    } catch (_) {
-      return 0;
-    }
-  }
-
   /// Live orders that are debt: Unpaid + Delivered/Picked Up/Completed,
   /// excluding logbook (isHistorical) records. See core/orders/order_debt.dart.
   /// Index: [isHistorical ASC, paymentStatus ASC, status ASC].
@@ -358,10 +338,6 @@ class FirestoreService {
     ]);
     return snaps.map((s) => s.count ?? 0).toList();
   }
-
-  /// Streams only historical (logbook) orders for the Digital Logbook screen.
-  static Stream<QuerySnapshot> streamLogbookOrders() =>
-      orders.where('isHistorical', isEqualTo: true).snapshots();
 
   /// Streams historical orders for a single calendar month, sorted newest first.
   /// Filters by date range only (no composite index needed); caller filters
@@ -494,28 +470,6 @@ class FirestoreService {
     await batch.commit();
   }
 
-  static Future<void> updateOrderStatus(String id, String status,
-      {String? byName}) async {
-    final Map<Object, Object?> data = {
-      'status':    status,
-      'updatedAt': FieldValue.serverTimestamp(),
-      FieldPath(['statusHistory', status]): FieldValue.serverTimestamp(),
-    };
-    if (byName != null && byName.isNotEmpty) {
-      data[FieldPath(['statusHistory', '${status}_by'])] = byName;
-    }
-    await orders.doc(id).update(data);
-    // If this status transition could complete the Paid+Delivered combination,
-    // attempt the award. awardPointsForOrder is idempotent (pointsAwarded guard).
-    if (status == 'Delivered' || status == 'Picked Up') {
-      final snap = await orders.doc(id).get();
-      final data = snap.data() as Map<String, dynamic>? ?? {};
-      if ((data['paymentStatus'] as String? ?? '') == 'Paid') {
-        await awardPointsForOrder(id);
-      }
-    }
-  }
-
   /// Transactional status update with optimistic concurrency check.
   ///
   /// Re-reads the order inside the transaction; if its current status no longer
@@ -562,14 +516,8 @@ class FirestoreService {
       FieldPath(['statusHistory', newStatus]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${newStatus}_by']): byName,
     });
-
-    if (newStatus == 'Delivered' || newStatus == 'Picked Up') {
-      final snap = await orderRef.get();
-      final d    = snap.data() as Map<String, dynamic>? ?? {};
-      if ((d['paymentStatus'] as String? ?? '') == 'Paid') {
-        await awardPointsForOrder(id);
-      }
-    }
+    // Stamps for Paid + Delivered orders are awarded server-side
+    // (awardStampsForOrder trigger).
   }
 
   /// Called by the customer to confirm they received their order.
@@ -619,33 +567,6 @@ class FirestoreService {
       'at':     FieldValue.serverTimestamp(),
     });
     await batch.commit();
-    if (paymentStatus == 'Paid') {
-      final snap = await orders.doc(id).get();
-      final data = snap.data() as Map<String, dynamic>? ?? {};
-      final orderStatus = data['status'] as String? ?? '';
-      if (orderStatus == 'Delivered' || orderStatus == 'Picked Up') {
-        await awardPointsForOrder(id);
-      }
-    }
-  }
-
-  /// Records that staff deliberately completed an order with payment still outstanding.
-  static Future<void> logPendingDelivery(String id) async {
-    final user = FirebaseAuth.instance.currentUser;
-    String byName = '';
-    if (user != null) {
-      final snap = await _db.collection('users').doc(user.uid).get();
-      final rawName = snap.data()?['name'] as String?;
-      byName = (rawName != null && rawName.isNotEmpty)
-          ? rawName
-          : (user.email ?? '');
-    }
-    await orders.doc(id).collection('paymentLog').add({
-      'status': 'PendingAcknowledged',
-      'by':     user?.uid ?? '',
-      'byName': byName,
-      'at':     FieldValue.serverTimestamp(),
-    });
   }
 
   /// Marks an order as [status] (Delivered/Picked Up) AND paid in one transaction,
@@ -710,7 +631,6 @@ class FirestoreService {
       FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${status}_by']): byName,
     });
-    await awardPointsForOrder(id);
   }
 
   /// Marks an order as [status] and logs payment-still-pending in one transaction.
@@ -763,71 +683,6 @@ class FirestoreService {
     });
   }
 
-  /// Awards loyalty points for [orderId] atomically.
-  ///
-  /// Safe to call speculatively from both updateOrderStatus and updateOrderPayment —
-  /// the [pointsAwarded] flag on the order is checked first inside the transaction,
-  /// so points are granted exactly once regardless of which path fires last.
-  /// Returns immediately without writing if the order doesn't qualify
-  /// (not yet Paid+Delivered/PickedUp/Completed, or customerId is absent for walk-ins).
-  static Future<void> awardPointsForOrder(String orderId) async {
-    await _db.runTransaction((tx) async {
-      final orderRef  = orders.doc(orderId);
-      final orderSnap = await tx.get(orderRef);
-      if (!orderSnap.exists) return;
-      final orderData = orderSnap.data() as Map<String, dynamic>;
-
-      // Idempotency guard — already awarded.
-      if (orderData['pointsAwarded'] as bool? ?? false) return;
-
-      // Must be Paid + a terminal delivery status.
-      final payStatus   = orderData['paymentStatus'] as String? ?? '';
-      final orderStatus = orderData['status']        as String? ?? '';
-      const qualifying  = {'Delivered', 'Picked Up', 'Completed'};
-      if (payStatus != 'Paid' || !qualifying.contains(orderStatus)) return;
-
-      // Walk-in Quick Sale has no customer account — skip.
-      final customerId = orderData['customerId'] as String? ?? '';
-      if (customerId.isEmpty) return;
-
-      final amount = (orderData['amount'] as num? ?? 0).toDouble();
-      final earned = amount.floor();
-
-      final customerRef  = customers.doc(customerId);
-      final customerSnap = await tx.get(customerRef);
-      if (!customerSnap.exists) return;
-      final customerData  = customerSnap.data() as Map<String, dynamic>;
-
-      final currentPoints = customerData['points'] as int? ?? 0;
-      final newBalance    = currentPoints + earned;
-
-      tx.update(customerRef, {
-        'points':    newBalance,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-
-      // Append earned-points log entry.
-      tx.set(
-        customers.doc(customerId).collection('pointsLog').doc(),
-        {
-          'type':    'earned',
-          'points':  earned,
-          'orderId': orderId,
-          'amount':  amount,
-          'balance': currentPoints + earned,
-          'at':      FieldValue.serverTimestamp(),
-          'by':      'system',
-        },
-      );
-
-      // Mark order — prevents any future double-award.
-      tx.update(orderRef, {
-        'pointsAwarded': true,
-        'updatedAt':     FieldValue.serverTimestamp(),
-      });
-    });
-  }
-
   /// Redeems a stamp reward via the redeemRewardOrder Cloud Function.
   /// The CF reads the stamp cost server-side from config/rewards.
   static Future<void> redeemRewardOrder({
@@ -865,12 +720,6 @@ class FirestoreService {
       orders.doc(orderId).update({
         'feedbackSkipped': true,
         'updatedAt':       FieldValue.serverTimestamp(),
-      });
-
-  static Future<void> cancelOrder(String id) =>
-      orders.doc(id).update({
-        'status': 'Cancelled',
-        'updatedAt': FieldValue.serverTimestamp(),
       });
 
   /// Cancels a customer's own order when it is still Pending, atomically.
@@ -1039,6 +888,26 @@ class FirestoreService {
   /// Deducts [quantity] from a specific inventory item matched by its [name] field.
   /// Moves stock from [available] to [outInUse] (for containers given to customers).
   /// Throws if there is not enough available stock.
+  /// Retries an inventory transaction that lost a race. When two buyers
+  /// commit at once, the loser's write is checked against the stock the
+  /// winner just reduced, so the inventory rule rejects it with
+  /// permission-denied (found by the e2e concurrency test) and the SDK does
+  /// not retry that code. Re-running re-reads the current stock: it then
+  /// either succeeds or fails with the real "Not enough … in stock" message.
+  static Future<T> _retryInventoryRace<T>(Future<T> Function() run) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await run();
+      } catch (e) {
+        final err = unwrapError(e);
+        final contention = err is FirebaseException && err.code == 'permission-denied';
+        if (!contention || attempt >= 5) rethrow;
+        await Future<void>.delayed(Duration(
+            milliseconds: 100 * attempt + Random().nextInt(150)));
+      }
+    }
+  }
+
   static Future<void> deductInventoryByName(String name, int quantity) async {
     final snap = await inventory
         .where('name', isEqualTo: name)
@@ -1047,7 +916,7 @@ class FirestoreService {
     if (snap.docs.isEmpty) return; // item not seeded yet — skip
 
     final ref = inventory.doc(snap.docs.first.id);
-    await _db.runTransaction((tx) async {
+    await _retryInventoryRace(() => _db.runTransaction((tx) async {
       final doc       = await tx.get(ref);
       final data      = doc.data() as Map<String, dynamic>;
       final available = (data['available'] as int? ?? 0);
@@ -1061,7 +930,7 @@ class FirestoreService {
         'outInUse':  outInUse  + quantity,
         'updatedAt': FieldValue.serverTimestamp(),
       });
-    });
+    }));
   }
 
   /// Atomically deducts [quantity] from inventory AND creates an order in a
@@ -1083,7 +952,7 @@ class FirestoreService {
     }
     final inventoryRef = inventory.doc(snap.docs.first.id);
     final orderRef     = orders.doc(); // pre-generate ID so we can use tx.set
-    await _db.runTransaction((tx) async {
+    await _retryInventoryRace(() => _db.runTransaction((tx) async {
       final invDoc  = await tx.get(inventoryRef);
       final invData = invDoc.data() as Map<String, dynamic>;
       final available = invData['available'] as int? ?? 0;
@@ -1103,31 +972,8 @@ class FirestoreService {
         'isHistorical': false,
         'createdAt':    FieldValue.serverTimestamp(),
       });
-    });
+    }));
     return orderRef;
-  }
-
-  /// Restores [quantity] of a specific inventory item back to [available].
-  /// Called on order cancellation or rollback.
-  static Future<void> restoreInventoryByName(String name, int quantity) async {
-    final snap = await inventory
-        .where('name', isEqualTo: name)
-        .limit(1)
-        .get();
-    if (snap.docs.isEmpty) return;
-
-    final ref = inventory.doc(snap.docs.first.id);
-    await _db.runTransaction((tx) async {
-      final doc  = await tx.get(ref);
-      final data = doc.data() as Map<String, dynamic>;
-      final available = (data['available'] as int? ?? 0) + quantity;
-      final outInUse  = ((data['outInUse']  as int? ?? 0) - quantity).clamp(0, 99999);
-      tx.update(ref, {
-        'available': available,
-        'outInUse':  outInUse,
-        'updatedAt': FieldValue.serverTimestamp(),
-      });
-    });
   }
 
   // ── Config ─────────────────────────────────────────────────────────────────
@@ -1476,9 +1322,6 @@ class FirestoreService {
         });
       }
     });
-    // Award loyalty points for each (idempotent — pointsAwarded guard inside).
-    for (final id in orderIds) {
-      await awardPointsForOrder(id);
-    }
+    // Stamps are awarded server-side once each order is Paid + delivered.
   }
 }

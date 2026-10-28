@@ -9,8 +9,10 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/analytics/forecast.dart';
-import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
+import 'package:flutter_application_1/core/services/ledger_calc.dart';
+import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
+import 'package:flutter_application_1/core/utils/csv.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key});
@@ -345,6 +347,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   // ── Data helpers ──────────────────────────────────────────────────────────
 
+  /// The selected period as [start, end) for LedgerCalc.
+  (DateTime, DateTime) _periodRange() => switch (_selectedPeriod) {
+        'day'  => LedgerCalc.dayRange(_viewDay),
+        'week' => LedgerCalc.weekRange(_viewWeekStart),
+        'year' => LedgerCalc.yearRange(_viewYear),
+        _      => LedgerCalc.monthRange(_viewMonth),
+      };
+
   bool _isInPeriod(DateTime? dt) {
     if (dt == null) return false;
     switch (_selectedPeriod) {
@@ -368,7 +378,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (o.createdAt == null) continue;
       if (o.createdAt!.year != _viewYear) continue;
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       totals[o.createdAt!.month - 1] += o.amount;
     }
     return totals;
@@ -380,7 +389,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final o in orders) {
       if (o.createdAt == null) continue;
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       final key =
           '${o.createdAt!.year}-${o.createdAt!.month.toString().padLeft(2, '0')}';
       map[key] = (map[key] ?? 0) + o.amount;
@@ -410,7 +418,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (o.createdAt!.year != _viewMonth.year ||
           o.createdAt!.month != _viewMonth.month) { continue; }
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       totals[o.createdAt!.day - 1] += o.amount;
     }
     return totals;
@@ -422,7 +429,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final o in orders) {
       if (o.createdAt == null) continue;
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       final d = DateTime(
           o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
       final diff = weekEnd.difference(d).inDays;
@@ -448,7 +454,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final o in orders) {
       if (o.createdAt == null) continue;
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       totals[o.createdAt!.hour] += o.amount;
     }
     return totals;
@@ -636,13 +641,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
             .toList();
 
-        final periodExpenses = _expenseDocs.fold(0.0, (s, d) {
-          final ts = d['date'] as Timestamp?;
-          if (ts == null) return s;
-          return _isInPeriod(ts.toDate())
-              ? s + ((d['amount'] as num?) ?? 0).toDouble()
-              : s;
-        });
+        // Shared ledger rules (LedgerCalc). Analytics includes logbook
+        // history; the label says so.
+        final expenseModels =
+            _expenseDocs.map((d) => ExpenseModel.fromMap('', d)).toList();
+        final (periodStart, periodEnd) = _periodRange();
+        final totals = LedgerCalc.compute(
+            orders: orders, expenses: expenseModels,
+            start: periodStart, end: periodEnd, includeHistorical: true);
+        final periodExpenses = totals.expenses;
 
         const monthNames = [
           'Jan','Feb','Mar','Apr','May','Jun',
@@ -662,13 +669,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
         final thisPeriod =
             orders.where((o) => _isInPeriod(o.createdAt)).toList();
-        final grossRevenue = thisPeriod
-            .where((o) =>
-                o.paymentStatus == 'Paid' && o.status != 'Cancelled')
-            .fold(0.0, (s, o) => s + o.amount);
-        final transactions =
-            thisPeriod.where((o) => o.status != 'Cancelled').length;
-        final netProfit = grossRevenue - periodExpenses;
+        final salesTotal     = totals.sales;
+        // Money in hand for the period — what Net is computed from.
+        final grossRevenue   = totals.collected;
+        final transactions   = totals.orderCount;
+        final netProfit      = totals.net;
 
         // Revenue Breakdown uses original all-time active orders (unchanged).
         final active = orders.where((o) => o.status != 'Cancelled').toList();
@@ -697,8 +702,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             : List<double>.filled(24, 0);
 
         final forecastResult  = ForecastEngine.forecast(revenueMap);
-        final projectedGallons = grossRevenue > 0 && transactions > 0
-            ? ((forecastResult.value / (grossRevenue / transactions)) * 1.0)
+        final projectedGallons = salesTotal > 0 && transactions > 0
+            ? ((forecastResult.value / (salesTotal / transactions)) * 1.0)
                 .round()
             : 0;
 
@@ -730,10 +735,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 : () => _exportCsv(
                     periodOrders: thisPeriod,
                     monthly: monthly,
-                    grossRevenue: grossRevenue,
-                    expenses: periodExpenses,
-                    netProfit: netProfit,
-                    transactions: transactions,
+                    totals: totals,
                     periodLabel: periodLabel,
                     periodExpenseDocs: periodExpenseDocs,
                     filename: exportFilename,
@@ -755,7 +757,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     Text('Sales Analytics & Profit Reports',
                         style: AppTextStyles.pageTitle),
                     Text(
-                        'Revenue tracking, forecasts, and business insights',
+                        'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.muted)),
                     const SizedBox(height: 10),
@@ -775,7 +777,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       Text('Sales Analytics & Profit Reports',
                           style: AppTextStyles.pageTitle),
                       Text(
-                          'Revenue tracking, forecasts, and business insights',
+                          'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
                           style: TextStyle(
                               fontSize: 12, color: AppColors.muted)),
                     ]),
@@ -789,19 +791,20 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           // ── KPI row ───────────────────────────────────────────────────────
           final kpiCards = [
-            _kpi('Gross Revenue', '₱${_fmt(grossRevenue)}',
-                AppColors.accent2, 'Paid orders — $periodLabel'),
+            _kpi('Sales', '₱${_fmt(salesTotal)}',
+                AppColors.accent2,
+                'Collected ₱${_fmt(totals.collected)} · Unpaid ₱${_fmt(totals.unpaid)} — $periodLabel'),
             _kpi(
-                'Net Profit',
+                'Net',
                 netProfit >= 0
                     ? '₱${_fmt(netProfit)}'
                     : '−₱${_fmt(netProfit.abs())}',
                 netProfit >= 0 ? AppColors.accent : AppColors.danger,
-                'Gross ₱${_fmt(grossRevenue)} − Exp ₱${_fmt(periodExpenses)}'),
-            _kpi('Transactions', '$transactions', AppColors.text,
-                '$periodLabel (non-cancelled)'),
+                'Collected ₱${_fmt(totals.collected)} − Expenses ₱${_fmt(periodExpenses)}'),
+            _kpi('Orders', '$transactions', AppColors.text,
+                '${totals.gallonsSold} gallons sold — $periodLabel'),
             _kpi(
-                'Total Orders (All)',
+                'Total Orders (all time)',
                 '${active.length}',
                 AppColors.warn,
                 '${orders.where((o) => o.status == "Cancelled").length} cancelled'),
@@ -840,34 +843,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             ])),
           ]);
 
-          // ── Day-specific KPIs ─────────────────────────────────────────────
-          final dayOrders = thisPeriod
-              .where((o) => o.status != 'Cancelled').length;
-          final dayGallons = thisPeriod
-              .where((o) => o.status != 'Cancelled')
-              .fold(0, (s, o) => s + o.quantity);
-          final dayRevPaid = thisPeriod
-              .where((o) => o.paymentStatus == 'Paid' && o.status != 'Cancelled')
-              .fold(0.0, (s, o) => s + o.amount);
-          final dayUnpaid = thisPeriod
-              .where((o) => o.paymentStatus != 'Paid' && o.status != 'Cancelled')
-              .fold(0.0, (s, o) => s + o.amount);
+          // ── Day-specific KPIs (same LedgerCalc totals) ───────────────────
+          final dayOrders  = totals.orderCount;
+          final dayGallons = totals.gallonsSold;
+          final daySales   = totals.sales;
+          final dayUnpaid  = totals.unpaid;
           final dayDeliveries = thisPeriod.where((o) =>
               o.type == 'Delivery' &&
               (o.status == 'Delivered' || o.status == 'Completed')).length;
 
           // vs. same day last week
-          final lwDay = _viewDay.subtract(const Duration(days: 7));
-          final lwPeriod = orders.where((o) {
-            if (o.createdAt == null) return false;
-            final d = DateTime(
-                o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
-            return d == lwDay && o.status != 'Cancelled';
-          }).toList();
-          final lwOrders = lwPeriod.length;
-          final lwRevPaid = lwPeriod
-              .where((o) => o.paymentStatus == 'Paid')
-              .fold(0.0, (s, o) => s + o.amount);
+          final (lwStart, lwEnd) =
+              LedgerCalc.dayRange(_viewDay.subtract(const Duration(days: 7)));
+          final lwTotals = LedgerCalc.compute(
+              orders: orders, start: lwStart, end: lwEnd, includeHistorical: true);
+          final lwOrders = lwTotals.orderCount;
+          final lwSales  = lwTotals.sales;
 
           String dayPct(num cur, num last) {
             if (last == 0) return cur > 0 ? 'new today' : 'vs last week';
@@ -875,15 +866,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             return pct >= 0 ? '▲$pct% vs last week' : '▼${pct.abs()}% vs last week';
           }
 
-          // Payment method breakdown
-          final dayCash = thisPeriod
-              .where((o) => o.paymentMethod == 'Cash' &&
-                  o.paymentStatus == 'Paid' && o.status != 'Cancelled')
-              .fold(0.0, (s, o) => s + o.amount);
-          final dayGcash = thisPeriod
-              .where((o) => o.paymentMethod == 'GCash' &&
-                  o.paymentStatus == 'Paid' && o.status != 'Cancelled')
-              .fold(0.0, (s, o) => s + o.amount);
+          // Payment method breakdown — money collected that day.
+          final dayCash  = totals.collectedCash;
+          final dayGcash = totals.collectedGCash;
 
           // Order-type mix
           final dayDelivOrders = thisPeriod
@@ -896,14 +881,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               .where((o) => o.orderCategory == 'Refill' && o.status != 'Cancelled').length;
           final dayNewGallon = thisPeriod
               .where((o) => o.orderCategory != 'Refill' && o.status != 'Cancelled').length;
-          final dayNetProfit = dayRevPaid - periodExpenses;
+          final dayNetProfit = totals.net;
 
           final dayKpiCards = [
-            _kpi('Revenue', '₱${_fmt(dayRevPaid)}', AppColors.accent2,
-                dayPct(dayRevPaid, lwRevPaid)),
+            _kpi('Sales', '₱${_fmt(daySales)}', AppColors.accent2,
+                dayPct(daySales, lwSales)),
             _kpi('Unpaid', '₱${_fmt(dayUnpaid)}',
                 dayUnpaid > 0 ? AppColors.warn : AppColors.muted,
-                'Pending payment'),
+                'Delivered, not yet paid'),
             _kpi('Orders', '$dayOrders', AppColors.text,
                 dayPct(dayOrders, lwOrders)),
             _kpi('Gallons Sold', '$dayGallons gal', AppColors.accent,
@@ -945,7 +930,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       dayCash, dayGcash, dayUnpaid,
                       dayDelivOrders, dayPickupOrders, dayWalkinOrders,
                       dayRefill, dayNewGallon,
-                      dayRevPaid, periodExpenses, dayNetProfit,
+                      totals.collected, periodExpenses, dayNetProfit,
                     ),
                     const SizedBox(height: 12),
                     _dayOrdersTable(thisPeriod, isPhone: true),
@@ -996,7 +981,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       dayCash, dayGcash, dayUnpaid,
                       dayDelivOrders, dayPickupOrders, dayWalkinOrders,
                       dayRefill, dayNewGallon,
-                      dayRevPaid, periodExpenses, dayNetProfit,
+                      totals.collected, periodExpenses, dayNetProfit,
                     ),
                     const SizedBox(height: 12),
                     _dayOrdersTable(thisPeriod),
@@ -1123,7 +1108,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     Text('Sales Analytics & Profit Reports',
                         style: AppTextStyles.pageTitle),
                     Text(
-                        'Revenue tracking, forecasts, and business insights',
+                        'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.muted)),
                   ],
@@ -1180,7 +1165,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                               dayCash, dayGcash, dayUnpaid,
                               dayDelivOrders, dayPickupOrders, dayWalkinOrders,
                               dayRefill, dayNewGallon,
-                              dayRevPaid, periodExpenses, dayNetProfit,
+                              totals.collected, periodExpenses, dayNetProfit,
                               fillHeight: true,
                             ),
                           ),
@@ -1783,12 +1768,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       const SizedBox(height: 8),
       Divider(color: AppColors.border, height: 1),
       const SizedBox(height: 8),
-      _profitRow('Revenue', revenue > 0 ? '₱${_fmt(revenue)}' : '—',
+      _profitRow('Collected', revenue > 0 ? '₱${_fmt(revenue)}' : '—',
           AppColors.text),
       _profitRow('Expenses',
           expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
           expenses > 0 ? AppColors.danger : AppColors.text2),
-      _profitRow('Net Profit',
+      _profitRow('Net',
           (revenue > 0 || expenses > 0)
               ? (netProfit >= 0
                   ? '₱${_fmt(netProfit)}'
@@ -2135,7 +2120,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
   Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue,
       int transactions, double expenses, {bool fillHeight = false}) {
-    final netP = revenue - expenses;
+    final netP = revenue - expenses; // Collected − Expenses (LedgerTotals.net)
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -2146,7 +2131,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             fillHeight ? MainAxisAlignment.spaceBetween : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _cardHeader('Revenue Breakdown'),
+          _cardHeader('Sales Breakdown'),
           const SizedBox(height: 12),
           // Stacked bar: Delivery (accent2) left | Walk-in (accent) right
           ClipRRect(
@@ -2176,21 +2161,21 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           const SizedBox(height: 10),
           Divider(color: AppColors.border, height: 1),
           const SizedBox(height: 8),
-          _profitRow('Gross Revenue',
+          _profitRow('Collected',
               revenue > 0 ? '₱${_fmt(revenue)}' : '—', AppColors.text),
           _profitRow(
               'Expenses',
               expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
               expenses > 0 ? AppColors.danger : AppColors.text2),
           _profitRow(
-              'Net Profit',
+              'Net',
               (revenue > 0 || expenses > 0)
                   ? (netP >= 0
                       ? '₱${_fmt(netP)}'
                       : '−₱${_fmt(netP.abs())}')
                   : '—',
               netP >= 0 ? AppColors.accent : AppColors.danger),
-          _profitRow('Transactions', '$transactions', AppColors.text),
+          _profitRow('Orders', '$transactions', AppColors.text),
         ],
       ),
     );
@@ -2281,10 +2266,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   void _exportCsv({
     required List<OrderModel> periodOrders,
     required List<double> monthly,
-    required double grossRevenue,
-    required double expenses,
-    required double netProfit,
-    required int transactions,
+    required LedgerTotals totals,
     required String periodLabel,
     required List<Map<String, dynamic>> periodExpenseDocs,
     required String filename,
@@ -2296,50 +2278,54 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ];
     final buf = StringBuffer();
 
-    buf.writeln('=== Orders ($periodLabel) ===');
+    buf.writeln(csvSection('Orders ($periodLabel)'));
     buf.writeln(
         'Order ID,Date,Customer,Type,Category,Payment Method,'
         'Payment Status,Order Status,Qty,Amount (PHP)');
     for (final o in periodOrders) {
       buf.writeln([
-        _csvField(o.displayId), _csvField(fmtDateTime(o.createdAt)),
-        _csvField(o.customerName),
-        _csvField(o.type), _csvField(o.orderCategory),
-        _csvField(o.paymentMethod), _csvField(o.paymentStatus),
-        _csvField(o.status), '${o.quantity}',
+        csvCell(o.displayId), csvDate(o.createdAt),
+        csvCell(o.customerName),
+        csvCell(o.type), csvCell(o.orderCategory),
+        csvCell(o.paymentMethod), csvCell(o.paymentStatus),
+        csvCell(o.status), '${o.quantity}',
         o.amount.toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
 
-    buf.writeln('=== Expenses ($periodLabel) ===');
+    buf.writeln(csvSection('Expenses ($periodLabel)'));
     buf.writeln('Date,Category,Description,Amount (PHP)');
     for (final d in periodExpenseDocs) {
       final ts = d['date'] as Timestamp?;
       buf.writeln([
-        _csvField(fmtDateTime(ts?.toDate())),
-        _csvField((d['category'] as String?) ?? ''),
-        _csvField((d['description'] as String?) ?? ''),
+        csvDate(ts?.toDate()),
+        csvCell((d['category'] as String?) ?? ''),
+        csvCell((d['description'] as String?) ?? ''),
         ((d['amount'] as num?) ?? 0).toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
 
-    buf.writeln('=== Monthly Revenue (${now.year}) ===');
-    buf.writeln('Month,Revenue (PHP)');
+    buf.writeln(csvSection('Monthly Sales (${now.year})'));
+    buf.writeln('Month,Sales (PHP)');
     for (int i = 0; i < 12; i++) {
       buf.writeln('${months[i]},${monthly[i].toStringAsFixed(2)}');
     }
     buf.writeln();
 
-    buf.writeln('=== Profit Summary ($periodLabel) ===');
+    buf.writeln(csvSection('Profit Summary ($periodLabel)'));
     buf.writeln(
-        'Gross Revenue (PHP),Expenses (PHP),Net Profit (PHP),Transactions');
+        'Sales (PHP),Collected (PHP),Unpaid (PHP),Expenses (PHP),'
+        'Net = Collected - Expenses (PHP),Orders,Gallons Sold');
     buf.writeln(
-        '${grossRevenue.toStringAsFixed(2)},'
-        '${expenses.toStringAsFixed(2)},'
-        '${netProfit.toStringAsFixed(2)},'
-        '$transactions');
+        '${totals.sales.toStringAsFixed(2)},'
+        '${totals.collected.toStringAsFixed(2)},'
+        '${totals.unpaid.toStringAsFixed(2)},'
+        '${totals.expenses.toStringAsFixed(2)},'
+        '${totals.net.toStringAsFixed(2)},'
+        '${totals.orderCount},${totals.gallonsSold}');
+    buf.writeln(totals.historyLabel);
 
     final csv = '\u{FEFF}${buf.toString()}';
     final blob = web.Blob(
@@ -2354,12 +2340,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     web.URL.revokeObjectURL(url);
   }
 
-  String _csvField(String s) {
-    if (s.contains(',') || s.contains('"') || s.contains('\n')) {
-      return '"${s.replaceAll('"', '""')}"';
-    }
-    return s;
-  }
 
   String _csvPad(int n) => n.toString().padLeft(2, '0');
 
@@ -2566,7 +2546,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final o in periodOrders) {
       if (o.createdAt == null) continue;
       if (o.status == 'Cancelled') continue;
-      if (o.paymentStatus != 'Paid') continue;
       final dow = (o.createdAt!.weekday - 1) % 7;
       revByDow[dow] += o.amount;
     }
@@ -2670,7 +2649,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               )),
             ),
             const SizedBox(height: 6),
-            Text('Revenue by day of week (paid, non-cancelled)',
+            Text('Sales by day of week (non-cancelled)',
                 style: AppTextStyles.micro),
           ])
         : _insightEmpty('No paid orders in this period');

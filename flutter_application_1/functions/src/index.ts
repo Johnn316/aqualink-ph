@@ -75,6 +75,9 @@ export const awardStampsForOrder = onDocumentUpdated(
 
     if (after['stampsAwarded'] === true) return;
     if (after['isRewardRedemption'] === true) return;
+    // Logbook (paper) records never earn stamps — creating one doesn't fire
+    // this trigger, so editing one must not award them either.
+    if (after['isHistorical'] === true) return;
     if (!['Delivered', 'Picked Up', 'Completed'].includes(after['status'] as string ?? '')) return;
     if (after['paymentStatus'] !== 'Paid') return;
     if (!['Refill', 'New Gallon'].includes(after['orderCategory'] as string ?? '')) return;
@@ -581,12 +584,19 @@ export const autoConfirmOrderReceived = onSchedule(
     const db        = getFirestore();
     const cutoff    = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
+    // Only orders touched in the last 7 days: the job runs hourly, so anything
+    // delivered more than 24 h ago has had ~6 days of chances already. Keeps
+    // the hourly read cost flat instead of growing with every past delivery.
+    // Index: orders [status ASC, updatedAt ASC].
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const snap = await db.collection('orders')
       .where('status', 'in', ['Delivered', 'Picked Up'])
+      .where('updatedAt', '>=', since)
       .get();
 
-    const batch = db.batch();
-    let   count = 0;
+    let batch = db.batch();
+    let inBatch = 0;
+    let count = 0;
     for (const doc of snap.docs) {
       const data = doc.data();
       if (data['customerConfirmedAt'] != null) continue;
@@ -597,8 +607,9 @@ export const autoConfirmOrderReceived = onSchedule(
       if (!deliveryTs || deliveryTs > cutoff) continue;
       batch.update(doc.ref, { customerConfirmedAt: FieldValue.serverTimestamp() });
       count++;
+      if (++inBatch === 400) { await batch.commit(); batch = db.batch(); inBatch = 0; }
     }
-    if (count > 0) await batch.commit();
+    if (inBatch > 0) await batch.commit();
     logger.info('autoConfirmOrderReceived: auto-confirmed', { count });
   },
 );
@@ -1271,6 +1282,14 @@ export const syncGallonLocations = onDocumentWritten(
     // Only track Refill orders — New Gallon orders register gallons on delivery.
     if ((after['orderCategory'] as string | undefined) !== 'Refill') return;
 
+    // Nothing gallon-related changed (e.g. SMS bookkeeping, stamps, notes):
+    // skip — avoids rewriting every gallon on every order update.
+    if (before &&
+        before['status'] === after['status'] &&
+        JSON.stringify(before['gallonIds'] ?? []) === JSON.stringify(after['gallonIds'] ?? [])) {
+      return;
+    }
+
     const gallonIds = (after['gallonIds'] as string[] | undefined) ?? [];
     if (gallonIds.length === 0) return;
 
@@ -1372,7 +1391,11 @@ export const restoreInventoryOnCustomerCancel = onDocumentUpdated(
       const qty = (orderSnap.data()?.['quantity'] as number | undefined) ?? 1;
       const invSnap = await tx.get(
         db.collection('inventory').where('name', '==', itemName).limit(1));
-      if (!invSnap.empty) {
+      // An older app build restores stock itself in the cancel transaction
+      // (rules allow it, stamping cancelOrderId). Don't restore twice.
+      const clientRestored = !invSnap.empty &&
+        invSnap.docs[0].data()['cancelOrderId'] === event.params['orderId'];
+      if (!invSnap.empty && !clientRestored) {
         const inv      = invSnap.docs[0];
         const avail    = (inv.data()['available'] as number | undefined) ?? 0;
         const outInUse = (inv.data()['outInUse']  as number | undefined) ?? 0;
