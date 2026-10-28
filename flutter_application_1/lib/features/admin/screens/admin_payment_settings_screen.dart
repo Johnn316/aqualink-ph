@@ -1192,12 +1192,12 @@ class _AdminPaymentSettingsScreenState
                     color: AppColors.accent, size: 20),
               ),
               const SizedBox(width: 12),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('Station & Payment Settings',
                     style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
                 Text('GCash account details shown to customers at checkout',
                     style: TextStyle(fontSize: 12, color: AppColors.muted)),
-              ]),
+              ])),
             ]),
 
             const SizedBox(height: 24),
@@ -1514,7 +1514,9 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
 
             _card(children: [
-              SwitchListTile(
+              // Transparent Material so the tile's ink shows on the card's
+              // coloured background (Flutter warns otherwise).
+              Material(type: MaterialType.transparency, child: SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text('Limit unpaid orders',
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
@@ -1527,7 +1529,7 @@ class _AdminPaymentSettingsScreenState
                 value: _creditEnabled,
                 activeThumbColor: AppColors.danger,
                 onChanged: (v) => setState(() => _creditEnabled = v),
-              ),
+              )),
               const SizedBox(height: 8),
               _label('MAX UNPAID ORDERS  (1–20)'),
               const SizedBox(height: 6),

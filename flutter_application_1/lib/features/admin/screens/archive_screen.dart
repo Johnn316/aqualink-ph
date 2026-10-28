@@ -198,7 +198,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                     '${last?['count'] ?? 0} item(s)', style: AppTextStyles.micro),
             ]),
           ),
-          Row(mainAxisSize: MainAxisSize.min, children: [
+          // Wraps under the text on narrow screens.
+          Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Switch(
               value: auto,
               onChanged: (v) async {
@@ -219,10 +220,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                 }
               },
             ),
-            const SizedBox(width: 8),
             OutlinedButton.icon(onPressed: _previewPurge,
                 icon: const Icon(Icons.visibility_outlined, size: 16), label: const Text('Preview purge')),
-            const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: _busy.contains('*') ? null : _emptyArchive,
               style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger,

@@ -1,6 +1,7 @@
 ﻿import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
+import 'package:flutter_application_1/core/widgets/min_height_scroll.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -291,7 +292,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   @override
   Widget build(BuildContext context) {
     final isPhone = MediaQuery.sizeOf(context).width < 600;
-    return Container(
+    return MinHeightScroll(child: Container(
       color: AppColors.bg,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -411,7 +412,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ),
         ]),
       ),
-    );
+    ));
   }
 
   String? _topCategory(List<ExpenseModel> expenses) {
@@ -655,15 +656,17 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
     return LayoutBuilder(builder: (_, c) {
       if (c.maxWidth < 600) {
-        return GridView.count(
-          crossAxisCount:  2,
-          shrinkWrap:      true,
-          physics:         const NeverScrollableScrollPhysics(),
-          crossAxisSpacing: 8,
-          mainAxisSpacing:  8,
-          childAspectRatio: 1.6,
-          children: cards,
-        );
+        // Two per row at their natural height (a fixed aspect ratio clipped
+        // the cards on phones).
+        Widget pair(Widget a, Widget b) => IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Expanded(child: a), const SizedBox(width: 8), Expanded(child: b),
+            ]));
+        return Column(children: [
+          pair(cards[0], cards[1]),
+          const SizedBox(height: 8),
+          pair(cards[2], cards[3]),
+        ]);
       }
       return IntrinsicHeight(
         child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

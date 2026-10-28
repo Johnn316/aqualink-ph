@@ -2,6 +2,7 @@
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
+import 'package:flutter_application_1/core/widgets/min_height_scroll.dart';
 import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/services/session_service.dart';
@@ -482,7 +483,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return MinHeightScroll(child: Container(
       color: AppColors.bg,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
@@ -639,7 +640,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
           ),
         ]),
       ),
-    );
+    ));
   }
 
   Widget _loadingPlaceholder() {
@@ -904,7 +905,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
               onTap: _atOldestMonth ? null : _prevMonth,
             ),
             const SizedBox(width: 6),
-            MouseRegion(
+            Flexible(child: MouseRegion(
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
                 onTap: () => _showMonthPicker(context),
@@ -920,18 +921,20 @@ class _LogbookScreenState extends State<LogbookScreen> {
                     Icon(Icons.calendar_month_rounded,
                         size: 16, color: AppColors.muted),
                     const SizedBox(width: 6),
-                    Text(monthLabel,
+                    Flexible(child: Text(monthLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
-                            color: AppColors.text)),
+                            color: AppColors.text))),
                     const SizedBox(width: 4),
                     Icon(Icons.expand_more_rounded,
                         size: 20, color: AppColors.muted),
                   ]),
                 ),
               ),
-            ),
+            )),
             const SizedBox(width: 6),
             _NavArrow(
               icon: Icons.chevron_right_rounded,
@@ -1197,7 +1200,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
                   builder: (_) => OrderDetailDialog(order: o),
                 ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 0),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           child: Row(children: [
             _sourceChip(isManual),
             const SizedBox(width: 8),
@@ -1558,7 +1561,9 @@ class _HoverRowState extends State<_HoverRow> {
       onExit:  (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
-        height: widget.height,
+        // Minimum, not fixed: chips wrap to a second line on phones.
+        constraints: BoxConstraints(minHeight: widget.height),
+        alignment: Alignment.centerLeft,
         decoration: BoxDecoration(
           color: _hovered
               ? AppColors.accent.withValues(alpha: 0.06)

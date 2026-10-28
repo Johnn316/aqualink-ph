@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
 import 'core/services/firestore_service.dart';
+import 'core/debug/test_hooks.dart';
 import 'core/session/session_guard.dart';
 import 'core/widgets/app_logo.dart';
 import 'features/auth/screens/login_screen.dart';
@@ -53,12 +54,22 @@ void main() async {
     options: const FirebaseOptions(
       apiKey: 'AIzaSyAWp-t0KQsTN8uymRm_iiaADnFuOPuTaI0',
       authDomain: 'aqualink-ph.firebaseapp.com',
-      projectId: 'aqualink-ph',
+      // Emulator builds (responsive audit) use the local demo project.
+      projectId: kUseEmulators ? 'demo-aqualink' : 'aqualink-ph',
       storageBucket: 'aqualink-ph.firebasestorage.app',
       messagingSenderId: '128246091405',
       appId: '1:128246091405:web:30ce802a12500c807edcc4',
     ),
   );
+  TestHooks.connectEmulators();
+  final testLogin = TestHooks.loginEmail;
+  if (testLogin != null && AuthService.currentUser == null) {
+    try {
+      await AuthService.signIn(testLogin, 'password123');
+    } catch (e) {
+      debugPrint('[test-hooks] login failed: $e');
+    }
+  }
   FirestoreService.initPricing();
   FirestoreService.initStamps();
   runApp(AquaLinkApp(portal: _getPortal(), joinToken: _getJoinToken()));

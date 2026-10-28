@@ -15,6 +15,7 @@ import 'package:flutter_application_1/features/inventory/screens/inventory_scree
 import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
+import 'package:flutter_application_1/core/debug/test_hooks.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_application_1/core/services/current_user.dart';
 import 'package:flutter_application_1/features/admin/screens/archive_screen.dart';
@@ -167,6 +168,12 @@ class _MainLayoutState extends State<MainLayout> {
     final visible = all.where((e) => can(e.$1.id)).toList();
     _navItems = [for (final e in visible) e.$1];
     _screens  = [for (final e in visible) e.$2()];
+    if (kUseEmulators) TestHooks.screenRequest.addListener(_onTestScreen);
+  }
+
+  void _onTestScreen() {
+    final id = TestHooks.screenRequest.value;
+    if (id != null && mounted) _selectScreen(_idx(id));
   }
 
   List<int> get _mainIndices =>
@@ -176,6 +183,7 @@ class _MainLayoutState extends State<MainLayout> {
 
   @override
   void dispose() {
+    TestHooks.screenRequest.removeListener(_onTestScreen);
     themeNotifier.removeListener(_onTheme);
     NewOrderService.instance.unseenCount.removeListener(_onCountChanged);
     NewCustomerService.instance.unseenCount.removeListener(_onCountChanged);
@@ -487,7 +495,12 @@ class _MainLayoutState extends State<MainLayout> {
         color: AppColors.surface,
         border: Border(right: BorderSide(color: AppColors.border, width: 1)),
       ),
-      child: Column(children: [
+      // Scrolls when the window is shorter than the nav (laptop heights,
+      // browser zoom); otherwise the Spacer keeps the profile at the bottom.
+      child: LayoutBuilder(builder: (context, c) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: c.maxHeight),
+          child: IntrinsicHeight(child: Column(children: [
         Container(
           height: 64,
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -570,7 +583,9 @@ class _MainLayoutState extends State<MainLayout> {
         for (final i in _systemIndices) _sidebarItem(i),
         _logoutItem(),
         const SizedBox(height: 12),
-      ]),
+      ])),
+        ),
+      )),
     );
   }
 

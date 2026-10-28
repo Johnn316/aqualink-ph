@@ -13,6 +13,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
+import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key});
@@ -712,8 +713,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
         return LayoutBuilder(builder: (context, constraints) {
           final w         = constraints.maxWidth;
+          // Breakpoints: ≥1600 desktop, 1100–1599 laptop, 700–1099 tablet,
+          // <700 phone. Laptop stacks side panels under the main chart.
           final isDesktop = w >= 1100;
-          final isPhone   = w < 600;
+          final isWide    = w >= 1600;
+          final isPhone   = w < 700;
 
           // ── Header ────────────────────────────────────────────────────────
           final periodExpenseDocs = _expenseDocs.where((d) {
@@ -1008,18 +1012,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             );
           }
 
-          // ── DESKTOP ───────────────────────────────────────────────────────
-          // Fluid row heights: fill the viewport; minimums guard short windows.
-          // overhead = topPad(24) + header(44) + gap(16) + kpi(90) + gap(16)
-          //            + gap(16) + botPad(24) = 230
-          const double fixedH  = 230.0;
-          final double availH  = constraints.maxHeight.isInfinite
-              ? 900.0
-              : constraints.maxHeight;
-          final double rem     = max(0.0, availH - fixedH);
-          final double row2H   = max(300.0, rem * 0.55);
-          final double row3H   = max(260.0, rem * 0.45);
-          final double r2ChartH = row2H - 110;
+          // ── DESKTOP (≥1600) / LAPTOP (1100–1599) ─────────────────────────
+          // No fixed heights: charts have a set chart height, every card
+          // sizes to its content; laptop stacks the side panels below.
+          const double mainChartH = 280;
 
           // One-row header: title | ‹ period › | toggle + export
           const dhMonths = [
@@ -1097,10 +1093,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               ),
             ),
           );
-          final desktopHeader = Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
+          final desktopHeader = Wrap(
+            spacing: 16, runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -1114,21 +1113,24 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ],
                 ),
               ),
-              _NavArrow(
-                  icon: Icons.chevron_left_rounded,
-                  disabled: dhPrevDis,
-                  onTap: dhPrevDis ? null : dhOnPrev),
-              const SizedBox(width: 6),
-              dhDate,
-              const SizedBox(width: 6),
-              _NavArrow(
-                  icon: Icons.chevron_right_rounded,
-                  disabled: dhOnNext == null,
-                  onTap: dhOnNext),
-              const SizedBox(width: 16),
-              _periodToggle(),
-              const SizedBox(width: 10),
-              exportBtn,
+              Wrap(spacing: 10, runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  _NavArrow(
+                      icon: Icons.chevron_left_rounded,
+                      disabled: dhPrevDis,
+                      onTap: dhPrevDis ? null : dhOnPrev),
+                  const SizedBox(width: 6),
+                  dhDate,
+                  const SizedBox(width: 6),
+                  _NavArrow(
+                      icon: Icons.chevron_right_rounded,
+                      disabled: dhOnNext == null,
+                      onTap: dhOnNext),
+                ]),
+                _periodToggle(),
+                exportBtn,
+              ]),
             ],
           );
 
@@ -1145,74 +1147,69 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   if (isLoading)
                     loadingSpinner
                   else if (_selectedPeriod == 'day') ...[
-                    _dayKpiWide(dayKpiCards),
+                    _kpiRows(dayKpiCards, isWide ? 5 : 3),
                     const SizedBox(height: 16),
-                    SizedBox(
-                      height: row2H,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 8,
-                            child: _hourlyOrderChart(
-                                chartValues, _highlightIdx(), hourlyRevenue,
-                                chartH: r2ChartH),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            flex: 4,
-                            child: _dayBreakdownCard(
-                              dayCash, dayGcash, dayUnpaid,
-                              dayDelivOrders, dayPickupOrders, dayWalkinOrders,
-                              dayRefill, dayNewGallon,
-                              totals.collected, periodExpenses, dayNetProfit,
-                              fillHeight: true,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    if (isWide)
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(flex: 8, child: _hourlyOrderChart(
+                            chartValues, _highlightIdx(), hourlyRevenue, chartH: mainChartH)),
+                        const SizedBox(width: 16),
+                        Expanded(flex: 4, child: _dayBreakdownCard(
+                          dayCash, dayGcash, dayUnpaid,
+                          dayDelivOrders, dayPickupOrders, dayWalkinOrders,
+                          dayRefill, dayNewGallon,
+                          totals.collected, periodExpenses, dayNetProfit)),
+                      ])
+                    else ...[
+                      _hourlyOrderChart(chartValues, _highlightIdx(), hourlyRevenue,
+                          chartH: mainChartH),
+                      const SizedBox(height: 16),
+                      _dayBreakdownCard(
+                        dayCash, dayGcash, dayUnpaid,
+                        dayDelivOrders, dayPickupOrders, dayWalkinOrders,
+                        dayRefill, dayNewGallon,
+                        totals.collected, periodExpenses, dayNetProfit),
+                    ],
                     const SizedBox(height: 16),
                     _dayOrdersTable(thisPeriod),
                   ] else ...[
                     kpiWide,
                     const SizedBox(height: 16),
-                    SizedBox(
-                      height: row2H,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 8,
-                            child: _revenueChart(
-                              chartValues, chartMax,
-                              _highlightIdx(), _chartLabels(),
-                              chartH: r2ChartH,
-                            ),
-                          ),
+                    if (isWide)
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(flex: 8, child: _revenueChart(
+                          chartValues, chartMax, _highlightIdx(), _chartLabels(),
+                          chartH: mainChartH)),
+                        const SizedBox(width: 16),
+                        Expanded(flex: 4, child: _rightPanel(
+                          walkinPct, deliveryPct, grossRevenue, transactions,
+                          periodExpenses, forecastResult, projectedGallons)),
+                      ])
+                    else ...[
+                      _revenueChart(chartValues, chartMax, _highlightIdx(),
+                          _chartLabels(), chartH: mainChartH),
+                      const SizedBox(height: 16),
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Expanded(child: _breakdownCard(walkinPct, deliveryPct,
+                            grossRevenue, transactions, periodExpenses)),
+                        if (_selectedPeriod == 'year') ...[
                           const SizedBox(width: 16),
-                          Expanded(
-                            flex: 4,
-                            child: _rightPanel(
-                              walkinPct, deliveryPct,
-                              grossRevenue, transactions, periodExpenses,
-                              forecastResult, projectedGallons,
-                            ),
-                          ),
+                          Expanded(child: _forecastSection(
+                              forecastResult, projectedGallons, grossRevenue)),
                         ],
-                      ),
-                    ),
+                      ]),
+                    ],
                     const SizedBox(height: 16),
-                    SizedBox(
-                      height: row3H,
-                      child: Row(children: [
+                    if (isWide)
+                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Expanded(child: _forecastVsActualCard(orders)),
                         const SizedBox(width: 16),
                         Expanded(child: _busiestDaysCard(thisPeriod)),
                         const SizedBox(width: 16),
                         Expanded(child: _orderMixCard(thisPeriod)),
-                      ]),
-                    ),
+                      ])
+                    else
+                      _insightRowTablet(orders, thisPeriod),
                     const SizedBox(height: 16),
                     _feedbackCard(orders),
                   ],
@@ -1265,22 +1262,19 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _rightPanel(int walkinPct, int deliveryPct, double revenue,
       int transactions, double expenses,
       ForecastResult forecastResult, int projectedGallons) {
+    // Cards size to their content (no fixed row heights — nothing clips).
     if (_selectedPeriod == 'year') {
-      // Breakdown at natural height; Forecast fills remainder to match chart bottom.
       return Column(
-        mainAxisSize: MainAxisSize.max,
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses),
-          const SizedBox(height: 8),
-          Expanded(
-              child: _forecastSection(forecastResult, projectedGallons, revenue)),
+          const SizedBox(height: 12),
+          _forecastSection(forecastResult, projectedGallons, revenue),
         ],
       );
     }
-    // Week / Month: rows spaced evenly to fill the column height.
-    return _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses,
-        fillHeight: true);
+    return _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses);
   }
 
   Widget _forecastSection(
@@ -1554,21 +1548,25 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     ]);
   }
 
-  Widget _dayKpiWide(List<Widget> cards) {
-    return IntrinsicHeight(
-      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(child: cards[0]),
-        const SizedBox(width: 12),
-        Expanded(child: cards[1]),
-        const SizedBox(width: 12),
-        Expanded(child: cards[2]),
-        const SizedBox(width: 12),
-        Expanded(child: cards[3]),
-        const SizedBox(width: 12),
-        Expanded(child: cards[4]),
-      ]),
-    );
+  static const double _insightChartH = 200;
+
+  /// KPI cards [perRow] per row; every card in a row shares one height.
+  Widget _kpiRows(List<Widget> cards, int perRow) {
+    final rows = <Widget>[];
+    for (var i = 0; i < cards.length; i += perRow) {
+      if (i > 0) rows.add(const SizedBox(height: 12));
+      rows.add(IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var j = i; j < i + perRow; j++) ...[
+            if (j > i) const SizedBox(width: 12),
+            Expanded(child: j < cards.length ? cards[j] : const SizedBox()),
+          ],
+        ]),
+      ));
+    }
+    return Column(children: rows);
   }
+
 
   Widget _hourlyOrderChart(List<double> counts, int highlightHour,
       List<double> hourlyRevenue, {required double chartH}) {
@@ -2251,10 +2249,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(label, style: AppTextStyles.labelMd),
+            NoMidWordText(label, style: AppTextStyles.labelMd),
             const SizedBox(height: 4),
-            Text(value,
-                style: AppTextStyles.kpiValue.copyWith(color: color)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(value, maxLines: 1,
+                  style: AppTextStyles.kpiValue.copyWith(color: color)),
+            ),
             const SizedBox(height: 2),
             Text(sub, style: AppTextStyles.labelMd),
           ],
@@ -2532,7 +2534,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ? _chip(accLabel, accColor)
                   : null),
           const SizedBox(height: 16),
-          Expanded(child: chartContent),
+          SizedBox(height: _insightChartH, child: chartContent),
         ],
       ),
     );
@@ -2664,7 +2666,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               badge:
                   topIdx >= 0 ? _chip('↑ ${dayLabels[topIdx]}', AppColors.accent2) : null),
           const SizedBox(height: 16),
-          Expanded(child: chartContent),
+          SizedBox(height: _insightChartH, child: chartContent),
         ],
       ),
     );
@@ -2686,8 +2688,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final hasData = productTotal > 0 || payTotal > 0;
 
     Widget content = hasData
-        ? SingleChildScrollView(
-            child: Column(
+        ? Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
               Text('PRODUCT TYPE', style: AppTextStyles.labelMd),
@@ -2711,9 +2712,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               ] else
                 Text('No orders',
                     style: TextStyle(fontSize: 12, color: AppColors.muted)),
-            ]),
-          )
-        : _insightEmpty('No orders in this period');
+            ])
+        : SizedBox(height: 120, child: _insightEmpty('No orders in this period'));
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -2723,7 +2723,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         children: [
           _cardHeader('Order Mix'),
           const SizedBox(height: 16),
-          Expanded(child: content),
+          content,
         ],
       ),
     );
@@ -2949,9 +2949,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _insightRowStacked(
       List<OrderModel> allOrders, List<OrderModel> periodOrders) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(height: 280, child: _forecastVsActualCard(allOrders)),
+      _forecastVsActualCard(allOrders),
       const SizedBox(height: 12),
-      SizedBox(height: 280, child: _busiestDaysCard(periodOrders)),
+      _busiestDaysCard(periodOrders),
       const SizedBox(height: 12),
       _orderMixCard(periodOrders),
     ]);
@@ -2961,14 +2961,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _insightRowTablet(
       List<OrderModel> allOrders, List<OrderModel> periodOrders) {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SizedBox(
-        height: 280,
-        child: Row(children: [
-          Expanded(child: _forecastVsActualCard(allOrders)),
-          const SizedBox(width: 12),
-          Expanded(child: _busiestDaysCard(periodOrders)),
-        ]),
-      ),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: _forecastVsActualCard(allOrders)),
+        const SizedBox(width: 12),
+        Expanded(child: _busiestDaysCard(periodOrders)),
+      ]),
       const SizedBox(height: 12),
       _orderMixCard(periodOrders),
     ]);
