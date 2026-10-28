@@ -6,6 +6,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class LogbookScreen extends StatefulWidget {
   const LogbookScreen({super.key});
@@ -350,7 +351,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Delete failed: $e'),
+          content: Text('Delete failed: ${friendlyError(e)}'),
           backgroundColor: AppColors.danger,
         ));
       }
@@ -429,7 +430,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
         ));
       }
     } catch (e) {
-      if (mounted) setState(() { _error = 'Failed to save: $e'; _saving = false; });
+      if (mounted) setState(() { _error = 'Failed to save: ${friendlyError(e)}'; _saving = false; });
     }
   }
 

@@ -224,7 +224,7 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
       if (mounted) {
         setState(() {
           _authBusy  = false;
-          _authError = e.message ?? 'Authentication failed.';
+          _authError = friendlyError(e);
         });
       }
     } catch (e) {

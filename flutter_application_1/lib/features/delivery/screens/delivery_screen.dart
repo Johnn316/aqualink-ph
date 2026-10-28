@@ -680,7 +680,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 } on StaleOrderException catch (e) {
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
-                      content: Text(e.toString()),
+                      content: Text(friendlyError(e)),
                       backgroundColor: AppColors.warn,
                     ));
                   }
@@ -964,7 +964,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       }
     } catch (e) {
       if (mounted) {
-        messenger.showSnackBar(SnackBar(content: Text('SMS failed: $e')));
+        messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
       }
     } finally {
       if (mounted) setState(() => _busySmsSend.remove(o.id!));
@@ -995,7 +995,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             expectedStatus: o.status);
         } on StaleOrderException catch (e) {
           messenger.showSnackBar(SnackBar(
-            content: Text(e.toString()), backgroundColor: AppColors.warn));
+            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
           return;
         }
         if (o.isRefill) {
@@ -1016,7 +1016,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             expectedStatus: o.status);
         } on StaleOrderException catch (e) {
           messenger.showSnackBar(SnackBar(
-            content: Text(e.toString()), backgroundColor: AppColors.warn));
+            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
           return;
         }
         if (o.isRefill) {
@@ -1038,7 +1038,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             expectedStatus: o.status);
         } on StaleOrderException catch (e) {
           messenger.showSnackBar(SnackBar(
-            content: Text(e.toString()), backgroundColor: AppColors.warn));
+            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
           return;
         }
         if (o.isRefill) {
@@ -1059,7 +1059,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             expectedStatus: o.status);
         } on StaleOrderException catch (e) {
           messenger.showSnackBar(SnackBar(
-            content: Text(e.toString()), backgroundColor: AppColors.warn));
+            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
           return;
         }
         if (o.isRefill) {
@@ -1411,7 +1411,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     if (ctx.mounted) {
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
-                        content: Text(e.toString()),
+                        content: Text(friendlyError(e)),
                         backgroundColor: AppColors.warn,
                       ));
                     }

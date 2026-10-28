@@ -226,17 +226,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     setState(() => _cancellingIds.add(id));
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final isRefill =
-          (data['orderCategory'] as String?) == 'Refill';
-      final qty = data['quantity'] as int? ?? 1;
-      await FirestoreService.cancelOrderByCustomer(
-        id,
-        reason,
-        inventoryItemName: isRefill
-            ? null
-            : (data['inventoryItemName'] as String? ?? '5-Gallon Container'),
-        qty: qty,
-      );
+      await FirestoreService.cancelOrderByCustomer(id, reason);
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(
@@ -408,6 +398,10 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
     final amount        = (data['amount']       as num?    ?? 0).toDouble();
     final orderCategory = data['orderCategory'] as String? ?? 'New Gallon';
     final isRefill      = orderCategory == 'Refill';
+    // Household orders placed by another member are view-only: the rules
+    // only let the person who placed an order cancel or confirm it.
+    final isOwn = (data['customerId'] as String? ?? '') ==
+        AuthService.currentUser?.uid;
     final statusHistory = Map<String, dynamic>.from(
         data['statusHistory'] as Map? ?? {});
     final steps        = _stepsFor(type, isRefill);
@@ -599,7 +593,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
         const SizedBox(height: 12),
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 10),
-        if (status == 'Pending')
+        if (status == 'Pending' && isOwn)
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
@@ -623,7 +617,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
                       fontWeight: FontWeight.w600, fontSize: 13)),
             ),
           )
-        else if (status == 'Delivered' || status == 'Picked Up')
+        else if (isOwn && (status == 'Delivered' || status == 'Picked Up'))
           _confirmationSection(id, status, data)
         else
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [

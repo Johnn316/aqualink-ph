@@ -19,7 +19,8 @@ import * as path from 'path';
 import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
          collection, addDoc, query, where,
-         serverTimestamp, Timestamp, writeBatch } from 'firebase/firestore';
+         serverTimestamp, Timestamp, writeBatch,
+         runTransaction, deleteField } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
 
@@ -3317,5 +3318,247 @@ describe('orders — CF-only conflict fields blocked on staff update', () => {
         { status: 'Confirmed', updatedAt: serverTimestamp() },
       ),
     );
+  });
+});
+
+// ══ customer cancel / place — exact app payloads (households, gallon locks) ══
+//
+// Mirrors FirestoreService.cancelOrderByCustomer: a transaction that reads the
+// order, then updates ONLY the order with the fields below. Inventory restore
+// (New Gallon) and gallon release (Refill) are server-side
+// (restoreInventoryOnCustomerCancel / syncGallonLocations).
+// Placement mirrors customer_order_screen.dart _placeOrder():
+// New Gallon → deductInventoryAndAddOrder (tx: read inventory, update it,
+// set order); Refill → addOrder.
+
+describe('customer cancel / place — exact app payloads', () => {
+  const HID      = 'fixc-household';
+  const ownerUid = 'fixc-owner';
+  const memberUid = 'fixc-member';
+  const soloUid  = 'fixc-solo';
+  const INV_ID   = 'fixc-inv';
+
+  /// Exact fields cancelOrderByCustomer writes.
+  function appCancelFields(uid: string, reason: string) {
+    return {
+      status:                    'Cancelled',
+      cancelledBy:               uid,
+      cancelledByRole:           'customer',
+      cancelReason:              reason,
+      cancelledAt:               serverTimestamp(),
+      updatedAt:                 serverTimestamp(),
+      'statusHistory.Cancelled': serverTimestamp(),
+    };
+  }
+
+  /// Exact order payload from _placeOrder() (+ addOrder's isHistorical/createdAt).
+  function appOrder(uid: string, opts: {
+    category: 'Refill' | 'New Gallon';
+    type: 'Delivery' | 'Pick-up';
+    householdId?: string;
+    gallonIds?: string[];
+  }) {
+    const isRefill = opts.category === 'Refill';
+    return {
+      customerId:      uid,
+      customerName:    'Fix C Customer',
+      customerContact: '+639170000010',
+      address:         opts.type === 'Delivery' ? '1 Test St' : 'Pick-up — Station',
+      quantity:        1,
+      amount:          isRefill ? 35 : 250,
+      orderCategory:   opts.category,
+      type:            opts.type,
+      paymentMethod:   'Cash',
+      paymentStatus:   'Unpaid',
+      status:          'Pending',
+      notes:           '',
+      ...(isRefill && opts.gallonIds ? { gallonIds: opts.gallonIds } : {}),
+      ...(!isRefill ? { inventoryItemName: '5-Gallon Container' } : {}),
+      ...(opts.householdId ? { householdId: opts.householdId } : {}),
+      isHistorical:    false,
+      createdAt:       serverTimestamp(),
+    };
+  }
+
+  beforeEach(async () => {
+    await seed(); // pricing config
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const [uid, extra] of [
+        [ownerUid,  { householdId: HID, householdRole: 'owner' }],
+        [memberUid, { householdId: HID, householdRole: 'member' }],
+        [soloUid,   {}],
+      ] as [string, Record<string, unknown>][]) {
+        await setDoc(doc(db, 'users', uid), { role: 'customer', active: true });
+        await setDoc(doc(db, 'customers', uid), {
+          fullName: 'Fix C Customer', contact: '+639170000010',
+          termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+          stamps: 27, unpaidCount: 0, unpaidBalance: 0,
+          ...extra,
+        });
+      }
+      await setDoc(doc(db, 'households', HID), {
+        name: 'Albino Family', ownerUid, memberUids: [ownerUid, memberUid],
+        address: '1 Test St', unpaidCount: 0, unpaidBalance: 0,
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(db, 'inventory', INV_ID), {
+        name: '5-Gallon Container', total: 50, available: 20, outInUse: 0,
+      });
+      // Gallons locked by syncGallonLocations (CF-only fields present).
+      await setDoc(doc(db, 'gallons', 'fixc-gal-1'), {
+        gallonCode: 'GAL-AAAAAA-01', customerId: ownerUid, householdId: HID,
+        status: 'In Use', activeOrderId: 'fixc-refill-locked',
+        location: 'With customer',
+      });
+    });
+  });
+
+  async function seedOrder(id: string, data: Record<string, unknown>) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'orders', id), {
+        ...data, createdAt: Timestamp.now(),
+      });
+    });
+  }
+
+  /// Runs the app's cancel transaction as [uid].
+  function appCancel(uid: string, orderId: string, reason = 'Changed my mind') {
+    const db = env.authenticatedContext(uid).firestore();
+    return runTransaction(db, async (tx) => {
+      const ref  = doc(db, 'orders', orderId);
+      const snap = await tx.get(ref);
+      if (snap.data()?.['status'] !== 'Pending') throw new Error('not pending');
+      tx.update(ref, appCancelFields(uid, reason));
+    });
+  }
+
+  // ── a) household customer cancels own Pending New Gallon delivery ────────────
+  it('allow: household owner cancels own New Gallon delivery (with householdId)', async () => {
+    await seedOrder('fixc-ng-hh', appOrder(ownerUid,
+      { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+    await assertSucceeds(appCancel(ownerUid, 'fixc-ng-hh'));
+  });
+
+  it('allow: household owner cancels own New Gallon delivery (no householdId — pre-join)', async () => {
+    await seedOrder('fixc-ng-nohh', appOrder(ownerUid,
+      { category: 'New Gallon', type: 'Delivery' }));
+    await assertSucceeds(appCancel(ownerUid, 'fixc-ng-nohh'));
+  });
+
+  it('allow: all 4 app reasons on a household New Gallon order', async () => {
+    const reasons = ['Changed my mind', 'Ordered by mistake',
+      'Wrong address or details', 'My delivery address changed unexpectedly'];
+    for (const [i, r] of reasons.entries()) {
+      await seedOrder(`fixc-ng-r${i}`, appOrder(ownerUid,
+        { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+      await assertSucceeds(appCancel(ownerUid, `fixc-ng-r${i}`, r));
+    }
+  });
+
+  it('deny: old client path — order write then inventory write with clamped outInUse', async () => {
+    // Pre-fix client restored inventory itself and clamped outInUse at 0,
+    // breaking the conservation rule whenever outInUse < quantity.
+    await seedOrder('fixc-ng-old', appOrder(ownerUid,
+      { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+    const db = env.authenticatedContext(ownerUid).firestore();
+    const b = writeBatch(db);
+    b.update(doc(db, 'orders', 'fixc-ng-old'), appCancelFields(ownerUid, 'Changed my mind'));
+    b.update(doc(db, 'inventory', INV_ID), {
+      available: 21, outInUse: 0, cancelOrderId: 'fixc-ng-old', updatedAt: serverTimestamp(),
+    });
+    await assertFails(b.commit());
+  });
+
+  // ── b) household customer cancels own Pending Refill with selected gallons ───
+  it('allow: household member cancels own Refill with gallons', async () => {
+    await seedOrder('fixc-refill-hh', appOrder(memberUid,
+      { category: 'Refill', type: 'Delivery', householdId: HID, gallonIds: ['fixc-gal-1'] }));
+    await assertSucceeds(appCancel(memberUid, 'fixc-refill-hh'));
+  });
+
+  it("deny: household member cancels the owner's order", async () => {
+    await seedOrder('fixc-owner-order', appOrder(ownerUid,
+      { category: 'Refill', type: 'Delivery', householdId: HID }));
+    await assertFails(appCancel(memberUid, 'fixc-owner-order'));
+  });
+
+  // ── c) customer NOT in a household × each order type ─────────────────────────
+  for (const category of ['Refill', 'New Gallon'] as const) {
+    for (const type of ['Delivery', 'Pick-up'] as const) {
+      it(`allow: solo customer cancels ${category} ${type}`, async () => {
+        const id = `fixc-solo-${category}-${type}`.replace(/\s+/g, '');
+        await seedOrder(id, appOrder(soloUid, {
+          category, type,
+          ...(category === 'Refill' ? { gallonIds: ['g-solo-1'] } : {}),
+        }));
+        await assertSucceeds(appCancel(soloUid, id));
+      });
+    }
+  }
+
+  // ── d) owner and member place New Gallon + Refill (householdId stamped) ──────
+  for (const uid of [ownerUid, memberUid]) {
+    it(`allow: ${uid} places a New Gallon order (inventory tx + householdId)`, async () => {
+      const db = env.authenticatedContext(uid).firestore();
+      const orderRef = doc(collection(db, 'orders'));
+      await assertSucceeds(runTransaction(db, async (tx) => {
+        const invRef = doc(db, 'inventory', INV_ID);
+        const inv    = await tx.get(invRef);
+        const available = (inv.data()?.['available'] as number) ?? 0;
+        const outInUse  = (inv.data()?.['outInUse']  as number) ?? 0;
+        tx.update(invRef, {
+          available: available - 1, outInUse: outInUse + 1, updatedAt: serverTimestamp(),
+        });
+        tx.set(orderRef, appOrder(uid,
+          { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+      }));
+    });
+
+    it(`allow: ${uid} places a Refill order with gallons (householdId stamped)`, async () => {
+      const db = env.authenticatedContext(uid).firestore();
+      await assertSucceeds(addDoc(collection(db, 'orders'), appOrder(uid,
+        { category: 'Refill', type: 'Pick-up', householdId: HID, gallonIds: ['fixc-gal-1'] })));
+    });
+  }
+
+  it('deny: solo customer stamps a householdId that is not theirs', async () => {
+    const db = env.authenticatedContext(soloUid).firestore();
+    await assertFails(addDoc(collection(db, 'orders'), appOrder(soloUid,
+      { category: 'Refill', type: 'Delivery', householdId: HID })));
+  });
+
+  // ── e) cancel after gallon locking wrote activeOrderId / conflict fields ─────
+  it('allow: cancel Refill whose gallons are locked and order has gallonConflict fields', async () => {
+    await seedOrder('fixc-refill-locked', {
+      ...appOrder(ownerUid,
+        { category: 'Refill', type: 'Delivery', householdId: HID, gallonIds: ['fixc-gal-1'] }),
+      gallonConflict: true, conflictGallons: ['fixc-gal-1'], conflictWith: ['other-order'],
+    });
+    await assertSucceeds(appCancel(ownerUid, 'fixc-refill-locked'));
+  });
+
+  it('deny: customer cannot release a locked gallon themselves', async () => {
+    const db = env.authenticatedContext(ownerUid).firestore();
+    await assertFails(updateDoc(doc(db, 'gallons', 'fixc-gal-1'), {
+      activeOrderId: deleteField(), location: 'With customer',
+    }));
+  });
+
+  // ── server-only order field ─────────────────────────────────────────────────
+  it('deny: staff sets inventoryRestored (CF-only)', async () => {
+    await seedOrder('fixc-ng-staff', appOrder(ownerUid,
+      { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+    await assertFails(updateDoc(doc(asStaff().firestore(), 'orders', 'fixc-ng-staff'), {
+      inventoryRestored: true,
+    }));
+  });
+
+  it('deny: customer sets inventoryRestored alongside the cancel', async () => {
+    await seedOrder('fixc-ng-flag', appOrder(ownerUid,
+      { category: 'New Gallon', type: 'Delivery', householdId: HID }));
+    await assertFails(updateDoc(
+      doc(env.authenticatedContext(ownerUid).firestore(), 'orders', 'fixc-ng-flag'),
+      { ...appCancelFields(ownerUid, 'Changed my mind'), inventoryRestored: true }));
   });
 });

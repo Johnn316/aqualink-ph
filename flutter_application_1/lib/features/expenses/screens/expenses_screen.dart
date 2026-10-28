@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/pagination_bar.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({super.key});
@@ -1440,7 +1441,7 @@ class _AddEditDialogState extends State<_AddEditDialog> {
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) {
-        setState(() { _error = 'Failed to save: $e'; _saving = false; });
+        setState(() { _error = 'Failed to save: ${friendlyError(e)}'; _saving = false; });
       }
     }
   }

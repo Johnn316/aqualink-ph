@@ -1280,6 +1280,48 @@ export const syncGallonLocations = onDocumentWritten(
   },
 );
 
+// ── restoreInventoryOnCustomerCancel ──────────────────────────────────────
+// A customer cancel only writes their own order (status/cancel fields). The
+// stock that New Gallon order deducted at placement is put back here, once:
+// inventoryRestored on the order makes re-runs a no-op. Staff cancels keep
+// restoring inventory in their own client transaction, so they are skipped.
+export const restoreInventoryOnCustomerCancel = onDocumentUpdated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    const before = event.data?.before.data() as Record<string, unknown> | undefined;
+    const after  = event.data?.after.data()  as Record<string, unknown> | undefined;
+    if (!before || !after) return;
+    if (before['status'] === 'Cancelled' || after['status'] !== 'Cancelled') return;
+    if (after['cancelledByRole'] !== 'customer') return;
+    if (after['orderCategory'] !== 'New Gallon') return;
+    if (after['inventoryRestored'] === true) return;
+
+    const db       = getFirestore();
+    const orderRef = event.data!.after.ref;
+    const itemName = (after['inventoryItemName'] as string | undefined) ?? '5-Gallon Container';
+
+    await db.runTransaction(async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (orderSnap.data()?.['inventoryRestored'] === true) return;
+      const qty = (orderSnap.data()?.['quantity'] as number | undefined) ?? 1;
+      const invSnap = await tx.get(
+        db.collection('inventory').where('name', '==', itemName).limit(1));
+      if (!invSnap.empty) {
+        const inv      = invSnap.docs[0];
+        const avail    = (inv.data()['available'] as number | undefined) ?? 0;
+        const outInUse = (inv.data()['outInUse']  as number | undefined) ?? 0;
+        tx.update(inv.ref, {
+          available: avail + qty,
+          outInUse:  Math.max(0, outInUse - qty),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+      tx.update(orderRef, { inventoryRestored: true });
+    });
+    logger.info('restoreInventoryOnCustomerCancel', { orderId: event.params['orderId'] });
+  },
+);
+
 // ── stampGallonHousehold / stampOrderHousehold ────────────────────────────
 // householdId is server-managed on gallons (rules deny it on client creates)
 // and may be missing on orders placed before the client loaded the customer

@@ -6,6 +6,7 @@ import '../../../core/utils/ph_phone.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/edelycalie_wordmark.dart';
 import '../../../core/widgets/phone_field.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 /// In-store customer registration — accessible at /register.
 /// Requires the team access code before any account can be created.
@@ -106,7 +107,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _successMsg    = 'Customer account created! They can now log in at the customer portal.';
       });
     } on Exception catch (e) {
-      final msg = e.toString().replaceAll('Exception: ', '');
+      final msg = friendlyError(e);
       setState(() { _errorMsg = msg.contains('email-already-in-use')
           ? 'That email is already registered.'
           : msg; });

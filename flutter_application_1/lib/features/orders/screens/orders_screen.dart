@@ -2419,7 +2419,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           } on StaleOrderException catch (e) {
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(e.toString()),
+                content: Text(friendlyError(e)),
                 backgroundColor: AppColors.warn,
               ));
             }
@@ -2446,7 +2446,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
           } on StaleOrderException catch (e) {
             if (context.mounted) {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(e.toString()),
+                content: Text(friendlyError(e)),
                 backgroundColor: AppColors.warn,
               ));
             }
@@ -2541,7 +2541,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       if (ctx.mounted) {
                         nav.pop();
                         messenger.showSnackBar(SnackBar(
-                          content: Text(e.toString()),
+                          content: Text(friendlyError(e)),
                           backgroundColor: AppColors.warn,
                         ));
                       }
@@ -3331,7 +3331,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             if (!mounted) return;
                             setState(() => _updatingStatus = false);
                             messenger.showSnackBar(SnackBar(
-                              content: Text(e.toString()),
+                              content: Text(friendlyError(e)),
                               backgroundColor: AppColors.warn,
                             ));
                             return;
@@ -3379,7 +3379,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             if (!mounted) return;
                             setState(() => _updatingStatus = false);
                             messenger.showSnackBar(SnackBar(
-                              content: Text(e.toString()),
+                              content: Text(friendlyError(e)),
                               backgroundColor: AppColors.warn,
                             ));
                             return;
@@ -3449,7 +3449,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                     setState(() => _updatingStatus = false);
                                     nav.pop();
                                     messenger.showSnackBar(SnackBar(
-                                      content: Text(e.toString()),
+                                      content: Text(friendlyError(e)),
                                       backgroundColor: AppColors.warn,
                                     ));
                                   }
@@ -4058,7 +4058,7 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
       ).toMap());
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      setState(() => _error = 'Error: $e');
+      setState(() => _error = 'Error: ${friendlyError(e)}');
     } finally {
       if (mounted) setState(() => _saving = false);
     }

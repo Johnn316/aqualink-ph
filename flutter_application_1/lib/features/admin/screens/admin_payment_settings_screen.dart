@@ -12,6 +12,7 @@ import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 // JS interop for the canvas resize helper defined in web/index.html.
 @JS('_resizeAndCompressQr')
@@ -171,7 +172,7 @@ class _AdminPaymentSettingsScreenState
       }
     } catch (e) {
       if (mounted) {
-        setState(() { _creditSaving = false; _creditError = 'Save failed: $e'; });
+        setState(() { _creditSaving = false; _creditError = 'Save failed: ${friendlyError(e)}'; });
       }
     }
   }
@@ -223,7 +224,7 @@ class _AdminPaymentSettingsScreenState
       }
     } catch (e) {
       if (mounted) {
-        setState(() { _stampsSaving = false; _stampsError = 'Save failed: $e'; });
+        setState(() { _stampsSaving = false; _stampsError = 'Save failed: ${friendlyError(e)}'; });
       }
     }
   }
@@ -251,8 +252,8 @@ class _AdminPaymentSettingsScreenState
       if (!mounted) return;
       setState(() => _reconcileDryRunning = false);
       final msg = e is FirebaseFunctionsException
-          ? (e.message ?? 'Dry run failed.')
-          : 'Dry run failed: $e';
+          ? (friendlyError(e))
+          : 'Dry run failed: ${friendlyError(e)}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: AppColors.danger,
@@ -382,8 +383,8 @@ class _AdminPaymentSettingsScreenState
       if (!mounted) return;
       setState(() => _reconcileApplyRunning = false);
       final msg = e is FirebaseFunctionsException
-          ? (e.message ?? 'Reconcile failed.')
-          : 'Reconcile failed: $e';
+          ? (friendlyError(e))
+          : 'Reconcile failed: ${friendlyError(e)}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: AppColors.danger,
@@ -410,8 +411,8 @@ class _AdminPaymentSettingsScreenState
       if (!mounted) return;
       setState(() => _backfillDryRunning = false);
       final msg = e is FirebaseFunctionsException
-          ? (e.message ?? 'Backfill dry run failed.')
-          : 'Backfill dry run failed: $e';
+          ? (friendlyError(e))
+          : 'Backfill dry run failed: ${friendlyError(e)}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: AppColors.danger,
@@ -488,8 +489,8 @@ class _AdminPaymentSettingsScreenState
       if (!mounted) return;
       setState(() => _backfillApplyRunning = false);
       final msg = e is FirebaseFunctionsException
-          ? (e.message ?? 'Backfill failed.')
-          : 'Backfill failed: $e';
+          ? (friendlyError(e))
+          : 'Backfill failed: ${friendlyError(e)}';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: AppColors.danger,
@@ -631,7 +632,7 @@ class _AdminPaymentSettingsScreenState
       if (mounted) {
         setState(() {
           _pricingSaving = false;
-          _pricingError  = 'Save failed: $e';
+          _pricingError  = 'Save failed: ${friendlyError(e)}';
         });
       }
     }
@@ -779,7 +780,7 @@ class _AdminPaymentSettingsScreenState
         setState(() => _saving = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Save failed: $e'),
+            content: Text('Save failed: ${friendlyError(e)}'),
             backgroundColor: AppColors.danger,
             behavior: SnackBarBehavior.floating,
           ),

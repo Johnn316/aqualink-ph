@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 
 // Same project, separate Auth instance — admin stays signed in on primary app
 // while we create the new user's Auth account here.
@@ -68,7 +69,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           .collection('users').doc(uid)
           .update({'role': next});
     } catch (e) {
-      _snack('Failed to change role: $e', AppColors.danger);
+      _snack('Failed to change role: ${friendlyError(e)}', AppColors.danger);
     } finally {
       if (mounted) setState(() => _busyUids.remove(uid));
     }
@@ -96,7 +97,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           .collection('users').doc(uid)
           .update({'active': makeActive});
     } catch (e) {
-      _snack('Failed to update account: $e', AppColors.danger);
+      _snack('Failed to update account: ${friendlyError(e)}', AppColors.danger);
     } finally {
       if (mounted) setState(() => _busyUids.remove(uid));
     }
@@ -290,7 +291,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                               style: AppTextStyles.body
                                   .copyWith(color: AppColors.text)),
                           const SizedBox(height: 4),
-                          Text(snap.error.toString(),
+                          Text(friendlyError(snap.error!),
                               style: AppTextStyles.micro
                                   .copyWith(color: AppColors.muted),
                               textAlign: TextAlign.center),
@@ -846,7 +847,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
             'invalid-email'  => 'Enter a valid email address.',
             'weak-password'  =>
                 'Password is too weak — use at least 8 characters.',
-            _                => 'Auth error (${e.code}): ${e.message}',
+            _                => friendlyError(e),
           };
         });
       }
@@ -854,7 +855,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
       if (mounted) {
         setState(() {
           _creating    = false;
-          _createError = e.toString().replaceFirst('Exception: ', '');
+          _createError = friendlyError(e);
         });
       }
     }
