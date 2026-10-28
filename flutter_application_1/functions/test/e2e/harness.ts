@@ -173,6 +173,8 @@ export async function appPlaceNewGallon(c: Client, opts: {
   cashTendered?: number | null;
   /** GCash only: "Amount sent" (default exact). */
   amountSent?: number;
+  /** SessionService.stamp — the device's sessionId. */
+  sessionId?: string;
 }): Promise<string> {
   const qty = opts.qty;
   const type = opts.type ?? 'Delivery';
@@ -215,6 +217,7 @@ export async function appPlaceNewGallon(c: Client, opts: {
         ...(sent > qty * price ? { overpaid: true, changeDue: sent - qty * price } : {}),
       } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
+      ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),
     });
@@ -224,7 +227,7 @@ export async function appPlaceNewGallon(c: Client, opts: {
 
 /** placeRefillOrder callable, as FirestoreService.placeRefillOrder sends it. */
 export async function appPlaceRefill(c: Client, gallonIds: string[], clientRequestId: string,
-    opts: { type?: 'Delivery' | 'Pick-up'; cashTendered?: number | null } = {}): Promise<string> {
+    opts: { type?: 'Delivery' | 'Pick-up'; cashTendered?: number | null; sessionId?: string } = {}): Promise<string> {
   const type = opts.type ?? 'Delivery';
   // Cash + Delivery must say how much the customer will pay with; default to
   // a ₱100 bill (covers 1–2 refills within the ₱100 change cap).
@@ -234,6 +237,7 @@ export async function appPlaceRefill(c: Client, gallonIds: string[], clientReque
     gallonIds, orderType: type, paymentMethod: 'Cash',
     address: '1 Test St, Makati', notes: '', gcashRefNumber: '', clientRequestId,
     ...(tender !== null ? { cashTendered: tender } : {}),
+    ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
   });
   return res.orderId;
 }

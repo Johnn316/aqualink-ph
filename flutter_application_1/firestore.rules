@@ -18,6 +18,15 @@ service cloud.firestore {
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
+    // Newest login wins: once an account has an activeSessionId (written at
+    // sign-in), order writes must carry the same sessionId — a device that
+    // was signed out by a newer login can no longer write. Accounts that
+    // never signed in with a session-aware app have no activeSessionId yet.
+    function sessionOk() {
+      let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return !('activeSessionId' in u) ||
+             request.resource.data.get('sessionId', '') == u.activeSessionId;
+    }
 
     // Staff roles (users.staffRole; missing = 'Staff (all)', the access staff
     // had before roles). Mirrors lib/core/models/staff_role.dart.
@@ -357,7 +366,7 @@ service cloud.firestore {
       //   regular orders start Unpaid; reward redemptions are created server-side
       //   by the redeemRewardOrder Cloud Function — clients may not set Paid.
       //   H-4: quantity 1–10, amount 0–100000, address/customerName length-capped.
-      allow create: if isSignedIn() && (
+      allow create: if isSignedIn() && sessionOk() && (
         isAdmin() ||
         // Walk-ins / orders on behalf of customers: cashier or all-access staff.
         (isStaff() && canSell() &&
@@ -402,7 +411,7 @@ service cloud.firestore {
          !request.resource.data.keys().hasAny(['amountPaid', 'payments', 'refund', 'refundStatus',
              'changeGiven', 'overpaymentStatus', 'paidAt', 'paidBy', 'paidByName']))
       );
-      allow update: if (isAdminOrStaff() &&
+      allow update: if isSignedIn() && sessionOk() && ((isAdminOrStaff() &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded', 'feedback', 'feedbackSkipped']) &&
                         // inventoryRestored / stampsRefunded / inventoryDeducted are CF-only
@@ -436,7 +445,7 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['status', 'cancelledBy', 'cancelledByRole',
                      'cancelReason', 'cancelledAt', 'updatedAt',
-                     'statusHistory']) &&
+                     'statusHistory', 'sessionId']) &&
          request.resource.data.cancelledBy == request.auth.uid &&
          request.resource.data.cancelledByRole == 'customer' &&
          request.resource.data.cancelReason is string &&
@@ -451,7 +460,7 @@ service cloud.firestore {
          !('customerConfirmedAt' in resource.data) &&
          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['feedback', 'feedbackSkipped']) &&
          request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['customerConfirmedAt', 'updatedAt']) &&
+           .hasOnly(['customerConfirmedAt', 'updatedAt', 'sessionId']) &&
          request.resource.data.diff(resource.data).affectedKeys()
            .hasAny(['customerConfirmedAt'])) ||
         // Customer may update only customerContact (+updatedAt) on their own
@@ -461,7 +470,7 @@ service cloud.firestore {
          !(resource.data.status in ['Delivered', 'Picked Up', 'Completed', 'Cancelled']) &&
          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['feedback', 'feedbackSkipped']) &&
          request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['customerContact', 'updatedAt']) &&
+           .hasOnly(['customerContact', 'updatedAt', 'sessionId']) &&
          request.resource.data.customerContact is string &&
          request.resource.data.customerContact.size() <= 15) ||
         // Customer may submit feedback once on their own Delivered/Picked Up/Completed order.
@@ -471,7 +480,7 @@ service cloud.firestore {
          resource.data.status in ['Delivered', 'Picked Up', 'Completed'] &&
          !('feedback' in resource.data) &&
          request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['feedback', 'updatedAt']) &&
+           .hasOnly(['feedback', 'updatedAt', 'sessionId']) &&
          request.resource.data.feedback is map &&
          request.resource.data.feedback.rating is int &&
          request.resource.data.feedback.rating >= 1 &&
@@ -484,8 +493,8 @@ service cloud.firestore {
          resource.data.status in ['Delivered', 'Picked Up', 'Completed'] &&
          !('feedbackSkipped' in resource.data) &&
          request.resource.data.diff(resource.data).affectedKeys()
-           .hasOnly(['feedbackSkipped', 'updatedAt']) &&
-         request.resource.data.feedbackSkipped == true);
+           .hasOnly(['feedbackSkipped', 'updatedAt', 'sessionId']) &&
+         request.resource.data.feedbackSkipped == true));
       // Orders and logbook records are archived (archiveItem Cloud Function);
       // permanent deletion happens only from the admin Archive screen.
       allow delete: if false;
@@ -595,7 +604,8 @@ service cloud.firestore {
         request.resource.data.actorRole == role() &&
         request.resource.data.source == 'client' &&
         request.resource.data.action in ['price_change', 'settings_change', 'role_change',
-          'staff_status', 'refund', 'payment_edit', 'overpayment', 'archive_settings'] &&
+          'staff_status', 'refund', 'payment_edit', 'overpayment', 'archive_settings',
+          'sign_out_everywhere'] &&
         request.resource.data.actorName is string && request.resource.data.actorName.size() <= 100 &&
         request.resource.data.targetType is string && request.resource.data.targetType.size() <= 40 &&
         request.resource.data.targetId is string && request.resource.data.targetId.size() <= 128 &&

@@ -1,6 +1,7 @@
 ﻿import 'dart:async';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -383,7 +384,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
       };
 
       if (_editTarget != null) {
-        await FirestoreService.orders.doc(_editTarget!.id).update(data);
+        await FirestoreService.orders.doc(_editTarget!.id).update(SessionService.stamp(data));
       } else {
         await FirestoreService.addHistoricalOrder({
           ...data,

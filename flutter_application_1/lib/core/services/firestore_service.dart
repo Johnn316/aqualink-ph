@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/services/audit_service.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 
@@ -36,6 +37,7 @@ class FirestoreService {
 
   static Future<DocumentReference> addOrder(Map<String, dynamic> data) =>
       orders.add({
+        'sessionId': ?SessionService.currentId,
         ...data,
         'isHistorical': false,
         'createdAt': FieldValue.serverTimestamp(),
@@ -139,7 +141,7 @@ class FirestoreService {
   }) async {
     final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('placeRefillOrder')
-        .call({
+        .call(SessionService.stamp({
           'gallonIds':       gallonIds,
           'orderType':       orderType,
           'paymentMethod':   paymentMethod,
@@ -149,7 +151,7 @@ class FirestoreService {
           'clientRequestId': clientRequestId,
           'cashTendered': ?cashTendered,
           'amountSent':   ?amountSent,
-        });
+        }));
     return (res.data as Map<dynamic, dynamic>)['orderId'] as String;
   }
 
@@ -158,6 +160,7 @@ class FirestoreService {
   /// by the caller always setting status:'Delivered' and isHistorical:true.
   static Future<void> addHistoricalOrder(Map<String, dynamic> data) =>
       orders.add({
+        'sessionId': ?SessionService.currentId,
         ...data,
         'isHistorical': true,
         'updatedAt':    FieldValue.serverTimestamp(),
@@ -508,6 +511,7 @@ class FirestoreService {
         throw Exception('stale');
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':        newStatus,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -533,6 +537,7 @@ class FirestoreService {
   /// transaction (FieldPath keys are not supported inside transactions).
   static void _writeStatusHistory(DocumentReference ref, String status, String byName) {
     ref.update(<Object, Object?>{
+      'sessionId': ?SessionService.currentId,
       FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${status}_by']): byName,
     }).catchError((Object e) {
@@ -545,6 +550,7 @@ class FirestoreService {
   /// "awaiting confirmation" view.
   static Future<void> confirmOrderReceived(String orderId) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'customerConfirmedAt': FieldValue.serverTimestamp(),
         'updatedAt':           FieldValue.serverTimestamp(),
       });
@@ -576,6 +582,7 @@ class FirestoreService {
         .fold(0.0, (t, m) => t + (m['amount'] as num? ?? 0).toDouble());
     final batch = _db.batch();
     final orderUpdate = <String, dynamic>{
+      'sessionId': ?SessionService.currentId,
       'paymentStatus': paymentStatus,
       'updatedAt':     FieldValue.serverTimestamp(),
       // Undoing a payment: reverse what the entries recorded so the ledger
@@ -672,6 +679,7 @@ class FirestoreService {
         }
       }
       final orderUpdate = <String, Object?>{
+        'sessionId': ?SessionService.currentId,
         // A partly-paid order: record the remainder as its own payment so
         // the ledger counts only what was received today.
         if (paidSoFar < amount0 &&
@@ -742,6 +750,7 @@ class FirestoreService {
         }
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':        status,
         'handledBy':     byUid,
         'handledByName': byName,
@@ -774,12 +783,12 @@ class FirestoreService {
   }) async {
     final callable = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
         .httpsCallable('redeemRewardOrder');
-    await callable.call(<String, dynamic>{
+    await callable.call(SessionService.stamp(<String, dynamic>{
       'rewardItem':      rewardItem,
       'orderType':       orderType,
       'deliveryAddress': deliveryAddress,
       'notes':           notes,
-    });
+    }));
   }
 
   /// Stores a 1–5 star rating and optional comment on the order.
@@ -788,6 +797,7 @@ class FirestoreService {
   static Future<void> submitOrderFeedback(
       String orderId, int rating, String comment) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'feedback': {
           'rating':    rating,
           'comment':   comment.trim(),
@@ -799,6 +809,7 @@ class FirestoreService {
   /// Marks feedback as permanently skipped so the prompt never shows again.
   static Future<void> skipOrderFeedback(String orderId) =>
       orders.doc(orderId).update({
+        'sessionId': ?SessionService.currentId,
         'feedbackSkipped': true,
         'updatedAt':       FieldValue.serverTimestamp(),
       });
@@ -830,6 +841,7 @@ class FirestoreService {
             'message them to change it.');
       }
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':                  'Cancelled',
         'cancelledBy':             uid,
         'cancelledByRole':         'customer',
@@ -884,6 +896,7 @@ class FirestoreService {
 
       // ── WRITE PHASE ─────────────────────────────────────────────────────
       tx.update(orderRef, {
+        'sessionId': ?SessionService.currentId,
         'status':          'Cancelled',
         'cancelledBy':     cancelledByUid,
         'cancelledByRole': cancelledByRole,
@@ -918,6 +931,7 @@ class FirestoreService {
     });
     // Transaction.update doesn't support FieldPath — write statusHistory after.
     await orders.doc(orderId).update(<Object, Object?>{
+      'sessionId': ?SessionService.currentId,
       FieldPath(['statusHistory', 'Cancelled']): FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', 'Cancelled_by']): cancelledByName,
     });
@@ -1050,6 +1064,7 @@ class FirestoreService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
       tx.set(orderRef, {
+        'sessionId': ?SessionService.currentId,
         ...orderData,
         'isHistorical': false,
         'createdAt':    FieldValue.serverTimestamp(),
@@ -1234,7 +1249,7 @@ class FirestoreService {
     final callable = FirebaseFunctions
         .instanceFor(region: 'asia-southeast1')
         .httpsCallable('notifyCustomerSms');
-    final result = await callable.call({'orderId': orderId});
+    final result = await callable.call(SessionService.stamp({'orderId': orderId}));
     return Map<String, dynamic>.from(result.data as Map);
   }
 
@@ -1250,14 +1265,14 @@ class FirestoreService {
     final callable = FirebaseFunctions
         .instanceFor(region: 'asia-southeast1')
         .httpsCallable('setTemporaryPassword');
-    final result = await callable.call({
+    final result = await callable.call(SessionService.stamp({
       'uid': uid,
       'verificationChecks': {
         'phone':   verifiedPhone,
         'address': verifiedAddress,
         'order':   verifiedOrder,
       },
-    });
+    }));
     return Map<String, dynamic>.from(result.data as Map);
   }
 
@@ -1430,6 +1445,7 @@ class FirestoreService {
         budget -= pay;
         final full = pay >= remaining;
         final update = <String, dynamic>{
+          'sessionId':     ?SessionService.currentId,
           'amountPaid':    paidSoFar + pay,
           'payments':      FieldValue.arrayUnion([{
             'amount': pay, 'method': paymentMethod, 'kind': 'payment',
@@ -1500,6 +1516,7 @@ class FirestoreService {
       final amount = (d['amount'] as num? ?? 0).toDouble();
       final sent   = (d['amountSent'] as num? ?? amount).toDouble();
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'overpaymentStatus': 'Confirmed',
         'paymentStatus':     'Paid',
         'paidBy':            byUid,
@@ -1533,6 +1550,7 @@ class FirestoreService {
       }
       final due = (d['changeDue'] as num? ?? 0).toDouble();
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'overpaymentStatus': 'Change given',
         'changeGiven': {
           'amount': d['changeDue'], 'by': byUid, 'byName': byName, 'at': Timestamp.now(),
@@ -1560,6 +1578,7 @@ class FirestoreService {
             : 'No refund is due on this order.');
       }
       tx.update(ref, {
+        'sessionId': ?SessionService.currentId,
         'refundStatus': 'Refunded',
         'refund': {
           'amount': amount, 'method': method,

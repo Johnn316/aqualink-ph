@@ -4,6 +4,8 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_application_1/core/services/audit_service.dart';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
+import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -126,6 +128,44 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       _snack('$name is now $picked. They see the change at their next sign-in.', AppColors.accent2);
     } catch (e) {
       _snack('Failed to change staff role: ${friendlyError(e)}', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
+    }
+  }
+
+  /// "Chrome on Windows · Oct 28, 9:41 AM" (newest login wins — one device).
+  Widget _lastActive(Map<String, dynamic> d, Timestamp? added) {
+    final device = d['sessionDevice'] as String?;
+    final at = (d['lastActiveAt'] as Timestamp?)?.toDate();
+    final revoked = (d['activeSessionId'] as String? ?? '').startsWith('revoked-');
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text(at == null ? 'Never signed in' : fmtDateTime(at),
+          style: TextStyle(fontSize: 13, color: AppColors.text2)),
+      Text(revoked ? 'Signed out everywhere' : (device ?? (added != null ? 'Added ${_fmtDate(added)}' : '—')),
+          style: TextStyle(fontSize: 12, color: AppColors.muted), overflow: TextOverflow.ellipsis),
+    ]);
+  }
+
+  Future<void> _signOutEverywhere(String uid, String name) async {
+    final ok = await _confirm(
+      title: 'Sign out everywhere',
+      body: 'Sign $name out on every device now? They can sign in again with their password.',
+      action: 'Sign out',
+      color: AppColors.warn,
+    );
+    if (!ok) return;
+    setState(() => _busyUids.add(uid));
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid),
+          SessionService.revokeFields());
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'sign_out_everywhere', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: 'Signed $name out on every device'));
+      await batch.commit();
+      _snack('$name was signed out everywhere.', AppColors.accent2);
+    } catch (e) {
+      _snack('Failed: ${friendlyError(e)}', AppColors.danger);
     } finally {
       if (mounted) setState(() => _busyUids.remove(uid));
     }
@@ -440,7 +480,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                 _colHdr('Email', flex: 28),
                 _colHdr('Role', flex: 12),
                 _colHdr('Status', flex: 12),
-                _colHdr('Added', flex: 16),
+                _colHdr('Last active', flex: 16),
                 Expanded(flex: 8, child: const SizedBox()), // actions column
               ]),
             ),
@@ -547,11 +587,10 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           flex: 12,
           child: _statusBadge(active),
         ),
-        // Added date (16 %)
+        // Last active device / time (16 %)
         Expanded(
           flex: 16,
-          child: Text(_fmtDate(ts),
-              style: TextStyle(fontSize: 14, color: AppColors.text2)),
+          child: _lastActive(d, ts),
         ),
         // Actions ⋮ (8 %)
         Expanded(
@@ -636,13 +675,8 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         style: TextStyle(
                             fontSize: 11, color: AppColors.muted),
                         overflow: TextOverflow.ellipsis),
-                    if (ts != null) ...[
-                      const SizedBox(height: 2),
-                      Text('Added ${_fmtDate(ts)}',
-                          style: TextStyle(
-                              fontSize: 10,
-                              color: AppColors.border)),
-                    ],
+                    const SizedBox(height: 4),
+                    _lastActive(d, ts),
                     const SizedBox(height: 8),
                     Row(children: [
                       _roleBadge(role, d['staffRole'] as String?),
@@ -698,6 +732,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         if (val == 'role')   _changeRole(uid, role);
         if (val == 'staffRole') _setStaffRole(uid, name, StaffRole.of(staffRole));
         if (val == 'toggle') _setActive(uid, name, !active);
+        if (val == 'signout') _signOutEverywhere(uid, name);
         if (val == 'archive') {
           showArchiveDialog(context, type: 'staff', id: uid, noun: 'staff account',
               label: name);
@@ -750,6 +785,14 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                       ? (active ? AppColors.danger : AppColors.accent2)
                       : AppColors.muted),
             ),
+          ]),
+        ),
+        PopupMenuItem<String>(
+          value: 'signout',
+          child: Row(children: [
+            Icon(Icons.logout, size: 14, color: AppColors.warn),
+            const SizedBox(width: 8),
+            Text('Sign out everywhere', style: TextStyle(fontSize: 12, color: AppColors.warn)),
           ]),
         ),
         PopupMenuItem<String>(

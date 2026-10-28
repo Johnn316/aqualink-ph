@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/ph_phone.dart';
 import 'current_user.dart';
+import 'session_service.dart';
 
 class AuthService {
   static final _auth = FirebaseAuth.instance;
@@ -32,10 +33,17 @@ class AuthService {
   /// Throws [FirebaseAuthException] on bad credentials.
   /// Throws [Exception] if user has no role document in Firestore.
   static Future<String> signIn(String email, String password) async {
-    final cred = await _auth.signInWithEmailAndPassword(
-      email: email.trim(),
-      password: password,
-    );
+    SessionService.beginSignIn();
+    final UserCredential cred;
+    try {
+      cred = await _auth.signInWithEmailAndPassword(
+        email: email.trim(),
+        password: password,
+      );
+    } catch (e) {
+      SessionService.abortSignIn();
+      rethrow;
+    }
     final doc = await _db.collection('users').doc(cred.user!.uid).get();
     if (!doc.exists) {
       // Auth succeeded but no users doc — registration was incomplete.
@@ -43,19 +51,27 @@ class AuthService {
       debugPrint('[AuthService.signIn] users doc missing for ${cred.user!.uid}');
       _pendingRegistrationError =
           'Account setup incomplete — please contact the station.';
+      SessionService.abortSignIn();
       await _auth.signOut();
       throw Exception('Account setup incomplete — please contact the station.');
     }
     final data = doc.data()!;
     if ((data['active'] as bool? ?? true) == false) {
+      SessionService.abortSignIn();
       await _auth.signOut();
       throw Exception('Account deactivated — contact the owner.');
     }
+    // Newest login wins: this device becomes the account's active session.
+    await SessionService.finishSignIn(cred.user!.uid);
     return (data['role'] as String? ?? 'customer').toLowerCase();
   }
 
-  static Future<void> signOut() {
+  /// Shown on the next LoginScreen (e.g. "signed in on another device").
+  static void setPendingMessage(String message) => _pendingRegistrationError = message;
+
+  static Future<void> signOut({bool forgetSession = true}) {
     CurrentUser.clear();
+    SessionService.clear(forgetLocal: forgetSession);
     return _auth.signOut();
   }
 

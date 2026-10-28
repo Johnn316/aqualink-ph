@@ -960,6 +960,53 @@ describe('m) Archive (recycle bin) + audit log', function () {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('n) Sessions: newest login wins', function () {
+  this.timeout(120_000);
+  let laptop: Client, phone: Client;
+  before(async () => {
+    await createUser('e2e-sess', 'customer', 'Sol Session');
+    await admin.doc('gallons/g-s1').set({ gallonCode: 'GAL-SSS001-01', customerId: 'e2e-sess',
+      status: 'In Use', createdAt: ATs.now() });
+    laptop = await clientFor('e2e-sess', 'Sol Session');
+    phone  = await clientFor('e2e-sess', 'Sol Session');
+  });
+  it('login on the laptop, then on the phone → the laptop is stale everywhere', async () => {
+    // SessionService.finishSignIn: each sign-in writes its own activeSessionId.
+    await updateDoc(doc(laptop.db, 'users', 'e2e-sess'), { activeSessionId: 'laptop-1',
+      sessionDevice: 'Chrome on Windows', lastActiveAt: serverTimestamp() });
+    const ok = await appPlaceNewGallon(laptop, { qty: 1, sessionId: 'laptop-1' });
+    assert.ok(ok);
+    await updateDoc(doc(phone.db, 'users', 'e2e-sess'), { activeSessionId: 'phone-1',
+      sessionDevice: 'Chrome on Android phone', lastActiveAt: serverTimestamp() });
+
+    // Stale laptop: order write and cancel refused by rules…
+    assert.strictEqual(await errorCode(appPlaceNewGallon(laptop, { qty: 1, sessionId: 'laptop-1' })),
+      'permission-denied');
+    assert.strictEqual(await errorCode(updateDoc(doc(laptop.db, 'orders', ok), {
+      status: 'Cancelled', cancelledBy: 'e2e-sess', cancelledByRole: 'customer',
+      cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      sessionId: 'laptop-1' })), 'permission-denied');
+    // …and callables refuse it with the sign-out message.
+    const err = await errorOf(appPlaceRefill(laptop, ['g-s1'], 'n-stale-0001', { sessionId: 'laptop-1' }));
+    assert.strictEqual(err?.code, 'unauthenticated');
+    assert.match(err!.message, /signed in on another device/);
+
+    // The phone (current session) works.
+    const r = await appPlaceRefill(phone, ['g-s1'], 'n-fresh-0001', { sessionId: 'phone-1' });
+    assert.ok(r);
+    await updateDoc(doc(phone.db, 'orders', ok), {
+      status: 'Cancelled', cancelledBy: 'e2e-sess', cancelledByRole: 'customer',
+      cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      sessionId: 'phone-1' });
+  });
+  it('admin "Sign out everywhere" makes every device stale', async () => {
+    await updateDoc(doc(adminC.db, 'users', 'e2e-sess'), { activeSessionId: 'revoked-xyz' });
+    assert.strictEqual(await errorCode(appPlaceNewGallon(phone, { qty: 1, sessionId: 'phone-1' })),
+      'permission-denied');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 describe('j) SMS (dry run)', function () {
   this.timeout(180_000);
   async function logsFor(orderId: string) {

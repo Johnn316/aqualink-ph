@@ -136,6 +136,8 @@ export const notifyCustomerSms = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const orderId = request.data?.['orderId'] as string | undefined;
     if (!orderId) {
@@ -192,6 +194,8 @@ export const getSmsCredits = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db       = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
     const role     = userSnap.data()?.['role'] as string | undefined;
@@ -211,6 +215,8 @@ export const setTemporaryPassword = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const db         = getFirestore();
     const callerSnap = await db.collection('users').doc(request.auth.uid).get();
@@ -306,6 +312,8 @@ export const redeemRewardOrder = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
 
     const db  = getFirestore();
     const uid = request.auth.uid;
@@ -457,6 +465,8 @@ export const reconcileStampBalances = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Auth required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const callerSnap = await db.collection('users').doc(request.auth.uid).get();
     if (callerSnap.data()?.['role'] !== 'admin') {
@@ -1519,6 +1529,8 @@ export const backfillRewardOrders = onCall(
   { maxInstances: 1, timeoutSeconds: 300 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     if ((await db.collection('users').doc(request.auth.uid).get()).data()?.['role'] !== 'admin') {
       throw new HttpsError('permission-denied', 'Admin access required.');
@@ -1611,6 +1623,8 @@ export const backfillGallonHouseholds = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db  = getFirestore();
     const uid = request.auth.uid;
 
@@ -1702,6 +1716,8 @@ export const recomputeAllBalances = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const userSnap = await db.collection('users').doc(request.auth.uid).get();
     if (userSnap.data()?.['role'] !== 'admin') {
@@ -1855,6 +1871,8 @@ export const placeRefillOrder = onCall(
   { timeoutSeconds: 30 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db  = getFirestore();
     const uid = request.auth.uid;
     await requireCustomerRole(db, uid);
@@ -1873,6 +1891,8 @@ export const findDuplicateGallonOrders = onCall(
   { timeoutSeconds: 60 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    // Newest login wins: refuse calls from a device that was signed out.
+    await requireSession(getFirestore(), request.auth.uid, request.data);
     const db = getFirestore();
     const role = (await db.collection('users').doc(request.auth.uid).get()).data()?.['role'];
     if (role !== 'admin' && role !== 'staff') {

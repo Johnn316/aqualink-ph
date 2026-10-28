@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
@@ -190,7 +191,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
       try {
         final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
             .httpsCallable('getSmsCredits');
-        final result = await fn.call();
+        final result = await fn.call(SessionService.stamp(<String, dynamic>{}));
         final Map<dynamic, dynamic> d2 = result.data;
         credits = (d2['credits'] as num?)?.toInt();
       } catch (_) {

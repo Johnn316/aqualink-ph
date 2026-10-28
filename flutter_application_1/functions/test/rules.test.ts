@@ -4255,3 +4255,53 @@ describe('staff roles — key boundaries', () => {
     await assertSucceeds(updateDoc(doc(as(R.cashier), 'customers', UID.cust), { address: 'New St' }));
   });
 });
+
+// ══ Sessions — newest login wins ══════════════════════════════════════════════
+
+describe('sessions — stale device writes are rejected', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await updateDoc(doc(db, 'users', UID.cust), { activeSessionId: 'sess-B' });
+      await updateDoc(doc(db, 'users', UID.staff), { activeSessionId: 'staff-B' });
+      await setDoc(doc(db, 'orders', 'ss-o1'), { customerId: UID.cust, status: 'Pending',
+        type: 'Pick-up', paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 35,
+        quantity: 1, isHistorical: false });
+    });
+  });
+  const cancel = (sessionId?: string) => ({
+    status: 'Cancelled', cancelledBy: UID.cust, cancelledByRole: 'customer',
+    cancelReason: 'Changed my mind', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    ...(sessionId ? { sessionId } : {}),
+  });
+  it('customer create: current session allowed; old session or none denied', async () => {
+    const db = asCust().firestore();
+    await assertSucceeds(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), sessionId: 'sess-B' }));
+    await assertFails(addDoc(collection(db, 'orders'), { ...validNewGallonOrder(UID.cust), sessionId: 'sess-A' }));
+    await assertFails(addDoc(collection(db, 'orders'), validNewGallonOrder(UID.cust)));
+  });
+  it('customer cancel from the replaced device is denied; from the current one allowed', async () => {
+    const ref = doc(asCust().firestore(), 'orders', 'ss-o1');
+    await assertFails(updateDoc(ref, cancel('sess-A')));
+    await assertSucceeds(updateDoc(ref, cancel('sess-B')));
+  });
+  it('staff status/payment update needs the current session', async () => {
+    const ref = doc(asStaff().firestore(), 'orders', 'ss-o1');
+    await assertFails(updateDoc(ref, { status: 'Confirmed', sessionId: 'staff-A' }));
+    await assertFails(updateDoc(ref, { paymentStatus: 'Paid' }));
+    await assertSucceeds(updateDoc(ref, { status: 'Confirmed', sessionId: 'staff-B' }));
+  });
+  it('accounts without an activeSessionId (older app) are not blocked', async () => {
+    await assertSucceeds(addDoc(collection(asCust(UID.cust2).firestore(), 'orders'),
+      validNewGallonOrder(UID.cust2)));
+  });
+  it('a user may set their own activeSessionId but not their staffRole', async () => {
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'users', UID.cust),
+      { activeSessionId: 'sess-C', sessionDevice: 'Chrome on Windows', lastActiveAt: serverTimestamp() }));
+    await assertFails(updateDoc(doc(asStaff().firestore(), 'users', UID.staff), { staffRole: 'Staff (all)' }));
+    await assertFails(updateDoc(doc(asCust().firestore(), 'users', UID.staff), { activeSessionId: 'x' }));
+    await assertSucceeds(updateDoc(doc(asAdmin().firestore(), 'users', UID.staff),
+      { activeSessionId: 'revoked-123' }));
+  });
+});

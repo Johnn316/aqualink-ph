@@ -1,0 +1,151 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_application_1/core/constants/app_colors.dart';
+import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
+import 'package:flutter_application_1/core/session/inactivity_timer.dart';
+
+/// Defaults; an admin can change them in Settings (config/security).
+const kCustomerIdleMinutes = 30;
+const kStaffIdleMinutes = 15;
+
+/// Wraps a signed-in portal: joins/starts the device session (newest login
+/// wins), watches for activity and signs out after inactivity, with a
+/// "Stay signed in?" warning 60 seconds before.
+class SessionGuard extends StatefulWidget {
+  const SessionGuard({super.key, required this.uid, required this.role, required this.child});
+  final String uid;
+  final String role;
+  final Widget child;
+
+  @override
+  State<SessionGuard> createState() => _SessionGuardState();
+}
+
+class _SessionGuardState extends State<SessionGuard> {
+  late final InactivityTimer _timer;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _cfgSub;
+  final _warnSeconds = ValueNotifier<int>(60);
+  Timer? _countdown;
+  bool _dialogOpen = false;
+  bool _signingOut = false;
+
+  bool get _isCustomer => widget.role == 'customer';
+
+  Duration _idleFor(Map<String, dynamic>? cfg) {
+    final key = _isCustomer ? 'customerIdleMinutes' : 'staffIdleMinutes';
+    final def = _isCustomer ? kCustomerIdleMinutes : kStaffIdleMinutes;
+    final v = (cfg?[key] as num?)?.toInt() ?? def;
+    return Duration(minutes: v.clamp(2, 24 * 60));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    SessionService.onStale = (msg) => _signOut(msg);
+    SessionService.attach(widget.uid).catchError((Object e) {
+      debugPrint('[session] attach failed: $e');
+    });
+    _timer = InactivityTimer(
+      timeout: _idleFor(null),
+      onWarn: _warn,
+      onWarnCancelled: _closeWarning,
+      onTimeout: () => _signOut(
+          'You were signed out after ${_timer.timeout.inMinutes} minutes of inactivity.'),
+    )..start();
+    _cfgSub = FirebaseFirestore.instance.doc('config/security').snapshots().listen(
+      (s) => _timer.timeout = _idleFor(s.data()),
+      onError: (Object _) {},
+    );
+    HardwareKeyboard.instance.addHandler(_onKey);
+  }
+
+  bool _onKey(KeyEvent e) {
+    _activity();
+    return false;
+  }
+
+  void _activity() {
+    if (_dialogOpen) return; // only "Stay signed in" counts while warning
+    _timer.activity();
+    SessionService.touch();
+  }
+
+  void _warn(Duration left) {
+    if (!mounted || _dialogOpen) return;
+    _dialogOpen = true;
+    _warnSeconds.value = left.inSeconds;
+    _countdown?.cancel();
+    _countdown = Timer.periodic(const Duration(seconds: 1), (_) {
+      _warnSeconds.value = _timer.remaining.inSeconds;
+    });
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Stay signed in?',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: ValueListenableBuilder<int>(
+          valueListenable: _warnSeconds,
+          builder: (_, s, _) => Text(
+            'You have been inactive for a while. You will be signed out in $s seconds.',
+            style: TextStyle(fontSize: 13, color: AppColors.text2)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => _signOut(null),
+            child: const Text('Sign out'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              _dialogOpen = false;
+              _timer.activity();
+              SessionService.touch();
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Stay signed in'),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      _countdown?.cancel();
+      _dialogOpen = false;
+    });
+  }
+
+  void _closeWarning() {
+    if (_dialogOpen && mounted) Navigator.of(context, rootNavigator: true).maybePop();
+  }
+
+  Future<void> _signOut(String? message) async {
+    if (_signingOut) return;
+    _signingOut = true;
+    _timer.stop();
+    if (message != null) AuthService.setPendingMessage(message);
+    await AuthService.signOut(forgetSession: message != SessionService.staleMessage);
+  }
+
+  @override
+  void dispose() {
+    _timer.stop();
+    _countdown?.cancel();
+    _cfgSub?.cancel();
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    if (SessionService.onStale != null) SessionService.onStale = null;
+    _warnSeconds.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) => _activity(),
+        onPointerSignal: (_) => _activity(),
+        onPointerHover: (_) => _activity(),
+        child: widget.child,
+      );
+}

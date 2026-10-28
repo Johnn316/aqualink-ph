@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'package:flutter_application_1/core/services/session_service.dart';
+import 'package:flutter_application_1/core/session/session_guard.dart';
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -79,7 +82,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('backfillRewardOrders')
-          .call({'dryRun': dryRun});
+          .call(SessionService.stamp({'dryRun': dryRun}));
       if (!mounted) return;
       final data = res.data as Map<dynamic, dynamic>;
       setState(() {
@@ -158,7 +161,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('findDuplicateGallonOrders')
-          .call();
+          .call(SessionService.stamp(<String, dynamic>{}));
       if (!mounted) return;
       setState(() {
         _dupRunning = false;
@@ -396,7 +399,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('reconcileStampBalances');
-      final result = await fn.call({'dryRun': true});
+      final result = await fn.call(SessionService.stamp({'dryRun': true}));
       final data   = result.data as Map<dynamic, dynamic>;
       final report = (data['report'] as List<dynamic>)
           .cast<Map<dynamic, dynamic>>()
@@ -530,7 +533,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('reconcileStampBalances');
-      final result = await fn.call({'dryRun': false});
+      final result = await fn.call(SessionService.stamp({'dryRun': false}));
       final data   = result.data as Map<dynamic, dynamic>;
       if (!mounted) return;
       setState(() { _reconcileApplyRunning = false; _reconcileDryRunReport = null; });
@@ -582,7 +585,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('recomputeAllBalances')
-          .call({'dryRun': dryRun});
+          .call(SessionService.stamp({'dryRun': dryRun}));
       if (!mounted) return;
       final data = res.data as Map<dynamic, dynamic>;
       setState(() {
@@ -668,7 +671,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('backfillGallonHouseholds');
-      final result = await fn.call({'dryRun': true});
+      final result = await fn.call(SessionService.stamp({'dryRun': true}));
       final data   = result.data as Map<dynamic, dynamic>;
       if (!mounted) return;
       setState(() {
@@ -736,7 +739,7 @@ class _AdminPaymentSettingsScreenState
     try {
       final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('backfillGallonHouseholds');
-      final result = await fn.call({'dryRun': false});
+      final result = await fn.call(SessionService.stamp({'dryRun': false}));
       final data   = result.data as Map<dynamic, dynamic>;
       if (!mounted) return;
       final applied = (data['stamped'] as num?)?.toInt() ?? stamped;
@@ -1735,6 +1738,8 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
             _rewardFixCard(),
             const SizedBox(height: 16),
+            _AutoLogoutCard(card: _card),
+            const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────
             _card(children: [
@@ -1936,4 +1941,98 @@ class _AdminPaymentSettingsScreenState
     ),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
   );
+}
+
+/// Auto logout after inactivity (config/security). Customers default to
+/// 30 minutes, staff/admin to 15; a warning shows 60 seconds before.
+class _AutoLogoutCard extends StatefulWidget {
+  const _AutoLogoutCard({required this.card});
+  final Widget Function({required List<Widget> children}) card;
+  @override
+  State<_AutoLogoutCard> createState() => _AutoLogoutCardState();
+}
+
+class _AutoLogoutCardState extends State<_AutoLogoutCard> {
+  final _cust = TextEditingController();
+  final _staff = TextEditingController();
+  bool _saving = false;
+  String? _msg;
+
+  @override
+  void initState() {
+    super.initState();
+    FirebaseFirestore.instance.doc('config/security').get().then((s) {
+      if (!mounted) return;
+      final d = s.data() ?? {};
+      _cust.text = '${(d['customerIdleMinutes'] as num?)?.toInt() ?? kCustomerIdleMinutes}';
+      _staff.text = '${(d['staffIdleMinutes'] as num?)?.toInt() ?? kStaffIdleMinutes}';
+      setState(() {});
+    }).catchError((Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _cust.dispose();
+    _staff.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final c = int.tryParse(_cust.text.trim());
+    final st = int.tryParse(_staff.text.trim());
+    if (c == null || st == null || c < 2 || st < 2 || c > 1440 || st > 1440) {
+      setState(() => _msg = 'Enter minutes between 2 and 1440.');
+      return;
+    }
+    setState(() { _saving = true; _msg = null; });
+    try {
+      await FirestoreService.setConfigAudited('config/security', {
+        'customerIdleMinutes': c, 'staffIdleMinutes': st,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, action: 'settings_change', what: 'auto logout', merge: true);
+      if (mounted) setState(() => _msg = 'Saved. Applies on every open screen within seconds.');
+    } catch (e) {
+      if (mounted) setState(() => _msg = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.card(children: [
+    Row(children: [
+      Icon(Icons.timer_outlined, size: 16, color: AppColors.accent),
+      const SizedBox(width: 8),
+      Expanded(child: Text('Auto logout after inactivity',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.text))),
+    ]),
+    const SizedBox(height: 6),
+    Text('Signed-in users who do nothing for this long are signed out. A "Stay signed in?" '
+        'warning appears 60 seconds before.',
+        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+    const SizedBox(height: 12),
+    Wrap(spacing: 12, runSpacing: 12, children: [
+      SizedBox(width: 200, child: TextField(
+        controller: _cust,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: const InputDecoration(labelText: 'Customers (minutes)'),
+      )),
+      SizedBox(width: 200, child: TextField(
+        controller: _staff,
+        keyboardType: TextInputType.number,
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        decoration: const InputDecoration(labelText: 'Staff and admin (minutes)'),
+      )),
+    ]),
+    if (_msg != null) ...[
+      const SizedBox(height: 8),
+      Text(_msg!, style: TextStyle(fontSize: 12, color: AppColors.text2)),
+    ],
+    const SizedBox(height: 12),
+    SizedBox(height: 44, child: ElevatedButton(
+      onPressed: _saving ? null : _save,
+      child: Text(_saving ? 'Saving…' : 'Save'),
+    )),
+  ]);
 }

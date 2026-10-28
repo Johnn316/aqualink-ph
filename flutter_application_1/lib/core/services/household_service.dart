@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
@@ -99,5 +100,5 @@ class HouseholdService {
   static Future<void> call(String fn, Map<String, dynamic> data) =>
       FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable(fn)
-          .call(data);
+          .call(SessionService.stamp(data));
 }

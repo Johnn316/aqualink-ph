@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -145,7 +146,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     try {
       await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable(fn)
-          .call(data);
+          .call(SessionService.stamp(data));
     } on FirebaseFunctionsException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -334,6 +335,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               final status = (doc.data()['status'] as String?) ?? '';
               if (!notActive.contains(status)) {
                 batch.update(doc.reference, {
+                  'sessionId':       ?SessionService.currentId,
                   'customerContact': newNorm,
                   'updatedAt':       FieldValue.serverTimestamp(),
                 });
@@ -1002,7 +1004,7 @@ class _HouseholdCardState extends State<_HouseholdCard> {
     try {
       final res = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('createInvite')
-          .call({});
+          .call(SessionService.stamp({}));
       if (mounted) setState(() => _inviteLink = res.data['link'] as String?);
     } on FirebaseFunctionsException catch (e) {
       if (mounted) {

@@ -1,3 +1,4 @@
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -116,12 +117,12 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
 
       await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('requestJoin')
-          .call({
+          .call(SessionService.stamp({
             'token':   widget.token,
             'name':    name,
             'contact': contact,
             if (leaveCurrent) 'leaveCurrent': true,
-          });
+          }));
 
       if (mounted) { setState(() => _state = _JoinState.waiting); }
     } on FirebaseFunctionsException catch (e) {

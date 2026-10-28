@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
 import 'core/services/auth_service.dart';
 import 'core/services/firestore_service.dart';
+import 'core/session/session_guard.dart';
 import 'core/widgets/app_logo.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/register_screen.dart';
@@ -440,8 +441,12 @@ class _AuthGateState extends State<_AuthGate> {
             _registrationSplash = false;
             _notifyReady();
 
-            if (role == 'customer') return const CustomerLayout();
-            return MainLayout(role: role);
+            if (role == 'customer') {
+              return SessionGuard(key: ValueKey('sg-${user.uid}'), uid: user.uid,
+                  role: role, child: const CustomerLayout());
+            }
+            return SessionGuard(key: ValueKey('sg-${user.uid}'), uid: user.uid,
+                role: role, child: MainLayout(role: role));
           },
         );
       },
