@@ -1,0 +1,207 @@
+# AquaLink PH — System Test Report
+
+_End-to-end verification and backend audit · October 28, 2026_
+
+This report covers how the whole system was tested together — ordering,
+refills with gallon locking, inventory, cancellations, unpaid orders and the
+credit limit, stamps and rewards, households, SMS, the logbook, expenses,
+analytics, the dashboard and CSV export — and what the backend audit found
+and fixed. Everything ran on the Firebase **emulators** (a local copy of
+Firebase). Nothing was deployed, no production data was touched and the real
+SMS provider (UniSMS) was never called.
+
+## 1. How we tested
+
+| Suite | What it checks | How to run | Result |
+|---|---|---|---|
+| End-to-end (emulator) | Whole flows with real sign-ins, the app's exact database writes, security rules, Cloud Functions and their triggers | `cd functions && npm run test:e2e` | **31 / 31 passed** (two consecutive runs) |
+| Security rules | Who may read or write each record | `npm run test:rules` | **342 / 342 passed** |
+| Refill placement | Gallon lock, idempotency, pricing, ownership | `npm run test:refill` | **10 / 10 passed** |
+| Flutter unit tests | Shared calculator, error messages, money inputs, CSV, forecast | `flutter test` | **88 / 88 passed** |
+| Browser test | Error unwrapping on the real web build | `flutter test --platform chrome test/web` | **3 / 3 passed** |
+| Static analysis | Code quality | `flutter analyze` | **No issues** |
+
+**End-to-end method.** The test signs in emulator users (1 admin, 2 staff,
+4 main customers — a two-person household and a solo owner — plus extra
+customers for household and concurrency tests). Customer and staff actions
+are sent exactly the way the app sends them (same fields, same transactions),
+so the security rules and Cloud Functions run for real. After each action
+the test waits for the background functions to finish ("settle") and then
+checks the final state of the database.
+
+**SMS dry-run.** Inside the emulator (or when `SMS_DRY_RUN=true`) the SMS
+function logs the message with reference `dry-run` instead of calling UniSMS.
+
+## 2. Scenario results
+
+| # | Scenario | Expected | Actual | Result |
+|---|---|---|---|---|
+| a | New Gallon delivery, qty 3, paid cash | Stock −3 at order time; Confirm → Preparing → Out for delivery → Delivered + Paid; +3 stamps exactly once; no balance | Stock −3; status and payment correct; stamps +3 and still +3 after the order was edited again; balance 0; 3 gallons registered | Pass |
+| b | Refill of 2 gallons via server placement | Both gallons locked; location "With customer" → "At station · Refilling" → "Out for delivery" → released at Delivered; order stores real gallon codes | Exactly as expected; codes `GAL-AAA001-01/02` stored; fill count +1 | Pass |
+| c1 | Same gallon in a second refill | Refused: "GAL-… is already in order ORD-…" | Refused with that message | Pass |
+| c2 | 5 simultaneous refill orders for one gallon | Exactly 1 order | 1 order created | Pass |
+| c3 | Same checkout request sent twice | 1 order | 1 order (second call returned the first) | Pass |
+| c4 | Customer creates a refill order directly (bypassing the server) | Denied by rules | Denied | Pass |
+| d1 | Customer cancels Pending New Gallon qty 2 | Stock +2 exactly once, even if the cancel fires again | +2, still +2 after a forced re-trigger | Pass |
+| d2 | Old app version cancels and restores stock itself | Stock +2 once (server must not add again) | +2 once | Pass |
+| d3 | Customer cancels Pending refill | Gallon released | Released | Pass |
+| e1 | Delivered but unpaid ("pay later") | Customer and household balances show the debt | Customer ₱250 (1 order); household ₱250 (1 order) | Pass |
+| e2 | Pending / out-for-delivery cash orders | Not debt ("Pay on delivery") | Balances unchanged | Pass |
+| e3 | Credit limit | Blocks only when switched on and at the limit; off or missing = no limit | Blocked at limit (New Gallon by rules, refill by server); allowed when off and when the setting is missing | Pass |
+| e4 | Staff collects later | Paid, marked "collected later", stamps awarded then, balance 0 | As expected | Pass |
+| e5 | Logbook (paper) records marked unpaid | Never part of customer balances | Balance stayed 0 | Pass |
+| e6 | Editing a paid logbook record | No stamps | No stamps | Pass |
+| e7 | "Recompute balances" dry run after all of the above | Nothing to change | 0 customers, 0 households to change | Pass |
+| f | Walk-in Quick Sale | Completed + Paid, no stamps, no debt | As expected (tender cap checked in unit tests) | Pass |
+| g1 | Create household, invite; only the owner can invite | Member gets "permission denied" on invite | As expected | Pass |
+| g2 | Solo owner asks to join another household | Asked to confirm; request saved with the household they will leave | As expected | Pass |
+| g3 | Owner declines | Requester sees "declined"; own request (and a deleted request) readable without errors | As expected | Pass |
+| g4 | Owner approves the solo owner | Solo household dissolved in the same step, its invite links revoked, member added | As expected | Pass |
+| g5 | Members share data | Member sees the owner's orders and household gallons; cannot cancel the owner's order | As expected | Pass |
+| g6 | Remove member, member leaves | Membership cleared; former member can no longer read the household | As expected | Pass |
+| h1 | 5 in stock, 10 people buy at once | At most 5 orders, stock never negative | **5 orders**, stock 0, the other 5 got "Not enough in stock" | Pass (after fix — see §5) |
+| h2 | 10 staff press Confirm on one order at once | Exactly 1 succeeds, the others told it was already updated | 1 succeeded, 9 got the "already updated" message | Pass |
+| i | Stamp rewards | Correct stamps deducted on the server; insufficient stamps refused; double tap redeems once; unverified accounts refused | 60 → 10 stamps; refused; one redemption, balance never negative; refused | Pass |
+| j1 | SMS per status (dry run) | One log per order per event; UniSMS never called | Pick-up order: confirmed, ready for pickup, picked up. Refill delivery: confirmed, rider on the way, out for delivery, delivered. All `dry-run` | Pass |
+| j2 | Demo mode vs limits | Demo mode ignores limits; with limits on, the per-order cap applies | Second message blocked with `limit_order` | Pass |
+| j3 | SMS switched off | Status change still works; log says "disabled" | As expected | Pass |
+| k | Load: 300 orders, 50 customers, 100 expenses | Triggers settle; balances correct; notification listeners never read more than their limit | See §3 | Pass |
+
+## 3. Load and timing (emulator, single machine)
+
+| Measure | Result |
+|---|---|
+| Write 300 orders (3 batches) | about 65 ms |
+| Write 100 expenses | about 11 ms |
+| All background functions settled for 300 orders (balances correct for every customer: 43 customers with debt, 43 debt orders) | about 2.0 s |
+| New-order notification listener (limit 50) | read 50 |
+| New-customer notification listener (limit 50, 50+ matches) | read 50 |
+| Staff inbox listener (limit 50, 60 matches) | read 50 |
+| Cloud Functions instance cap | global `maxInstances: 3`; three heavy admin jobs set 1; none above 3 |
+| 10 simultaneous New Gallon orders | about 0.5–0.9 s, 5 succeed |
+| 10 simultaneous staff Confirms | 1 succeeds, 9 told "already updated" |
+
+The emulator is faster than production and does not enforce the instance
+cap, so these numbers show correctness under load, not production latency.
+
+## 4. Do the numbers agree everywhere?
+
+Before this work each screen computed money its own way. For example, the
+Dashboard's "Revenue Today" counted only paid orders created today, Analytics
+counted money collected later on the day the order was *created*, and the
+Logbook's "unpaid" included orders still being delivered.
+
+All screens now use one shared calculator (`lib/core/services/ledger_calc.dart`):
+
+| Term | Meaning |
+|---|---|
+| Sales | Orders placed in the period that were not cancelled — paid or unpaid |
+| Collected | Money actually received in the period, counted on the day it was paid (walk-ins and paper records count on their order date) |
+| Unpaid | Orders handed over (delivered, picked up or completed) but not yet paid |
+| Expenses | Expenses dated in the period |
+| Net | Collected − Expenses |
+| Gallons sold | Gallons in non-cancelled orders (free stamp rewards excluded) |
+| Orders | Non-cancelled orders placed in the period |
+
+**Paper logbook records** — one rule per screen, shown on screen:
+
+| Screen | Logbook records | Label shown |
+|---|---|---|
+| Dashboard | Excluded | "Live orders only" |
+| Orders (cards, chips, list) | Excluded | "All time · Live orders only" |
+| Customer balances | Excluded | — (balances are debt from live orders) |
+| Analytics (Day / Week / Month / Year, charts, CSV) | Included | "Includes logbook history" |
+| Logbook | Included | "Includes logbook history" |
+| Expenses | Not applicable | — |
+
+**Test fixture.** One set of 11 orders and 4 expenses covers every case:
+a paid New Gallon delivery, a delivered-but-unpaid refill, a pending order,
+a cancelled (refunded) order, a walk-in, an order collected later on another
+day, a paid and an unpaid paper record, a free stamp reward, a pick-up and a
+previous-month order. Expenses fall on three different days, one of them
+saved without a date. The expected totals were worked out by hand:
+
+| Range | Logbook | Sales | Collected | Unpaid | Expenses | Net | Gallons | Orders |
+|---|---|---|---|---|---|---|---|---|
+| Oct 15 (day) | either | ₱710 | ₱675 | ₱105 | ₱320 | ₱355 | 8 | 5 |
+| Oct 12–18 (week) | included | ₱920 | ₱850 | ₱140 | ₱320 | ₱530 | 14 | 8 |
+| Oct 12–18 (week) | excluded | ₱745 | ₱710 | ₱105 | ₱320 | ₱390 | 9 | 6 |
+| October (month) | included | ₱1,025 | ₱850 | ₱140 | ₱1,320 | −₱470 | 17 | 9 |
+| October (month) | excluded | ₱850 | ₱710 | ₱105 | ₱1,320 | −₱610 | 12 | 7 |
+
+All 16 calculator tests pass. They also confirm that:
+- the seven days add up to the week, and the months add up to the year;
+- chart bars add up to Sales;
+- the Logbook's extra "paid this month" data is never counted twice;
+- cancelled orders change nothing;
+- an unpaid order counts as a sale but not as collected;
+- money collected later counts on the day it was paid;
+- a customer's balance contains only real debt.
+
+## 5. Bugs found and fixed
+
+| Found by | Problem | Fix |
+|---|---|---|
+| E2E concurrency test | With 5 gallons in stock and 10 buyers at once, only **1** order went through; the other 9 saw "You don't have permission". The losing purchase was correctly refused by the stock rule, but the app did not retry. | The purchase now retries automatically on that conflict; 5 buyers succeed and the rest see "Not enough in stock". Security rules unchanged. |
+| E2E logbook test | Editing a paid paper record awarded loyalty stamps | Stamps are never awarded for logbook records |
+| E2E SMS test | With SMS switched off, nothing was logged | Logged as "disabled" |
+| Audit | Editing an expense always failed — the rules had no "update" permission for expenses | Admin may edit expenses (rules tests added) |
+| Audit | Old app versions that restore stock on cancel, combined with the new server restore, could add stock back twice | Server detects a restore already done by the app |
+| Audit | Inventory items created before the "out in use" field existed blocked customer orders | Rules treat a missing value as 0 (stock conservation still enforced) |
+| Audit | Missing database indexes for the per-order SMS history, the admin password-reset limits and the hourly auto-confirm job — these queries fail in production without them | Indexes added to `firestore.indexes.json` |
+| Audit | The hourly auto-confirm job read **every** delivered order ever, every hour, and could fail beyond 500 orders | Reads only the last 7 days; writes in chunks |
+| Audit | Gallon locations were rewritten on every order update (even SMS bookkeeping) | Only when the status or gallons change |
+| Audit | CSV: dates had no year; a value starting with `=`, `+`, `-` or `@` could run as a spreadsheet formula; the Analytics file started with `===`, which Excel shows as an error in cell A1 | Dates like `2026-10-15 13:43`; risky values neutralised; safe section titles (unit tests added) |
+| Audit | Staff had no "Open in Google Maps" | Added to delivery cards and order details |
+| Numbers check | Screens disagreed on sales, collected and unpaid (see §4) | One shared calculator, labelled logbook rule |
+
+## 6. Dead code and audit checklist
+
+**Removed** (never opened or never called):
+- Old SMS settings screen and old SMS log screen (both replaced by the
+  current SMS screen).
+- Unused sidebar and button widgets, and an unused Firebase options file.
+- Eight unused database helper functions.
+- The legacy "points" system. It was written on every paid order but never
+  shown — loyalty runs on stamps. Order history now says "+N stamps earned".
+
+**Checked and working:**
+- Every server function the app can call has a button or screen that calls it.
+- Background functions are idempotent (they use "already done" flags) and
+  cannot trigger each other in a loop.
+- No Cupertino (iOS-style) icons are used.
+- The Delivery list is newest first.
+- The customer list is paginated.
+- Every cash-tendered field has the change cap.
+- Every error a user can see goes through the friendly-error formatter.
+- Every saved setting is read somewhere.
+
+**Kept on purpose:**
+- `registeredFrom` on gallons (which order created the gallon) is written
+  and not displayed. It is an audit trail.
+- Old `points` values remain on existing customer records; nothing reads them.
+- The rule that lets an old app version restore stock when cancelling stays
+  until every phone has the current version. The server now guards against
+  double counting.
+
+## 7. Known limitations
+
+- **The emulator is not production.** It does not enforce indexes or the
+  instance cap, it handles conflicting writes slightly differently, and it
+  runs on one machine. The retry added in §5 is correct either way.
+- **The hourly auto-confirm job is not run by the emulator.** Its query was
+  reviewed and fixed, but not executed in a test.
+- **No real SMS was sent**, so message delivery to phones was not tested.
+- **Screens were not clicked through by an automated tester.** The
+  end-to-end tests send the same database writes the app sends (copied
+  field-for-field from the app code), and the screen numbers come from the
+  tested shared calculator. A future change to the app's write code must be
+  mirrored in `functions/test/e2e/harness.ts`.
+- **Live-data checks still to do after deploying.**
+  - Run Settings → Recompute balances → Dry run.
+  - An earlier guess blamed one customer's high stored balance (₱4,385) on
+    paper logbook records. Paper records are saved without a customer, so
+    they cannot be the cause. A stale stored value is more likely, and the
+    dry run will show it.
+  - Run Settings → Find duplicate gallon orders to list duplicates created
+    before server-side refill placement.
