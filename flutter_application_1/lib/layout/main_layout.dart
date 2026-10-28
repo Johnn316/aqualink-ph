@@ -15,6 +15,10 @@ import 'package:flutter_application_1/features/inventory/screens/inventory_scree
 import 'package:flutter_application_1/features/customers/screens/customers_screen.dart';
 import 'package:flutter_application_1/features/analytics/screens/analytics_screen.dart';
 import 'package:flutter_application_1/features/expenses/screens/expenses_screen.dart';
+import 'package:flutter_application_1/core/models/staff_role.dart';
+import 'package:flutter_application_1/core/services/current_user.dart';
+import 'package:flutter_application_1/features/admin/screens/archive_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/audit_log_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_password_resets_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_payment_settings_screen.dart';
@@ -37,12 +41,12 @@ class _MainLayoutState extends State<MainLayout> {
   late final List<Widget> _screens;
   String _userName = '';
 
-  // Orders screen is always at nav index 1.
-  static const _ordersIdx   = 1;
-  // Delivery screen index.
-  static const _deliveryIdx = 3;
-  // Inbox screen index.
-  static const _inboxIdx    = 6;
+  // Screens are keyed by id; which ones exist depends on the role and, for
+  // staff, the staff role (StaffRole.canSee). -1 = not available.
+  int _idx(String id) => _navItems.indexWhere((n) => n.id == id);
+  int get _ordersIdx   => _idx('orders');
+  int get _deliveryIdx => _idx('delivery');
+  int get _inboxIdx    => _idx('inbox');
 
   StreamSubscription<OrderModel>? _newOrderSub;
   StreamSubscription<InboxEvent>? _newInboxSub;
@@ -89,6 +93,7 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   void _selectScreen(int index) {
+    if (index < 0 || index >= _navItems.length) return;
     setState(() => _selectedIndex = index);
     _markSeenTimer?.cancel();
     if (index == _ordersIdx || index == _deliveryIdx) {
@@ -116,54 +121,58 @@ class _MainLayoutState extends State<MainLayout> {
     _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
     _newInboxSub = NewInboxService.instance.onNewMessage.listen(_onNewMessage);
     final isAdmin = widget.role == 'admin';
-    _navItems = [
-      _NavItem(icon: Icons.dashboard_rounded,      label: 'Dashboard'),
-      _NavItem(icon: Icons.receipt_long_rounded,   label: 'Orders'),
-      _NavItem(icon: Icons.qr_code_rounded,        label: 'QR Tracking'),
-      _NavItem(icon: Icons.local_shipping_rounded, label: 'Delivery'),
-      _NavItem(icon: Icons.inventory_2_rounded,    label: 'Inventory'),
-      _NavItem(icon: Icons.people_rounded,                    label: 'Customers'),
-      _NavItem(icon: Icons.chat_bubble_outline_rounded,       label: 'Inbox'),
-      _NavItem(icon: Icons.sms_outlined,                       label: 'SMS'),
-      if (isAdmin)
-        _NavItem(icon: Icons.bar_chart_rounded,    label: 'Analytics'),
-      if (isAdmin)
-        _NavItem(icon: Icons.payments_rounded,     label: 'Expenses'),
-      if (isAdmin)
-        _NavItem(icon: Icons.book_outlined,        label: 'Logbook'),
-      if (isAdmin)
-        _NavItem(icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
-      if (isAdmin)
-        _NavItem(icon: Icons.lock_reset_outlined,      label: 'Password Resets'),
-      if (isAdmin)
-        _NavItem(icon: Icons.payment_outlined,         label: 'Payment Settings'),
+    final staffRole = CurrentUser.staffRole;
+    bool can(String id) => StaffRole.canSee(widget.role, staffRole, id);
+    final all = <(_NavItem, Widget Function())>[
+      (const _NavItem(id: 'dashboard', icon: Icons.dashboard_rounded, label: 'Dashboard'),
+        () => DashboardScreen(
+              onNavigateToOrders:   () => _selectScreen(_ordersIdx),
+              onNavigateToDelivery: () => _selectScreen(_deliveryIdx),
+            )),
+      // Orders is rebuilt on every visit (see _currentScreen).
+      (const _NavItem(id: 'orders', icon: Icons.receipt_long_rounded, label: 'Orders'),
+        () => const SizedBox.shrink()),
+      (const _NavItem(id: 'qr', icon: Icons.qr_code_rounded, label: 'QR Tracking'),
+        () => const QrScreen()),
+      (const _NavItem(id: 'delivery', icon: Icons.local_shipping_rounded, label: 'Delivery'),
+        () => const DeliveryScreen()),
+      (const _NavItem(id: 'inventory', icon: Icons.inventory_2_rounded, label: 'Inventory'),
+        () => InventoryScreen(
+              role: widget.role,
+              onEditPrices: isAdmin ? () => _selectScreen(_idx('payments')) : null,
+            )),
+      (const _NavItem(id: 'customers', icon: Icons.people_rounded, label: 'Customers'),
+        () => CustomersScreen(role: widget.role)),
+      (const _NavItem(id: 'inbox', icon: Icons.chat_bubble_outline_rounded, label: 'Inbox'),
+        () => StaffConversationsScreen(role: widget.role)),
+      (const _NavItem(id: 'sms', icon: Icons.sms_outlined, label: 'SMS'),
+        () => SmsScreen(role: widget.role)),
+      (const _NavItem(id: 'analytics', icon: Icons.bar_chart_rounded, label: 'Analytics'),
+        () => const AnalyticsScreen()),
+      (const _NavItem(id: 'expenses', icon: Icons.payments_rounded, label: 'Expenses'),
+        () => const ExpensesScreen()),
+      (const _NavItem(id: 'logbook', icon: Icons.book_outlined, label: 'Logbook'),
+        () => const LogbookScreen()),
+      (const _NavItem(id: 'staff', icon: Icons.manage_accounts_outlined, label: 'Manage Staff'),
+        () => const AdminManageStaffScreen()),
+      (const _NavItem(id: 'archive', icon: Icons.archive_outlined, label: 'Archive', system: true),
+        () => const ArchiveScreen()),
+      (const _NavItem(id: 'audit', icon: Icons.fact_check_outlined, label: 'Audit log', system: true),
+        () => const AuditLogScreen()),
+      (const _NavItem(id: 'resets', icon: Icons.lock_reset_outlined, label: 'Password Resets', system: true),
+        () => const AdminPasswordResetsScreen()),
+      (const _NavItem(id: 'payments', icon: Icons.payment_outlined, label: 'Payment Settings', system: true),
+        () => const AdminPaymentSettingsScreen()),
     ];
-    _screens = [
-      DashboardScreen(
-        onNavigateToOrders:   () => _selectScreen(_ordersIdx),
-        onNavigateToDelivery: () => _selectScreen(_deliveryIdx),
-      ),
-      const SizedBox.shrink(), // placeholder at index 1; never rendered
-      const QrScreen(),
-      const DeliveryScreen(),
-      InventoryScreen(
-        role: widget.role,
-        onEditPrices: isAdmin ? () {
-          final idx = _navItems.indexWhere((n) => n.label == 'Payment Settings');
-          if (idx >= 0) _selectScreen(idx);
-        } : null,
-      ),
-      CustomersScreen(role: widget.role),
-      StaffConversationsScreen(role: widget.role),
-      SmsScreen(role: widget.role),
-      if (isAdmin) const AnalyticsScreen(),
-      if (isAdmin) const ExpensesScreen(),
-      if (isAdmin) const LogbookScreen(),
-      if (isAdmin) const AdminManageStaffScreen(),
-      if (isAdmin) const AdminPasswordResetsScreen(),
-      if (isAdmin) const AdminPaymentSettingsScreen(),
-    ];
+    final visible = all.where((e) => can(e.$1.id)).toList();
+    _navItems = [for (final e in visible) e.$1];
+    _screens  = [for (final e in visible) e.$2()];
   }
+
+  List<int> get _mainIndices =>
+      [for (var i = 0; i < _navItems.length; i++) if (!_navItems[i].system) i];
+  List<int> get _systemIndices =>
+      [for (var i = 0; i < _navItems.length; i++) if (_navItems[i].system) i];
 
   @override
   void dispose() {
@@ -225,6 +234,9 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget get _currentScreen {
+    if (_navItems.isEmpty) {
+      return const Center(child: Text('No screens are enabled for your role.'));
+    }
     if (_selectedIndex == _ordersIdx) return const OrdersScreen();
     return _screens[_selectedIndex];
   }
@@ -279,9 +291,17 @@ class _MainLayoutState extends State<MainLayout> {
             overflow: TextOverflow.ellipsis)),
       ]);
 
-  // Indices shown in the bottom nav (Dashboard, Orders, Delivery, Inbox, Customers).
-  // Inbox replaces QR Tracking; QR remains accessible via the drawer.
-  static const _bottomNavIndices = [0, 1, 3, 6, 5];
+  // Bottom nav: Dashboard, Orders, Delivery, Inbox, Customers when available,
+  // topped up with the role's other screens (max 5). The rest are in the drawer.
+  List<int> get _bottomNavIndices {
+    const preferred = ['dashboard', 'orders', 'delivery', 'inbox', 'customers'];
+    final out = [for (final id in preferred) if (_idx(id) >= 0) _idx(id)];
+    for (final i in _mainIndices) {
+      if (out.length >= 5) break;
+      if (!out.contains(i)) out.add(i);
+    }
+    return out;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -371,7 +391,7 @@ class _MainLayoutState extends State<MainLayout> {
         ],
         Expanded(
           child: Text(
-            _navItems[_selectedIndex].label,
+            _navItems.isEmpty ? 'AquaLink' : _navItems[_selectedIndex].label,
             style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.bold),
           ),
         ),
@@ -503,10 +523,7 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
-        ...List.generate(
-          widget.role == 'admin' ? _navItems.length - 2 : _navItems.length,
-          (i) => _sidebarItem(i),
-        ),
+        for (final i in _mainIndices) _sidebarItem(i),
         const Spacer(),
         Container(
           margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -550,8 +567,7 @@ class _MainLayoutState extends State<MainLayout> {
                 letterSpacing: 1.5, fontWeight: FontWeight.w600)),
           ),
         ),
-        if (widget.role == 'admin') _sidebarItem(_navItems.length - 2),
-        if (widget.role == 'admin') _sidebarItem(_navItems.length - 1),
+        for (final i in _systemIndices) _sidebarItem(i),
         _logoutItem(),
         const SizedBox(height: 12),
       ]),
@@ -563,7 +579,7 @@ class _MainLayoutState extends State<MainLayout> {
     final custCount  = NewCustomerService.instance.unseenCount.value;
     final inboxCount = NewInboxService.instance.unseenCount.value;
     if (index == _ordersIdx || index == _deliveryIdx) return orderCount;
-    if (index == 5)          return custCount;
+    if (index == _idx('customers')) return custCount;
     if (index == _inboxIdx)  return inboxCount;
     return 0;
   }
@@ -677,8 +693,7 @@ class _MainLayoutState extends State<MainLayout> {
   }
 
   Widget _buildDrawer() {
-    final isAdmin   = widget.role == 'admin';
-    final mainCount = isAdmin ? _navItems.length - 2 : _navItems.length;
+    final system = _systemIndices;
     return Drawer(
       backgroundColor: AppColors.surface,
       child: SafeArea(
@@ -750,8 +765,8 @@ class _MainLayoutState extends State<MainLayout> {
             child: ListView(
               padding: EdgeInsets.zero,
               children: [
-                ...List.generate(mainCount, (i) => _drawerItem(i)),
-                if (isAdmin) ...[
+                for (final i in _mainIndices) _drawerItem(i),
+                if (system.isNotEmpty) ...[
                   Padding(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 4),
@@ -762,8 +777,7 @@ class _MainLayoutState extends State<MainLayout> {
                           fontWeight: FontWeight.w600)),
                     ),
                   ),
-                  _drawerItem(_navItems.length - 2),
-                  _drawerItem(_navItems.length - 1),
+                  for (final i in system) _drawerItem(i),
                 ],
               ],
             ),
@@ -896,9 +910,12 @@ class _MainLayoutState extends State<MainLayout> {
 // ── Nav item ──────────────────────────────────────────────────────────────────
 
 class _NavItem {
+  final String id;
+  final bool system;
   final IconData icon;
   final String label;
-  const _NavItem({required this.icon, required this.label});
+  const _NavItem({required this.id, required this.icon, required this.label,
+      this.system = false});
 }
 
 // ── Toast entry (timer holder) ────────────────────────────────────────────────

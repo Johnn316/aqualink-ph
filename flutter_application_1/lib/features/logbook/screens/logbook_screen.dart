@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -340,46 +341,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
   }
 
   Future<void> _deleteManualOrder(BuildContext ctx, OrderModel o) async {
-    final confirmed = await showDialog<bool>(
-      context: ctx,
-      builder: (_) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: Text('Delete Record',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.text)),
-        content: Text(
-          'Delete "${o.customerName}" (${_fmtDate(o.createdAt ?? DateTime.now())})?\n'
-          'This cannot be undone.',
-          style: TextStyle(fontSize: 13, color: AppColors.text2),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text('Delete', style: TextStyle(color: AppColors.danger)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    try {
-      await FirestoreService.orders.doc(o.id).delete();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: const Text('Record deleted'),
-          backgroundColor: AppColors.danger,
-        ));
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Delete failed: ${friendlyError(e)}'),
-          backgroundColor: AppColors.danger,
-        ));
-      }
-    }
+    await showArchiveDialog(ctx, type: 'logbook', id: o.id!, noun: 'logbook record',
+        label: '${o.customerName} · ${_fmtDate(o.createdAt ?? DateTime.now())} · ₱${o.amount.toStringAsFixed(0)}');
   }
 
   Future<void> _submit() async {
@@ -1292,10 +1255,10 @@ class _LogbookScreenState extends State<LogbookScreen> {
                   PopupMenuItem(
                     value: 'delete',
                     child: Row(children: [
-                      Icon(Icons.delete_outline_rounded,
+                      Icon(Icons.archive_outlined,
                           size: 16, color: AppColors.danger),
                       const SizedBox(width: 8),
-                      Text('Delete Record',
+                      Text('Archive record',
                           style: TextStyle(fontSize: 13, color: AppColors.danger)),
                     ]),
                   ),

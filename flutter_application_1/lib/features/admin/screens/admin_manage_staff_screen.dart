@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter_application_1/core/services/audit_service.dart';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -65,9 +67,13 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     if (!ok) return;
     setState(() => _busyUids.add(uid));
     try {
-      await FirebaseFirestore.instance
-          .collection('users').doc(uid)
-          .update({'role': next});
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'role': next});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'role_change', targetType: 'staff', targetId: uid,
+          summary: 'Changed role from ${_cap(currentRole)} to ${_cap(next)}',
+          before: 'role: $currentRole', after: 'role: $next'));
+      await batch.commit();
     } catch (e) {
       _snack('Failed to change role: ${friendlyError(e)}', AppColors.danger);
     } finally {
@@ -93,9 +99,13 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     if (_busyUids.contains(uid)) return;
     setState(() => _busyUids.add(uid));
     try {
-      await FirebaseFirestore.instance
-          .collection('users').doc(uid)
-          .update({'active': makeActive});
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'active': makeActive});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'staff_status', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: '${makeActive ? 'Reactivated' : 'Deactivated'} $name',
+          before: 'active: ${!makeActive}', after: 'active: $makeActive'));
+      await batch.commit();
     } catch (e) {
       _snack('Failed to update account: ${friendlyError(e)}', AppColors.danger);
     } finally {
@@ -634,6 +644,10 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       onSelected: (val) {
         if (val == 'role')   _changeRole(uid, role);
         if (val == 'toggle') _setActive(uid, name, !active);
+        if (val == 'archive') {
+          showArchiveDialog(context, type: 'staff', id: uid, noun: 'staff account',
+              label: name);
+        }
       },
       itemBuilder: (_) => [
         PopupMenuItem<String>(
@@ -673,6 +687,17 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                       ? (active ? AppColors.danger : AppColors.accent2)
                       : AppColors.muted),
             ),
+          ]),
+        ),
+        PopupMenuItem<String>(
+          value: canChangeRole ? 'archive' : null,
+          enabled: canChangeRole,
+          child: Row(children: [
+            Icon(Icons.archive_outlined, size: 14,
+                color: canChangeRole ? AppColors.danger : AppColors.muted),
+            const SizedBox(width: 8),
+            Text('Archive account', style: TextStyle(fontSize: 12,
+                color: canChangeRole ? AppColors.danger : AppColors.muted)),
           ]),
         ),
       ],

@@ -1110,7 +1110,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
       final templates = {
         for (final e in _tplCtrl.entries) e.key: e.value.text.trim(),
       };
-      await FirebaseFirestore.instance.doc('config/sms').set({
+      await FirestoreService.setConfigAudited('config/sms', action: 'settings_change', what: 'SMS settings', {
         'enabled':            _enabled,
         'demoMode':           _demoMode,
         'maxPerOrder':        _maxPerOrder,

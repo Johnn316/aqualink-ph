@@ -208,7 +208,9 @@ service cloud.firestore {
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['contact']) ||
           (request.resource.data.contact is string &&
            request.resource.data.contact.size() <= 15)));
-      allow delete: if isAdmin();
+      // Staff accounts are archived (archiveItem Cloud Function), never
+      // deleted from the client.
+      allow delete: if false;
     }
 
     // ── Customers ─────────────────────────────────────────────────────────────
@@ -274,7 +276,8 @@ service cloud.firestore {
           (request.resource.data.address is string &&
            request.resource.data.address.size() <= 200)))
       );
-      allow delete: if isAdminOrStaff();
+      // Archived via the archiveItem Cloud Function — no client hard delete.
+      allow delete: if false;
 
       // Points history — append-only audit trail; customer can read their own.
       // C-1: writes now go exclusively through the redeemRewardOrder Cloud Function
@@ -441,7 +444,9 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys()
            .hasOnly(['feedbackSkipped', 'updatedAt']) &&
          request.resource.data.feedbackSkipped == true);
-      allow delete: if isAdmin();
+      // Orders and logbook records are archived (archiveItem Cloud Function);
+      // permanent deletion happens only from the admin Archive screen.
+      allow delete: if false;
 
       // ── Payment log — append-only audit trail ───────────────────────────
       // Admin/staff can read and create entries.
@@ -465,7 +470,7 @@ service cloud.firestore {
       allow update: if isAdminOrStaff() &&
                        !request.resource.data.diff(resource.data).affectedKeys()
                          .hasAny(['activeOrderId', 'location', 'householdId']);
-      allow delete: if isAdminOrStaff();
+      allow delete: if false; // archived via archiveItem
     }
 
     // ── Inventory ─────────────────────────────────────────────────────────────
@@ -511,7 +516,41 @@ service cloud.firestore {
       // Edit expense (ExpensesScreen → FirestoreService.updateExpense) was
       // always denied before — there was no update rule.
       allow update: if isAdmin();
-      allow delete: if isAdmin();
+      allow delete: if false; // archived via archiveItem
+    }
+
+    // ── Recycle bin ───────────────────────────────────────────────────────────
+    // Written only by the archive Cloud Functions (move in / restore / purge).
+    match /archive/{archiveId} {
+      allow read:  if isAdmin();
+      allow write: if false;
+    }
+
+    // ── Audit log — append-only ───────────────────────────────────────────────
+    // Server entries (archive, restore, delete, purge, recompute) come from
+    // Cloud Functions. Admin/staff screens add entries for price/settings
+    // changes, role changes, refunds and manual payment edits: the entry must
+    // name the caller, their real role and the server time. Nobody can edit or
+    // delete an entry; only an admin reads them.
+    match /auditLog/{entryId} {
+      allow read:   if isAdmin();
+      allow create: if isAdminOrStaff() &&
+        request.resource.data.keys().hasOnly(['at', 'actorUid', 'actorName', 'actorRole',
+          'action', 'targetType', 'targetId', 'targetLabel', 'summary', 'before', 'after',
+          'source']) &&
+        request.resource.data.at == request.time &&
+        request.resource.data.actorUid == request.auth.uid &&
+        request.resource.data.actorRole == role() &&
+        request.resource.data.source == 'client' &&
+        request.resource.data.action in ['price_change', 'settings_change', 'role_change',
+          'staff_status', 'refund', 'payment_edit', 'overpayment', 'archive_settings'] &&
+        request.resource.data.actorName is string && request.resource.data.actorName.size() <= 100 &&
+        request.resource.data.targetType is string && request.resource.data.targetType.size() <= 40 &&
+        request.resource.data.targetId is string && request.resource.data.targetId.size() <= 128 &&
+        request.resource.data.summary is string && request.resource.data.summary.size() <= 500 &&
+        request.resource.data.get('before', '') is string && request.resource.data.get('before', '').size() <= 2000 &&
+        request.resource.data.get('after', '') is string && request.resource.data.get('after', '').size() <= 2000;
+      allow update, delete: if false;
     }
 
     // ── Phone index ───────────────────────────────────────────────────────────

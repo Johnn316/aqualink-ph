@@ -15,6 +15,11 @@ import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
 import { parseRefillRequest, placeRefillOrderCore, orderCode } from './refill';
+import {
+  actorFor, archiveItemCore, restoreItemCore, deleteArchivedCore, emptyArchiveCore,
+  purgeArchiveCore, requireAdmin, writeAudit,
+} from './archive';
+import { requireSession } from './session';
 
 // ── Stamp reward key mapping ──────────────────────────────────────────────────
 const REWARD_STAMP_KEY: Record<string, string> = {
@@ -1779,6 +1784,13 @@ export const recomputeAllBalances = onCall(
       dryRun, customers: customerChanges.length, households: householdChanges.length,
       historicalUnpaid,
     });
+    if (!dryRun) {
+      const a = await actorFor(db, request.auth.uid);
+      await writeAudit(db, a, 'recompute_balances', { type: 'balances', id: 'all' },
+        `Recomputed balances: ${customerChanges.length} customer(s), ${householdChanges.length} household(s) changed`,
+        { before: customerChanges.slice(0, 20).map((c) => `${c.name}: ₱${c.from}`).join(', '),
+          after: customerChanges.slice(0, 20).map((c) => `${c.name}: ₱${c.to}`).join(', ') });
+    }
     customerChanges.sort((a, b) => Math.abs(b.from - b.to) - Math.abs(a.from - a.to));
     return {
       dryRun,
@@ -1897,5 +1909,63 @@ export const findDuplicateGallonOrders = onCall(
         gallonId: gid, gallonCode: codeOf[gid], orders: byGallon[gid],
       })),
     };
+  },
+);
+
+
+// ── Recycle bin (archive) ────────────────────────────────────────────────────
+// See archive.ts. Staff may archive; only an admin restores or deletes.
+export const archiveItem = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  const actor = await actorFor(db, request.auth.uid);
+  return archiveItemCore(db, actor, {
+    type: request.data?.['type'], id: request.data?.['id'], reason: request.data?.['reason'],
+  });
+});
+
+export const restoreArchivedItem = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  await restoreItemCore(db, await actorFor(db, request.auth.uid), String(request.data?.['archiveId'] ?? ''));
+  return { ok: true };
+});
+
+export const deleteArchivedItem = onCall({ timeoutSeconds: 60 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  await deleteArchivedCore(db, await actorFor(db, request.auth.uid), String(request.data?.['archiveId'] ?? ''));
+  return { ok: true };
+});
+
+export const emptyArchive = onCall({ maxInstances: 1, timeoutSeconds: 300 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  return emptyArchiveCore(db, await actorFor(db, request.auth.uid), String(request.data?.['confirm'] ?? ''));
+});
+
+/** Admin preview (dryRun, default) or run of the 30-day purge. */
+export const purgeArchiveNow = onCall({ maxInstances: 1, timeoutSeconds: 300 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  const actor = await actorFor(db, request.auth.uid);
+  requireAdmin(actor);
+  const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+  return purgeArchiveCore(db, { dryRun, actor });
+});
+
+// Daily. Deletes items archived over 30 days ago only when the admin turned
+// on config/archive.autoPurge; otherwise it is a dry run (logged + audited).
+export const purgeArchive = onSchedule(
+  { schedule: 'every day 03:17', timeZone: 'Asia/Manila', timeoutSeconds: 300 },
+  async () => {
+    const db = getFirestore();
+    const cfg = (await db.doc('config/archive').get()).data() ?? {};
+    await purgeArchiveCore(db, { dryRun: cfg['autoPurge'] !== true });
   },
 );

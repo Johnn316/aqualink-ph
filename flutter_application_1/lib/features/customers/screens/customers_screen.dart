@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -557,7 +558,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 _iconBtn(Icons.edit, AppColors.muted, 'Edit',
                                     () => _showEditDialog(context, c)),
                                 const SizedBox(width: 4),
-                                _iconBtn(Icons.delete, AppColors.danger, 'Delete',
+                                _iconBtn(Icons.archive_outlined, AppColors.danger, 'Archive',
                                     () => _confirmDelete(context, c)),
                               ]))),
                             ])).toList(),
@@ -1942,65 +1943,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
   }
 
   void _confirmDelete(BuildContext context, CustomerModel c) {
-    showDialog(context: context, builder: (_) => Dialog(
-      backgroundColor: AppColors.surface,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.warning_amber, color: AppColors.danger, size: 40),
-          const SizedBox(height: 12),
-          Text('Delete Customer?', style: TextStyle(color: AppColors.text,
-              fontSize: 16, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          Text('This will permanently delete ${c.fullName}.',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
-              textAlign: TextAlign.center),
-          const SizedBox(height: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.warn.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
-            ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(Icons.info_outline, size: 14, color: AppColors.warn),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Their login account and order history will NOT be deleted automatically. Remove access from Firebase Authentication if needed.',
-                  style: TextStyle(fontSize: 11, color: AppColors.warn),
-                ),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 20),
-          Row(children: [
-            Expanded(child: OutlinedButton(
-              onPressed: () => Navigator.pop(context),
-              style: OutlinedButton.styleFrom(foregroundColor: AppColors.muted,
-                  side: BorderSide(color: AppColors.border)),
-              child: const Text('Cancel'),
-            )),
-            const SizedBox(width: 12),
-            Expanded(child: ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0),
-              onPressed: () async {
-                await FirestoreService.customers.doc(c.id).delete();
-                if (context.mounted) Navigator.pop(context);
-              },
-              child: const Text('Delete'),
-            )),
-          ]),
-        ]),
-      )),
-    ));
+    showArchiveDialog(context, type: 'customer', id: c.id!, noun: 'customer',
+        label: '${c.fullName} · ${c.contact}');
   }
 }
 
@@ -2786,10 +2730,10 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
                 PopupMenuItem(
                   value: 'delete',
                   child: Row(children: [
-                    Icon(Icons.delete_outline,
+                    Icon(Icons.archive_outlined,
                         color: AppColors.danger, size: 16),
                     const SizedBox(width: 8),
-                    Text('Delete',
+                    Text('Archive',
                         style: TextStyle(
                             color: AppColors.danger, fontSize: 13)),
                   ]),

@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -668,9 +669,9 @@ class _QrScreenState extends State<QrScreen> {
                                       IconButton(
                                         onPressed: () =>
                                             _confirmDeleteGallon(context, g),
-                                        icon: Icon(Icons.delete_outline,
+                                        icon: Icon(Icons.archive_outlined,
                                             size: 20, color: AppColors.danger),
-                                        tooltip: 'Delete gallon',
+                                        tooltip: 'Archive gallon',
                                       ),
                                     ]),
                               ),
@@ -713,51 +714,8 @@ class _QrScreenState extends State<QrScreen> {
   }
 
   void _confirmDeleteGallon(BuildContext context, GallonModel g) {
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        var working = false;
-        return StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
-            backgroundColor: AppColors.surface,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            title: Text('Delete Gallon?',
-                style: TextStyle(color: AppColors.text, fontSize: 16,
-                    fontWeight: FontWeight.bold)),
-            content: Text(
-              'Permanently delete ${g.gallonCode} assigned to ${g.customerName}?\n'
-              'This cannot be undone.',
-              style: TextStyle(color: AppColors.muted, fontSize: 13),
-            ),
-            actions: [
-              TextButton(
-                onPressed: working ? null : () => Navigator.pop(ctx),
-                child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-              ),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    foregroundColor: Colors.white,
-                    elevation: 0),
-                onPressed: working ? null : () async {
-                  setS(() => working = true);
-                  try {
-                    await FirestoreService.gallons.doc(g.id).delete();
-                  } finally {
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  }
-                },
-                child: working
-                    ? const SizedBox(width: 16, height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2,
-                            color: Colors.white))
-                    : const Text('Delete'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+    showArchiveDialog(context, type: 'gallon', id: g.id!, noun: 'gallon',
+        label: '${g.gallonCode} · ${g.customerName}');
   }
 
   // ── Phone gallon card (replaces ListTile on <600px to avoid trailing overflow) ─
@@ -847,9 +805,9 @@ class _QrScreenState extends State<QrScreen> {
                 PopupMenuItem(
                   value: 'delete',
                   child: Row(children: [
-                    Icon(Icons.delete_outline, color: AppColors.danger, size: 16),
+                    Icon(Icons.archive_outlined, color: AppColors.danger, size: 16),
                     const SizedBox(width: 8),
-                    Text('Delete gallon',
+                    Text('Archive gallon',
                         style: TextStyle(color: AppColors.danger, fontSize: 13)),
                   ]),
                 ),

@@ -268,8 +268,8 @@ describe('users/{uid}', () => {
     await assertFails(deleteDoc(doc(asStaff().firestore(), 'users', UID.cust)));
   });
 
-  it('allow: admin can delete user', async () => {
-    await assertSucceeds(deleteDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
+  it('deny: admin hard-deletes a user (accounts are archived via archiveItem)', async () => {
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'users', UID.cust)));
   });
 });
 
@@ -4113,5 +4113,73 @@ describe('customer cancel — paid GCash orders go through the station', () => {
   it('allow: customer cancels a Pending unpaid GCash order', async () => {
     await seedOrder('gcx-unpaid', 'Unpaid');
     await assertSucceeds(updateDoc(doc(asCust().firestore(), 'orders', 'gcx-unpaid'), cancelPayload()));
+  });
+});
+
+// ══ Recycle bin + audit log ═══════════════════════════════════════════════════
+
+describe('archive — no client hard deletes', () => {
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'orders', 'ar-o1'), { customerId: UID.cust, status: 'Pending',
+        amount: 35, quantity: 1, isHistorical: false });
+      await setDoc(doc(db, 'gallons', 'ar-g1'), { customerId: UID.cust, gallonCode: 'GAL-AR' });
+      await setDoc(doc(db, 'expenses', 'ar-e1'), { amount: 100, category: 'Fuel' });
+      await setDoc(doc(db, 'archive', 'orders__x'), { type: 'order', label: 'x', archived: true });
+    });
+  });
+  for (const [who, ctx] of [['staff', () => asStaff()], ['admin', () => asAdmin()]] as const) {
+    it(`deny: ${who} deletes an order, customer, gallon or expense`, async () => {
+      const db = ctx().firestore();
+      await assertFails(deleteDoc(doc(db, 'orders', 'ar-o1')));
+      await assertFails(deleteDoc(doc(db, 'customers', UID.cust)));
+      await assertFails(deleteDoc(doc(db, 'gallons', 'ar-g1')));
+      await assertFails(deleteDoc(doc(db, 'expenses', 'ar-e1')));
+    });
+  }
+  it('archive: only admin reads; nobody writes from the client', async () => {
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'archive', 'orders__x')));
+    await assertFails(getDoc(doc(asStaff().firestore(), 'archive', 'orders__x')));
+    await assertFails(getDoc(doc(asCust().firestore(), 'archive', 'orders__x')));
+    await assertFails(setDoc(doc(asAdmin().firestore(), 'archive', 'orders__y'), { type: 'order' }));
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'archive', 'orders__x')));
+  });
+});
+
+describe('auditLog — append-only', () => {
+  beforeEach(seed);
+  const entry = (uid: string, role: string, extra: Record<string, unknown> = {}) => ({
+    at: serverTimestamp(), actorUid: uid, actorName: 'X', actorRole: role,
+    action: 'price_change', targetType: 'config', targetId: 'pricing',
+    targetLabel: '', summary: 'Changed prices', before: 'refillPrice: 35',
+    after: 'refillPrice: 40', source: 'client', ...extra,
+  });
+  it('allow: admin and staff add an entry naming themselves, real role, server time', async () => {
+    await assertSucceeds(addDoc(collection(asAdmin().firestore(), 'auditLog'), entry(UID.admin, 'admin')));
+    await assertSucceeds(addDoc(collection(asStaff().firestore(), 'auditLog'),
+      entry(UID.staff, 'staff', { action: 'payment_edit' })));
+  });
+  it('deny: forged actor, forged role, client time, unknown action, server-only action, extra field', async () => {
+    const db = asStaff().firestore();
+    const add = (e: Record<string, unknown>) => addDoc(collection(db, 'auditLog'), e);
+    await assertFails(add(entry(UID.admin, 'admin')));
+    await assertFails(add(entry(UID.staff, 'admin')));
+    await assertFails(add(entry(UID.staff, 'staff', { at: Timestamp.now() })));
+    await assertFails(add(entry(UID.staff, 'staff', { action: 'whatever' })));
+    await assertFails(add(entry(UID.staff, 'staff', { action: 'archive' })));
+    await assertFails(add(entry(UID.staff, 'staff', { source: 'server' })));
+    await assertFails(add(entry(UID.staff, 'staff', { hacked: true })));
+  });
+  it('deny: customers write; anyone edits or deletes; staff reads', async () => {
+    await assertFails(addDoc(collection(asCust().firestore(), 'auditLog'), entry(UID.cust, 'customer')));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'auditLog', 'a1'), { summary: 's', action: 'refund' });
+    });
+    await assertFails(updateDoc(doc(asAdmin().firestore(), 'auditLog', 'a1'), { summary: 'x' }));
+    await assertFails(deleteDoc(doc(asAdmin().firestore(), 'auditLog', 'a1')));
+    await assertFails(getDoc(doc(asStaff().firestore(), 'auditLog', 'a1')));
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'auditLog', 'a1')));
   });
 });

@@ -3,6 +3,7 @@ import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/ph_phone.dart';
+import 'current_user.dart';
 
 class AuthService {
   static final _auth = FirebaseAuth.instance;
@@ -53,7 +54,10 @@ class AuthService {
     return (data['role'] as String? ?? 'customer').toLowerCase();
   }
 
-  static Future<void> signOut() => _auth.signOut();
+  static Future<void> signOut() {
+    CurrentUser.clear();
+    return _auth.signOut();
+  }
 
   static Future<String?> getRole() async {
     final user = _auth.currentUser;
@@ -71,7 +75,12 @@ class AuthService {
       await _auth.signOut();
       return null;
     }
-    return (data['role'] as String?)?.toLowerCase();
+    final role = (data['role'] as String?)?.toLowerCase();
+    CurrentUser.uid       = user.uid;
+    CurrentUser.role      = role ?? '';
+    CurrentUser.staffRole = data['staffRole'] as String? ?? '';
+    CurrentUser.name      = data['name'] as String? ?? user.email ?? '';
+    return role;
   }
 
   static Future<String?> getDisplayName() async {

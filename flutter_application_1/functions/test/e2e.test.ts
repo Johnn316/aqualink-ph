@@ -17,7 +17,7 @@ import {
   orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate,
 } from 'firebase/firestore';
 import {
-  admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
+  admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
   type Client, StaleOrderError,
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
@@ -853,6 +853,95 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     assert.strictEqual(o['amountPaid'], 250);
     assert.deepStrictEqual(o['payments'].map((p: { amount: number; method: string }) =>
       [p.amount, p.method]), [[100, 'Cash'], [150, 'GCash']]);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('m) Archive (recycle bin) + audit log', function () {
+  this.timeout(180_000);
+  let X: Client;
+  let orderId = '';
+  const aid = () => `orders__${orderId}`;
+  before(async () => {
+    await createUser('e2e-x', 'customer', 'Xena Archive');
+    X = await clientFor('e2e-x', 'Xena Archive');
+  });
+  it('staff archives an unpaid delivered order → gone from orders, balance 0, audit entry', async () => {
+    orderId = await appPlaceNewGallon(X, { qty: 1 });
+    await appStatusTx(staff, orderId, 'Confirmed', 'Pending');
+    await appStatusTx(staff, orderId, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, orderId, 'In Transit', 'Refilling');
+    await appDeliverPayLater(staff, orderId, 'Delivered', 'In Transit');
+    await waitFor('X debt', async () => (await balances('customers/e2e-x'))[1] === 250);
+    await staff.call('archiveItem', { type: 'order', id: orderId, reason: 'Duplicate entry' });
+    assert.strictEqual((await admin.doc(`orders/${orderId}`).get()).exists, false);
+    const a = await data(`archive/${aid()}`);
+    assert.strictEqual(a['type'], 'order');
+    assert.strictEqual(a['archivedByName'], 'Sam Staff');
+    assert.strictEqual(a['archiveReason'], 'Duplicate entry');
+    assert.strictEqual(a['data']['amount'], 250);
+    await waitFor('balance excludes archived', async () => (await balances('customers/e2e-x'))[1] === 0);
+    const audit = await admin.collection('auditLog').where('targetId', '==', orderId).get();
+    assert.ok(audit.docs.some((d) => d.data()['action'] === 'archive' && d.data()['actorRole'] === 'staff'));
+  });
+  it('staff cannot restore, delete permanently, empty or purge; cannot archive expenses or staff', async () => {
+    assert.strictEqual(await errorCode(staff.call('restoreArchivedItem', { archiveId: aid() })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('deleteArchivedItem', { archiveId: aid() })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('emptyArchive', { confirm: 'EMPTY ARCHIVE' })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('purgeArchiveNow', { dryRun: false })), 'permission-denied');
+    await admin.doc('expenses/m-e1').set({ amount: 50, category: 'Fuel' });
+    assert.strictEqual(await errorCode(staff.call('archiveItem', { type: 'expense', id: 'm-e1' })), 'permission-denied');
+    assert.strictEqual(await errorCode(staff.call('archiveItem', { type: 'staff', id: 'e2e-staff2' })), 'permission-denied');
+    assert.strictEqual(await errorCode(X.call('archiveItem', { type: 'order', id: 'x' })), 'permission-denied');
+  });
+  it('admin restores → same order back, balance back, audit entry', async () => {
+    await adminC.call('restoreArchivedItem', { archiveId: aid() });
+    const o = await data(`orders/${orderId}`);
+    assert.strictEqual(o['amount'], 250);
+    assert.strictEqual(o['status'], 'Delivered');
+    assert.strictEqual((await admin.doc(`archive/${aid()}`).get()).exists, false);
+    // Restore is a create, so the balance trigger counts it again.
+    await waitFor('debt back', async () => (await balances('customers/e2e-x'))[1] === 250);
+    const audit = await admin.collection('auditLog').where('action', '==', 'restore').get();
+    assert.ok(audit.docs.some((d) => d.data()['targetId'] === orderId));
+  });
+  it('archiving a customer disables their sign-in; restore re-enables it', async () => {
+    await adminC.call('archiveItem', { type: 'customer', id: 'e2e-x' });
+    assert.strictEqual((await adminAuth.getUser('e2e-x')).disabled, true);
+    await adminC.call('restoreArchivedItem', { archiveId: 'customers__e2e-x' });
+    assert.strictEqual((await adminAuth.getUser('e2e-x')).disabled, false);
+    assert.strictEqual((await data('customers/e2e-x'))['fullName'], 'Xena Archive');
+  });
+  it('purge: dry run lists items archived > 30 days and keeps them; real run deletes them', async () => {
+    await adminC.call('archiveItem', { type: 'expense', id: 'm-e1', reason: 'typo' });
+    await admin.doc('archive/expenses__m-e1').update({
+      archivedAt: ATs.fromMillis(Date.now() - 31 * 86_400_000) });
+    await admin.doc('expenses/m-e2').set({ amount: 70, category: 'Fuel' });
+    await adminC.call('archiveItem', { type: 'expense', id: 'm-e2' }); // recent: kept
+    const dry = await adminC.call<{ count: number; dryRun: boolean }>('purgeArchiveNow', { dryRun: true });
+    assert.deepStrictEqual([dry.dryRun, dry.count], [true, 1]);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, true);
+    const run = await adminC.call<{ count: number }>('purgeArchiveNow', { dryRun: false });
+    assert.strictEqual(run.count, 1);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, false);
+    assert.strictEqual((await admin.doc('archive/expenses__m-e2').get()).exists, true);
+    const cfg = await data('config/archive');
+    assert.strictEqual(cfg['lastPurgeRun']['dryRun'], false);
+    const audit = await admin.collection('auditLog').where('action', '==', 'purge_dry_run').get();
+    assert.ok(audit.size >= 1);
+  });
+  it('delete permanently removes the item and its subcollections; empty archive needs the typed phrase', async () => {
+    await admin.doc('orders/m-o2').set({ customerId: 'e2e-x', amount: 35, status: 'Cancelled',
+      isHistorical: false, createdAt: ATs.now() });
+    await admin.doc('orders/m-o2/paymentLog/p1').set({ status: 'Paid' });
+    await adminC.call('archiveItem', { type: 'order', id: 'm-o2' });
+    assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, true);
+    await adminC.call('deleteArchivedItem', { archiveId: 'orders__m-o2' });
+    assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, false);
+    assert.strictEqual(await errorCode(adminC.call('emptyArchive', { confirm: 'yes' })), 'invalid-argument');
+    const r = await adminC.call<{ deleted: number }>('emptyArchive', { confirm: 'EMPTY ARCHIVE' });
+    assert.ok(r.deleted >= 1);
+    assert.strictEqual((await admin.collection('archive').get()).size, 0);
   });
 });
 

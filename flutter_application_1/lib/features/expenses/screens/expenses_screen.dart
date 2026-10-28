@@ -1,4 +1,5 @@
 ﻿import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -277,58 +278,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   }
 
   Future<void> _confirmDelete(ExpenseModel e) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => Dialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-              Text('Delete Expense?', style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w700,
-                  color: AppColors.text)),
-              const SizedBox(height: 10),
-              Text(
-                'Delete ₱${e.amount.toStringAsFixed(2)} — ${e.category}? '
-                'This cannot be undone.',
-                style: TextStyle(fontSize: 13, color: AppColors.text2),
-              ),
-              const SizedBox(height: 24),
-              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: Text('Cancel',
-                      style: TextStyle(color: AppColors.muted)),
-                ),
-                const SizedBox(width: 8),
-                ElevatedButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.danger,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 10),
-                  ),
-                  child: const Text('Delete',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              ]),
-            ]),
-          ),
-        ),
-      ),
-    );
-    if (confirmed == true && e.id != null) {
-      await FirestoreService.deleteExpense(e.id!);
-    }
+    if (e.id == null) return;
+    await showArchiveDialog(context, type: 'expense', id: e.id!, noun: 'expense',
+        label: '${e.category} · ₱${e.amount.toStringAsFixed(0)}');
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -870,7 +822,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                       color: AppColors.danger.withValues(alpha: 0.35)),
                   borderRadius: BorderRadius.circular(6),
                 ),
-                child: Icon(Icons.delete_outline,
+                child: Icon(Icons.archive_outlined,
                     size: 14, color: AppColors.danger),
               ),
             ),
@@ -987,10 +939,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   PopupMenuItem(
                     value: 'delete',
                     child: Row(children: [
-                      Icon(Icons.delete_outline,
+                      Icon(Icons.archive_outlined,
                           size: 14, color: AppColors.danger),
                       const SizedBox(width: 8),
-                      Text('Delete',
+                      Text('Archive',
                           style: TextStyle(
                               fontSize: 13, color: AppColors.danger)),
                     ]),
