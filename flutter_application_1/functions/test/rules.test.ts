@@ -4183,3 +4183,75 @@ describe('auditLog — append-only', () => {
     await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'auditLog', 'a1')));
   });
 });
+
+// ══ Staff roles ═══════════════════════════════════════════════════════════════
+
+describe('staff roles — key boundaries', () => {
+  const R = { cashier: 'sr-cashier', rider: 'sr-rider', refiller: 'sr-refiller', all: 'sr-all' };
+  const as = (uid: string) => env.authenticatedContext(uid, {}).firestore();
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', R.cashier),  { role: 'staff', active: true, staffRole: 'Cashier' });
+      await setDoc(doc(db, 'users', R.rider),    { role: 'staff', active: true, staffRole: 'Rider' });
+      await setDoc(doc(db, 'users', R.refiller), { role: 'staff', active: true, staffRole: 'Refiller' });
+      await setDoc(doc(db, 'users', R.all),      { role: 'staff', active: true, staffRole: 'Staff (all)' });
+      await setDoc(doc(db, 'orders', 'sr-o1'), { customerId: UID.cust, status: 'Refilling',
+        type: 'Delivery', paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 35,
+        quantity: 1, isHistorical: false });
+      await setDoc(doc(db, 'inventory', 'sr-inv'), { name: '5-Gallon Container', total: 100,
+        available: 50, outInUse: 10, damaged: 0 });
+      await setDoc(doc(db, 'expenses', 'sr-e1'), { amount: 10, category: 'Fuel' });
+    });
+  });
+  const walkIn = () => ({ customerId: '', customerName: 'Walk-in', status: 'Completed',
+    type: 'Walk-in', paymentStatus: 'Paid', amount: 35, quantity: 1, isHistorical: false,
+    orderCategory: 'Refill', createdAt: serverTimestamp() });
+
+  it('Quick Sale: cashier and all-access staff yes; rider and refiller no', async () => {
+    await assertSucceeds(addDoc(collection(as(R.cashier), 'orders'), walkIn()));
+    await assertSucceeds(addDoc(collection(as(R.all), 'orders'), walkIn()));
+    await assertSucceeds(addDoc(collection(as(UID.staff), 'orders'), walkIn())); // no staffRole = all
+    await assertFails(addDoc(collection(as(R.rider), 'orders'), walkIn()));
+    await assertFails(addDoc(collection(as(R.refiller), 'orders'), walkIn()));
+  });
+  it('payments: rider collects at delivery; refiller cannot touch payment fields', async () => {
+    await assertFails(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { paymentStatus: 'Paid' }));
+    await assertFails(addDoc(collection(as(R.refiller), 'orders', 'sr-o1', 'paymentLog'), { status: 'Paid' }));
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
+      { status: 'In Transit' }));
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
+      { status: 'Delivered', paymentStatus: 'Paid' }));
+  });
+  it('status steps per role', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { status: 'Ready for Pickup' }));
+    await assertFails(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { status: 'Delivered' }));
+    await assertFails(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'), { status: 'Cancelled' }));
+    await assertFails(updateDoc(doc(as(R.cashier), 'orders', 'sr-o1'), { status: 'Refilling' }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'orders', 'sr-o1'), { status: 'Cancelled' }));
+  });
+  it('inventory totals: refiller yes', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.refiller), 'inventory', 'sr-inv'), { total: 120, available: 70 }));
+  });
+  it('inventory totals: rider and cashier only zero-sum moves', async () => {
+    await assertFails(updateDoc(doc(as(R.rider), 'inventory', 'sr-inv'), { total: 999 }));
+    await assertFails(updateDoc(doc(as(R.cashier), 'inventory', 'sr-inv'), { available: 99 }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'inventory', 'sr-inv'),
+      { available: 49, outInUse: 11 }));
+    await assertFails(deleteDoc(doc(as(R.rider), 'inventory', 'sr-inv')));
+  });
+  it('prices/settings, expenses and audit stay admin-only for every staff role', async () => {
+    for (const uid of Object.values(R)) {
+      await assertFails(setDoc(doc(as(uid), 'config', 'pricing'), { refillPrice: 1 }));
+      await assertFails(getDoc(doc(as(uid), 'expenses', 'sr-e1')));
+      await assertFails(getDocs(collection(as(uid), 'auditLog')));
+    }
+  });
+  it('customers: rider may only verify/block; refiller may not edit', async () => {
+    await assertSucceeds(updateDoc(doc(as(R.rider), 'customers', UID.cust), { verified: true }));
+    await assertFails(updateDoc(doc(as(R.rider), 'customers', UID.cust), { address: 'x' }));
+    await assertFails(updateDoc(doc(as(R.refiller), 'customers', UID.cust), { verified: false }));
+    await assertSucceeds(updateDoc(doc(as(R.cashier), 'customers', UID.cust), { address: 'New St' }));
+  });
+});

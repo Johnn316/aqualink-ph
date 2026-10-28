@@ -18,6 +18,36 @@ service cloud.firestore {
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
 
+
+    // Staff roles (users.staffRole; missing = 'Staff (all)', the access staff
+    // had before roles). Mirrors lib/core/models/staff_role.dart.
+    function staffRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid))
+               .data.get('staffRole', 'Staff (all)');
+    }
+    // Admin, or active staff whose staff role is in [roles].
+    function staffIn(roles) { return isAdmin() || (isStaff() && staffRole() in roles); }
+    function canSell()      { return staffIn(['Staff (all)', 'Cashier']); }
+    function canTakePayment() { return staffIn(['Staff (all)', 'Cashier', 'Rider']); }
+    function canEditInventory() { return staffIn(['Staff (all)', 'Refiller']); }
+    // Order fields that move money.
+    function moneyFields() {
+      return ['paymentStatus', 'paymentMethod', 'payments', 'amountPaid', 'paidAt', 'paidBy',
+              'paidByName', 'refund', 'refundStatus', 'refundDue', 'changeGiven',
+              'overpaymentStatus', 'collectedLater', 'gcashRefNumber', 'amount'];
+    }
+    // Statuses each staff role may set (admin and Staff (all): any).
+    function canSetStatus(status) {
+      return staffIn(['Staff (all)']) ||
+        (staffIn(['Refiller']) &&
+           status in ['Gallons Collected', 'Refilling', 'Ready for Pickup', 'In Transit']) ||
+        (staffIn(['Rider']) &&
+           status in ['On the Way to Pick Up', 'Gallons Collected', 'In Transit',
+                      'Delivered', 'Picked Up']) ||
+        (staffIn(['Cashier']) &&
+           status in ['Confirmed', 'Ready for Pickup', 'Picked Up', 'Completed', 'Cancelled']);
+    }
+
     // Validates that an inventory quantity field is a whole number 0–500.
     function isValidQty(n) {
       return n is int && n >= 0 && n <= 500;
@@ -199,8 +229,9 @@ service cloud.firestore {
         // L-3: email must look like an address; contact capped at 15 chars.
         (isSignedIn() && isActive() &&
          request.auth.uid == uid &&
+         // staffRole is admin-set (a staff member must not widen their own access).
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['role', 'verified', 'active']) &&
+           .affectedKeys().hasAny(['role', 'verified', 'active', 'staffRole']) &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) ||
           (request.resource.data.email is string &&
            request.resource.data.email.size() <= 200 &&
@@ -222,7 +253,7 @@ service cloud.firestore {
       allow read:   if isSignedIn() &&
                        (request.auth.uid == customerId || isAdminOrStaff());
       allow create: if isSignedIn() && (
-                       isAdminOrStaff() ||
+                       staffIn(['Staff (all)', 'Cashier']) ||
                        (request.auth.uid == customerId &&
                         !request.resource.data.keys()
                           .hasAny(['householdId', 'householdRole', 'joinRequest']) &&
@@ -233,9 +264,13 @@ service cloud.firestore {
                      );
       allow update: if isSignedIn() && (
         // Admin/staff can update customer docs EXCEPT stamps/unpaidCount/unpaidBalance (CF-only).
-        (isAdminOrStaff() &&
+        (staffIn(['Staff (all)', 'Cashier']) &&
          !request.resource.data.diff(resource.data).affectedKeys()
            .hasAny(['stamps', 'unpaidCount', 'unpaidBalance'])) ||
+        // Riders verify / block a customer at the door — nothing else.
+        (staffIn(['Rider']) &&
+         request.resource.data.diff(resource.data).affectedKeys()
+           .hasOnly(['verified', 'blocked', 'updatedAt'])) ||
         (request.auth.uid == customerId &&
          // H-3: type/createdAt are admin-managed — blocked from self-update.
          // stamps/unpaidCount/unpaidBalance: CF-only fields — blocked from all client writes.
@@ -324,7 +359,8 @@ service cloud.firestore {
       //   H-4: quantity 1–10, amount 0–100000, address/customerName length-capped.
       allow create: if isSignedIn() && (
         isAdmin() ||
-        (isStaff() &&
+        // Walk-ins / orders on behalf of customers: cashier or all-access staff.
+        (isStaff() && canSell() &&
          request.resource.data.isHistorical == false) ||
         // C-1: isRewardRedemption and paymentStatus:'Paid' are CF-only.
         (isCustomer() &&
@@ -378,6 +414,12 @@ service cloud.firestore {
                         // amountPaid / payments[] (partial payments, GCash adjustments).
                         isValidPaymentChange() &&
                         isValidAdjustment() &&
+                        // Staff roles: money fields need a role that takes payments;
+                        // a status change must be one the role may make.
+                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(moneyFields()) ||
+                          canTakePayment()) &&
+                        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
+                          canSetStatus(request.resource.data.status)) &&
                         // Staff may only set handledBy to their own uid.
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
                           request.resource.data.handledBy == request.auth.uid)) ||
@@ -453,7 +495,7 @@ service cloud.firestore {
       // No update or delete — the log is immutable so history cannot be rewritten.
       match /paymentLog/{entryId} {
         allow read:   if isAdminOrStaff();
-        allow create: if isAdminOrStaff();
+        allow create: if canTakePayment();
       }
     }
 
@@ -482,8 +524,18 @@ service cloud.firestore {
     //   added to outInUse (conservation — no stock created or destroyed).
     match /inventory/{itemId} {
       allow read:   if isSignedIn();
-      allow create: if isAdminOrStaff() && isValidInventoryWrite(request.resource.data);
-      allow update: if (isAdminOrStaff() && isValidInventoryWrite(request.resource.data)) ||
+      // Totals (stock in, damaged, new items): admin, Staff (all), Refiller.
+      allow create: if canEditInventory() && isValidInventoryWrite(request.resource.data);
+      allow update: if (canEditInventory() && isValidInventoryWrite(request.resource.data)) ||
+        // Cashier / Rider: only the zero-sum moves of a sale or a staff
+        // cancel (available ↔ outInUse), never the totals.
+        (staffIn(['Cashier', 'Rider']) &&
+         request.resource.data.diff(resource.data)
+           .affectedKeys().hasOnly(['available', 'outInUse', 'updatedAt']) &&
+         request.resource.data.available >= 0 &&
+         request.resource.data.outInUse >= 0 &&
+         (resource.data.available - request.resource.data.available) ==
+           (request.resource.data.outInUse - resource.data.get('outInUse', 0))) ||
         // Place-order deduct: available decreases, outInUse increases (zero-sum).
         (isCustomer() &&
          request.resource.data.diff(resource.data)
@@ -505,7 +557,7 @@ service cloud.firestore {
          canCustomerRestoreInventory(
            request.resource.data.cancelOrderId,
            request.resource.data.available - resource.data.available));
-      allow delete: if isAdminOrStaff();
+      allow delete: if canEditInventory();
     }
 
     // ── Expenses ──────────────────────────────────────────────────────────────

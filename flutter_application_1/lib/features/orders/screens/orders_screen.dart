@@ -2,6 +2,7 @@
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -29,8 +30,11 @@ import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
-String _orderNextStatus(OrderModel o) =>
-    OrderFlow.nextStatus(o) ?? '';
+// '' when there is no next step or the staff role may not make it.
+String _orderNextStatus(OrderModel o) {
+  final next = OrderFlow.nextStatus(o) ?? '';
+  return next.isNotEmpty && Can.setStatus(next) ? next : '';
+}
 
 String _orderNextLabel(OrderModel o, String nextStatus) => switch (nextStatus) {
   'Confirmed'             => 'Confirm Order',
@@ -823,7 +827,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   Row(mainAxisSize: MainAxisSize.min, children: [
                     _sortToggleBtn(),
                     const SizedBox(width: 8),
-                    GestureDetector(
+                    if (Can.sell) GestureDetector(
                       onTap: () => _showQuickSaleDialog(context),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -838,7 +842,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    GestureDetector(
+                    if (Can.sell) GestureDetector(
                       onTap: () => _showNewOrderDialog(context),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1050,7 +1054,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             Row(mainAxisSize: MainAxisSize.min, children: [
               _sortToggleBtn(),
               const SizedBox(width: 8),
-              GestureDetector(
+              if (Can.sell) GestureDetector(
                 onTap: () => _showQuickSaleDialog(context),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1065,7 +1069,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 ),
               ),
               const SizedBox(width: 8),
-              GestureDetector(
+              if (Can.sell) GestureDetector(
                 onTap: () => _showNewOrderDialog(context),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -1350,7 +1354,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               const SizedBox(height: 10),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 _sortToggleBtn(),
-                GestureDetector(
+                if (Can.sell) GestureDetector(
                   onTap: () => _showQuickSaleDialog(context),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1364,7 +1368,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     ]),
                   ),
                 ),
-                GestureDetector(
+                if (Can.sell) GestureDetector(
                   onTap: () => _showNewOrderDialog(context),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1565,8 +1569,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final isComplete  = o.status == 'Delivered' || o.status == 'Picked Up' ||
                         o.status == 'Cancelled' || o.status == 'Completed';
     final canAdvance  = nextStatus.isNotEmpty && !isComplete;
-    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
-    final canCancel   = !isComplete;
+    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled' &&
+        Can.takePayment;
+    final canCancel   = !isComplete && Can.setStatus('Cancelled');
     final isPaid      = o.paymentStatus == 'Paid';
     final isDelivery  = o.type == 'Delivery';
 
@@ -1834,7 +1839,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   ),
                   const SizedBox(width: 8),
                 ],
-                Expanded(
+                if (Can.archive) Expanded(
                   child: _mobileDangerBtn(
                     label: 'Archive',
                     icon: Icons.archive_outlined,
@@ -2395,8 +2400,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
     final isComplete  = o.status == 'Delivered' || o.status == 'Picked Up' || o.status == 'Cancelled' || o.status == 'Completed';
     final canAdvance  = nextStatus.isNotEmpty && !isComplete;
-    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled';
-    final canCancel   = !isComplete;
+    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled' &&
+        Can.takePayment;
+    final canCancel   = !isComplete && Can.setStatus('Cancelled');
 
     return Row(mainAxisSize: MainAxisSize.min, children: [
       // Advance status
@@ -2706,6 +2712,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   void _confirmDelete(BuildContext context, OrderModel o) {
+    if (!Can.archive) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('${Can.roleName} cannot archive orders.')));
+      return;
+    }
     showArchiveDialog(context, type: 'order', id: o.id!, noun: 'order',
         label: '${o.displayId} · ${o.customerName} · ₱${o.amount.toStringAsFixed(0)}');
   }
@@ -3232,7 +3243,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                 ),
 
                 // Mark Paid / Mark Unpaid — visible regardless of delivery status
-                if (!isCancelled) ...[
+                if (!isCancelled && Can.takePayment) ...[
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,
@@ -3587,7 +3598,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                   _buildSmsSection(isCancelled),
                 ],
 
-                if (!isCancelled && !isDelivered)
+                if (!isCancelled && !isDelivered && Can.setStatus('Cancelled'))
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton(

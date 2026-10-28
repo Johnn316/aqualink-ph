@@ -14,7 +14,7 @@ import * as path from 'path';
 import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
-  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate,
+  orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate, type Firestore, type Query,
 } from 'firebase/firestore';
 import {
   admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -894,6 +894,20 @@ describe('m) Archive (recycle bin) + audit log', function () {
     assert.strictEqual(await errorCode(staff.call('archiveItem', { type: 'staff', id: 'e2e-staff2' })), 'permission-denied');
     assert.strictEqual(await errorCode(X.call('archiveItem', { type: 'order', id: 'x' })), 'permission-denied');
   });
+  it('staff roles: a Rider or Refiller cannot archive; a Cashier can', async () => {
+    await createUser('e2e-rider', 'staff', 'Rhea Rider');
+    await admin.doc('users/e2e-rider').update({ staffRole: 'Rider' });
+    await createUser('e2e-cashier', 'staff', 'Cass Cashier');
+    await admin.doc('users/e2e-cashier').update({ staffRole: 'Cashier' });
+    const rider = await clientFor('e2e-rider', 'Rhea Rider');
+    const cashier = await clientFor('e2e-cashier', 'Cass Cashier');
+    await admin.doc('gallons/m-g1').set({ gallonCode: 'GAL-MG1', customerId: 'e2e-x' });
+    const err = await errorOf(rider.call('archiveItem', { type: 'gallon', id: 'm-g1' }));
+    assert.strictEqual(err?.code, 'permission-denied');
+    assert.match(err!.message, /Rider cannot archive/);
+    await cashier.call('archiveItem', { type: 'gallon', id: 'm-g1' });
+    assert.strictEqual((await admin.doc('archive/gallons__m-g1').get()).exists, true);
+  });
   it('admin restores → same order back, balance back, audit entry', async () => {
     await adminC.call('restoreArchivedItem', { archiveId: aid() });
     const o = await data(`orders/${orderId}`);
@@ -1088,14 +1102,28 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
     }
     // Fresh signed-in client: long-lived Node gRPC streams from earlier
     // scenarios can be left in a bad state by the emulator.
-    const fresh = await clientFor('e2e-staff', 'Sam Staff');
-    const newOrders = await getDocsFromServer(query(collection(fresh.db, 'orders'),
+    // A server read can still fail transiently ("Failed to get documents from
+    // server") under the emulator's load; retry on a new client, max 3 times.
+    const fromServer = async (build: (db: Firestore) => Query) => {
+      for (let attempt = 1; ; attempt++) {
+        const c = await clientFor('e2e-staff', 'Sam Staff');
+        try {
+          return await getDocsFromServer(build(c.db));
+        } catch (e) {
+          if (attempt >= 3) throw e;
+          await sleep(1000);
+        } finally {
+          await terminate(c.db);
+        }
+      }
+    };
+    const newOrders = await fromServer((db) => query(collection(db, 'orders'),
       where('isHistorical', '==', false), where('status', '==', 'Pending'),
       orderBy('createdAt', 'desc'), limit(50)));
-    const newCustomers = await getDocsFromServer(query(collection(fresh.db, 'customers'),
+    const newCustomers = await fromServer((db) => query(collection(db, 'customers'),
       where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 3 * 86400_000))),
       orderBy('createdAt', 'desc'), limit(50)));
-    const inbox = await getDocsFromServer(query(collection(fresh.db, 'conversations'),
+    const inbox = await fromServer((db) => query(collection(db, 'conversations'),
       where('unreadByStaff', '==', true), limit(50)));
     metrics['listenerNewOrders'] = newOrders.size;
     metrics['listenerNewCustomers'] = newCustomers.size;

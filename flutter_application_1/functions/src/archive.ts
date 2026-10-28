@@ -29,7 +29,10 @@ const STAFF_MAY_ARCHIVE: ArchiveType[] = ['order', 'logbook', 'customer', 'gallo
 
 export const PURGE_AFTER_DAYS = 30;
 
-export interface Actor { uid: string; name: string; role: string }
+export interface Actor { uid: string; name: string; role: string; staffRole?: string }
+
+// Staff roles that may archive (see lib/core/models/staff_role.dart).
+const STAFF_ROLES_MAY_ARCHIVE = ['Staff (all)', 'Cashier'];
 
 export async function actorFor(db: Firestore, uid: string): Promise<Actor> {
   const u = (await db.collection('users').doc(uid).get()).data() ?? {};
@@ -38,7 +41,11 @@ export async function actorFor(db: Firestore, uid: string): Promise<Actor> {
     throw new HttpsError('permission-denied', 'Staff or admin access required.');
   }
   if (u['active'] === false) throw new HttpsError('permission-denied', 'This account is deactivated.');
-  return { uid, name: (u['name'] as string | undefined) ?? (u['email'] as string | undefined) ?? 'Staff', role };
+  return {
+    uid, role,
+    name: (u['name'] as string | undefined) ?? (u['email'] as string | undefined) ?? 'Staff',
+    staffRole: (u['staffRole'] as string | undefined) ?? 'Staff (all)',
+  };
 }
 
 export function requireAdmin(a: Actor) {
@@ -101,6 +108,9 @@ export async function archiveItemCore(db: Firestore, actor: Actor,
   }
   if (actor.role !== 'admin' && !STAFF_MAY_ARCHIVE.includes(type)) {
     throw new HttpsError('permission-denied', 'Only an admin can archive this.');
+  }
+  if (actor.role !== 'admin' && !STAFF_ROLES_MAY_ARCHIVE.includes(actor.staffRole ?? 'Staff (all)')) {
+    throw new HttpsError('permission-denied', `A ${actor.staffRole} cannot archive records.`);
   }
   if (type === 'staff' && req.id === actor.uid) {
     throw new HttpsError('failed-precondition', 'You cannot archive your own account.');

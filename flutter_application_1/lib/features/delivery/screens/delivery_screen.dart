@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
@@ -787,7 +788,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             // Primary action — driven by OrderFlow
             Builder(builder: (_) {
               final nextSt  = OrderFlow.nextStatus(o);
-              if (nextSt == null) return const SizedBox.shrink();
+              if (nextSt == null || !Can.setStatus(nextSt)) return const SizedBox.shrink();
               final isBusy  = _busyStatus.contains(o.id);
               final othersHandled = o.handledBy.isNotEmpty && o.handledBy != _currentUid;
 
@@ -927,7 +928,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             // Secondary row — Mark Paid / GCash QR + Receipt
             const SizedBox(height: 8),
             Row(children: [
-              if (!isPaid && o.paymentMethod != 'GCash') ...[
+              if (!isPaid && o.paymentMethod != 'GCash' && Can.takePayment) ...[
                 Expanded(child: _smallBtn(
                   label: 'Mark Paid',
                   icon: Icons.payments_outlined,
@@ -974,7 +975,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 )),
             ]),
             // Verify GCash for any unpaid order — customer may switch to GCash at door
-            if (!isPaid && !o.overpaid) ...[
+            if (!isPaid && !o.overpaid && Can.takePayment) ...[
               const SizedBox(height: 8),
               _smallBtn(
                 label: 'Verify GCash',

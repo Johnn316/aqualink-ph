@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_application_1/core/services/audit_service.dart';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -76,6 +77,55 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       await batch.commit();
     } catch (e) {
       _snack('Failed to change role: ${friendlyError(e)}', AppColors.danger);
+    } finally {
+      if (mounted) setState(() => _busyUids.remove(uid));
+    }
+  }
+
+  /// Staff role (Cashier / Rider / Refiller / Staff (all)): limits screens
+  /// and actions; firestore.rules enforces the key boundaries.
+  Future<void> _setStaffRole(String uid, String name, String current) async {
+    var picked = current;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Staff role · $name',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: RadioGroup<String>(
+            groupValue: picked,
+            onChanged: (v) => setS(() => picked = v!),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final r in StaffRole.values)
+                RadioListTile<String>(
+                  value: r,
+                  title: Text(r, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: Text(StaffRole.describe(r), style: const TextStyle(fontSize: 12)),
+                ),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      )),
+    );
+    if (ok != true || picked == current) return;
+    setState(() => _busyUids.add(uid));
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'staffRole': picked});
+      AuditService.addTo(batch, AuditService.entry(
+          action: 'role_change', targetType: 'staff', targetId: uid, targetLabel: name,
+          summary: 'Changed $name\'s staff role from $current to $picked',
+          before: 'staffRole: $current', after: 'staffRole: $picked'));
+      await batch.commit();
+      _snack('$name is now $picked. They see the change at their next sign-in.', AppColors.accent2);
+    } catch (e) {
+      _snack('Failed to change staff role: ${friendlyError(e)}', AppColors.danger);
     } finally {
       if (mounted) setState(() => _busyUids.remove(uid));
     }
@@ -490,7 +540,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         // Role chip (12 %)
         Expanded(
           flex: 12,
-          child: _roleBadge(role),
+          child: _roleBadge(role, d['staffRole'] as String?),
         ),
         // Status chip (12 %)
         Expanded(
@@ -514,6 +564,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         strokeWidth: 2, color: AppColors.accent))
                 : _actionsMenu(
                     uid: uid, name: name, role: role,
+                    staffRole: d['staffRole'] as String?,
                     active: active, isSelf: isSelf,
                     isOnlyActiveAdmin: isOnlyActiveAdmin),
           ),
@@ -594,7 +645,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                     ],
                     const SizedBox(height: 8),
                     Row(children: [
-                      _roleBadge(role),
+                      _roleBadge(role, d['staffRole'] as String?),
                       const SizedBox(width: 6),
                       _statusBadge(active),
                     ]),
@@ -611,6 +662,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                     )
                   : _actionsMenu(
                       uid: doc.id, name: name, role: role,
+                      staffRole: d['staffRole'] as String?,
                       active: active, isSelf: isSelf,
                       isOnlyActiveAdmin: isOnlyActiveAdmin),
             ],
@@ -626,6 +678,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     required String uid,
     required String name,
     required String role,
+    String? staffRole,
     required bool   active,
     required bool   isSelf,
     required bool   isOnlyActiveAdmin,
@@ -643,6 +696,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       ),
       onSelected: (val) {
         if (val == 'role')   _changeRole(uid, role);
+        if (val == 'staffRole') _setStaffRole(uid, name, StaffRole.of(staffRole));
         if (val == 'toggle') _setActive(uid, name, !active);
         if (val == 'archive') {
           showArchiveDialog(context, type: 'staff', id: uid, noun: 'staff account',
@@ -650,6 +704,15 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
         }
       },
       itemBuilder: (_) => [
+        if (role == 'staff')
+          PopupMenuItem<String>(
+            value: 'staffRole',
+            child: Row(children: [
+              Icon(Icons.assignment_ind_outlined, size: 14, color: AppColors.accent),
+              const SizedBox(width: 8),
+              Text('Set staff role', style: TextStyle(fontSize: 12, color: AppColors.accent)),
+            ]),
+          ),
         PopupMenuItem<String>(
           value: canChangeRole ? 'role' : null,
           enabled: canChangeRole,
@@ -706,9 +769,10 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
 
   // ── Chip / badge helpers ───────────────────────────────────────────────────
 
-  Widget _roleBadge(String role) {
+  Widget _roleBadge(String role, [String? staffRole]) {
     // Admin = accent (blue/teal); Staff = text2 (neutral slate) — distinct from green status chip
     final color = role == 'admin' ? AppColors.accent : AppColors.text2;
+    final label = role == 'staff' ? StaffRole.of(staffRole) : _cap(role);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -717,7 +781,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
           border: Border.all(color: color.withValues(alpha: 0.4)),
           borderRadius: BorderRadius.circular(20),
         ),
-        child: Text(_cap(role),
+        child: Text(label,
             style: TextStyle(
                 fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       ),
