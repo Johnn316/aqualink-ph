@@ -227,6 +227,66 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _loadBannerState();
     _listenName();
     _listenCustomer();
+    _maybeShowWelcome();
+  }
+
+  void _maybeShowWelcome() {
+    try {
+      if (web.window.localStorage.getItem(_kWelcomeSeenKey) != null) return;
+    } catch (_) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try { web.window.localStorage.setItem(_kWelcomeSeenKey, '1'); } catch (_) {}
+      showDialog(
+        context: context,
+        barrierDismissible: true,
+        builder: (dlgCtx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          contentPadding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 64, height: 64,
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.water_drop_rounded, size: 32, color: AppColors.accent),
+            ),
+            const SizedBox(height: 16),
+            Text('Welcome to AquaLink PH!',
+                style: AppTextStyles.heading1.copyWith(
+                    fontSize: 18, color: AppColors.text),
+                textAlign: TextAlign.center),
+            const SizedBox(height: 10),
+            Text(
+              'Fresh water refills, delivered right to your door. '
+              'Place an order, track your gallon, and earn reward stamps with every refill.',
+              textAlign: TextAlign.center,
+              style: AppTextStyles.bodySmall.copyWith(height: 1.5),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: () => Navigator.pop(dlgCtx),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.accent,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(0, 44),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
+                child: const Text('Get Started',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ]),
+        ),
+      );
+    });
   }
 
   @override
@@ -283,6 +343,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   static const _kBannerDismissKey = 'aq_addr_banner_dismissed';
+  static const _kWelcomeSeenKey   = 'aq_welcome_seen';
 
   void _loadBannerState() {
     try {
@@ -689,6 +750,46 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                         color: AppColors.muted)),
                               ],
                             )),
+                          ]),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
+                    );
+                  },
+                ),
+
+                // ── FAQ ───────────────────────────────────────────────
+                StreamBuilder<DocumentSnapshot>(
+                  stream: FirestoreService.streamFaq(),
+                  builder: (ctx, snap) {
+                    if (!snap.hasData) return const SizedBox.shrink();
+                    final data = snap.data!.data() as Map<String, dynamic>? ?? {};
+                    final rawItems = data['items'] as List<dynamic>? ?? [];
+                    final items = rawItems
+                        .whereType<Map>()
+                        .where((m) =>
+                            (m['q'] as String? ?? '').trim().isNotEmpty &&
+                            (m['a'] as String? ?? '').trim().isNotEmpty)
+                        .toList();
+                    if (items.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _sectionLabel('FAQ'),
+                        const SizedBox(height: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Column(children: [
+                            for (int i = 0; i < items.length; i++)
+                              _FaqItem(
+                                question: (items[i]['q'] as String? ?? '').trim(),
+                                answer: (items[i]['a'] as String? ?? '').trim(),
+                                isLast: i == items.length - 1,
+                              ),
                           ]),
                         ),
                         const SizedBox(height: 20),
@@ -1139,4 +1240,51 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           fontWeight: open ? FontWeight.w600 : FontWeight.normal)),
     ],
   );
+}
+
+class _FaqItem extends StatefulWidget {
+  final String question;
+  final String answer;
+  final bool isLast;
+  const _FaqItem({required this.question, required this.answer, required this.isLast});
+  @override
+  State<_FaqItem> createState() => _FaqItemState();
+}
+
+class _FaqItemState extends State<_FaqItem> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      InkWell(
+        onTap: () => setState(() => _expanded = !_expanded),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(11),
+          topRight: const Radius.circular(11),
+          bottomLeft: Radius.circular(widget.isLast && !_expanded ? 11 : 0),
+          bottomRight: Radius.circular(widget.isLast && !_expanded ? 11 : 0),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            Expanded(child: Text(widget.question,
+                style: AppTextStyles.bodySmall.copyWith(
+                    color: AppColors.text, fontWeight: FontWeight.w600))),
+            Icon(_expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                size: 18, color: AppColors.muted),
+          ]),
+        ),
+      ),
+      if (_expanded) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+          child: Text(widget.answer,
+              style: AppTextStyles.bodySmall.copyWith(height: 1.5)),
+        ),
+      ],
+      if (!widget.isLast)
+        Divider(height: 1, color: AppColors.border),
+    ]);
+  }
 }

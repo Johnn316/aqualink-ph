@@ -24,6 +24,7 @@ import 'package:flutter_application_1/features/admin/screens/audit_log_screen.da
 import 'package:flutter_application_1/features/admin/screens/admin_manage_staff_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_password_resets_screen.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_payment_settings_screen.dart';
+import 'package:flutter_application_1/features/admin/screens/admin_faq_screen.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
@@ -173,6 +174,8 @@ class _MainLayoutState extends State<MainLayout> {
         () => const AdminPasswordResetsScreen()),
       (const _NavItem(id: 'payments', icon: Icons.payment_outlined, label: 'Payment Settings', system: true),
         () => const AdminPaymentSettingsScreen()),
+      (const _NavItem(id: 'faq', icon: Icons.help_outline_rounded, label: 'FAQ', system: true),
+        () => const AdminFaqScreen()),
     ];
     final visible = all.where((e) => can(e.$1.id)).toList();
     _navItems = [for (final e in visible) e.$1];

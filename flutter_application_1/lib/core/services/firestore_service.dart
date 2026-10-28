@@ -1174,6 +1174,17 @@ class FirestoreService {
     return null;
   }
 
+  // ── FAQ ────────────────────────────────────────────────────────────────────
+
+  /// Live stream of the config/faq document.
+  static Stream<DocumentSnapshot> streamFaq() =>
+      _db.doc('config/faq').snapshots();
+
+  /// Saves FAQ items (admin only). Each item: {q: string, a: string}.
+  static Future<void> saveFaq(List<Map<String, String>> items) =>
+      setConfigAudited('config/faq', {'items': items},
+          action: 'update', what: 'FAQ');
+
   // ── SMS ────────────────────────────────────────────────────────────────────
 
   /// Live stream of the config/sms document — used to gate SMS UI everywhere.

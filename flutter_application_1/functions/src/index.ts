@@ -79,6 +79,40 @@ export const onOrderStatusWrite = onDocumentUpdated(
   },
 );
 
+// ── Auto trigger: welcome message on new customer ────────────────────────────
+export const onCustomerCreated = onDocumentCreated(
+  { document: 'customers/{customerId}', timeoutSeconds: 30 },
+  async (event) => {
+    const customerId = event.params['customerId'];
+    const data = event.data?.data() as Record<string, unknown> | undefined;
+    if (!data) return;
+    const name      = ((data['fullName'] as string | undefined) ?? '').trim();
+    const firstName = name.split(' ')[0] || 'there';
+    const db        = getFirestore();
+    const convoRef  = db.collection('conversations').doc(customerId);
+    const msgRef    = convoRef.collection('messages').doc();
+    const text = `Hi ${firstName}! 👋 Welcome to AquaLink PH. Place your first refill order and we'll deliver fresh water right to your door. Have questions? Just message us here anytime!`;
+    const batch = db.batch();
+    batch.set(msgRef, {
+      text,
+      senderId:   'system',
+      senderRole: 'staff',
+      senderName: 'AquaLink PH',
+      at:         FieldValue.serverTimestamp(),
+      read:       false,
+    });
+    batch.set(convoRef, {
+      customerId,
+      customerName:     name || 'Customer',
+      lastMessage:      text,
+      lastMessageAt:    FieldValue.serverTimestamp(),
+      unreadByCustomer: true,
+    }, { merge: true });
+    await batch.commit();
+    logger.info('onCustomerCreated: welcome message sent', { customerId });
+  },
+);
+
 // ── Auto trigger: award stamps on completed + paid order ──────────────────────
 // 1 stamp per gallon for Refill and New Gallon orders only. Idempotent via
 // stampsAwarded field. Reward redemption orders earn 0 stamps.
