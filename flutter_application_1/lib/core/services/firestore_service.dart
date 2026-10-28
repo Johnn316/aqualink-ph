@@ -1,4 +1,5 @@
 ﻿import 'dart:async';
+import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -1039,6 +1040,26 @@ class FirestoreService {
   /// Deducts [quantity] from a specific inventory item matched by its [name] field.
   /// Moves stock from [available] to [outInUse] (for containers given to customers).
   /// Throws if there is not enough available stock.
+  /// Retries an inventory transaction that lost a race. When two buyers
+  /// commit at once, the loser's write is checked against the stock the
+  /// winner just reduced, so the inventory rule rejects it with
+  /// permission-denied (found by the e2e concurrency test) and the SDK does
+  /// not retry that code. Re-running re-reads the current stock: it then
+  /// either succeeds or fails with the real "Not enough … in stock" message.
+  static Future<T> _retryInventoryRace<T>(Future<T> Function() run) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await run();
+      } catch (e) {
+        final err = unwrapError(e);
+        final contention = err is FirebaseException && err.code == 'permission-denied';
+        if (!contention || attempt >= 5) rethrow;
+        await Future<void>.delayed(Duration(
+            milliseconds: 100 * attempt + Random().nextInt(150)));
+      }
+    }
+  }
+
   static Future<void> deductInventoryByName(String name, int quantity) async {
     final snap = await inventory
         .where('name', isEqualTo: name)
@@ -1047,7 +1068,7 @@ class FirestoreService {
     if (snap.docs.isEmpty) return; // item not seeded yet — skip
 
     final ref = inventory.doc(snap.docs.first.id);
-    await _db.runTransaction((tx) async {
+    await _retryInventoryRace(() => _db.runTransaction((tx) async {
       final doc       = await tx.get(ref);
       final data      = doc.data() as Map<String, dynamic>;
       final available = (data['available'] as int? ?? 0);
@@ -1061,7 +1082,7 @@ class FirestoreService {
         'outInUse':  outInUse  + quantity,
         'updatedAt': FieldValue.serverTimestamp(),
       });
-    });
+    }));
   }
 
   /// Atomically deducts [quantity] from inventory AND creates an order in a
@@ -1083,7 +1104,7 @@ class FirestoreService {
     }
     final inventoryRef = inventory.doc(snap.docs.first.id);
     final orderRef     = orders.doc(); // pre-generate ID so we can use tx.set
-    await _db.runTransaction((tx) async {
+    await _retryInventoryRace(() => _db.runTransaction((tx) async {
       final invDoc  = await tx.get(inventoryRef);
       final invData = invDoc.data() as Map<String, dynamic>;
       final available = invData['available'] as int? ?? 0;
@@ -1103,7 +1124,7 @@ class FirestoreService {
         'isHistorical': false,
         'createdAt':    FieldValue.serverTimestamp(),
       });
-    });
+    }));
     return orderRef;
   }
 

@@ -1,0 +1,710 @@
+/**
+ * End-to-end system verification on the Firebase emulators
+ * (Auth + Firestore + Functions). Run with:  npm run test:e2e
+ *
+ * Every scenario drives the system the way the app does — signed-in users,
+ * the app's exact Firestore writes (rules enforced) and the real callables —
+ * then waits for the Cloud Function triggers to settle and asserts the final
+ * Firestore state. SMS runs in dry-run mode (FUNCTIONS_EMULATOR), so UniSMS
+ * is never called. Results are also written to test/e2e/last-run.json.
+ */
+import * as assert from 'assert';
+import * as fs from 'fs';
+import * as path from 'path';
+import { describe, it, before, after } from 'mocha';
+import {
+  doc, getDoc, getDocs, addDoc, updateDoc, setDoc, collection, query, where,
+  orderBy, limit, serverTimestamp, Timestamp,
+} from 'firebase/firestore';
+import {
+  admin, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
+  type Client, StaleOrderError,
+  appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
+  appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
+  appAutoRegisterGallons, appQuickSale,
+} from './e2e/harness';
+
+// ── Run results (fed into docs/system-test-report.md) ──────────────────────
+const results: Record<string, unknown> = { startedAt: new Date().toISOString() };
+const metrics: Record<string, number | string> = {};
+after(() => {
+  results['metrics'] = metrics;
+  results['finishedAt'] = new Date().toISOString();
+  fs.writeFileSync(path.join(__dirname, 'e2e', 'last-run.json'), JSON.stringify(results, null, 2));
+});
+
+const INV = 'inventory/inv-5gal';
+const H   = 'hh-albino';
+const S   = 'hh-solo-c';
+
+let staff: Client, staff2: Client, adminC: Client;
+let A: Client, B: Client, C: Client, D: Client;
+
+async function invAvailable(): Promise<number> {
+  return (await data(INV))['available'] as number;
+}
+async function stamps(uid: string): Promise<number> {
+  return ((await data(`customers/${uid}`))['stamps'] as number) ?? 0;
+}
+async function balances(pathStr: string): Promise<[number, number]> {
+  const d = await data(pathStr);
+  return [(d['unpaidCount'] as number) ?? 0, (d['unpaidBalance'] as number) ?? 0];
+}
+async function gallon(id: string) { return data(`gallons/${id}`); }
+
+before(async function () {
+  this.timeout(120_000);
+  // Config
+  await admin.doc('config/pricing').set({
+    refillPrice: 35, halfRefillPrice: 20, newGallonPrice: 250,
+    largeBottlePrice: 17, smallBottlePrice: 12,
+  });
+  await admin.doc('config/rewards').set({
+    smallBottle500ml: 15, largeBottle1L: 25, halfRefill: 30, refill: 50, newGallon: 350,
+  });
+  await admin.doc('config/credit').set({ enabled: false, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+  await admin.doc('config/sms').set({ enabled: true, demoMode: true, events: {}, senderId: 'Unisoft' });
+  await admin.doc(INV).set({ name: '5-Gallon Container', total: 200, available: 100, outInUse: 0, damaged: 0 });
+
+  // Users
+  await createUser('e2e-admin', 'admin', 'Ada Admin');
+  await createUser('e2e-staff', 'staff', 'Sam Staff');
+  await createUser('e2e-staff2', 'staff', 'Sue Staff');
+  await createUser('e2e-a', 'customer', 'John Mark Albino', { householdId: H, householdRole: 'owner' });
+  await createUser('e2e-b', 'customer', 'Kenzo Austria',    { householdId: H, householdRole: 'member' });
+  await createUser('e2e-c', 'customer', 'Carla Solo',       { householdId: S, householdRole: 'owner' });
+  await createUser('e2e-d', 'customer', 'Dina Dela Cruz');
+  await admin.doc(`households/${H}`).set({
+    name: 'Albino House', ownerUid: 'e2e-a', memberUids: ['e2e-a', 'e2e-b'],
+    members: {
+      'e2e-a': { name: 'John Mark Albino', role: 'owner',  joinedAt: ATs.now() },
+      'e2e-b': { name: 'Kenzo Austria',    role: 'member', joinedAt: ATs.now() },
+    },
+    address: '1 Test St', unpaidCount: 0, unpaidBalance: 0, createdAt: ATs.now(),
+  });
+  await admin.doc(`households/${S}`).set({
+    name: 'Carla Home', ownerUid: 'e2e-c', memberUids: ['e2e-c'],
+    members: { 'e2e-c': { name: 'Carla Solo', role: 'owner', joinedAt: ATs.now() } },
+    unpaidCount: 0, unpaidBalance: 0, createdAt: ATs.now(),
+  });
+  // Gallons
+  const g = (id: string, code: string, uid: string, hid?: string) => admin.doc(`gallons/${id}`).set({
+    gallonCode: code, qrCode: `AQUALINK:${code}:${uid}`, customerId: uid, customerName: uid,
+    status: 'In Use', fillCount: 1, condition: 'Good', ...(hid ? { householdId: hid } : {}),
+    createdAt: ATs.now(),
+  });
+  await g('g-a1', 'GAL-AAA001-01', 'e2e-a', H);
+  await g('g-a2', 'GAL-AAA001-02', 'e2e-a', H);
+  await g('g-d1', 'GAL-DDD001-01', 'e2e-d');
+  await g('g-d2', 'GAL-DDD001-02', 'e2e-d');
+
+  [adminC, staff, staff2, A, B, C, D] = await Promise.all([
+    clientFor('e2e-admin', 'Ada Admin'), clientFor('e2e-staff', 'Sam Staff'),
+    clientFor('e2e-staff2', 'Sue Staff'),
+    clientFor('e2e-a', 'John Mark Albino'), clientFor('e2e-b', 'Kenzo Austria'),
+    clientFor('e2e-c', 'Carla Solo'), clientFor('e2e-d', 'Dina Dela Cruz'),
+  ]);
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('a) New Gallon delivery qty 3', function () {
+  this.timeout(120_000);
+  it('deducts inventory, advances, pays cash, stamps +3 exactly once, balances 0', async () => {
+    const inv0 = await invAvailable();
+    const st0  = await stamps('e2e-d');
+    const id = await appPlaceNewGallon(D, { qty: 3 });
+    assert.strictEqual(await invAvailable(), inv0 - 3, 'inventory −3 at placement');
+
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'Cash');
+    await appAutoRegisterGallons(staff, id, 'e2e-d', 'Dina Dela Cruz', 3);
+
+    await waitFor('stamps +3', async () => (await stamps('e2e-d')) === st0 + 3);
+    // Re-fire the stamp trigger with an unrelated staff write — must not award again.
+    await updateDoc(doc(staff.db, 'orders', id), { notes: 'gate code 1234', updatedAt: serverTimestamp() });
+    await settle(() => stamps('e2e-d'));
+    assert.strictEqual(await stamps('e2e-d'), st0 + 3, 'stamps awarded exactly once');
+
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['status'], 'Delivered');
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['stampsAwarded'], true);
+    assert.deepStrictEqual(await balances('customers/e2e-d'), [0, 0]);
+    assert.strictEqual(await invAvailable(), inv0 - 3, 'delivery does not touch inventory again');
+    const reg = await admin.collection('gallons').where('registeredFrom', '==', id).get();
+    assert.strictEqual(reg.size, 3, '3 gallons registered for the customer');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('b) Refill via placeRefillOrder with 2 gallons', function () {
+  this.timeout(120_000);
+  it('locks gallons, tracks location through statuses, releases at Delivered', async () => {
+    const id = await appPlaceRefill(A, ['g-a1', 'g-a2'], 'b-refill-0001');
+    const o = await data(`orders/${id}`);
+    assert.deepStrictEqual(o['gallonIds'], ['g-a1', 'g-a2']);
+    assert.deepStrictEqual(o['gallonCodes'], ['GAL-AAA001-01', 'GAL-AAA001-02'], 'real codes');
+    assert.strictEqual(o['quantity'], 2);
+    assert.strictEqual(o['amount'], 70);
+    assert.strictEqual(o['householdId'], H);
+
+    const loc = async (want: string) => waitFor(`location ${want}`, async () => {
+      const [g1, g2] = await Promise.all([gallon('g-a1'), gallon('g-a2')]);
+      return g1['activeOrderId'] === id && g2['activeOrderId'] === id &&
+        g1['location'] === want && g2['location'] === want;
+    });
+    await loc('With customer');
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'On the Way to Pick Up', 'Confirmed');
+    await loc('With customer');
+    await appStatusTx(staff, id, 'Gallons Collected', 'On the Way to Pick Up');
+    await appGallonsAtStation(staff, ['g-a1', 'g-a2']);
+    await loc('At station · Refilling');
+    await appStatusTx(staff, id, 'Refilling', 'Gallons Collected');
+    await loc('At station · Refilling');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await loc('Out for delivery');
+    await appDeliverAndPay(staff, id, 'Delivered', 'In Transit');
+    await appRefillGallons(staff, ['g-a1', 'g-a2']);
+    await waitFor('released', async () => {
+      const [g1, g2] = await Promise.all([gallon('g-a1'), gallon('g-a2')]);
+      return !g1['activeOrderId'] && !g2['activeOrderId'] &&
+        g1['location'] === 'With customer' && g2['location'] === 'With customer';
+    });
+    assert.strictEqual((await gallon('g-a1'))['fillCount'], 2);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('c) Refill lock + idempotency', function () {
+  this.timeout(120_000);
+  let firstD1 = '';
+  it('a gallon already in an order → failed-precondition', async () => {
+    firstD1 = await appPlaceRefill(D, ['g-d1'], 'c-first-0001');
+    const err = await errorOf(appPlaceRefill(D, ['g-d1'], 'c-second-0001'));
+    assert.strictEqual(err?.code, 'failed-precondition');
+    assert.match(err!.message, /GAL-DDD001-01 is already in order ORD-/);
+  });
+  it('5 simultaneous calls for one gallon → exactly 1 order', async () => {
+    const calls = Array.from({ length: 5 }, (_, i) => appPlaceRefill(D, ['g-d2'], `c-race-000${i}`));
+    const res = await Promise.allSettled(calls);
+    const ok = res.filter((r) => r.status === 'fulfilled').length;
+    assert.strictEqual(ok, 1, 'exactly one succeeds');
+    const orders = await admin.collection('orders').where('gallonIds', 'array-contains', 'g-d2').get();
+    assert.strictEqual(orders.size, 1);
+    metrics['refillRaceSucceeded'] = ok;
+  });
+  it('same clientRequestId twice → 1 order', async () => {
+    // free g-d2 first (cancel the race winner)
+    const won = (await admin.collection('orders').where('gallonIds', 'array-contains', 'g-d2').get()).docs[0];
+    await appCustomerCancel(D, won.id);
+    await waitFor('g-d2 released', async () => !(await gallon('g-d2'))['activeOrderId']);
+    const a = await appPlaceRefill(D, ['g-d2'], 'c-same-req-01');
+    const b = await appPlaceRefill(D, ['g-d2'], 'c-same-req-01');
+    assert.strictEqual(a, b);
+    const n = (await admin.collection('orders').where('clientRequestId', '==', 'c-same-req-01').get()).size;
+    assert.strictEqual(n, 1);
+  });
+  it('a customer cannot create a Refill order directly (rules)', async () => {
+    const code = await errorCode(addDoc(collection(D.db, 'orders'), {
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz', customerContact: '+639171234567',
+      address: '1 Test St', quantity: 1, amount: 35, orderCategory: 'Refill', type: 'Delivery',
+      paymentMethod: 'Cash', paymentStatus: 'Unpaid', status: 'Pending', notes: '',
+      gallonIds: ['g-d1'], isHistorical: false, createdAt: serverTimestamp(),
+    }));
+    assert.strictEqual(code, 'permission-denied');
+  });
+  after(() => { results['c.firstD1'] = firstD1; });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('d) Customer cancel restores inventory / releases gallons', function () {
+  this.timeout(120_000);
+  it('cancel Pending New Gallon qty 2 → inventory +2 exactly once', async () => {
+    const inv0 = await invAvailable();
+    const id = await appPlaceNewGallon(D, { qty: 2 });
+    assert.strictEqual(await invAvailable(), inv0 - 2);
+    await appCustomerCancel(D, id, 'Ordered by mistake');
+    await waitFor('inventory restored', async () => (await invAvailable()) === inv0);
+    await waitFor('flag', async () => (await data(`orders/${id}`))['inventoryRestored'] === true);
+    // Re-trigger: flip back to Pending and Cancelled again (flag already set).
+    await admin.doc(`orders/${id}`).update({ status: 'Pending' });
+    await admin.doc(`orders/${id}`).update({ status: 'Cancelled' });
+    await settle(invAvailable);
+    assert.strictEqual(await invAvailable(), inv0, 'still +2, not +4');
+    assert.strictEqual((await data(`orders/${id}`))['status'], 'Cancelled');
+  });
+  it('cancel Pending Refill → gallon released', async () => {
+    const id = results['c.firstD1'] as string;
+    assert.ok(id);
+    assert.strictEqual((await gallon('g-d1'))['activeOrderId'], id);
+    await appCustomerCancel(D, id);
+    await waitFor('g-d1 released', async () => !(await gallon('g-d1'))['activeOrderId']);
+  });
+  it('cancelling the same-request refill releases g-d2 too', async () => {
+    const o = (await admin.collection('orders').where('clientRequestId', '==', 'c-same-req-01').get()).docs[0];
+    await appCustomerCancel(D, o.id);
+    await waitFor('g-d2 released', async () => !(await gallon('g-d2'))['activeOrderId']);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('e) Pay later, debt, credit limit, collect, recompute', function () {
+  this.timeout(180_000);
+  let dOrder = '';
+  let bOrder = '';
+  it('Delivered + Unpaid → customer and household balances', async () => {
+    dOrder = await appPlaceNewGallon(D, { qty: 1 });
+    bOrder = await appPlaceNewGallon(B, { qty: 1, householdId: H });
+    for (const id of [dOrder, bOrder]) {
+      await appStatusTx(staff, id, 'Confirmed', 'Pending');
+      await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+      await appStatusTx(staff, id, 'In Transit', 'Refilling');
+      await appDeliverPayLater(staff, id, 'Delivered', 'In Transit');
+    }
+    await waitFor('D debt', async () => {
+      const [c, b] = await balances('customers/e2e-d'); return c === 1 && b === 250;
+    });
+    await waitFor('B + household debt', async () => {
+      const [c, b] = await balances('customers/e2e-b');
+      const [hc, hb] = await balances(`households/${H}`);
+      return c === 1 && b === 250 && hc === 1 && hb === 250;
+    });
+  });
+  it('Pending / In Transit cash orders are NOT debt', async () => {
+    const id = await appPlaceNewGallon(A, { qty: 1, householdId: H });
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await settle(() => balances(`households/${H}`));
+    assert.deepStrictEqual(await balances('customers/e2e-a'), [0, 0]);
+    assert.deepStrictEqual(await balances(`households/${H}`), [1, 250]);
+    results['e.aInTransit'] = id;
+  });
+  it('credit limit blocks only when enabled', async () => {
+    await admin.doc('config/credit').set({ enabled: true, maxUnpaidOrders: 1, maxUnpaidAmount: 5000 });
+    assert.strictEqual(await errorCode(appPlaceNewGallon(D, { qty: 1 })), 'permission-denied',
+      'rules deny New Gallon at the limit');
+    const err = await errorOf(appPlaceRefill(D, ['g-d1'], 'e-credit-0001'));
+    assert.strictEqual(err?.code, 'failed-precondition', 'callable denies refill at the limit');
+    assert.match(err!.message, /unpaid/);
+
+    await admin.doc('config/credit').set({ enabled: false, maxUnpaidOrders: 1, maxUnpaidAmount: 5000 });
+    const ok1 = await appPlaceNewGallon(D, { qty: 1 });
+    await appCustomerCancel(D, ok1);
+    await admin.doc('config/credit').delete();
+    const ok2 = await appPlaceNewGallon(D, { qty: 1 });
+    await appCustomerCancel(D, ok2);
+    await admin.doc('config/credit').set({ enabled: false, maxUnpaidOrders: 2, maxUnpaidAmount: 500 });
+  });
+  it('staff collects → Paid, collectedLater, stamps then, balances 0', async () => {
+    const st0 = await stamps('e2e-d');
+    await appCollectPayment(staff, [dOrder], 'Cash');
+    await waitFor('D balance 0', async () => {
+      const [c, b] = await balances('customers/e2e-d'); return c === 0 && b === 0;
+    });
+    await waitFor('stamps on collect', async () => (await stamps('e2e-d')) === st0 + 1);
+    const o = await data(`orders/${dOrder}`);
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['collectedLater'], true);
+    assert.ok(o['paidAt']);
+  });
+  it('logbook (isHistorical) unpaid orders are excluded from balances', async () => {
+    await addDoc(collection(adminC.db, 'orders'), {
+      customerName: 'Paper Record', customerContact: '', address: 'Logbook', quantity: 2,
+      amount: 70, orderCategory: 'Refill', type: 'Delivery', paymentMethod: 'Cash',
+      paymentStatus: 'Unpaid', status: 'Delivered', notes: '', customerId: '',
+      isHistorical: true, updatedAt: serverTimestamp(),
+      createdAt: Timestamp.fromDate(new Date(Date.now() - 40 * 86400_000)),
+    });
+    // Older data shape: a historical order that carries a customerId.
+    await admin.collection('orders').add({
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz', amount: 500, quantity: 2,
+      orderCategory: 'Refill', type: 'Delivery', paymentMethod: 'Cash', paymentStatus: 'Unpaid',
+      status: 'Delivered', isHistorical: true,
+      createdAt: ATs.fromDate(new Date(Date.now() - 60 * 86400_000)),
+    });
+    await settle(() => balances('customers/e2e-d'));
+    assert.deepStrictEqual(await balances('customers/e2e-d'), [0, 0]);
+  });
+  it('editing a paid logbook record never awards stamps', async () => {
+    const st0 = await stamps('e2e-d');
+    const ref = await admin.collection('orders').add({
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz', amount: 105, quantity: 3,
+      orderCategory: 'Refill', type: 'Delivery', paymentMethod: 'Cash', paymentStatus: 'Paid',
+      status: 'Delivered', isHistorical: true, createdAt: ATs.now(),
+    });
+    await ref.update({ notes: 'edited in logbook' });
+    await settle(() => stamps('e2e-d'));
+    assert.strictEqual(await stamps('e2e-d'), st0);
+    assert.notStrictEqual((await ref.get()).data()?.['stampsAwarded'], true);
+  });
+  it('recomputeAllBalances dry run equals the stored values', async () => {
+    const r = await adminC.call<{ customersChanged: number; householdsChanged: number;
+      historicalUnpaid: number; dryRun: boolean }>('recomputeAllBalances', { dryRun: true });
+    assert.strictEqual(r.dryRun, true);
+    assert.strictEqual(r.customersChanged, 0, JSON.stringify(r));
+    assert.strictEqual(r.householdsChanged, 0, JSON.stringify(r));
+    assert.ok(r.historicalUnpaid >= 2);
+    metrics['recomputeDryRunCustomersChanged'] = r.customersChanged;
+    metrics['recomputeDryRunHouseholdsChanged'] = r.householdsChanged;
+    results['e.bOrder'] = bOrder;
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('f) Walk-in Quick Sale', function () {
+  this.timeout(60_000);
+  it('is Completed + Paid, earns no stamps and creates no debt', async () => {
+    const id = await appQuickSale(staff, 70, 2);
+    await settle(() => data(`orders/${id}`));
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['status'], 'Completed');
+    assert.strictEqual(o['paymentStatus'], 'Paid');
+    assert.strictEqual(o['customerId'], '');
+    assert.notStrictEqual(o['stampsAwarded'], true);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('g) Households end to end', function () {
+  this.timeout(180_000);
+  let h1: Client, h2: Client, h3: Client, h4: Client;
+  let hid = '', soloHid = '', token = '', soloToken = '';
+  before(async () => {
+    await createUser('e2e-h1', 'customer', 'Hana Owner');
+    await createUser('e2e-h2', 'customer', 'Hugo Solo');
+    await createUser('e2e-h3', 'customer', 'Hera Declined');
+    await createUser('e2e-h4', 'customer', 'Hans Member');
+    [h1, h2, h3, h4] = await Promise.all([
+      clientFor('e2e-h1', 'Hana Owner'), clientFor('e2e-h2', 'Hugo Solo'),
+      clientFor('e2e-h3', 'Hera Declined'), clientFor('e2e-h4', 'Hans Member'),
+    ]);
+  });
+  it('create + invite; only the owner can invite', async () => {
+    hid = (await h1.call<{ householdId: string }>('createHousehold', { name: 'Owner House' })).householdId;
+    token = (await h1.call<{ token: string }>('createInvite')).token;
+    assert.ok(hid && token);
+    soloHid = (await h2.call<{ householdId: string }>('createHousehold', { name: 'Hugo Home' })).householdId;
+    soloToken = (await h2.call<{ token: string }>('createInvite')).token;
+  });
+  it('solo owner requestJoin → confirm → request saved with leavingHouseholdId', async () => {
+    const e = await errorOf(h2.call('requestJoin', { token, name: 'Hugo Solo', contact: '+639171234567' }));
+    assert.strictEqual(e?.code, 'failed-precondition');
+    await h2.call('requestJoin', { token, name: 'Hugo Solo', contact: '+639171234567', leaveCurrent: true });
+    const req = await data(`households/${hid}/requests/e2e-h2`);
+    assert.strictEqual(req['status'], 'pending');
+    assert.strictEqual(req['leavingHouseholdId'], soloHid);
+    assert.strictEqual((await data('customers/e2e-h2'))['joinRequest']['status'], 'pending');
+    // Requester can read their own request doc; cannot list requests.
+    assert.ok((await getDoc(doc(h2.db, 'households', hid, 'requests', 'e2e-h2'))).exists());
+    assert.strictEqual(await errorCode(getDocs(collection(h2.db, 'households', hid, 'requests'))),
+      'permission-denied');
+  });
+  it('decline → requester sees declined; own (and deleted) request doc readable', async () => {
+    await h3.call('requestJoin', { token, name: 'Hera Declined', contact: '+639171234567' });
+    await h1.call('declineMember', { uid: 'e2e-h3' });
+    assert.strictEqual((await data(`households/${hid}/requests/e2e-h3`))['status'], 'declined');
+    assert.strictEqual((await data('customers/e2e-h3'))['joinRequest']['status'], 'declined');
+    assert.ok((await getDoc(doc(h3.db, 'households', hid, 'requests', 'e2e-h3'))).exists());
+    await admin.doc(`households/${hid}/requests/e2e-h3`).delete();
+    const gone = await getDoc(doc(h3.db, 'households', hid, 'requests', 'e2e-h3'));
+    assert.strictEqual(gone.exists(), false, 'missing doc, no permission error');
+  });
+  it('approve dissolves the solo household in the same transaction', async () => {
+    // Owner lists pending requests without error.
+    const pend = await getDocs(query(collection(h1.db, 'households', hid, 'requests'),
+      where('status', '==', 'pending')));
+    assert.strictEqual(pend.size, 1);
+    await h1.call('approveMember', { uid: 'e2e-h2' });
+    const c2 = await data('customers/e2e-h2');
+    assert.strictEqual(c2['householdId'], hid);
+    assert.strictEqual(c2['householdRole'], 'member');
+    assert.strictEqual(c2['joinRequest']['status'], 'approved');
+    assert.strictEqual((await admin.doc(`households/${soloHid}`).get()).exists, false, 'solo dissolved');
+    assert.strictEqual((await data(`inviteTokens/${soloToken}`))['revoked'], true, 'solo token revoked');
+    const hh = await data(`households/${hid}`);
+    assert.deepStrictEqual([...hh['memberUids']].sort(), ['e2e-h1', 'e2e-h2']);
+    assert.strictEqual(hh['members']['e2e-h2']['role'], 'member');
+    // Member reads the household doc; cannot list requests or invite.
+    assert.ok((await getDoc(doc(h2.db, 'households', hid))).exists());
+    assert.strictEqual(await errorCode(getDocs(query(collection(h2.db, 'households', hid, 'requests'),
+      where('status', '==', 'pending')))), 'permission-denied');
+    assert.strictEqual(await errorCode(h2.call('createInvite')), 'permission-denied');
+  });
+  it('members see household orders + gallons; cannot cancel each other’s orders', async () => {
+    const id = await appPlaceNewGallon(h1, { qty: 1, householdId: hid });
+    await appAutoRegisterGallons(staff, id, 'e2e-h1', 'Hana Owner', 1);
+    await waitFor('gallon stamped with householdId', async () => {
+      const s = await admin.collection('gallons').where('registeredFrom', '==', id).get();
+      return s.docs[0]?.data()['householdId'] === hid;
+    });
+    const orders = await getDocs(query(collection(h2.db, 'orders'), where('householdId', '==', hid)));
+    assert.ok(orders.docs.some((d) => d.id === id), 'member sees owner order');
+    const gal = await getDocs(query(collection(h2.db, 'gallons'), where('householdId', '==', hid)));
+    assert.ok(gal.size >= 1, 'member sees household gallon');
+    const code = await errorCode(updateDoc(doc(h2.db, 'orders', id), {
+      status: 'Cancelled', cancelledBy: 'e2e-h2', cancelledByRole: 'customer',
+      cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    assert.strictEqual(code, 'permission-denied');
+    await appCustomerCancel(h1, id);
+  });
+  it('remove + leave', async () => {
+    await h4.call('requestJoin', { token, name: 'Hans Member', contact: '+639171234567' });
+    await h1.call('approveMember', { uid: 'e2e-h4' });
+    await h1.call('removeMember', { uid: 'e2e-h4' });
+    assert.strictEqual((await data('customers/e2e-h4'))['householdId'], undefined);
+    assert.strictEqual((await data(`households/${hid}`))['members']['e2e-h4'], undefined);
+    await h2.call('leaveHousehold');
+    assert.strictEqual((await data('customers/e2e-h2'))['householdId'], undefined);
+    assert.deepStrictEqual((await data(`households/${hid}`))['memberUids'], ['e2e-h1']);
+    // Former member can no longer read the household.
+    assert.strictEqual(await errorCode(getDoc(doc(h2.db, 'households', hid))), 'permission-denied');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('h) Concurrency', function () {
+  this.timeout(240_000);
+  it('inventory 5, 10 simultaneous New Gallon qty 1 → ≤5 succeed, never negative', async () => {
+    const users: Client[] = [];
+    for (let i = 0; i < 10; i++) {
+      await createUser(`e2e-conc${i}`, 'customer', `Conc Buyer ${i}`);
+    }
+    users.push(...await Promise.all(
+      Array.from({ length: 10 }, (_, i) => clientFor(`e2e-conc${i}`, `Conc Buyer ${i}`))));
+    await admin.doc(INV).update({ available: 5 });
+    const t0 = Date.now();
+    const res = await Promise.allSettled(users.map((u) => appPlaceNewGallon(u, { qty: 1 })));
+    metrics['inventoryRaceMs'] = Date.now() - t0;
+    const ok = res.filter((r) => r.status === 'fulfilled').length;
+    const avail = await invAvailable();
+    metrics['inventoryRaceSucceeded'] = ok;
+    metrics['inventoryRaceErrors'] = [...new Set(res.filter((r) => r.status === 'rejected')
+      .map((r) => String((r as PromiseRejectedResult).reason?.code ?? (r as PromiseRejectedResult).reason)))]
+      .join(' | ');
+    assert.ok(ok <= 5, `at most 5 succeed (got ${ok})`);
+    assert.strictEqual(ok, 5, 'with the contention retry every unit of stock sells');
+    assert.ok(avail >= 0, 'never negative');
+    assert.strictEqual(avail, 5 - ok, 'stock matches the orders created');
+    const created = await admin.collection('orders')
+      .where('customerId', 'in', users.map((u) => u.uid)).get();
+    assert.strictEqual(created.size, ok);
+    await admin.doc(INV).update({ available: 100 });
+  });
+  it('10 simultaneous staff Confirm on one order → exactly 1 succeeds, others stale', async () => {
+    const ref = await admin.collection('orders').add({
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz', customerContact: '+639171234567',
+      quantity: 1, amount: 250, orderCategory: 'New Gallon', type: 'Delivery',
+      paymentMethod: 'Cash', paymentStatus: 'Unpaid', status: 'Pending', isHistorical: false,
+      createdAt: ATs.now(),
+    });
+    const staffs = await Promise.all(Array.from({ length: 10 }, (_, i) =>
+      clientFor(i % 2 ? 'e2e-staff2' : 'e2e-staff', i % 2 ? 'Sue Staff' : 'Sam Staff')));
+    const res = await Promise.allSettled(staffs.map((s) => appStatusTx(s, ref.id, 'Confirmed', 'Pending')));
+    const ok = res.filter((r) => r.status === 'fulfilled').length;
+    const stale = res.filter((r) => r.status === 'rejected' && r.reason instanceof StaleOrderError).length;
+    const other = res.filter((r) => r.status === 'rejected' && !(r.reason instanceof StaleOrderError))
+      .map((r) => String((r as PromiseRejectedResult).reason));
+    metrics['confirmRaceSucceeded'] = ok;
+    metrics['confirmRaceStale'] = stale;
+    metrics['confirmRaceOtherErrors'] = other.length;
+    assert.strictEqual(ok, 1, 'exactly one Confirm wins');
+    assert.strictEqual(stale, 9, `others get the stale-order error (other: ${other.join('; ')})`);
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('i) Rewards', function () {
+  this.timeout(120_000);
+  it('deducts stamps server-side, rejects insufficient, no double-redeem', async () => {
+    await admin.doc('customers/e2e-c').update({ stamps: 60 });
+    await C.call('redeemRewardOrder', { rewardItem: 'Refill', orderType: 'Pick-up', deliveryAddress: '' });
+    assert.strictEqual(await stamps('e2e-c'), 10, '60 − 50');
+    const red = await admin.collection('orders').where('customerId', '==', 'e2e-c')
+      .where('isRewardRedemption', '==', true).get();
+    assert.strictEqual(red.size, 1);
+    assert.strictEqual(red.docs[0].data()['amount'], 0);
+    assert.strictEqual(await errorCode(C.call('redeemRewardOrder',
+      { rewardItem: 'Refill', orderType: 'Pick-up', deliveryAddress: '' })), 'resource-exhausted');
+    // Double tap with exactly enough for one.
+    await admin.doc('customers/e2e-c').update({ stamps: 50 });
+    const res = await Promise.allSettled([1, 2].map(() => C.call('redeemRewardOrder',
+      { rewardItem: 'Refill', orderType: 'Pick-up', deliveryAddress: '' })));
+    assert.strictEqual(res.filter((r) => r.status === 'fulfilled').length, 1, 'one redemption');
+    assert.strictEqual(await stamps('e2e-c'), 0, 'never negative');
+    // Unverified accounts cannot redeem.
+    await admin.doc('customers/e2e-c').update({ stamps: 100, verified: false });
+    assert.strictEqual(await errorCode(C.call('redeemRewardOrder',
+      { rewardItem: 'Refill', orderType: 'Pick-up', deliveryAddress: '' })), 'permission-denied');
+    await admin.doc('customers/e2e-c').update({ verified: true });
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('j) SMS (dry run)', function () {
+  this.timeout(180_000);
+  async function logsFor(orderId: string) {
+    const s = await admin.collection('smsLog').where('orderId', '==', orderId).get();
+    return s.docs.map((d) => d.data());
+  }
+  it('one log per order per event; never calls UniSMS', async () => {
+    // Pick-up New Gallon: Confirmed, Refilling, Ready for Pickup, Picked Up
+    const p = await appPlaceNewGallon(D, { qty: 1, type: 'Pick-up' });
+    await appStatusTx(staff, p, 'Confirmed', 'Pending');
+    await appStatusTx(staff, p, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, p, 'Ready for Pickup', 'Refilling');
+    await appDeliverAndPay(staff, p, 'Picked Up', 'Ready for Pickup');
+    // Refill delivery: Confirmed, On the Way, Gallons Collected, Refilling, In Transit, Delivered
+    const r = await appPlaceRefill(D, ['g-d1'], 'j-sms-refill-01');
+    for (const [to, from] of [['Confirmed', 'Pending'], ['On the Way to Pick Up', 'Confirmed'],
+      ['Gallons Collected', 'On the Way to Pick Up'], ['Refilling', 'Gallons Collected'],
+      ['In Transit', 'Refilling']]) {
+      await appStatusTx(staff, r, to, from);
+    }
+    await appDeliverAndPay(staff, r, 'Delivered', 'In Transit');
+
+    await waitFor('pickup logs', async () => (await logsFor(p)).length >= 3);
+    await waitFor('refill logs', async () => (await logsFor(r)).length >= 4);
+    await sleep(2000);
+    const keys = (logs: Record<string, any>[]) => logs.map((l) => l['templateKey']).sort();
+    const pl = await logsFor(p);
+    const rl = await logsFor(r);
+    assert.deepStrictEqual(keys(pl), ['confirmed', 'delivered', 'readyForPickup']);
+    assert.deepStrictEqual(keys(rl), ['confirmed', 'delivered', 'inTransitRefill', 'onTheWayToPickUp']);
+    for (const l of [...pl, ...rl]) {
+      assert.strictEqual(l['success'], true);
+      assert.strictEqual(l['referenceId'], 'dry-run', 'UniSMS never called');
+    }
+    metrics['smsLogsPickup'] = pl.length;
+    metrics['smsLogsRefill'] = rl.length;
+  });
+  it('demo mode skips limits; non-demo enforces maxPerOrder', async () => {
+    await admin.doc('config/sms').set({ enabled: true, demoMode: false, maxPerOrder: 1,
+      maxPerNumberPerDay: 1000, events: {}, senderId: 'Unisoft' });
+    const id = await appPlaceNewGallon(D, { qty: 1 });
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await waitFor('first sent', async () => (await logsFor(id)).length === 1);
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    await waitFor('limited', async () => (await logsFor(id)).length === 2);
+    const second = (await logsFor(id)).find((l) => l['templateKey'] === 'inTransit')!;
+    assert.strictEqual(second['success'], false);
+    assert.strictEqual(second['errorMessage'], 'limit_order');
+    await appCustomerCancelSafe(id);
+  });
+  it('disabled → logged "disabled", status update still succeeds', async () => {
+    await admin.doc('config/sms').set({ enabled: false, demoMode: true, events: {} });
+    const id = await appPlaceNewGallon(D, { qty: 1 });
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    assert.strictEqual((await data(`orders/${id}`))['status'], 'Confirmed');
+    await waitFor('disabled log', async () => (await logsFor(id)).length === 1);
+    const l = (await logsFor(id))[0];
+    assert.strictEqual(l['errorMessage'], 'disabled');
+    assert.strictEqual(l['success'], false);
+    await admin.doc('config/sms').set({ enabled: true, demoMode: true, events: {}, senderId: 'Unisoft' });
+  });
+  async function appCustomerCancelSafe(id: string) {
+    await admin.doc(`orders/${id}`).update({ status: 'Cancelled', cancelledByRole: 'staff' });
+  }
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
+  this.timeout(900_000);
+  it('writes, settles triggers, keeps bounded listeners bounded', async () => {
+    const STATUSES = ['Pending', 'Confirmed', 'In Transit', 'Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+    const custIds = Array.from({ length: 50 }, (_, i) => `load-c${String(i).padStart(2, '0')}`);
+    let t0 = Date.now();
+    let batch = admin.batch();
+    custIds.forEach((id, i) => batch.set(admin.doc(`customers/${id}`), {
+      fullName: `Load Customer ${i}`, contact: '+639171234567', verified: true,
+      createdAt: ATs.now(), unpaidCount: 0, unpaidBalance: 0, stamps: 0,
+    }));
+    await batch.commit();
+
+    const expected: Record<string, { count: number; balance: number }> = {};
+    t0 = Date.now();
+    const now = Date.now();
+    for (let chunk = 0; chunk < 300; chunk += 100) {
+      batch = admin.batch();
+      for (let i = chunk; i < chunk + 100; i++) {
+        const cid = custIds[i % 50];
+        const status = STATUSES[i % STATUSES.length];
+        const paid = i % 3 === 0 ? 'Unpaid' : 'Paid';
+        const amount = 35 * (1 + (i % 3));
+        if (paid === 'Unpaid' && ['Delivered', 'Picked Up', 'Completed'].includes(status)) {
+          expected[cid] ??= { count: 0, balance: 0 };
+          expected[cid].count++;
+          expected[cid].balance += amount;
+        }
+        batch.set(admin.collection('orders').doc(), {
+          customerId: cid, customerName: `Load Customer ${i % 50}`, customerContact: '+639171234567',
+          quantity: 1 + (i % 3), amount, orderCategory: i % 2 ? 'Refill' : 'New Gallon',
+          type: i % 4 === 0 ? 'Pick-up' : 'Delivery', paymentMethod: 'Cash', paymentStatus: paid,
+          status, isHistorical: false,
+          createdAt: ATs.fromDate(new Date(now - i * 3600_000)),
+        });
+      }
+      await batch.commit();
+    }
+    metrics['load300OrderWriteMs'] = Date.now() - t0;
+
+    t0 = Date.now();
+    batch = admin.batch();
+    for (let i = 0; i < 100; i++) {
+      batch.set(admin.collection('expenses').doc(), {
+        category: ['Electricity', 'Water', 'Supplies', 'Salary'][i % 4], amount: 100 + i,
+        description: `Load expense ${i}`, date: ATs.fromDate(new Date(now - i * 86400_000 / 4)),
+        createdAt: ATs.now(), createdBy: 'e2e-admin',
+      });
+    }
+    await batch.commit();
+    metrics['load100ExpenseWriteMs'] = Date.now() - t0;
+
+    // Triggers: every customer's stored balance must equal the generated debt.
+    t0 = Date.now();
+    await waitFor('balances for 50 customers', async () => {
+      const snaps = await admin.getAll(...custIds.map((id) => admin.doc(`customers/${id}`)));
+      return snaps.every((s) => {
+        const want = expected[s.id] ?? { count: 0, balance: 0 };
+        return (s.data()?.['unpaidCount'] ?? 0) === want.count &&
+          (s.data()?.['unpaidBalance'] ?? 0) === want.balance;
+      });
+    }, 600_000, 1000);
+    metrics['load300TriggerSettleMs'] = Date.now() - t0;
+    metrics['load300CustomersWithDebt'] = Object.keys(expected).length;
+    metrics['load300DebtOrders'] = Object.values(expected).reduce((s, e) => s + e.count, 0);
+
+    // Bounded listeners — same queries as the Dart services, run as staff.
+    for (let i = 0; i < 60; i++) {
+      await admin.collection('conversations').doc(`load-conv-${i}`).set({
+        customerId: `load-conv-${i}`, unreadByStaff: true, lastMessageAt: ATs.now(),
+      });
+    }
+    const newOrders = await getDocs(query(collection(staff.db, 'orders'),
+      where('isHistorical', '==', false), where('status', '==', 'Pending'),
+      orderBy('createdAt', 'desc'), limit(50)));
+    const newCustomers = await getDocs(query(collection(staff.db, 'customers'),
+      where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 3 * 86400_000))),
+      orderBy('createdAt', 'desc'), limit(50)));
+    const inbox = await getDocs(query(collection(staff.db, 'conversations'),
+      where('unreadByStaff', '==', true), limit(50)));
+    metrics['listenerNewOrders'] = newOrders.size;
+    metrics['listenerNewCustomers'] = newCustomers.size;
+    metrics['listenerInbox'] = inbox.size;
+    assert.ok(newOrders.size <= 50 && newCustomers.size <= 50 && inbox.size <= 50);
+    assert.strictEqual(newCustomers.size, 50, 'more than 50 match — the limit holds');
+    assert.strictEqual(inbox.size, 50, 'more than 50 match — the limit holds');
+
+    // maxInstances: global 3; no function overrides it upward.
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8');
+    assert.match(src, /setGlobalOptions\(\{[^}]*maxInstances:\s*3/);
+    const overrides = [...src.matchAll(/maxInstances:\s*(\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(overrides.every((n) => n <= 3), `maxInstances overrides: ${overrides}`);
+    metrics['maxInstancesValues'] = overrides.join(',');
+  });
+});

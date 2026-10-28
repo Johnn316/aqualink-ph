@@ -1,2 +1,4 @@
 lib/
 node_modules/
+.secret.local
+test/e2e/last-run.json

@@ -75,6 +75,9 @@ export const awardStampsForOrder = onDocumentUpdated(
 
     if (after['stampsAwarded'] === true) return;
     if (after['isRewardRedemption'] === true) return;
+    // Logbook (paper) records never earn stamps — creating one doesn't fire
+    // this trigger, so editing one must not award them either.
+    if (after['isHistorical'] === true) return;
     if (!['Delivered', 'Picked Up', 'Completed'].includes(after['status'] as string ?? '')) return;
     if (after['paymentStatus'] !== 'Paid') return;
     if (!['Refill', 'New Gallon'].includes(after['orderCategory'] as string ?? '')) return;

@@ -9,8 +9,9 @@
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx/esm node_modules/mocha/bin/mocha.js --timeout 15000 test/rules.test.ts\"",
-    "test:refill": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/refill.test.ts\""
+    "test:rules": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 15000 test/rules.test.ts\"",
+    "test:refill": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/refill.test.ts\"",
+    "test:e2e": "npm run build && node -e \"require('fs').existsSync('.secret.local')||require('fs').writeFileSync('.secret.local','UNISMS_SECRET_KEY=emulator-dry-run\\n')\" && firebase emulators:exec --only auth,firestore,functions --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 120000 --exit test/e2e.test.ts\""
   },
   "engines": {
     "node": "22"

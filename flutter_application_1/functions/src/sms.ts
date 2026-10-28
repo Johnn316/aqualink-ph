@@ -2,6 +2,15 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions/v2';
 import axios from 'axios';
 
+/**
+ * Dry-run mode: never call the real UniSMS API. Always on inside the Firebase
+ * emulator (FUNCTIONS_EMULATOR=true), or when SMS_DRY_RUN=true. A dry-run
+ * send is logged like a real one with referenceId 'dry-run'.
+ */
+export function smsDryRun(): boolean {
+  return process.env.FUNCTIONS_EMULATOR === 'true' || process.env.SMS_DRY_RUN === 'true';
+}
+
 // Direct status → template key (non-category-aware).
 const STATUS_KEY: Record<string, string> = {
   'Confirmed':             'confirmed',
@@ -112,6 +121,13 @@ export async function sendSms(
   const config     = (configSnap.data() ?? {}) as Record<string, unknown>;
   if (!config['enabled']) {
     logger.info('sendSms: skip — SMS disabled', { orderId, statusKey });
+    // Audit trail: the event happened, SMS was off. The status update itself
+    // is unaffected (this runs in a trigger after the write).
+    await logSms({
+      orderId, orderData, status, statusKey, phone: '', content: '',
+      manual: options.manual, success: false,
+      errorMessage: 'disabled', referenceId: null, staffUid: options.staffUid,
+    });
     return { sent: false, reason: 'disabled' };
   }
 
@@ -273,7 +289,11 @@ export async function sendSms(
   let success      = false;
   let errorMessage: string | null = null;
   let referenceId:  string | null = null;
-  try {
+  if (smsDryRun()) {
+    success     = true;
+    referenceId = 'dry-run';
+    logger.info('sendSms: DRY RUN — UniSMS not called', { orderId, statusKey });
+  } else try {
     const payload: Record<string, string> = { recipient: phone, content };
     if (senderId && senderId !== 'system') payload['sender_id'] = senderId;
     const response = await axios.post('https://unismsapi.com/api/sms', payload, {
@@ -320,6 +340,7 @@ export async function sendSms(
 
 // Credits check — called by getSmsCredits callable in index.ts.
 export async function fetchUniSmsCredits(apiKey: string): Promise<number | null> {
+  if (smsDryRun()) return null;
   try {
     const response = await axios.get('https://unismsapi.com/api/balance', {
       auth:    { username: apiKey, password: '' },
