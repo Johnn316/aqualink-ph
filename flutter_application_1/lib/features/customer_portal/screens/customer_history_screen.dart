@@ -20,6 +20,7 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   int _historyPage = 0;
   Stream<QuerySnapshot>? _ordersStream;
   Stream<QuerySnapshot>? _activeOrdersStream;
+  Stream<QuerySnapshot>? _householdOrdersStream;
 
   @override
   void initState() {
@@ -40,6 +41,19 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
             'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup'
           ])
           .snapshots();
+      // Load household orders if the customer is a household member.
+      FirebaseFirestore.instance.collection('customers').doc(uid).get().then((snap) {
+        final hid = snap.data()?['householdId'] as String? ?? '';
+        if (hid.isNotEmpty && mounted) {
+          setState(() {
+            _householdOrdersStream = FirebaseFirestore.instance
+                .collection('orders')
+                .where('householdId', isEqualTo: hid)
+                .limit(100)
+                .snapshots();
+          });
+        }
+      }).catchError((_) {});
     }
   }
 
@@ -156,10 +170,19 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                 );
               }
 
+              // Merge own orders + household orders (deduplicated by doc ID).
+              // isHistorical excluded; only completed orders shown.
+              return StreamBuilder<QuerySnapshot>(
+                stream: _householdOrdersStream ?? const Stream.empty(),
+                builder: (context, hSnap) {
+                  final ownDocs  = snapshot.data?.docs ?? [];
+                  final ownIds   = ownDocs.map((d) => d.id).toSet();
+                  final houseDocs = (hSnap.data?.docs ?? [])
+                      .where((d) => !ownIds.contains(d.id));
+                  final allRaw = [...ownDocs, ...houseDocs];
+
               // Only completed orders — sort newest first client-side.
-              // isHistorical excluded unconditionally: logbook records must never
-              // appear in a real customer's order history.
-              final allDocs = (snapshot.data?.docs ?? []).where((d) {
+              final allDocs = allRaw.where((d) {
                 final data = d.data() as Map<String, dynamic>;
                 if (data['isHistorical'] == true) return false;
                 final s = data['status'] as String? ?? '';
@@ -300,6 +323,8 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   onPageChange: (p) => setState(() => _historyPage = p),
                 ),
               ]);
+                }, // inner StreamBuilder builder
+              );  // inner StreamBuilder
             },
           ),
         ),

@@ -736,6 +736,47 @@ async function requireCustomerRole(
   }
 }
 
+// Recompute unpaidCount/unpaidBalance for a customer and optionally a household.
+// Called after member removal/leave so the balances reflect the post-removal state.
+async function recomputeBalances(
+  db: ReturnType<typeof getFirestore>,
+  customerId: string,
+  householdId?: string,
+): Promise<void> {
+  const UNPAID_STATUSES = ['Delivered', 'Picked Up', 'Completed'];
+
+  const custSnap = await db.collection('orders')
+    .where('customerId', '==', customerId)
+    .where('paymentStatus', '==', 'Unpaid')
+    .where('status', 'in', UNPAID_STATUSES)
+    .get();
+  const unpaidCount   = custSnap.size;
+  const unpaidBalance = custSnap.docs.reduce(
+    (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0);
+  try {
+    await db.collection('customers').doc(customerId).update({
+      unpaidCount, unpaidBalance, updatedAt: FieldValue.serverTimestamp(),
+    });
+  } catch (_) {}
+
+  if (householdId) {
+    const hSnap = await db.collection('orders')
+      .where('householdId', '==', householdId)
+      .where('paymentStatus', '==', 'Unpaid')
+      .where('status', 'in', UNPAID_STATUSES)
+      .get();
+    const hCount   = hSnap.size;
+    const hBalance = hSnap.docs.reduce(
+      (s, d) => s + ((d.data()['amount'] as number | undefined) ?? 0), 0);
+    try {
+      await db.collection('households').doc(householdId).update({
+        unpaidCount: hCount, unpaidBalance: hBalance,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+}
+
 // ── createHousehold(name) ─────────────────────────────────────────────────────
 export const createHousehold = onCall(
   { region: 'asia-southeast1', maxInstances: 5, timeoutSeconds: 30 },
@@ -1089,6 +1130,10 @@ export const removeMember = onCall(
       });
     });
 
+    // Recompute balances now that the member's future orders won't be tied to
+    // the household, and the household aggregate loses their pending orders.
+    await recomputeBalances(db, targetUid, hid);
+
     logger.info('removeMember', { uid, targetUid, hid });
     return { success: true };
   },
@@ -1143,6 +1188,8 @@ export const leaveHousehold = onCall(
         });
       });
     }
+
+    await recomputeBalances(db, uid, hid);
 
     logger.info('leaveHousehold', { uid, hid });
     return { success: true };

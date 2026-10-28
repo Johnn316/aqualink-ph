@@ -1654,6 +1654,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                           color: AppColors.text2)),
                 _customerStatusChip(o.customerId),
                 _balanceChip(o.customerId),
+                if (o.householdId.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  _householdChip(),
+                ],
                 const SizedBox(height: 2),
                 Text(o.displayId,
                     style: TextStyle(
@@ -2174,6 +2178,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  Widget _householdChip() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.accent.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(4),
+      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+    ),
+    child: Text('👥 Household',
+        style: TextStyle(fontSize: 10, color: AppColors.accent,
+            fontWeight: FontWeight.w600)),
+  );
+
   Widget _statusBadge(String status) {
     final color = switch (status) {
       'Delivered'             => AppColors.accent2,
@@ -2379,9 +2395,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
         amount: o.amount,
         paidStatus: nextStatus,
         onPaid: () async {
-          await FirestoreService.completeDeliveryAndPay(
-            o.id!, nextStatus,
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+          try {
+            await FirestoreService.completeDeliveryAndPay(
+              o.id!, nextStatus,
+              byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+              expectedStatus: o.status);
+          } on StaleOrderException catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(e.toString()),
+                backgroundColor: AppColors.warn,
+              ));
+            }
+            return;
+          }
           if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
             await FirestoreService.updateGallonsAtStation(o.gallonIds);
           }
@@ -2395,9 +2422,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
           }
         },
         onPending: () async {
-          await FirestoreService.completeDeliveryPaymentPending(
-            o.id!, nextStatus,
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+          try {
+            await FirestoreService.completeDeliveryPaymentPending(
+              o.id!, nextStatus,
+              byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+              expectedStatus: o.status);
+          } on StaleOrderException catch (e) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(e.toString()),
+                backgroundColor: AppColors.warn,
+              ));
+            }
+            return;
+          }
           if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
             await FirestoreService.updateGallonsAtStation(o.gallonIds);
           }
@@ -3267,9 +3305,21 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                         onPressed: _updatingStatus ? null : () async {
                           setState(() => _updatingStatus = true);
                           final nav = Navigator.of(context);
-                          await FirestoreService.completeDeliveryAndPay(
-                            o.id!, nextStatus,
-                            byUid: widget.cancellerUid, byName: widget.cancellerName);
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            await FirestoreService.completeDeliveryAndPay(
+                              o.id!, nextStatus,
+                              byUid: widget.cancellerUid, byName: widget.cancellerName,
+                              expectedStatus: o.status);
+                          } on StaleOrderException catch (e) {
+                            if (!mounted) return;
+                            setState(() => _updatingStatus = false);
+                            messenger.showSnackBar(SnackBar(
+                              content: Text(e.toString()),
+                              backgroundColor: AppColors.warn,
+                            ));
+                            return;
+                          }
                           if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                           if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {
@@ -3303,9 +3353,21 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                         onPressed: _updatingStatus ? null : () async {
                           setState(() => _updatingStatus = true);
                           final nav = Navigator.of(context);
-                          await FirestoreService.completeDeliveryPaymentPending(
-                            o.id!, nextStatus,
-                            byUid: widget.cancellerUid, byName: widget.cancellerName);
+                          final messenger = ScaffoldMessenger.of(context);
+                          try {
+                            await FirestoreService.completeDeliveryPaymentPending(
+                              o.id!, nextStatus,
+                              byUid: widget.cancellerUid, byName: widget.cancellerName,
+                              expectedStatus: o.status);
+                          } on StaleOrderException catch (e) {
+                            if (!mounted) return;
+                            setState(() => _updatingStatus = false);
+                            messenger.showSnackBar(SnackBar(
+                              content: Text(e.toString()),
+                              backgroundColor: AppColors.warn,
+                            ));
+                            return;
+                          }
                           if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
                           if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
                             if (o.isRefill) {

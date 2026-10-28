@@ -440,6 +440,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                         (_customerMap[o.customerId]?['contact'] as String?) ?? o.customerContact),
                     style: AppTextStyles.labelMd.copyWith(
                         color: AppColors.text2)),
+              if (o.householdId.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                  ),
+                  child: Text('👥 Household',
+                      style: TextStyle(fontSize: 10, color: AppColors.accent,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ],
               Text('Placed ${_relTime(o.createdAt)}',
                   style: TextStyle(
                       fontSize: 11,
@@ -973,9 +987,17 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       customerUnpaidCount:   unpaidCount,
       customerUnpaidBalance: unpaidBalance,
       onPayLater: () async {
-        await FirestoreService.completeDeliveryPaymentPending(
-          o.id!, 'Delivered',
-          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await FirestoreService.completeDeliveryPaymentPending(
+            o.id!, 'Delivered',
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+            expectedStatus: o.status);
+        } on StaleOrderException catch (e) {
+          messenger.showSnackBar(SnackBar(
+            content: Text(e.toString()), backgroundColor: AppColors.warn));
+          return;
+        }
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {
@@ -986,9 +1008,17 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         }
       },
       onPaid: () async {
-        await FirestoreService.completeDeliveryAndPay(
-          o.id!, 'Delivered',
-          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await FirestoreService.completeDeliveryAndPay(
+            o.id!, 'Delivered',
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+            expectedStatus: o.status);
+        } on StaleOrderException catch (e) {
+          messenger.showSnackBar(SnackBar(
+            content: Text(e.toString()), backgroundColor: AppColors.warn));
+          return;
+        }
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {
@@ -999,11 +1029,18 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         }
       },
       onPaidWithRef: (ref) async {
-        await FirestoreService.completeDeliveryAndPay(
-          o.id!, 'Delivered',
-          byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-          gcashRefNumber: ref,
-          paymentMethod: 'GCash');
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await FirestoreService.completeDeliveryAndPay(
+            o.id!, 'Delivered',
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+            gcashRefNumber: ref, paymentMethod: 'GCash',
+            expectedStatus: o.status);
+        } on StaleOrderException catch (e) {
+          messenger.showSnackBar(SnackBar(
+            content: Text(e.toString()), backgroundColor: AppColors.warn));
+          return;
+        }
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {
@@ -1014,9 +1051,17 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         }
       },
       onPending: () async {
-        await FirestoreService.completeDeliveryPaymentPending(
-          o.id!, 'Delivered',
-          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
+        final messenger = ScaffoldMessenger.of(context);
+        try {
+          await FirestoreService.completeDeliveryPaymentPending(
+            o.id!, 'Delivered',
+            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
+            expectedStatus: o.status);
+        } on StaleOrderException catch (e) {
+          messenger.showSnackBar(SnackBar(
+            content: Text(e.toString()), backgroundColor: AppColors.warn));
+          return;
+        }
         if (o.isRefill) {
           await FirestoreService.refillGallons(o.gallonIds);
         } else {

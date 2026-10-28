@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
 
@@ -154,11 +155,19 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           final unpaidBalance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
           final householdId   = data?['householdId']    as String? ?? '';
           String householdAddress = '';
+          var effectiveUnpaidCount   = unpaidCount;
+          var effectiveUnpaidBalance = unpaidBalance;
           if (householdId.isNotEmpty) {
             try {
               final hSnap = await FirebaseFirestore.instance
                   .collection('households').doc(householdId).get();
               householdAddress = hSnap.data()?['address'] as String? ?? '';
+              // Use household aggregate — mirrors isBelowCreditLimit() in rules.
+              final hData = hSnap.data();
+              if (hData != null) {
+                effectiveUnpaidCount   = (hData['unpaidCount']   as num?)?.toInt()    ?? 0;
+                effectiveUnpaidBalance = (hData['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
+              }
             } catch (_) {}
           }
           setState(() {
@@ -167,8 +176,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             } else if (householdAddress.isNotEmpty) {
               _addressCtrl.text = householdAddress;
             }
-            _unpaidCount   = unpaidCount;
-            _unpaidBalance = unpaidBalance;
+            _unpaidCount   = effectiveUnpaidCount;
+            _unpaidBalance = effectiveUnpaidBalance;
             _householdId   = householdId;
           });
         }
@@ -1178,7 +1187,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                       controller: _billCtrl,
                       focusNode: _billFocus,
                       keyboardType: TextInputType.number,
-                      inputFormatters: [const PesoInputFormatter()],
+                      inputFormatters: [const TenderInputFormatter()],
                       style: TextStyle(fontSize: 22, color: AppColors.text,
                           fontWeight: FontWeight.bold, fontFeatures: const [FontFeature('tnum')]),
                       decoration: InputDecoration(

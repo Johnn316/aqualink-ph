@@ -846,6 +846,28 @@ describe('orders/{orderId}', () => {
     );
   });
 
+  it('allow: staff cancels In Transit order when inventory doc is missing total/damaged', async () => {
+    // Inventory doc seeded WITHOUT total/damaged fields (legacy doc) — rules must not throw.
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'inventory', 'inv-legacy'), {
+        name: '5-Gallon Container', available: 9, outInUse: 5,
+        // intentionally omit: total, damaged, reorderLevel
+      });
+      await setDoc(doc(ctx.firestore(), 'orders', 'ord-transit'), {
+        customerId: UID.cust, status: 'In Transit', isHistorical: false,
+        paymentStatus: 'Unpaid', quantity: 1, amount: 250,
+        orderCategory: 'New Gallon', inventoryItemName: '5-Gallon Container',
+      });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'orders', 'ord-transit'), {
+        status: 'Cancelled', cancelledBy: UID.staff, cancelledByRole: 'staff',
+        cancelReason: 'Customer unreachable', cancelledAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  });
+
   it('deny: customer cannot update order status', async () => {
     await seedOrder('ord1');
     await assertFails(

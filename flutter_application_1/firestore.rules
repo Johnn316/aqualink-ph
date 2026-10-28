@@ -32,15 +32,24 @@ service cloud.firestore {
     }
 
     // Returns true if the customer is below their credit limit.
-    // Reads config/credit (defaults if missing) and the customer's current unpaid counts.
+    // For household members, uses the household aggregate unpaid totals so the
+    // entire household shares one credit limit rather than each member having
+    // their own independent quota.
     function isBelowCreditLimit() {
       let creditRef = /databases/$(database)/documents/config/credit;
       let credit = exists(creditRef)
           ? get(creditRef).data
           : {'maxUnpaidOrders': 2, 'maxUnpaidAmount': 500};
       let custData = get(/databases/$(database)/documents/customers/$(request.auth.uid)).data;
-      return custData.get('unpaidCount', 0)   < credit.get('maxUnpaidOrders', 2) &&
-             custData.get('unpaidBalance', 0.0) < credit.get('maxUnpaidAmount', 500.0);
+      let hid = custData.get('householdId', '');
+      let unpaidCount   = hid != ''
+          ? get(/databases/$(database)/documents/households/$(hid)).data.get('unpaidCount', 0)
+          : custData.get('unpaidCount', 0);
+      let unpaidBalance = hid != ''
+          ? get(/databases/$(database)/documents/households/$(hid)).data.get('unpaidBalance', 0.0)
+          : custData.get('unpaidBalance', 0.0);
+      return unpaidCount   < credit.get('maxUnpaidOrders', 2) &&
+             unpaidBalance < credit.get('maxUnpaidAmount', 500.0);
     }
 
     // Returns the official unit price for a customer order category from
@@ -320,9 +329,22 @@ service cloud.firestore {
 
     // ── Gallons ───────────────────────────────────────────────────────────────
     // All authenticated users can read gallon records (needed for QR lookup).
+    // Household members may also read gallons that belong to their household.
     // Only admin/staff can create or modify gallon records.
     match /gallons/{gallonId} {
-      allow read:  if isSignedIn();
+      allow read:  if isSignedIn() && (
+        isAdminOrStaff() ||
+        (isCustomer() && (
+          // Own gallon
+          resource.data.get('customerId', '') == request.auth.uid ||
+          // Household gallon: gallon's householdId matches the requesting
+          // customer's own householdId (non-empty)
+          (resource.data.get('householdId', '') != '' &&
+           resource.data.get('householdId', '') ==
+             get(/databases/$(database)/documents/customers/$(request.auth.uid))
+               .data.get('householdId', ''))
+        ))
+      );
       allow write: if isAdminOrStaff();
     }
 

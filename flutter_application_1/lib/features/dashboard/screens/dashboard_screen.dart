@@ -212,6 +212,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                   .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
                   .length;
 
+              final collectedTodayOrders = orders.where(
+                  (o) => o.paidAt != null && _isToday(o.paidAt));
+              final collectedToday      = collectedTodayOrders.fold(0.0, (s, o) => s + o.amount);
+              final collectedTodayCash  = collectedTodayOrders
+                  .where((o) => o.paymentMethod == 'Cash')
+                  .fold(0.0, (s, o) => s + o.amount);
+              final collectedTodayGCash = collectedTodayOrders
+                  .where((o) => o.paymentMethod == 'GCash')
+                  .fold(0.0, (s, o) => s + o.amount);
+
               final lowStockItems = inventory.where((i) => i.isLowOrOut).toList();
               final weeklySales   = _weeklySales(orders);
               final maxSales      = weeklySales.values.isEmpty
@@ -281,6 +291,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                         outForDelivery: outForDelivery,
                         outstandingBalance: _outstandingBalance,
                         outstandingCount: _outstandingCount,
+                        collectedToday: collectedToday,
+                        collectedTodayCash: collectedTodayCash,
+                        collectedTodayGCash: collectedTodayGCash,
                         isPhone: isPhone,
                       ),
                       const SizedBox(height: 16),
@@ -373,6 +386,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     required int outForDelivery,
     required double outstandingBalance,
     required int outstandingCount,
+    required double collectedToday,
+    required double collectedTodayCash,
+    required double collectedTodayGCash,
     required bool isPhone,
   }) {
     Widget needsActionCard = AnimatedBuilder(
@@ -445,6 +461,15 @@ class _DashboardScreenState extends State<DashboardScreen>
         accentColor: outstandingBalance > 0 ? AppColors.danger : AppColors.accent2,
         subType: outstandingBalance > 0 ? SubType.down : SubType.up,
       ),
+      KpiCard(
+        label: 'Collected Today',
+        value: '₱${collectedToday.toStringAsFixed(0)}',
+        sub: collectedToday > 0
+            ? 'Cash ₱${collectedTodayCash.toStringAsFixed(0)} · GCash ₱${collectedTodayGCash.toStringAsFixed(0)}'
+            : 'Nothing collected',
+        accentColor: collectedToday > 0 ? AppColors.accent2 : AppColors.muted,
+        subType: collectedToday > 0 ? SubType.up : SubType.neutral,
+      ),
     ];
 
     if (isPhone) {
@@ -463,6 +488,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         const SizedBox(height: 10),
         Row(children: [
           Expanded(child: cards[4]),
+          const SizedBox(width: 10),
+          Expanded(child: cards[5]),
         ]),
       ]);
     }

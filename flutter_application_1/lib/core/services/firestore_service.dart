@@ -524,40 +524,64 @@ class FirestoreService {
     });
   }
 
-  /// Marks an order as [status] (Delivered/Picked Up) AND paid in one batch,
-  /// then awards loyalty points. Down from 7+ RTTs to 2.
+  /// Marks an order as [status] (Delivered/Picked Up) AND paid in one transaction,
+  /// then awards loyalty points.
+  /// If [expectedStatus] is supplied and the order's current status no longer
+  /// matches, throws [StaleOrderException] — same guard as updateOrderStatusTx.
   static Future<void> completeDeliveryAndPay(
       String id, String status, {
       required String byUid, required String byName,
       String? gcashRefNumber,
       String? paymentMethod,
+      String expectedStatus = '',
   }) async {
-    final batch = _db.batch();
-    final orderUpdate = <String, Object?>{
-      'status':        status,
-      'handledBy':     byUid,
-      'handledByName': byName,
-      'paymentStatus': 'Paid',
-      'paidBy':        byUid,
-      'paidByName':    byName,
-      'paidAt':        FieldValue.serverTimestamp(),
-      'updatedAt':     FieldValue.serverTimestamp(),
-    };
-    if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
-      orderUpdate['gcashRefNumber'] = gcashRefNumber;
-    }
-    if (paymentMethod != null && paymentMethod.isNotEmpty) {
-      orderUpdate['paymentMethod'] = paymentMethod;
-    }
-    batch.update(orders.doc(id), orderUpdate);
-    batch.set(orders.doc(id).collection('paymentLog').doc(), {
-      'status': 'Paid',
-      'by':     byUid,
-      'byName': byName,
-      'at':     FieldValue.serverTimestamp(),
+    final orderRef = orders.doc(id);
+    String? staleStatus;
+    String? staleHandledByName;
+
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(orderRef);
+      if (!snap.exists) return;
+      if (expectedStatus.isNotEmpty) {
+        final d = snap.data() as Map<String, dynamic>;
+        final current = d['status'] as String? ?? '';
+        if (current != expectedStatus) {
+          staleStatus        = current;
+          staleHandledByName = d['handledByName'] as String? ?? 'someone';
+          throw Exception('stale');
+        }
+      }
+      final orderUpdate = <String, Object?>{
+        'status':        status,
+        'handledBy':     byUid,
+        'handledByName': byName,
+        'paymentStatus': 'Paid',
+        'paidBy':        byUid,
+        'paidByName':    byName,
+        'paidAt':        FieldValue.serverTimestamp(),
+        'updatedAt':     FieldValue.serverTimestamp(),
+      };
+      if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
+        orderUpdate['gcashRefNumber'] = gcashRefNumber;
+      }
+      if (paymentMethod != null && paymentMethod.isNotEmpty) {
+        orderUpdate['paymentMethod'] = paymentMethod;
+      }
+      tx.update(orderRef, orderUpdate);
+      tx.set(orders.doc(id).collection('paymentLog').doc(), {
+        'status': 'Paid',
+        'by':     byUid,
+        'byName': byName,
+        'at':     FieldValue.serverTimestamp(),
+      });
+    }).catchError((e) {
+      if (staleStatus != null) {
+        throw StaleOrderException(staleStatus!, staleHandledByName!);
+      }
+      throw e;
     });
-    await batch.commit();
-    // WriteBatch.update doesn't support FieldPath keys — write statusHistory separately.
+
+    // FieldPath keys not supported in tx.update — write statusHistory separately.
     await orders.doc(id).update(<Object, Object?>{
       FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${status}_by']): byName,
@@ -565,27 +589,50 @@ class FirestoreService {
     await awardPointsForOrder(id);
   }
 
-  /// Marks an order as [status] and logs payment-still-pending in one batch.
-  /// Down from 5–6 RTTs to 1.
+  /// Marks an order as [status] and logs payment-still-pending in one transaction.
+  /// If [expectedStatus] is supplied and the order's current status no longer
+  /// matches, throws [StaleOrderException].
   static Future<void> completeDeliveryPaymentPending(
       String id, String status, {
       required String byUid, required String byName,
+      String expectedStatus = '',
   }) async {
-    final batch = _db.batch();
-    batch.update(orders.doc(id), {
-      'status':        status,
-      'handledBy':     byUid,
-      'handledByName': byName,
-      'updatedAt':     FieldValue.serverTimestamp(),
+    final orderRef = orders.doc(id);
+    String? staleStatus;
+    String? staleHandledByName;
+
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(orderRef);
+      if (!snap.exists) return;
+      if (expectedStatus.isNotEmpty) {
+        final d = snap.data() as Map<String, dynamic>;
+        final current = d['status'] as String? ?? '';
+        if (current != expectedStatus) {
+          staleStatus        = current;
+          staleHandledByName = d['handledByName'] as String? ?? 'someone';
+          throw Exception('stale');
+        }
+      }
+      tx.update(orderRef, {
+        'status':        status,
+        'handledBy':     byUid,
+        'handledByName': byName,
+        'updatedAt':     FieldValue.serverTimestamp(),
+      });
+      tx.set(orders.doc(id).collection('paymentLog').doc(), {
+        'status': 'PendingAcknowledged',
+        'by':     byUid,
+        'byName': byName,
+        'at':     FieldValue.serverTimestamp(),
+      });
+    }).catchError((e) {
+      if (staleStatus != null) {
+        throw StaleOrderException(staleStatus!, staleHandledByName!);
+      }
+      throw e;
     });
-    batch.set(orders.doc(id).collection('paymentLog').doc(), {
-      'status': 'PendingAcknowledged',
-      'by':     byUid,
-      'byName': byName,
-      'at':     FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
-    // WriteBatch.update doesn't support FieldPath keys — write statusHistory separately.
+
+    // FieldPath keys not supported in tx.update — write statusHistory separately.
     await orders.doc(id).update(<Object, Object?>{
       FieldPath(['statusHistory', status]):          FieldValue.serverTimestamp(),
       FieldPath(['statusHistory', '${status}_by']): byName,
