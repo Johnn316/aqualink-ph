@@ -459,8 +459,28 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(children: [
-                      Icon(item.icon, size: 16,
-                          color: isActive ? AppColors.accent : AppColors.muted),
+                      ValueListenableBuilder<int>(
+                        valueListenable:
+                            CustomerProfileScreen.pendingRequestsCount,
+                        builder: (_, cnt, _) => Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Icon(item.icon, size: 16,
+                                color: isActive ? AppColors.accent : AppColors.muted),
+                            if (idx == _profileIndex && cnt > 0)
+                              Positioned(
+                                top: -3, right: -4,
+                                child: Container(
+                                  width: 7, height: 7,
+                                  decoration: BoxDecoration(
+                                    color: AppColors.danger,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(width: 10),
                       Text(item.label, style: TextStyle(
                           fontSize: 13,
@@ -523,30 +543,50 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       message: 'My Profile',
       child: GestureDetector(
         onTap: () => setState(() => _selectedIndex = _profileIndex),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          width: 36, height: 36,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: isProfile
-                  ? [AppColors.accent, AppColors.accent2]
-                  : [AppColors.accent2, AppColors.accent.withValues(alpha: 0.6)],
-              begin: Alignment.topLeft, end: Alignment.bottomRight,
-            ),
-            shape: BoxShape.circle,
-            border: isProfile
-                ? Border.all(color: AppColors.accent.withValues(alpha: 0.5), width: 2)
-                : null,
-            boxShadow: [
-              BoxShadow(
-                  color: AppColors.accent.withValues(alpha: 0.25),
-                  blurRadius: 8, offset: const Offset(0, 2)),
+        child: ValueListenableBuilder<int>(
+          valueListenable: CustomerProfileScreen.pendingRequestsCount,
+          builder: (_, cnt, _) => Stack(
+            clipBehavior: Clip.none,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                width: 36, height: 36,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: isProfile
+                        ? [AppColors.accent, AppColors.accent2]
+                        : [AppColors.accent2, AppColors.accent.withValues(alpha: 0.6)],
+                    begin: Alignment.topLeft, end: Alignment.bottomRight,
+                  ),
+                  shape: BoxShape.circle,
+                  border: isProfile
+                      ? Border.all(color: AppColors.accent.withValues(alpha: 0.5), width: 2)
+                      : null,
+                  boxShadow: [
+                    BoxShadow(
+                        color: AppColors.accent.withValues(alpha: 0.25),
+                        blurRadius: 8, offset: const Offset(0, 2)),
+                  ],
+                ),
+                child: Center(
+                  child: Text(_initials,
+                      style: TextStyle(color: AppColors.onAccent, fontSize: 13,
+                          fontWeight: FontWeight.bold)),
+                ),
+              ),
+              if (cnt > 0)
+                Positioned(
+                  top: -1, right: -1,
+                  child: Container(
+                    width: 9, height: 9,
+                    decoration: BoxDecoration(
+                      color: AppColors.danger,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppColors.surface, width: 1.5),
+                    ),
+                  ),
+                ),
             ],
-          ),
-          child: Center(
-            child: Text(_initials,
-                style: TextStyle(color: AppColors.onAccent, fontSize: 13,
-                    fontWeight: FontWeight.bold)),
           ),
         ),
       ),

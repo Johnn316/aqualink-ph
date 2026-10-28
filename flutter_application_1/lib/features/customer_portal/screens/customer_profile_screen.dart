@@ -19,6 +19,9 @@ class CustomerProfileScreen extends StatefulWidget {
   static bool _pendingFocusAddress = false;
   static void requestAddressFocus() => _pendingFocusAddress = true;
 
+  /// Drives the badge on the Profile nav item in the drawer / avatar button.
+  static final ValueNotifier<int> pendingRequestsCount = ValueNotifier(0);
+
   @override
   State<CustomerProfileScreen> createState() => _CustomerProfileScreenState();
 }
@@ -141,9 +144,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         .snapshots()
         .listen((snap) {
       if (!mounted) return;
-      setState(() => _pendingRequests = snap.docs
+      final reqs = snap.docs
           .map((d) => HouseholdRequestModel.fromMap(d.id, d.data()))
-          .toList());
+          .toList();
+      CustomerProfileScreen.pendingRequestsCount.value = reqs.length;
+      setState(() => _pendingRequests = reqs);
+    }, onError: (Object e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not load join requests. Check your connection.');
     });
   }
 
@@ -152,6 +160,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     _requestsSub?.cancel();
     _householdSub = null;
     _requestsSub  = null;
+    CustomerProfileScreen.pendingRequestsCount.value = 0;
     if (mounted) setState(() { _household = null; _pendingRequests = []; });
   }
 

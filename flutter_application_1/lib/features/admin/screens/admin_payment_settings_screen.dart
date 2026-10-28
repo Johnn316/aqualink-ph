@@ -71,6 +71,12 @@ class _AdminPaymentSettingsScreenState
   bool _reconcileApplyRunning = false;
   List<Map<String, dynamic>>? _reconcileDryRunReport;
 
+  // ── Household gallon backfill state ────────────────────────────────────────
+  bool   _backfillDryRunning  = false;
+  bool   _backfillApplyRunning = false;
+  int?   _backfillStamped;   // null = not yet run; set after dry run
+  int?   _backfillSkipped;
+
   // ── GCash / station contact state ─────────────────────────────────────────
   final _nameCtrl           = TextEditingController();
   final _numberCtrl         = TextEditingController();
@@ -555,6 +561,106 @@ class _AdminPaymentSettingsScreenState
       final msg = e is FirebaseFunctionsException
           ? (e.message ?? 'Reconcile failed.')
           : 'Reconcile failed: $e';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _runBackfillDryRun() async {
+    setState(() => _backfillDryRunning = true);
+    try {
+      final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('backfillGallonHouseholds');
+      final result = await fn.call({'dryRun': true});
+      final data   = result.data as Map<dynamic, dynamic>;
+      if (!mounted) return;
+      setState(() {
+        _backfillDryRunning = false;
+        _backfillStamped    = (data['stamped'] as num?)?.toInt() ?? 0;
+        _backfillSkipped    = (data['skipped'] as num?)?.toInt() ?? 0;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _backfillDryRunning = false);
+      final msg = e is FirebaseFunctionsException
+          ? (e.message ?? 'Backfill dry run failed.')
+          : 'Backfill dry run failed: $e';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msg),
+        backgroundColor: AppColors.danger,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _applyBackfill() async {
+    final stamped = _backfillStamped!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: AppColors.border),
+        ),
+        title: Text('Apply Backfill?',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700,
+                color: AppColors.text)),
+        content: Text(
+          'This will stamp householdId on $stamped gallon'
+          '${stamped == 1 ? '' : 's'}.\n\nContinue?',
+          style: TextStyle(fontSize: 13, color: AppColors.text2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel',
+                style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.accent,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('Apply', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _backfillApplyRunning = true);
+    try {
+      final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('backfillGallonHouseholds');
+      final result = await fn.call({'dryRun': false});
+      final data   = result.data as Map<dynamic, dynamic>;
+      if (!mounted) return;
+      final applied = (data['stamped'] as num?)?.toInt() ?? stamped;
+      setState(() {
+        _backfillApplyRunning = false;
+        _backfillStamped      = null;
+        _backfillSkipped      = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Backfill applied — $applied gallon'
+            '${applied == 1 ? '' : 's'} updated.'),
+        backgroundColor: AppColors.accent2,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 5),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _backfillApplyRunning = false);
+      final msg = e is FirebaseFunctionsException
+          ? (e.message ?? 'Backfill failed.')
+          : 'Backfill failed: $e';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(msg),
         backgroundColor: AppColors.danger,
@@ -1613,6 +1719,112 @@ class _AdminPaymentSettingsScreenState
                               fontWeight: FontWeight.w600)),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.warn,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.border,
+                        disabledForegroundColor: AppColors.muted,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ]),
+
+            const SizedBox(height: 12),
+
+            // ── Household gallon backfill ─────────────────────────────────
+            _card(children: [
+              Row(children: [
+                Icon(Icons.water_drop_rounded, size: 16, color: AppColors.accent),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Household Gallons Backfill',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+                        color: AppColors.text))),
+              ]),
+              const SizedBox(height: 6),
+              Text(
+                'Stamps householdId onto gallons that belong to household members '
+                'but are missing that field. Run a dry run first to preview the '
+                'count, then Apply to write the changes.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted),
+              ),
+              if (_backfillStamped != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: AppColors.accent.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: AppColors.accent.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(children: [
+                    Icon(Icons.check_circle_outline,
+                        size: 13, color: AppColors.accent),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(
+                      _backfillStamped == 0
+                          ? 'All gallons already have householdId — nothing to do.'
+                          : 'Dry run: $_backfillStamped gallon'
+                            '${_backfillStamped == 1 ? '' : 's'} to stamp, '
+                            '${_backfillSkipped ?? 0} skipped.',
+                      style: TextStyle(fontSize: 12, color: AppColors.accent),
+                    )),
+                  ]),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      onPressed: _backfillDryRunning || _backfillApplyRunning
+                          ? null : _runBackfillDryRun,
+                      icon: _backfillDryRunning
+                          ? const SizedBox(width: 13, height: 13,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.preview_rounded, size: 15),
+                      label: Text(
+                          _backfillDryRunning ? 'Running…' : 'Dry Run',
+                          style: const TextStyle(fontSize: 12,
+                              fontWeight: FontWeight.w600)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.accent,
+                        side: BorderSide(
+                            color: AppColors.accent.withValues(alpha: 0.6)),
+                        shape: const StadiumBorder(),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 40,
+                    child: ElevatedButton.icon(
+                      onPressed: (_backfillStamped != null &&
+                                  _backfillStamped! > 0 &&
+                                  !_backfillApplyRunning &&
+                                  !_backfillDryRunning)
+                          ? _applyBackfill
+                          : null,
+                      icon: _backfillApplyRunning
+                          ? const SizedBox(width: 13, height: 13,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.water_drop_rounded, size: 15),
+                      label: Text(
+                          _backfillApplyRunning ? 'Applying…' : 'Apply',
+                          style: const TextStyle(fontSize: 12,
+                              fontWeight: FontWeight.w600)),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
                         foregroundColor: Colors.white,
                         disabledBackgroundColor: AppColors.border,
                         disabledForegroundColor: AppColors.muted,

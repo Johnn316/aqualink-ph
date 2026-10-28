@@ -258,6 +258,8 @@ service cloud.firestore {
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['stampsAwarded', 'feedback', 'feedbackSkipped']) &&
+                        // gallonConflict/conflictGallons/conflictWith are CF-only (syncGallonLocations).
+                        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']) &&
                         // Staff may only set handledBy to their own uid.
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
                           request.resource.data.handledBy == request.auth.uid)) ||
@@ -335,9 +337,17 @@ service cloud.firestore {
     // ── Gallons ───────────────────────────────────────────────────────────────
     // All authenticated users can read gallon records (needed for QR lookup).
     // Only admin/staff can create or modify gallon records.
+    // activeOrderId, location, householdId are server-managed (CF-only) and
+    // must not be set or changed by any client, including admin/staff.
     match /gallons/{gallonId} {
-      allow read:  if isSignedIn();
-      allow write: if isAdminOrStaff();
+      allow read:   if isSignedIn();
+      allow create: if isAdminOrStaff() &&
+                       !request.resource.data.keys()
+                         .hasAny(['activeOrderId', 'location', 'householdId']);
+      allow update: if isAdminOrStaff() &&
+                       !request.resource.data.diff(resource.data).affectedKeys()
+                         .hasAny(['activeOrderId', 'location', 'householdId']);
+      allow delete: if isAdminOrStaff();
     }
 
     // ── Inventory ─────────────────────────────────────────────────────────────
@@ -454,11 +464,19 @@ service cloud.firestore {
       allow write: if false; // CF-only via Admin SDK
 
       match /invites/{token} {
-        allow read:  if false;
+        // Owner may read invite docs to show their live invite link.
+        allow read:  if isSignedIn() && isCustomer() &&
+                        get(/databases/$(database)/documents/households/$(hid))
+                          .data.get('ownerUid', '') == request.auth.uid;
         allow write: if false;
       }
       match /requests/{uid} {
-        allow read:  if false;
+        // Owner may read all pending requests; requester may read their own.
+        allow read:  if isSignedIn() && isCustomer() && (
+                        get(/databases/$(database)/documents/households/$(hid))
+                          .data.get('ownerUid', '') == request.auth.uid ||
+                        uid == request.auth.uid
+                     );
         allow write: if false;
       }
     }

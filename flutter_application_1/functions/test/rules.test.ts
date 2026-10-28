@@ -3050,3 +3050,272 @@ describe('households', () => {
     );
   });
 });
+
+// ══ households/{hid}/requests subcollection ════════════════════════════════════
+
+describe('households/{hid}/requests subcollection', () => {
+  const ownerUid     = 'req-owner-uid';
+  const memberUid    = 'req-member-uid';
+  const requesterUid = 'req-requester-uid';
+  const outsiderUid  = 'req-outsider-uid';
+  const HID          = 'req-household-id';
+  const REQUEST_UID  = requesterUid; // request doc id == requester uid
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', ownerUid),     { role: 'customer' });
+      await setDoc(doc(db, 'users', memberUid),    { role: 'customer' });
+      await setDoc(doc(db, 'users', requesterUid), { role: 'customer' });
+      await setDoc(doc(db, 'users', outsiderUid),  { role: 'customer' });
+      await setDoc(doc(db, 'customers', ownerUid),  {
+        fullName: 'Req Owner', contact: '+639170000010',
+        householdId: HID, householdRole: 'owner',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'customers', memberUid), {
+        fullName: 'Req Member', contact: '+639170000011',
+        householdId: HID, householdRole: 'member',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'customers', requesterUid), {
+        fullName: 'Req Requester', contact: '+639170000012',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'customers', outsiderUid), {
+        fullName: 'Req Outsider', contact: '+639170000013',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'households', HID), {
+        name: 'Req Family', ownerUid,
+        memberUids: [ownerUid, memberUid],
+        address: '2 Test St', createdAt: Timestamp.now(),
+      });
+      await setDoc(
+        doc(db, 'households', HID, 'requests', REQUEST_UID),
+        { uid: requesterUid, name: 'Req Requester', contact: '+639170000012',
+          status: 'pending', createdAt: Timestamp.now() },
+      );
+    });
+  });
+
+  it('allow: owner can read a pending request', async () => {
+    await assertSucceeds(
+      getDoc(doc(
+        env.authenticatedContext(ownerUid).firestore(),
+        'households', HID, 'requests', REQUEST_UID,
+      )),
+    );
+  });
+
+  it('allow: requester can read their own request', async () => {
+    await assertSucceeds(
+      getDoc(doc(
+        env.authenticatedContext(requesterUid).firestore(),
+        'households', HID, 'requests', REQUEST_UID,
+      )),
+    );
+  });
+
+  it('deny: member (non-owner) cannot read requests', async () => {
+    await assertFails(
+      getDoc(doc(
+        env.authenticatedContext(memberUid).firestore(),
+        'households', HID, 'requests', REQUEST_UID,
+      )),
+    );
+  });
+
+  it('deny: outsider cannot read requests', async () => {
+    await assertFails(
+      getDoc(doc(
+        env.authenticatedContext(outsiderUid).firestore(),
+        'households', HID, 'requests', REQUEST_UID,
+      )),
+    );
+  });
+
+  it('deny: owner cannot write to requests directly', async () => {
+    await assertFails(
+      setDoc(
+        doc(env.authenticatedContext(ownerUid).firestore(),
+          'households', HID, 'requests', 'new-req'),
+        { uid: 'some-uid', name: 'New', contact: '+63917x',
+          status: 'pending', createdAt: Timestamp.now() },
+      ),
+    );
+  });
+
+  it('deny: requester cannot write their own request directly', async () => {
+    await assertFails(
+      setDoc(
+        doc(env.authenticatedContext(requesterUid).firestore(),
+          'households', HID, 'requests', REQUEST_UID),
+        { uid: requesterUid, name: 'Hacked', contact: '+63917x',
+          status: 'approved', createdAt: Timestamp.now() },
+      ),
+    );
+  });
+});
+
+// ══ gallons — CF-only field protection ════════════════════════════════════════
+
+describe('gallons — CF-only field protection (activeOrderId / location / householdId)', () => {
+  beforeEach(seed);
+
+  it('deny: staff cannot create gallon with activeOrderId', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf1'), {
+        qrCode: 'AQUALINK:GAL-CF0001-01:x',
+        activeOrderId: 'some-order-id',
+      }),
+    );
+  });
+
+  it('deny: staff cannot create gallon with location', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf2'), {
+        qrCode: 'AQUALINK:GAL-CF0002-01:x',
+        location: 'At station',
+      }),
+    );
+  });
+
+  it('deny: staff cannot create gallon with householdId', async () => {
+    await assertFails(
+      setDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf3'), {
+        qrCode: 'AQUALINK:GAL-CF0003-01:x',
+        householdId: 'some-household-id',
+      }),
+    );
+  });
+
+  it('allow: staff can create gallon without CF-only fields', async () => {
+    await assertSucceeds(
+      setDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf4'), {
+        qrCode:     'AQUALINK:GAL-CF0004-01:x',
+        customerId: UID.cust,
+        status:     'Available',
+      }),
+    );
+  });
+
+  it('deny: staff cannot update gallon to set activeOrderId', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'gal-cf5'), {
+        qrCode: 'AQUALINK:GAL-CF0005-01:x', customerId: UID.cust,
+      });
+    });
+    await assertFails(
+      updateDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf5'), {
+        activeOrderId: 'order-123',
+      }),
+    );
+  });
+
+  it('deny: staff cannot update gallon to set location', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'gal-cf6'), {
+        qrCode: 'AQUALINK:GAL-CF0006-01:x', customerId: UID.cust,
+      });
+    });
+    await assertFails(
+      updateDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf6'), {
+        location: 'In transit',
+      }),
+    );
+  });
+
+  it('deny: admin cannot update gallon to set householdId', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'gal-cf7'), {
+        qrCode: 'AQUALINK:GAL-CF0007-01:x', customerId: UID.cust,
+      });
+    });
+    await assertFails(
+      updateDoc(doc(asAdmin().firestore(), 'gallons', 'gal-cf7'), {
+        householdId: 'household-abc',
+      }),
+    );
+  });
+
+  it('allow: staff can update gallon without touching CF-only fields', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'gal-cf8'), {
+        qrCode: 'AQUALINK:GAL-CF0008-01:x', customerId: UID.cust, status: 'Available',
+      });
+    });
+    await assertSucceeds(
+      updateDoc(doc(asStaff().firestore(), 'gallons', 'gal-cf8'), {
+        status: 'Retired',
+      }),
+    );
+  });
+});
+
+// ══ orders — CF-only conflict fields blocked on staff update ══════════════════
+
+describe('orders — CF-only conflict fields blocked on staff update', () => {
+  const staffUid = 'cf-staff-uid';
+  const custUid  = 'cf-cust-uid';
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users',     staffUid), { role: 'staff', active: true });
+      await setDoc(doc(db, 'users',     custUid),  { role: 'customer' });
+      await setDoc(doc(db, 'customers', custUid),  {
+        fullName: 'CF Cust', contact: '+639170000099',
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+      await setDoc(doc(db, 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 250.0,
+        updatedAt: Timestamp.now(), updatedBy: staffUid, updatedByName: 'Staff',
+      });
+      await setDoc(doc(db, 'orders', 'cf-order-1'), {
+        customerId: custUid, customerName: 'CF Cust',
+        customerContact: '+639170000099', address: '3 Test St',
+        quantity: 1, amount: 35,
+        orderCategory: 'Refill', type: 'Delivery',
+        paymentMethod: 'Cash', paymentStatus: 'Unpaid',
+        status: 'Pending', notes: '', isHistorical: false,
+      });
+    });
+  });
+
+  it('deny: staff cannot set gallonConflict on order update', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'cf-order-1'),
+        { gallonConflict: true },
+      ),
+    );
+  });
+
+  it('deny: staff cannot set conflictGallons on order update', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'cf-order-1'),
+        { conflictGallons: ['gal-x'] },
+      ),
+    );
+  });
+
+  it('deny: staff cannot set conflictWith on order update', async () => {
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'cf-order-1'),
+        { conflictWith: ['ord-x'] },
+      ),
+    );
+  });
+
+  it('allow: staff can update order status without conflict fields', async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(env.authenticatedContext(staffUid).firestore(), 'orders', 'cf-order-1'),
+        { status: 'Confirmed', updatedAt: serverTimestamp() },
+      ),
+    );
+  });
+});
