@@ -204,10 +204,13 @@ service cloud.firestore {
         isAdminOrStaff() ||
         (isCustomer() && resource.data.customerId == request.auth.uid) ||
         // Household member may read household orders.
+        // resource.data.get() guard ensures the household branch is only
+        // reached when the order has a non-empty householdId, preventing
+        // '' == '' from matching orders that have no household.
         (isCustomer() &&
          resource.data.get('householdId', '') != '' &&
          get(/databases/$(database)/documents/customers/$(request.auth.uid))
-           .data.get('householdId', '') == resource.data.householdId)
+           .data.get('householdId', '') == resource.data.get('householdId', ''))
       );
       // Admin may create any order including historical backfill (isHistorical:true).
       // Staff may create live orders only (isHistorical must be false).
@@ -329,22 +332,9 @@ service cloud.firestore {
 
     // ── Gallons ───────────────────────────────────────────────────────────────
     // All authenticated users can read gallon records (needed for QR lookup).
-    // Household members may also read gallons that belong to their household.
     // Only admin/staff can create or modify gallon records.
     match /gallons/{gallonId} {
-      allow read:  if isSignedIn() && (
-        isAdminOrStaff() ||
-        (isCustomer() && (
-          // Own gallon
-          resource.data.get('customerId', '') == request.auth.uid ||
-          // Household gallon: gallon's householdId matches the requesting
-          // customer's own householdId (non-empty)
-          (resource.data.get('householdId', '') != '' &&
-           resource.data.get('householdId', '') ==
-             get(/databases/$(database)/documents/customers/$(request.auth.uid))
-               .data.get('householdId', ''))
-        ))
-      );
+      allow read:  if isSignedIn();
       allow write: if isAdminOrStaff();
     }
 
