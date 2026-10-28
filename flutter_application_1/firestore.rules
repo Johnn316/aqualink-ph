@@ -133,6 +133,8 @@ service cloud.firestore {
       allow create: if isSignedIn() && (
                        isAdminOrStaff() ||
                        (request.auth.uid == customerId &&
+                        !request.resource.data.keys()
+                          .hasAny(['householdId', 'householdRole', 'joinRequest']) &&
                         request.resource.data.termsAcceptedAt is timestamp &&
                         request.resource.data.termsAcceptedAt > request.time - duration.value(5, 'm') &&
                         request.resource.data.termsAcceptedAt < request.time + duration.value(5, 'm') &&
@@ -146,11 +148,15 @@ service cloud.firestore {
         (request.auth.uid == customerId &&
          // H-3: type/createdAt are admin-managed — blocked from self-update.
          // stamps/unpaidCount/unpaidBalance: CF-only fields — blocked from all client writes.
+         // householdId/householdRole/joinRequest: set only by the household Cloud
+         // Functions — a self-set householdId would grant reads on that
+         // household and its orders.
          // L-3: email/contact format guards.
          !request.resource.data.diff(resource.data)
            .affectedKeys().hasAny(['verified', 'termsAcceptedAt', 'termsVersion',
                                    'type', 'createdAt', 'stamps',
-                                   'unpaidCount', 'unpaidBalance']) &&
+                                   'unpaidCount', 'unpaidBalance',
+                                   'householdId', 'householdRole', 'joinRequest']) &&
          (
            !request.resource.data.diff(resource.data)
              .affectedKeys().hasAny(['points']) ||

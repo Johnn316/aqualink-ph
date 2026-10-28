@@ -12,6 +12,8 @@ import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/features/household/models/household_model.dart';
+import 'package:flutter_application_1/core/services/household_service.dart';
+import 'package:flutter_application_1/features/household/widgets/household_banners.dart';
 
 class CustomerProfileScreen extends StatefulWidget {
   const CustomerProfileScreen({super.key});
@@ -20,7 +22,6 @@ class CustomerProfileScreen extends StatefulWidget {
   static void requestAddressFocus() => _pendingFocusAddress = true;
 
   /// Drives the badge on the Profile nav item in the drawer / avatar button.
-  static final ValueNotifier<int> pendingRequestsCount = ValueNotifier(0);
 
   @override
   State<CustomerProfileScreen> createState() => _CustomerProfileScreenState();
@@ -55,8 +56,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   String  _householdRole = '';
   HouseholdModel?                              _household;
   List<HouseholdRequestModel>                  _pendingRequests = [];
-  StreamSubscription<DocumentSnapshot>?        _householdSub;
-  StreamSubscription<QuerySnapshot>?           _requestsSub;
 
   @override
   void initState() {
@@ -64,6 +63,22 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
     themeNotifier.addListener(_onTheme);
     _loadProfile();
     _listenVerified();
+    // Household doc + pending requests come from HouseholdService, which only
+    // lists requests for the OWNER (members are denied by the rules).
+    final svc = HouseholdService.instance;
+    svc.init(AuthService.currentUser?.uid ?? '');
+    svc.household.addListener(_onHousehold);
+    svc.pendingRequests.addListener(_onHousehold);
+    _onHousehold();
+  }
+
+  void _onHousehold() {
+    if (!mounted) return;
+    final svc = HouseholdService.instance;
+    setState(() {
+      _household       = svc.household.value;
+      _pendingRequests = svc.pendingRequests.value;
+    });
   }
 
   void _listenVerified() {
@@ -81,7 +96,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final uc  = (data['unpaidCount']    as num?)?.toInt()    ?? 0;
       final hid = (data['householdId']   as String?) ?? '';
       final hr  = (data['householdRole'] as String?) ?? '';
-      final prevHid = _householdId;
       if (v != _verified || ub != _unpaidBalance || uc != _unpaidCount ||
           hid != _householdId || hr != _householdRole) {
         setState(() {
@@ -92,9 +106,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           _householdRole = hr;
         });
       }
-      // Start/stop household stream when householdId changes
-      if (hid.isNotEmpty && hid != prevHid) _listenHousehold(hid);
-      if (hid.isEmpty && prevHid.isNotEmpty) _stopHouseholdListeners();
       // Sync name from firstName/lastName if available, else fullName.
       final fn = (data['firstName'] ?? '') as String;
       final ln = (data['lastName']  ?? '') as String;
@@ -126,44 +137,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         .map((w) => w[0].toUpperCase() + w.substring(1)).join(' ');
   }
 
-  void _listenHousehold(String hid) {
-    _householdSub?.cancel();
-    _requestsSub?.cancel();
-    final db = FirebaseFirestore.instance;
-    _householdSub = db.collection('households').doc(hid).snapshots().listen((snap) {
-      if (!mounted) return;
-      if (!snap.exists) {
-        setState(() { _household = null; _pendingRequests = []; });
-        return;
-      }
-      setState(() => _household = HouseholdModel.fromMap(snap.id, snap.data()!));
-    });
-    _requestsSub = db.collection('households').doc(hid)
-        .collection('requests')
-        .where('status', isEqualTo: 'pending')
-        .snapshots()
-        .listen((snap) {
-      if (!mounted) return;
-      final reqs = snap.docs
-          .map((d) => HouseholdRequestModel.fromMap(d.id, d.data()))
-          .toList();
-      CustomerProfileScreen.pendingRequestsCount.value = reqs.length;
-      setState(() => _pendingRequests = reqs);
-    }, onError: (Object e) {
-      if (!mounted) return;
-      setState(() => _error = 'Could not load join requests. Check your connection.');
-    });
-  }
-
-  void _stopHouseholdListeners() {
-    _householdSub?.cancel();
-    _requestsSub?.cancel();
-    _householdSub = null;
-    _requestsSub  = null;
-    CustomerProfileScreen.pendingRequestsCount.value = 0;
-    if (mounted) setState(() { _household = null; _pendingRequests = []; });
-  }
-
   Future<void> _callHousehold(String fn, Map<String, dynamic> data) async {
     try {
       await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
@@ -183,8 +156,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   @override
   void dispose() {
     _sub?.cancel();
-    _householdSub?.cancel();
-    _requestsSub?.cancel();
+    HouseholdService.instance.household.removeListener(_onHousehold);
+    HouseholdService.instance.pendingRequests.removeListener(_onHousehold);
     _resendTimer?.cancel();
     themeNotifier.removeListener(_onTheme);
     _firstNameCtrl.dispose();
@@ -1067,17 +1040,6 @@ class _HouseholdCardState extends State<_HouseholdCard> {
     }
   }
 
-  Future<void> _approve(String uid) async {
-    setState(() => _busy = true);
-    try { await widget.onCall('approveMember', {'uid': uid}); }
-    finally { if (mounted) setState(() => _busy = false); }
-  }
-
-  Future<void> _decline(String uid) async {
-    setState(() => _busy = true);
-    try { await widget.onCall('declineMember', {'uid': uid}); }
-    finally { if (mounted) setState(() => _busy = false); }
-  }
 
   Future<void> _remove(String uid, String name) async {
     final ok = await showDialog<bool>(
@@ -1161,6 +1123,9 @@ class _HouseholdCardState extends State<_HouseholdCard> {
           ],
         ]),
         const SizedBox(height: 12),
+
+        // "Kenzo Austria wants to join Albino House" + Approve / Decline.
+        if (widget.householdRole == 'owner') const HouseholdRequestsBanner(),
 
         if (noHousehold) ...[
           Text('Share orders and track deliveries with family.',
@@ -1267,49 +1232,10 @@ class _HouseholdCardState extends State<_HouseholdCard> {
             ],
             const SizedBox(height: 12),
 
-            // Pending requests
-            if (widget.pendingRequests.isNotEmpty) ...[
-              Text('Pending Requests (${widget.pendingRequests.length})',
-                  style: TextStyle(fontSize: 11, color: AppColors.warn,
-                      fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              ...widget.pendingRequests.map((r) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(children: [
-                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(r.name,
-                        style: TextStyle(fontSize: 13, color: AppColors.text,
-                            fontWeight: FontWeight.w600)),
-                    Text(r.contact,
-                        style: TextStyle(fontSize: 11, color: AppColors.muted)),
-                    if (r.leavingHouseholdId.isNotEmpty)
-                      Text('Will leave their own household',
-                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
-                  ])),
-                  TextButton(
-                    onPressed: _busy ? null : () => _approve(r.uid),
-                    style: TextButton.styleFrom(
-                        foregroundColor: AppColors.accent2,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    child: const Text('Approve', style: TextStyle(fontSize: 12)),
-                  ),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    onPressed: _busy ? null : () => _decline(r.uid),
-                    style: TextButton.styleFrom(
-                        foregroundColor: AppColors.muted,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    child: const Text('Decline', style: TextStyle(fontSize: 12)),
-                  ),
-                ]),
-              )),
-              const Divider(height: 16),
-            ],
-          ],
+          ] else
+            Text('Only the owner can invite family members.',
+                style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          const SizedBox(height: 12),
 
           // Members list
           Text('Members (${widget.household!.memberUids.length}/6)',
@@ -1317,9 +1243,7 @@ class _HouseholdCardState extends State<_HouseholdCard> {
                   fontWeight: FontWeight.w500)),
           const SizedBox(height: 6),
           _MembersList(
-            householdId:   widget.householdId,
-            ownerUid:      widget.household!.ownerUid,
-            memberUids:    widget.household!.memberUids,
+            household:     widget.household!,
             currentRole:   widget.householdRole,
             busy:          _busy,
             onRemove:      _remove,
@@ -1348,19 +1272,17 @@ class _HouseholdCardState extends State<_HouseholdCard> {
   }
 }
 
-// Shows member rows, loading each customer's name from Firestore
+// Member rows from households/{hid}.members (members cannot read each other's
+// customer docs). Missing entries — households created before the map
+// existed — are filled once via refreshHouseholdMembers.
 class _MembersList extends StatefulWidget {
-  final String householdId;
-  final String ownerUid;
-  final List<String> memberUids;
+  final HouseholdModel household;
   final String currentRole;
   final bool   busy;
   final Future<void> Function(String uid, String name) onRemove;
 
   const _MembersList({
-    required this.householdId,
-    required this.ownerUid,
-    required this.memberUids,
+    required this.household,
     required this.currentRole,
     required this.busy,
     required this.onRemove,
@@ -1371,46 +1293,58 @@ class _MembersList extends StatefulWidget {
 }
 
 class _MembersListState extends State<_MembersList> {
-  final Map<String, String> _names = {};
+  bool _refreshRequested = false;
 
   @override
   void initState() {
     super.initState();
-    _loadNames();
+    _fillMissing();
   }
 
   @override
   void didUpdateWidget(_MembersList old) {
     super.didUpdateWidget(old);
-    if (old.memberUids != widget.memberUids) _loadNames();
+    _fillMissing();
   }
 
-  Future<void> _loadNames() async {
-    for (final uid in widget.memberUids) {
-      if (_names.containsKey(uid)) continue;
-      try {
-        final snap = await FirebaseFirestore.instance
-            .collection('customers').doc(uid).get();
-        if (mounted) {
-          setState(() =>
-            _names[uid] = snap.data()?['fullName'] as String? ?? uid);
-        }
-      } catch (_) {}
-    }
+  void _fillMissing() {
+    final h = widget.household;
+    final missing = h.memberUids.any((u) => !h.members.containsKey(u));
+    if (!missing || _refreshRequested) return;
+    _refreshRequested = true;
+    HouseholdService.call('refreshHouseholdMembers', {}).catchError((Object e) {
+      debugPrint('[MembersList] refresh failed: ${friendlyError(e)}');
+    });
   }
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   @override
   Widget build(BuildContext context) {
     final currentUid = AuthService.currentUser?.uid ?? '';
-    return Column(children: widget.memberUids.map((uid) {
-      final name    = _names[uid] ?? '…';
-      final isOwner = uid == widget.ownerUid;
+    final h = widget.household;
+    // Owner first, then members by join date.
+    final uids = [...h.memberUids]..sort((a, b) {
+      if (a == h.ownerUid) return -1;
+      if (b == h.ownerUid) return 1;
+      final ja = h.members[a]?.joinedAt;
+      final jb = h.members[b]?.joinedAt;
+      if (ja == null || jb == null) return 0;
+      return ja.compareTo(jb);
+    });
+    return Column(children: uids.map((uid) {
+      final m       = h.members[uid];
+      final name    = (m?.name.isNotEmpty ?? false) ? m!.name : 'Loading…';
+      final isOwner = uid == h.ownerUid;
       final isMe    = uid == currentUid;
+      final joined  = m?.joinedAt;
+      final roleColor = isOwner ? AppColors.accent : AppColors.accent2;
       return Padding(
-        padding: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.only(bottom: 8),
         child: Row(children: [
           Container(
-            width: 30, height: 30,
+            width: 34, height: 34,
             decoration: BoxDecoration(
               color: AppColors.accent.withValues(alpha: 0.08),
               shape: BoxShape.circle,
@@ -1418,29 +1352,41 @@ class _MembersListState extends State<_MembersList> {
             ),
             child: Center(child: Text(
               name.isNotEmpty ? name[0].toUpperCase() : '?',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
                   color: AppColors.accent),
             )),
           ),
-          const SizedBox(width: 8),
-          Expanded(child: Text('$name${isMe ? ' (you)' : ''}',
-              style: TextStyle(fontSize: 13, color: AppColors.text))),
-          if (isOwner)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppColors.accent.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(8),
+          const SizedBox(width: 10),
+          Expanded(child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Flexible(child: Text('$name${isMe ? ' (you)' : ''}',
+                  style: TextStyle(fontSize: 13, color: AppColors.text,
+                      fontWeight: FontWeight.w600))),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: roleColor.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(isOwner ? 'Owner' : 'Member',
+                    style: TextStyle(fontSize: 12, color: roleColor,
+                        fontWeight: FontWeight.w600)),
               ),
-              child: Text('Owner',
-                  style: TextStyle(fontSize: 10, color: AppColors.accent)),
-            ),
+            ]),
+            if (joined != null)
+              Text('Joined ${_months[joined.month - 1]} ${joined.day}, ${joined.year}',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted)),
+          ])),
           if (!isOwner && widget.currentRole == 'owner')
-            InkWell(
-              onTap: widget.busy ? null : () => widget.onRemove(uid, name),
-              child: Padding(
-                padding: const EdgeInsets.all(4),
-                child: Icon(Icons.close_rounded, size: 16, color: AppColors.muted),
+            SizedBox(
+              height: 44,
+              child: TextButton(
+                onPressed: widget.busy ? null : () => widget.onRemove(uid, name),
+                style: TextButton.styleFrom(foregroundColor: AppColors.danger),
+                child: const Text('Remove', style: TextStyle(fontSize: 12,
+                    fontWeight: FontWeight.w600)),
               ),
             ),
         ]),

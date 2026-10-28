@@ -3644,3 +3644,149 @@ describe('credit limit — optional (config/credit.enabled)', () => {
     await assertSucceeds(place());
   });
 });
+
+// ══ household request states (requester / member / owner reads) ═════════════
+//
+// What the app reads in each state (HouseholdService + join page):
+//   owner     → households/{hid} + requests where status == 'pending'
+//   member    → households/{hid} only (listing requests is denied — the old
+//               profile listener did that and showed "Could not load join
+//               requests")
+//   requester → own customers/{uid}.joinRequest; may read its own request doc
+// None of these may fail with a permission error in any state.
+
+describe('household request states', () => {
+  const HID      = 'states-hh';
+  const ownerUid = 'states-owner';
+  const memberUid = 'states-member';
+  const reqUid   = 'states-requester';
+
+  async function seedStates(opts: {
+    household?: boolean;
+    request?: 'pending' | 'approved' | 'declined' | null;
+    requesterIsMember?: boolean;
+  }) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      for (const uid of [ownerUid, memberUid, reqUid]) {
+        await setDoc(doc(db, 'users', uid), { role: 'customer', active: true });
+      }
+      await setDoc(doc(db, 'customers', ownerUid), {
+        fullName: 'Albino', householdId: HID, householdRole: 'owner' });
+      await setDoc(doc(db, 'customers', memberUid), {
+        fullName: 'Member', householdId: HID, householdRole: 'member' });
+      await setDoc(doc(db, 'customers', reqUid), {
+        fullName: 'Kenzo Austria',
+        ...(opts.requesterIsMember ? { householdId: HID, householdRole: 'member' } : {}),
+        ...(opts.request ? { joinRequest: {
+          householdId: HID, householdName: 'Albino House', status: opts.request,
+          updatedAt: Timestamp.now() } } : {}),
+      });
+      if (opts.household !== false) {
+        const memberUids = [ownerUid, memberUid,
+          ...(opts.requesterIsMember ? [reqUid] : [])];
+        await setDoc(doc(db, 'households', HID), {
+          name: 'Albino House', ownerUid, memberUids,
+          members: Object.fromEntries(memberUids.map((u) => [u,
+            { name: u, role: u === ownerUid ? 'owner' : 'member', joinedAt: Timestamp.now() }])),
+          createdAt: Timestamp.now(),
+        });
+      }
+      if (opts.request) {
+        await setDoc(doc(db, 'households', HID, 'requests', reqUid), {
+          name: 'Kenzo Austria', contact: '+639170000099',
+          status: opts.request, createdAt: Timestamp.now(), updatedAt: Timestamp.now(),
+        });
+      }
+    });
+  }
+
+  const db = (uid: string) => env.authenticatedContext(uid).firestore();
+  const pendingQuery = (uid: string) => getDocs(query(
+    collection(db(uid), 'households', HID, 'requests'),
+    where('status', '==', 'pending')));
+
+  // ── pending ──
+  it('pending: owner lists pending requests', async () => {
+    await seedStates({ request: 'pending' });
+    await assertSucceeds(pendingQuery(ownerUid));
+  });
+  it('pending: requester reads own request doc and own joinRequest', async () => {
+    await seedStates({ request: 'pending' });
+    await assertSucceeds(getDoc(doc(db(reqUid), 'households', HID, 'requests', reqUid)));
+    await assertSucceeds(getDoc(doc(db(reqUid), 'customers', reqUid)));
+  });
+  it('pending: requester (not yet a member) cannot read the household doc', async () => {
+    await seedStates({ request: 'pending' });
+    await assertFails(getDoc(doc(db(reqUid), 'households', HID)));
+  });
+  it('member cannot list requests (root cause of the red error) — app no longer does', async () => {
+    await seedStates({ request: 'pending' });
+    await assertFails(pendingQuery(memberUid));
+  });
+
+  // ── approved (now a member) ──
+  it('approved: new member reads household doc incl. members map', async () => {
+    await seedStates({ request: 'approved', requesterIsMember: true });
+    await assertSucceeds(getDoc(doc(db(reqUid), 'households', HID)));
+  });
+  it('approved: new member reads own (approved) request doc', async () => {
+    await seedStates({ request: 'approved', requesterIsMember: true });
+    await assertSucceeds(getDoc(doc(db(reqUid), 'households', HID, 'requests', reqUid)));
+  });
+  it('approved: owner pending list still works (approved request filtered out)', async () => {
+    await seedStates({ request: 'approved', requesterIsMember: true });
+    await assertSucceeds(pendingQuery(ownerUid));
+  });
+
+  // ── declined ──
+  it('declined: requester reads own request doc and joinRequest', async () => {
+    await seedStates({ request: 'declined' });
+    await assertSucceeds(getDoc(doc(db(reqUid), 'households', HID, 'requests', reqUid)));
+    await assertSucceeds(getDoc(doc(db(reqUid), 'customers', reqUid)));
+  });
+
+  // ── request deleted ──
+  it('deleted: requester reading a missing request doc is allowed (no error)', async () => {
+    await seedStates({ request: null });
+    const snap = await assertSucceeds(
+      getDoc(doc(db(reqUid), 'households', HID, 'requests', reqUid)));
+    if (snap.exists()) throw new Error('expected missing doc');
+  });
+
+  // ── household dissolved ──
+  it('dissolved: requester reads own request doc after the household is gone', async () => {
+    await seedStates({ household: false, request: 'pending' });
+    await assertSucceeds(getDoc(doc(db(reqUid), 'households', HID, 'requests', reqUid)));
+  });
+  it('dissolved: invite token lookup stays public (join page shows "no longer valid")', async () => {
+    await seedStates({ household: false, request: null });
+    await assertSucceeds(getDoc(doc(anon().firestore(), 'inviteTokens', 'gone-token')));
+  });
+
+  // ── server-managed customer fields ──
+  it('deny: customer sets their own householdId (would grant household reads)', async () => {
+    await seedStates({ request: null });
+    await assertFails(updateDoc(doc(db(reqUid), 'customers', reqUid),
+      { householdId: HID, householdRole: 'member' }));
+  });
+  it('deny: customer edits their own joinRequest', async () => {
+    await seedStates({ request: 'declined' });
+    await assertFails(updateDoc(doc(db(reqUid), 'customers', reqUid),
+      { 'joinRequest.status': 'approved' }));
+  });
+  it('allow: customer still updates their address', async () => {
+    await seedStates({ request: null });
+    await assertSucceeds(updateDoc(doc(db(reqUid), 'customers', reqUid),
+      { address: '2 New St' }));
+  });
+  it('deny: customer creates their own doc with a householdId', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', 'states-new'), { role: 'customer' });
+    });
+    await assertFails(setDoc(doc(db('states-new'), 'customers', 'states-new'), {
+      fullName: 'New', termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
+      householdId: HID,
+    }));
+  });
+});

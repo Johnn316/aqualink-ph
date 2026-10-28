@@ -655,6 +655,21 @@ async function recomputeBalances(
   }
 }
 
+// Display info for the household card, kept on the household doc because
+// members cannot read each other's customer docs.
+function memberEntry(name: string, role: 'owner' | 'member', joinedAt?: unknown) {
+  // undefined = now; null = unknown (pre-existing members).
+  return { name, role, joinedAt: joinedAt === undefined ? FieldValue.serverTimestamp() : joinedAt };
+}
+
+// The requester's own view of their latest join request, on their customer
+// doc (server-managed; rules block client writes). Drives the Home banner:
+// pending / approved / declined.
+function joinRequestState(hid: string, householdName: string,
+    status: 'pending' | 'approved' | 'declined') {
+  return { householdId: hid, householdName, status, updatedAt: FieldValue.serverTimestamp() };
+}
+
 // ── createHousehold(name) ─────────────────────────────────────────────────────
 export const createHousehold = onCall(
   { timeoutSeconds: 30 },
@@ -684,6 +699,10 @@ export const createHousehold = onCall(
         name,
         ownerUid:      uid,
         memberUids:    [uid],
+        members: {
+          [uid]: memberEntry(
+            (custSnap.data()?.['fullName'] as string | undefined) ?? '', 'owner'),
+        },
         address,
         createdAt:     FieldValue.serverTimestamp(),
         updatedAt:     FieldValue.serverTimestamp(),
@@ -913,6 +932,10 @@ export const requestJoin = onCall(
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
 
+    await db.collection('customers').doc(uid).update({
+      joinRequest: joinRequestState(hid, targetName, 'pending'),
+    });
+
     logger.info('requestJoin', { uid, hid, leavingHouseholdId });
     return { success: true, householdName: targetName };
   },
@@ -1001,13 +1024,18 @@ export const approveMember = onCall(
       }
 
       // ── Writes ──
+      const memberName = (targetCustSnap.data()?.['fullName'] as string | undefined) ||
+        ((reqSnap.data()?.['name'] as string | undefined) ?? '');
       tx.update(hRef, {
         memberUids: FieldValue.arrayUnion(targetUid),
+        [`members.${targetUid}`]: memberEntry(memberName, 'member'),
         updatedAt:  FieldValue.serverTimestamp(),
       });
       tx.update(targetCustRef, {
         householdId:   hid,
         householdRole: 'member',
+        joinRequest:   joinRequestState(hid,
+          (hSnap.data()?.['name'] as string | undefined) ?? '', 'approved'),
         updatedAt:     FieldValue.serverTimestamp(),
       });
       tx.update(reqRef, { status: 'approved', updatedAt: FieldValue.serverTimestamp() });
@@ -1056,6 +1084,15 @@ export const declineMember = onCall(
       status:    'declined',
       updatedAt: FieldValue.serverTimestamp(),
     });
+    // Tell the requester — unless they have since requested another household.
+    const targetCustRef = db.collection('customers').doc(targetUid);
+    const targetCust    = await targetCustRef.get();
+    if (targetCust.data()?.['joinRequest']?.['householdId'] === hid) {
+      await targetCustRef.update({
+        joinRequest: joinRequestState(hid,
+          (hSnap.data()?.['name'] as string | undefined) ?? '', 'declined'),
+      });
+    }
 
     return { success: true };
   },
@@ -1092,6 +1129,7 @@ export const removeMember = onCall(
     await db.runTransaction(async (tx) => {
       tx.update(hRef, {
         memberUids: FieldValue.arrayRemove(targetUid),
+        [`members.${targetUid}`]: FieldValue.delete(),
         updatedAt:  FieldValue.serverTimestamp(),
       });
       tx.update(targetCustRef, {
@@ -1147,7 +1185,7 @@ export const leaveHousehold = onCall(
       }
       // Dissolve household (only owner remaining)
       await db.runTransaction(async (tx) => {
-        tx.update(hRef, { memberUids: [], updatedAt: FieldValue.serverTimestamp() });
+        tx.update(hRef, { memberUids: [], members: {}, updatedAt: FieldValue.serverTimestamp() });
         tx.update(custRef, {
           householdId:   FieldValue.delete(),
           householdRole: FieldValue.delete(),
@@ -1158,6 +1196,7 @@ export const leaveHousehold = onCall(
       await db.runTransaction(async (tx) => {
         tx.update(hRef, {
           memberUids: FieldValue.arrayRemove(uid),
+          [`members.${uid}`]: FieldValue.delete(),
           updatedAt:  FieldValue.serverTimestamp(),
         });
         tx.update(custRef, {
@@ -1567,5 +1606,47 @@ export const recomputeAllBalances = onCall(
       customers:  customerChanges.slice(0, 50),
       households: householdChanges.slice(0, 50),
     };
+  },
+);
+
+// ── refreshHouseholdMembers() ──────────────────────────────────────────────
+// Any member may call it. Fills households/{hid}.members for current members
+// that have no entry yet (households created before the members map
+// existed). Joined date: the approved request's time, or the household's
+// creation time for the owner.
+export const refreshHouseholdMembers = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+    await requireCustomerRole(db, uid);
+
+    const custSnap = await db.collection('customers').doc(uid).get();
+    const hid = (custSnap.data()?.['householdId'] as string | undefined) ?? '';
+    if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
+    const hRef  = db.collection('households').doc(hid);
+    const hSnap = await hRef.get();
+    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+
+    const ownerUid   = hSnap.data()?.['ownerUid'] as string | undefined;
+    const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+    const members    = (hSnap.data()?.['members'] as Record<string, unknown> | undefined) ?? {};
+    const update: Record<string, unknown> = {};
+    for (const m of memberUids) {
+      if (members[m]) continue;
+      const [c, r] = await Promise.all([
+        db.collection('customers').doc(m).get(),
+        hRef.collection('requests').doc(m).get(),
+      ]);
+      const role = m === ownerUid ? 'owner' : 'member';
+      const joinedAt = role === 'owner'
+        ? (hSnap.data()?.['createdAt'] ?? null)
+        : (r.data()?.['status'] === 'approved' ? (r.data()?.['updatedAt'] ?? null) : null);
+      update[`members.${m}`] = memberEntry(
+        (c.data()?.['fullName'] as string | undefined) ?? '', role, joinedAt);
+    }
+    if (Object.keys(update).length > 0) await hRef.update(update);
+    return { filled: Object.keys(update).length };
   },
 );

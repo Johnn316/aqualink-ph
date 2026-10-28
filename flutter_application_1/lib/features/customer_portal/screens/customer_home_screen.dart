@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
+import 'package:flutter_application_1/features/household/widgets/household_banners.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onPlaceOrder;
@@ -348,6 +349,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               constraints: const BoxConstraints(maxWidth: 560),
               child:
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+
+                // ── Household: owner's join requests / requester's status ──
+                const HouseholdRequestsBanner(),
+                const JoinRequestBanner(),
 
                 // ── Address nudge banner ─────────────────────────────────
                 if (_showAddressBanner) ...[
