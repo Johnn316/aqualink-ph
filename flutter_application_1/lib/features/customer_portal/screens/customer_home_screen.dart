@@ -355,6 +355,53 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 const HouseholdRequestsBanner(),
                 const JoinRequestBanner(),
 
+                // ── Item 7: Closure announcement banner ─────────────────
+                StreamBuilder<DocumentSnapshot>(
+                  stream: FirebaseFirestore.instance
+                      .doc('settings/closure').snapshots(),
+                  builder: (ctx, snap) {
+                    if (!snap.hasData) return const SizedBox.shrink();
+                    final d = snap.data!.data() as Map<String, dynamic>? ?? {};
+                    if (d['active'] != true) return const SizedBox.shrink();
+                    final msg = (d['message'] as String?)?.trim() ?? '';
+                    return Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: AppColors.danger.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: AppColors.danger.withValues(alpha: 0.35)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.lock_outline,
+                              size: 18, color: AppColors.danger),
+                          const SizedBox(width: 10),
+                          Expanded(child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Store Temporarily Closed',
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.danger)),
+                              if (msg.isNotEmpty) ...[
+                                const SizedBox(height: 2),
+                                Text(msg,
+                                    style: AppTextStyles.bodySmall
+                                        .copyWith(color: AppColors.text)),
+                              ],
+                            ],
+                          )),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+
                 // ── Address nudge banner ─────────────────────────────────
                 if (_showAddressBanner) ...[
                   Container(

@@ -1746,6 +1746,8 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
             _CapacityCard(card: _card),
             const SizedBox(height: 16),
+            _ClosureCard(card: _card),
+            const SizedBox(height: 16),
 
             // ── Household gallon backfill ─────────────────────────────────
             _card(children: [
@@ -2243,6 +2245,105 @@ class _CapacityCardState extends State<_CapacityCard> {
     SizedBox(height: 44, child: ElevatedButton(
       onPressed: _saving ? null : _save,
       child: Text(_saving ? 'Saving…' : 'Save'),
+    )),
+  ]);
+}
+
+// ── Item 7: Closure announcement settings card ────────────────────────────────
+class _ClosureCard extends StatefulWidget {
+  const _ClosureCard({required this.card});
+  final Widget Function({required List<Widget> children}) card;
+  @override
+  State<_ClosureCard> createState() => _ClosureCardState();
+}
+
+class _ClosureCardState extends State<_ClosureCard> {
+  bool _active = false;
+  final _msgCtrl = TextEditingController();
+  bool _saving = false;
+  String? _info;
+
+  @override
+  void initState() {
+    super.initState();
+    FirebaseFirestore.instance.doc('settings/closure').get().then((s) {
+      if (!mounted) return;
+      final d = s.data() ?? {};
+      setState(() {
+        _active = d['active'] == true;
+        _msgCtrl.text = (d['message'] as String?) ?? '';
+      });
+    }).catchError((Object _) {});
+  }
+
+  @override
+  void dispose() { _msgCtrl.dispose(); super.dispose(); }
+
+  Future<void> _save() async {
+    final msg = _msgCtrl.text.trim();
+    if (_active && msg.isEmpty) {
+      setState(() => _info = 'Enter a closure message first.');
+      return;
+    }
+    setState(() { _saving = true; _info = null; });
+    try {
+      final fn = FirebaseFunctions.instanceFor(region: 'asia-southeast1');
+      await fn.httpsCallable('setClosureStatus').call({
+        'active': _active,
+        'message': msg,
+      });
+      if (mounted) {
+        setState(() => _info = _active
+            ? 'Store marked as closed.'
+            : 'Closure lifted — store is open.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _info = friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.card(children: [
+    Row(children: [
+      Icon(Icons.lock_outline, size: 16, color: AppColors.danger),
+      const SizedBox(width: 8),
+      Expanded(child: Text('Closure Announcement',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700,
+              color: AppColors.text))),
+      Switch(
+        value: _active,
+        onChanged: (v) => setState(() => _active = v),
+        activeThumbColor: AppColors.danger,
+      ),
+    ]),
+    const SizedBox(height: 4),
+    Text('When active, customers cannot place orders and see this message.',
+        style: TextStyle(fontSize: 12, color: AppColors.muted)),
+    const SizedBox(height: 12),
+    TextField(
+      controller: _msgCtrl,
+      maxLength: 200,
+      decoration: const InputDecoration(
+        labelText: 'Closure message (shown to customers)',
+        hintText: 'e.g. Closed for the holiday. Back on Dec 26.',
+      ),
+    ),
+    if (_info != null) ...[
+      const SizedBox(height: 8),
+      Text(_info!, style: TextStyle(fontSize: 12, color: AppColors.text2)),
+    ],
+    const SizedBox(height: 12),
+    SizedBox(height: 44, child: ElevatedButton(
+      onPressed: _saving ? null : _save,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: _active ? AppColors.danger : null,
+        foregroundColor: _active ? Colors.white : null,
+      ),
+      child: Text(_saving
+          ? 'Saving…'
+          : _active ? 'Close Store' : 'Reopen Store'),
     )),
   ]);
 }
