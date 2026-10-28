@@ -350,7 +350,7 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
               _emptyState()
             else ...[
               () {
-                const pageSize = 5;
+                const pageSize = 10;
                 final paginate  = docs.length > pageSize;
                 final totalPages = paginate
                     ? ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999)

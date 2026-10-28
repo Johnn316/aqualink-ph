@@ -423,6 +423,7 @@ class FirestoreService {
         'fillCount':   FieldValue.increment(1),
         'status':      'In Use',
         'lastUpdated': FieldValue.serverTimestamp(),
+        'lastFilledAt': FieldValue.serverTimestamp(),
       });
     }
     await batch.commit();
@@ -1179,7 +1180,8 @@ class FirestoreService {
 
   /// All conversations, newest activity first.
   static Stream<QuerySnapshot> streamConversations() =>
-      _conversations.orderBy('lastMessageAt', descending: true).snapshots();
+      // Bounded live listener (the inbox pages these 10 at a time).
+      _conversations.orderBy('lastMessageAt', descending: true).limit(200).snapshots();
 
   /// Messages for one conversation in chronological order.
   static Stream<QuerySnapshot> streamMessages(String customerId) =>

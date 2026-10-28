@@ -13,7 +13,54 @@ import 'package:flutter/foundation.dart';
 ///
 /// The query MUST have an orderBy (cursors need one); add a unique tiebreak
 /// (e.g. `FieldPath.documentId`) when the sort field may repeat.
-class PagedQuery<T> extends ChangeNotifier {
+/// What [PageNav] needs from a pager (server [PagedQuery] or [LocalPager]).
+abstract class Pager implements Listenable {
+  int get page;
+  int get pageCount;
+  int get total;
+  int get firstIndex;
+  int get lastIndex;
+  bool get loading;
+  Object? get error;
+  bool get hasPrev;
+  bool get hasNext;
+  Future<void> first();
+  Future<void> prev();
+  Future<void> next();
+  Future<void> last();
+}
+
+/// Pages an in-memory list (the live, bounded "in progress" sections).
+class LocalPager<T> extends ChangeNotifier implements Pager {
+  LocalPager({this.pageSize = 10});
+  final int pageSize;
+  List<T> _all = const [];
+  @override int page = 0;
+  @override bool get loading => false;
+  @override Object? get error => null;
+  @override int get total => _all.length;
+  @override int get pageCount => total == 0 ? 1 : (total + pageSize - 1) ~/ pageSize;
+  @override bool get hasPrev => page > 0;
+  @override bool get hasNext => page < pageCount - 1;
+  @override int get firstIndex => total == 0 ? 0 : page * pageSize + 1;
+  @override int get lastIndex => total == 0 ? 0 : ((page + 1) * pageSize).clamp(0, total);
+  List<T> get items => _all.skip(page * pageSize).take(pageSize).toList();
+
+  /// New data; [resetPage] when the filters changed (back to page 1).
+  void setItems(List<T> all, {bool resetPage = false}) {
+    _all = all;
+    if (resetPage) page = 0;
+    if (page > pageCount - 1) page = pageCount - 1;
+  }
+
+  void _go(int p) { page = p.clamp(0, pageCount - 1); notifyListeners(); }
+  @override Future<void> first() async => _go(0);
+  @override Future<void> prev() async => _go(page - 1);
+  @override Future<void> next() async => _go(page + 1);
+  @override Future<void> last() async => _go(pageCount - 1);
+}
+
+class PagedQuery<T> extends ChangeNotifier implements Pager {
   PagedQuery({
     required Query<Map<String, dynamic>> query,
     required this.map,
@@ -30,16 +77,29 @@ class PagedQuery<T> extends ChangeNotifier {
   Query<Map<String, dynamic>> _query;
   List<DocumentSnapshot<Map<String, dynamic>>> _docs = const [];
   List<T> items = const [];
+  @override
+  @override
   int page = 0;            // 0-based
+  @override
+  @override
   int total = 0;
+  @override
+  @override
   bool loading = false;
+  @override
+  @override
   Object? error;
   int _gen = 0;            // drops results of superseded requests
 
+  @override
   int get pageCount => total == 0 ? 1 : (total + pageSize - 1) ~/ pageSize;
+  @override
   bool get hasPrev => page > 0;
+  @override
   bool get hasNext => page < pageCount - 1;
+  @override
   int get firstIndex => total == 0 ? 0 : page * pageSize + 1;
+  @override
   int get lastIndex => total == 0 ? 0 : (page * pageSize + _docs.length).clamp(0, total);
 
   /// Replace the query (new filters/sort) and reload page 1.
@@ -54,23 +114,27 @@ class PagedQuery<T> extends ChangeNotifier {
         return _query.startAtDocument(_docs.first).limit(pageSize).get();
       }, keepPage: true);
 
+  @override
   Future<void> first() => _run(() async {
         await _count();
         return _query.limit(pageSize).get();
       }, toPage: 0);
 
+  @override
   Future<void> next() {
     if (!hasNext || _docs.isEmpty) return Future.value();
     return _run(() => _query.startAfterDocument(_docs.last).limit(pageSize).get(),
         toPage: page + 1);
   }
 
+  @override
   Future<void> prev() {
     if (!hasPrev || _docs.isEmpty) return Future.value();
     return _run(() => _query.endBeforeDocument(_docs.first).limitToLast(pageSize).get(),
         toPage: page - 1);
   }
 
+  @override
   Future<void> last() => _run(() async {
         await _count();
         final rem = total - (pageCount - 1) * pageSize;

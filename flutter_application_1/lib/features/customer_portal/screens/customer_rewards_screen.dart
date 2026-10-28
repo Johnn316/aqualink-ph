@@ -351,7 +351,7 @@ class _CustomerRewardsScreenState extends State<CustomerRewardsScreen> {
                     ),
                   );
                 }
-                const pageSize = 5;
+                const pageSize = 10;
                 final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
                 final page  = _stampsPage.clamp(0, totalPages - 1);
                 final start = page * pageSize;

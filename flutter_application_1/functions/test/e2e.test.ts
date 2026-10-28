@@ -15,6 +15,7 @@ import { describe, it, before, after } from 'mocha';
 import {
   doc, getDoc, getDocs, getDocsFromServer, addDoc, updateDoc, setDoc, collection, query, where,
   orderBy, limit, serverTimestamp, Timestamp, writeBatch, onSnapshot, runTransaction, terminate, type Firestore, type Query,
+  getCountFromServer, getAggregateFromServer, sum, startAfter, endBefore, limitToLast,
 } from 'firebase/firestore';
 import {
   admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
@@ -1003,6 +1004,85 @@ describe('n) Sessions: newest login wins', function () {
     await updateDoc(doc(adminC.db, 'users', 'e2e-sess'), { activeSessionId: 'revoked-xyz' });
     assert.strictEqual(await errorCode(appPlaceNewGallon(phone, { qty: 1, sessionId: 'phone-1' })),
       'permission-denied');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('o) True pagination: cursors, count(), search keys', function () {
+  this.timeout(180_000);
+  const N = 23;
+  const ids: string[] = [];
+  before(async () => {
+    await createUser('e2e-pg', 'customer', 'Paula Pagination');
+    const t0 = Date.now() - 50 * 60_000;
+    const batch = admin.batch();
+    for (let i = 0; i < N; i++) {
+      const ref = admin.collection('orders').doc(`pg-${String(i).padStart(2, '0')}`);
+      ids.push(ref.id);
+      batch.set(ref, {
+        customerId: 'e2e-pg', customerName: 'Paula Pagination', customerContact: '+639171112222',
+        type: 'Delivery', orderCategory: 'Refill', quantity: 1, amount: 35 + i,
+        status: i % 5 === 0 ? 'Cancelled' : 'Delivered',
+        paymentStatus: i % 2 === 0 ? 'Paid' : 'Unpaid', paymentMethod: 'Cash',
+        isHistorical: false, createdAt: ATs.fromMillis(t0 + i * 60_000),
+      });
+    }
+    await batch.commit();
+    // The search indexer fills searchKeys on every order.
+    await waitFor('search keys', async () => {
+      const s = await admin.collection('orders').where('customerId', '==', 'e2e-pg').get();
+      return s.docs.every((d) => Array.isArray(d.data()['searchKeys']) &&
+        (d.data()['searchKeys'] as string[]).includes('paula'));
+    }, 60_000);
+  });
+  // Same query PagedQuery/OrderFilters build for: history, type Delivery, search "paula".
+  const base = () => query(collection(staff.db, 'orders'),
+    where('isHistorical', '==', false),
+    where('status', 'in', ['Delivered', 'Picked Up', 'Completed', 'Cancelled']),
+    where('type', '==', 'Delivery'),
+    where('searchKeys', 'array-contains', 'paula'),
+    orderBy('createdAt', 'desc'));
+  const expected = () => [...ids].reverse(); // newest first
+
+  it('count() total and pages of 10 via startAfter cursors', async () => {
+    const total = (await getCountFromServer(base())).data().count;
+    assert.strictEqual(total, N);
+    const p1 = await getDocs(query(base(), limit(10)));
+    const p2 = await getDocs(query(base(), startAfter(p1.docs[9]), limit(10)));
+    const p3 = await getDocs(query(base(), startAfter(p2.docs[9]), limit(10)));
+    assert.deepStrictEqual(p1.docs.map((d) => d.id), expected().slice(0, 10));
+    assert.deepStrictEqual(p2.docs.map((d) => d.id), expected().slice(10, 20));
+    assert.deepStrictEqual(p3.docs.map((d) => d.id), expected().slice(20));
+    // Last: limitToLast(remainder) = page 3; Prev from it: endBefore + limitToLast(10) = page 2.
+    const last = await getDocs(query(base(), limitToLast(N - 20)));
+    assert.deepStrictEqual(last.docs.map((d) => d.id), expected().slice(20));
+    const prev = await getDocs(query(base(), endBefore(last.docs[0]), limitToLast(10)));
+    assert.deepStrictEqual(prev.docs.map((d) => d.id), expected().slice(10, 20));
+    metrics['paginationPages'] = `${p1.size}/${p2.size}/${p3.size} of ${total}`;
+  });
+  it('a filter change gives a new total from page 1 (Paid only, Amount sort)', async () => {
+    const paidQ = query(collection(staff.db, 'orders'),
+      where('isHistorical', '==', false),
+      where('status', 'in', ['Delivered', 'Picked Up', 'Completed', 'Cancelled']),
+      where('paymentStatus', '==', 'Paid'),
+      where('searchKeys', 'array-contains', 'paula'),
+      orderBy('amount', 'desc'), orderBy('createdAt', 'desc'));
+    const total = (await getCountFromServer(paidQ)).data().count;
+    assert.strictEqual(total, 12);
+    const p1 = await getDocs(query(paidQ, limit(10)));
+    assert.strictEqual(p1.docs[0].data()['amount'], 35 + 22);
+    // Totals come from aggregates, not the page.
+    const agg = await getAggregateFromServer(paidQ, { sales: sum('amount') });
+    const want = ids.filter((_, i) => i % 2 === 0).reduce((t, _, k) => t + 35 + k * 2, 0);
+    assert.strictEqual(agg.data().sales, want);
+  });
+  it('search by order code and phone last 4 digits', async () => {
+    const byCode = await getDocs(query(collection(staff.db, 'orders'),
+      where('searchKeys', 'array-contains', 'ord-pg-01')));
+    assert.deepStrictEqual(byCode.docs.map((d) => d.id), ['pg-01']);
+    const byPhone = await getCountFromServer(query(collection(staff.db, 'orders'),
+      where('searchKeys', 'array-contains', '2222')));
+    assert.strictEqual(byPhone.data().count, N);
   });
 });
 

@@ -6,6 +6,8 @@ import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -30,6 +32,13 @@ class AdminManageStaffScreen extends StatefulWidget {
 }
 
 class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
+  // 10 accounts per page.
+  final _staffPager =
+      LocalPager<QueryDocumentSnapshot<Map<String, dynamic>>>(pageSize: 10);
+  void _onStaffPage() {
+    if (mounted) setState(() {});
+  }
+
   final Set<String> _busyUids = {};
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _stream;
 
@@ -37,6 +46,7 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _staffPager.addListener(_onStaffPage);
     _stream = FirebaseFirestore.instance
         .collection('users')
         .where('role', whereIn: ['staff', 'admin'])
@@ -46,6 +56,8 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onTheme);
+    _staffPager.removeListener(_onStaffPage);
+    _staffPager.dispose();
     super.dispose();
   }
 
@@ -434,9 +446,15 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
                         (d.data()['active'] as bool? ?? true))
                     .length;
 
-                return isPhone
-                    ? _phoneCards(docs, adminUid, activeAdminCount)
-                    : _desktopTable(docs, adminUid, activeAdminCount);
+                _staffPager.setItems(docs);
+                final pageDocs = _staffPager.items;
+                return Column(children: [
+                  Expanded(child: isPhone
+                      ? _phoneCards(pageDocs, adminUid, activeAdminCount)
+                      : _desktopTable(pageDocs, adminUid, activeAdminCount)),
+                  if (_staffPager.pageCount > 1)
+                    PageNav(pager: _staffPager, label: 'accounts'),
+                ]);
               },
             ),
           ),

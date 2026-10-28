@@ -16,7 +16,7 @@ class AdminPasswordResetsScreen extends StatefulWidget {
 class _AdminPasswordResetsScreenState
     extends State<AdminPasswordResetsScreen> {
   int _currentPage = 1;
-  int _pageSize    = 25;
+  final int _pageSize = 10; // fixed: 10 rows per page on every list
   final _scrollCtrl = ScrollController();
   late final Stream<QuerySnapshot> _stream;
 
@@ -172,10 +172,7 @@ class _AdminPasswordResetsScreenState
                       totalItems:        docs.length,
                       pageSize:          _pageSize,
                       onPageChanged:     _onPageChanged,
-                      onPageSizeChanged: (s) => setState(() {
-                        _pageSize    = s;
-                        _currentPage = 1;
-                      }),
+
                     ),
                   ],
                 );

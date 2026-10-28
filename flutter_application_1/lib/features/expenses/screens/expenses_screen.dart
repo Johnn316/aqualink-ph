@@ -1,5 +1,6 @@
 ﻿import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
@@ -36,8 +37,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
   // Filter + pagination
   String? _filterCategory;
+  String _search = '';
+  String _sort = 'newest'; // newest | oldest | amount
   int _currentPage = 1;
-  int _pageSize    = 25;
+  final int _pageSize = 10; // fixed: 10 rows per page on every list
   final ScrollController _pageScrollCtrl = ScrollController();
 
   @override
@@ -368,11 +371,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                     .where((c) => allExpenses.any((e) => e.category == c))
                     .toList();
 
-                final filtered = _filterCategory == null
-                    ? allExpenses
-                    : allExpenses
-                        .where((e) => e.category == _filterCategory)
-                        .toList();
+                final q = _search.trim().toLowerCase();
+                final filtered = allExpenses.where((e) =>
+                    (_filterCategory == null || e.category == _filterCategory) &&
+                    (q.isEmpty || '${e.category} ${e.description} ${e.amount.toStringAsFixed(0)}'
+                        .toLowerCase().contains(q))).toList()
+                  ..sort((a, b) => switch (_sort) {
+                    'oldest' => a.date.compareTo(b.date),
+                    'amount' => b.amount.compareTo(a.amount),
+                    _        => b.date.compareTo(a.date),
+                  });
 
                 // Same rule as Analytics / Dashboard (LedgerCalc.sumExpenses).
                 final (mStart, mEnd) = LedgerCalc.monthRange(_month);
@@ -540,11 +548,38 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             ),
           ),
 
-        // ── Category filter chips ────────────────────────────────────────────
-        if (!isLoading && presentCats.isNotEmpty)
+        // ── Filter toolbar ───────────────────────────────────────────────────
+        if (!isLoading && allExpenses.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: _filterChips(presentCats),
+            child: ListToolbar(
+              searchHint: 'Search description, category, amount',
+              search: _search,
+              onSearch: (v) => setState(() { _search = v; _currentPage = 1; }),
+              sortOptions: const [
+                ToolbarOption('newest', 'Newest'),
+                ToolbarOption('oldest', 'Oldest'),
+                ToolbarOption('amount', 'Amount'),
+              ],
+              sort: _sort,
+              onSort: (v) => setState(() { _sort = v; _currentPage = 1; }),
+              filters: [
+                ToolbarFilter(key: 'category', label: 'Category', icon: Icons.category_outlined,
+                    options: [for (final c in presentCats) ToolbarOption(c, c)]),
+              ],
+              values: {'category': _filterCategory ?? ''},
+              onFilter: (k, v) => setState(() {
+                _filterCategory = v.isEmpty ? null : v;
+                _currentPage = 1;
+              }),
+              counts: (k) async => {
+                for (final c in presentCats)
+                  c: allExpenses.where((e) => e.category == c).length,
+              },
+              onClearAll: () => setState(() {
+                _search = ''; _filterCategory = null; _currentPage = 1;
+              }),
+            ),
           ),
 
         Divider(color: AppColors.border, height: 1),
@@ -983,51 +1018,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         }
       });
     },
-    onPageSizeChanged: (s) =>
-        setState(() { _pageSize = s; _currentPage = 1; }),
+
   );
 
   // ── Category filter chips ─────────────────────────────────────────────────
 
-  Widget _filterChips(List<String> presentCats) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        _filterChip('All', _filterCategory == null, () {
-          setState(() { _filterCategory = null; _currentPage = 1; });
-        }),
-        ...presentCats.map((cat) => Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: _filterChip(cat, _filterCategory == cat, () {
-            setState(() {
-              _filterCategory = _filterCategory == cat ? null : cat;
-              _currentPage    = 1;
-            });
-          }),
-        )),
-      ]),
-    );
-  }
 
-  Widget _filterChip(String label, bool selected, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? AppColors.accent : AppColors.surface2,
-          border: Border.all(
-              color: selected ? AppColors.accent : AppColors.border),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 12,
-                color: selected ? Colors.white : AppColors.text2,
-                fontWeight: FontWeight.w500)),
-      ),
-    );
-  }
 
   // ── Category chip ─────────────────────────────────────────────────────────
 

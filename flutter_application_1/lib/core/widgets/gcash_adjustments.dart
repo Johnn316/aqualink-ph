@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
@@ -271,6 +273,7 @@ class _AdjustmentsDialog extends StatefulWidget {
 
 class _AdjustmentsDialogState extends State<_AdjustmentsDialog> {
   final _byId = <String, OrderModel>{};
+  final _pager = LocalPager<OrderModel>(pageSize: 10);
   final _subs = <StreamSubscription<QuerySnapshot>>[];
   bool _loaded = false;
   String? _error;
@@ -300,6 +303,7 @@ class _AdjustmentsDialogState extends State<_AdjustmentsDialog> {
     for (final s in _subs) {
       s.cancel();
     }
+    _pager.dispose();
     super.dispose();
   }
 
@@ -333,18 +337,32 @@ class _AdjustmentsDialogState extends State<_AdjustmentsDialog> {
             ? Text(_error!, style: TextStyle(color: AppColors.danger))
             : !_loaded
                 ? const SizedBox(height: 80, child: Center(child: CircularProgressIndicator()))
-                : ListView(shrinkWrap: true, children: [
-                    Text('Pending (${pending.length})', style: AppTextStyles.labelMd),
-                    const SizedBox(height: 6),
-                    if (pending.isEmpty)
-                      Padding(padding: const EdgeInsets.only(bottom: 8),
-                          child: Text('Nothing to do.', style: AppTextStyles.bodySmall)),
-                    ...pending.map(_tile),
-                    const SizedBox(height: 8),
-                    Text('Done (${done.length})', style: AppTextStyles.labelMd),
-                    const SizedBox(height: 6),
-                    ...done.map(_tile),
-                  ]),
+                : ListenableBuilder(listenable: _pager, builder: (context, _) {
+                    // Pending first, then done — 10 per page.
+                    _pager.setItems([...pending, ...done]);
+                    final page = _pager.items;
+                    final p = page.where(isAdjustmentPending).toList();
+                    final d = page.where((o) => !isAdjustmentPending(o)).toList();
+                    return Column(mainAxisSize: MainAxisSize.min, children: [
+                      Flexible(child: ListView(shrinkWrap: true, children: [
+                        if (p.isNotEmpty || _pager.page == 0) ...[
+                          Text('Pending (${pending.length})', style: AppTextStyles.labelMd),
+                          const SizedBox(height: 6),
+                          if (pending.isEmpty)
+                            Padding(padding: const EdgeInsets.only(bottom: 8),
+                                child: Text('Nothing to do.', style: AppTextStyles.bodySmall)),
+                          ...p.map(_tile),
+                          const SizedBox(height: 8),
+                        ],
+                        if (d.isNotEmpty) ...[
+                          Text('Done (${done.length})', style: AppTextStyles.labelMd),
+                          const SizedBox(height: 6),
+                          ...d.map(_tile),
+                        ],
+                      ])),
+                      if (_pager.pageCount > 1) PageNav(pager: _pager, label: 'adjustments'),
+                    ]);
+                  }),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),

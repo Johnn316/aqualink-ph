@@ -9,7 +9,7 @@ import { logger, setGlobalOptions } from 'firebase-functions/v2';
 
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB', cpu: 'gcf_gen1' });
 import {
-  getFirestore, FieldValue, Timestamp, DocumentReference, QueryDocumentSnapshot,
+  getFirestore, FieldValue, Timestamp, DocumentReference, QueryDocumentSnapshot, DocumentData,
 } from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
@@ -20,6 +20,10 @@ import {
   purgeArchiveCore, requireAdmin, writeAudit,
 } from './archive';
 import { requireSession } from './session';
+import {
+  orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
+  customerListFields, gallonListFields,
+} from './search';
 
 // ── Stamp reward key mapping ──────────────────────────────────────────────────
 const REWARD_STAMP_KEY: Record<string, string> = {
@@ -1989,3 +1993,33 @@ export const purgeArchive = onSchedule(
     await purgeArchiveCore(db, { dryRun: cfg['autoPurge'] !== true });
   },
 );
+
+
+// ── Search keys (server-side, paginated search) ──────────────────────────────
+// Keeps searchKeys in sync on every write; writes only when they change, so
+// the follow-up write ends the loop. See search.ts.
+function searchIndexer(coll: string, fn: (id: string, d: DocumentData) => string[],
+    extra: (d: DocumentData) => Record<string, unknown> = () => ({})) {
+  return onDocumentWritten({ document: `${coll}/{id}`, timeoutSeconds: 30 }, async (event) => {
+    const after = event.data?.after;
+    if (!after?.exists) return;
+    const d = after.data()!;
+    const keys = fn(after.id, d);
+    const more = extra(d);
+    if (sameKeys(d['searchKeys'], keys) && Object.keys(more).length === 0) return;
+    await after.ref.update({ searchKeys: keys, ...more });
+  });
+}
+export const indexOrderSearch    = searchIndexer('orders', orderSearchKeys);
+export const indexCustomerSearch = searchIndexer('customers', customerSearchKeys, customerListFields);
+export const indexGallonSearch   = searchIndexer('gallons', gallonSearchKeys, gallonListFields);
+
+/** Admin: build searchKeys for records written before search existed. */
+export const backfillSearchKeys = onCall({ maxInstances: 1, timeoutSeconds: 540 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  requireAdmin(await actorFor(db, request.auth.uid));
+  const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+  return backfillSearchKeysCore(db, dryRun);
+});

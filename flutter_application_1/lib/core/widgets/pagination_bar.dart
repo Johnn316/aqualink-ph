@@ -10,7 +10,8 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 /// Phone (<600 px) layout:
 ///   [‹ Prev]   [Page 3 of 22]   [Next ›]
 ///
-/// Rows-per-page options: 25, 50, 100 (default 25).
+/// Page size is fixed by the screen (10 on every admin/staff list) — there
+/// is no rows-per-page selector.
 /// Caller must reset [currentPage] to 1 whenever the data set changes
 /// (tab switch, filter, search).
 class PaginationBar extends StatelessWidget {
@@ -20,8 +21,8 @@ class PaginationBar extends StatelessWidget {
     required this.totalItems,
     required this.pageSize,
     required this.onPageChanged,  // called with new 1-based page
-    required this.onPageSizeChanged,
-    this.pageSizeOptions = const [25, 50, 100],
+    this.onPageSizeChanged,
+    this.pageSizeOptions = const [10],
     this.label = 'records',
   });
 
@@ -29,7 +30,7 @@ class PaginationBar extends StatelessWidget {
   final int    totalItems;
   final int    pageSize;
   final void Function(int page)     onPageChanged;
-  final void Function(int pageSize) onPageSizeChanged;
+  final void Function(int pageSize)? onPageSizeChanged; // unused (fixed size)
   final List<int> pageSizeOptions;
   /// Word shown in "Showing X–Y of Z <label>" e.g. "records", "orders".
   final String label;
@@ -116,9 +117,6 @@ class PaginationBar extends StatelessWidget {
       const Spacer(),
       // Page buttons
       _pageButtons(),
-      const SizedBox(width: 16),
-      // Rows-per-page selector
-      _pageSizeDropdown(),
     ]);
   }
 
@@ -189,31 +187,6 @@ class PaginationBar extends StatelessWidget {
     );
   }
 
-  Widget _pageSizeDropdown() {
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      decoration: BoxDecoration(
-        color: AppColors.surface2,
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<int>(
-          value: pageSize,
-          isDense: true,
-          dropdownColor: AppColors.surface2,
-          icon: Icon(Icons.arrow_drop_down, size: 16, color: AppColors.muted),
-          style: AppTextStyles.bodySmall.copyWith(color: AppColors.text),
-          onChanged: (v) { if (v != null) onPageSizeChanged(v); },
-          items: pageSizeOptions.map((n) => DropdownMenuItem(
-            value: n,
-            child: Text('$n / page'),
-          )).toList(),
-        ),
-      ),
-    );
-  }
 
   // ── Page list builder ──────────────────────────────────────────────────────
   // Returns a list of page numbers with nulls for ellipsis.

@@ -1,5 +1,8 @@
 ﻿import 'dart:async';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
+import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter/services.dart';
@@ -48,16 +51,24 @@ class _LogbookScreenState extends State<LogbookScreen> {
   List<OrderModel> _paidInMonth = [];
 
   // ── View filters & day-group state ────────────────────────────────────────
-  String         _sourceFilter  = 'All';  // 'All' | 'System' | 'Manual'
-  String         _paymentFilter = 'All';  // 'All' | 'Cash' | 'GCash' | 'Unpaid'
-  final Set<String> _expandedDays = {};
-  bool           _expandedDaysInitialized = false;
+  // Toolbar (search · sort · source · payment · type) over the month; the
+  // month itself is the date filter. 10 records per page, grouped by day.
+  String _search        = '';
+  String _sort          = 'newest';   // newest | oldest | amount
+  String _sourceFilter  = '';         // '' | System | Manual
+  String _paymentFilter = '';         // '' | Cash | GCash | Unpaid
+  String _typeFilter    = '';         // '' | Delivery | Pick-up | Walk-in | Reward
+  final _pager = LocalPager<OrderModel>(pageSize: 10);
+  final Set<String> _collapsedDays = {};
+  Object _filterKey = '';
+  Map<String, List<OrderModel>> _fullDayMap = {};
 
   final ScrollController _pageScrollCtrl = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    _pager.addListener(_onPage);
     themeNotifier.addListener(_onTheme);
     _setMonthStreams(_logbookMonth);
     _initDefaultMonth();
@@ -162,8 +173,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
     setState(() {
       _logbookMonth = m;
       _setMonthStreams(m);
-      _expandedDays.clear();
-      _expandedDaysInitialized = false;
+      _collapsedDays.clear();
+      _pager.page = 0;
     });
     _scrollToTop();
   }
@@ -175,8 +186,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
     setState(() {
       _logbookMonth = m;
       _setMonthStreams(m);
-      _expandedDays.clear();
-      _expandedDaysInitialized = false;
+      _collapsedDays.clear();
+      _pager.page = 0;
     });
     _scrollToTop();
   }
@@ -232,8 +243,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         setState(() {
                           _logbookMonth  = newMonth;
                           _setMonthStreams(newMonth);
-                          _expandedDays.clear();
-                          _expandedDaysInitialized = false;
+                          _collapsedDays.clear();
+                          _pager.page = 0;
                         });
                         _scrollToTop();
                       },
@@ -270,6 +281,8 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   @override
   void dispose() {
+    _pager.removeListener(_onPage);
+    _pager.dispose();
     themeNotifier.removeListener(_onTheme);
     _paidSub?.cancel();
     _pageScrollCtrl.dispose();
@@ -283,6 +296,9 @@ class _LogbookScreenState extends State<LogbookScreen> {
   }
 
   void _onTheme() => setState(() {});
+  void _onPage() {
+    if (mounted) setState(() {});
+  }
 
   void _checkMonthWarning(DateTime d) {
     final now = DateTime.now();
@@ -498,48 +514,51 @@ class _LogbookScreenState extends State<LogbookScreen> {
                           })
                           .toList();
 
-                      // Apply source filter
-                      final sourceFiltered = allOrders.where((o) {
-                        if (_sourceFilter == 'All')    return true;
-                        if (_sourceFilter == 'System') return !o.isHistorical;
-                        return o.isHistorical;
-                      }).toList();
-
-                      // Apply payment filter
-                      final filtered = sourceFiltered.where((o) {
-                        if (_paymentFilter == 'All')   return true;
-                        if (_paymentFilter == 'Unpaid') return o.paymentStatus != 'Paid';
-                        return o.paymentMethod == _paymentFilter && o.paymentStatus == 'Paid';
-                      }).toList();
-
-                      // Group by day (YYYY-MM-DD key), sort newest first
-                      final dayMap = <String, List<OrderModel>>{};
-                      for (final o in filtered) {
-                        if (o.createdAt == null) continue;
-                        final d   = o.createdAt!;
-                        final key =
-                            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
-                        (dayMap[key] ??= []).add(o);
-                      }
-                      final sortedDays = dayMap.keys.toList()
-                        ..sort((a, b) => b.compareTo(a));
-
-                      // Auto-expand the most recent day on first data load
-                      if (!_expandedDaysInitialized && sortedDays.isNotEmpty) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (!mounted) return;
-                          final now = DateTime.now();
-                          final todayKey =
-                              '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-                          setState(() {
-                            _expandedDaysInitialized = true;
-                            _expandedDays.add(
-                                dayMap.containsKey(todayKey)
-                                    ? todayKey
-                                    : sortedDays.first);
-                          });
+                      // Toolbar filters (in memory over this month).
+                      final q = _search.trim().toLowerCase();
+                      final filtered = allOrders.where((o) {
+                        if (_sourceFilter == 'System' && o.isHistorical) return false;
+                        if (_sourceFilter == 'Manual' && !o.isHistorical) return false;
+                        if (_paymentFilter == 'Unpaid' && o.paymentStatus == 'Paid') return false;
+                        if ((_paymentFilter == 'Cash' || _paymentFilter == 'GCash') &&
+                            (o.paymentStatus != 'Paid' || o.paymentMethod != _paymentFilter)) {
+                          return false;
+                        }
+                        if (_typeFilter == 'Reward' && !o.isReward) return false;
+                        if (_typeFilter.isNotEmpty && _typeFilter != 'Reward' &&
+                            o.type != _typeFilter) { return false; }
+                        if (q.isNotEmpty &&
+                            !'${o.customerName} ${o.displayId} ${o.notes ?? ''}'
+                                .toLowerCase().contains(q)) { return false; }
+                        return o.createdAt != null;
+                      }).toList()
+                        ..sort((a, b) => switch (_sort) {
+                          'oldest' => a.createdAt!.compareTo(b.createdAt!),
+                          'amount' => b.amount != a.amount
+                              ? b.amount.compareTo(a.amount)
+                              : b.createdAt!.compareTo(a.createdAt!),
+                          _        => b.createdAt!.compareTo(a.createdAt!),
                         });
+                      final key = Object.hash(_search, _sort, _sourceFilter,
+                          _paymentFilter, _typeFilter, _logbookMonth.month, _logbookMonth.year);
+                      _pager.setItems(filtered, resetPage: key != _filterKey);
+                      _filterKey = key;
+
+                      // Whole-day groups (header totals) for the current page's days.
+                      String dk(DateTime d) =>
+                          '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+                      final fullDay = <String, List<OrderModel>>{};
+                      for (final o in filtered) {
+                        (fullDay[dk(o.createdAt!)] ??= []).add(o);
                       }
+                      final dayMap = <String, List<OrderModel>>{};
+                      final sortedDays = <String>[];
+                      for (final o in _pager.items) {
+                        final k = dk(o.createdAt!);
+                        if (!dayMap.containsKey(k)) sortedDays.add(k);
+                        (dayMap[k] ??= []).add(o);
+                      }
+                      _fullDayMap = fullDay;
 
                       // Shared ledger rules — same numbers as Analytics (Month).
                       final (mStart, mEnd) = LedgerCalc.monthRange(_logbookMonth);
@@ -940,9 +959,55 @@ class _LogbookScreenState extends State<LogbookScreen> {
             ]),
           ),
 
-        // ── Filter bar ────────────────────────────────────────────────────
+        // ── Filter toolbar ────────────────────────────────────────────────
         if (!isLoading && allOrders.isNotEmpty)
-          _filterBar(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: ListToolbar(
+              searchHint: 'Search name, ORD-…, note',
+              search: _search,
+              onSearch: (v) => setState(() => _search = v),
+              sortOptions: const [
+                ToolbarOption('newest', 'Newest'),
+                ToolbarOption('oldest', 'Oldest'),
+                ToolbarOption('amount', 'Amount'),
+              ],
+              sort: _sort,
+              onSort: (v) => setState(() => _sort = v),
+              filters: const [
+                ToolbarFilter(key: 'source', label: 'Source', icon: Icons.source_outlined,
+                    options: [ToolbarOption('System', 'System'), ToolbarOption('Manual', 'Manual')]),
+                ToolbarFilter(key: 'payment', label: 'Payment', icon: Icons.payments_outlined,
+                    options: [ToolbarOption('Cash', 'Cash'), ToolbarOption('GCash', 'GCash'),
+                              ToolbarOption('Unpaid', 'Unpaid')]),
+                ToolbarFilter(key: 'type', label: 'Type', icon: Icons.local_shipping_outlined,
+                    options: [ToolbarOption('Delivery', 'Delivery'), ToolbarOption('Pick-up', 'Pick-up'),
+                              ToolbarOption('Walk-in', 'Walk-in'), ToolbarOption('Reward', 'Reward')]),
+              ],
+              values: {'source': _sourceFilter, 'payment': _paymentFilter, 'type': _typeFilter},
+              onFilter: (k, v) => setState(() {
+                if (k == 'source') _sourceFilter = v;
+                if (k == 'payment') _paymentFilter = v;
+                if (k == 'type') _typeFilter = v;
+              }),
+              counts: (k) async {
+                final opts = {'source': ['System', 'Manual'], 'payment': ['Cash', 'GCash', 'Unpaid'],
+                    'type': ['Delivery', 'Pick-up', 'Walk-in', 'Reward']}[k]!;
+                return {
+                  for (final v in opts)
+                    v: allOrders.where((o) => switch (k) {
+                      'source'  => v == 'Manual' ? o.isHistorical : !o.isHistorical,
+                      'payment' => v == 'Unpaid' ? o.paymentStatus != 'Paid'
+                          : o.paymentStatus == 'Paid' && o.paymentMethod == v,
+                      _         => v == 'Reward' ? o.isReward : o.type == v,
+                    }).length,
+                };
+              },
+              onClearAll: () => setState(() {
+                _search = ''; _sourceFilter = ''; _paymentFilter = ''; _typeFilter = '';
+              }),
+            ),
+          ),
 
         Divider(color: AppColors.border, height: 1),
 
@@ -980,63 +1045,15 @@ class _LogbookScreenState extends State<LogbookScreen> {
                         )
                       : _dayGroupedScrollView(dayMap, sortedDays),
         ),
+        if (!isLoading && _pager.total > 0)
+          ListenableBuilder(listenable: _pager,
+              builder: (_, _) => PageNav(pager: _pager, label: 'records')),
       ]),
     );
   }
 
   // ── Filter bar ────────────────────────────────────────────────────────────
 
-  Widget _filterBar() {
-    Widget chip(String label, String value, bool Function(String) check,
-        void Function(String) onTap) {
-      final sel = check(value);
-      return GestureDetector(
-        onTap: () => setState(() => onTap(value)),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          decoration: BoxDecoration(
-            color: sel ? AppColors.accent.withValues(alpha: 0.12) : Colors.transparent,
-            border: Border.all(
-              color: sel ? AppColors.accent : AppColors.border,
-            ),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: Text(label,
-              style: TextStyle(
-                  fontSize: 11,
-                  color: sel ? AppColors.accent : AppColors.text2,
-                  fontWeight: sel ? FontWeight.w600 : FontWeight.normal)),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: Wrap(spacing: 6, runSpacing: 6, children: [
-        Text('Source:',
-            style: TextStyle(fontSize: 11, color: AppColors.muted,
-                fontWeight: FontWeight.w500)),
-        chip('All',    'All',    (v) => _sourceFilter == v,
-            (v) => _sourceFilter = v),
-        chip('System', 'System', (v) => _sourceFilter == v,
-            (v) => _sourceFilter = v),
-        chip('Manual', 'Manual', (v) => _sourceFilter == v,
-            (v) => _sourceFilter = v),
-        const SizedBox(width: 8),
-        Text('Payment:',
-            style: TextStyle(fontSize: 11, color: AppColors.muted,
-                fontWeight: FontWeight.w500)),
-        chip('All',    'All',    (v) => _paymentFilter == v,
-            (v) => _paymentFilter = v),
-        chip('Cash',   'Cash',   (v) => _paymentFilter == v,
-            (v) => _paymentFilter = v),
-        chip('GCash',  'GCash',  (v) => _paymentFilter == v,
-            (v) => _paymentFilter = v),
-        chip('Unpaid', 'Unpaid', (v) => _paymentFilter == v,
-            (v) => _paymentFilter = v),
-      ]),
-    );
-  }
 
   // ── Day-grouped scroll view ───────────────────────────────────────────────
 
@@ -1067,19 +1084,19 @@ class _LogbookScreenState extends State<LogbookScreen> {
             child: _dayGroupHeader(
               dayKey:   dayKey,
               label:    dayLabel(dayKey),
-              orders:   dayMap[dayKey]!,
+              orders:   _fullDayMap[dayKey] ?? dayMap[dayKey]!,
               isToday:  dayKey == todayKey,
-              expanded: _expandedDays.contains(dayKey),
+              expanded: !_collapsedDays.contains(dayKey),
               onToggle: () => setState(() {
-                if (_expandedDays.contains(dayKey)) {
-                  _expandedDays.remove(dayKey);
+                if (_collapsedDays.contains(dayKey)) {
+                  _collapsedDays.remove(dayKey);
                 } else {
-                  _expandedDays.add(dayKey);
+                  _collapsedDays.add(dayKey);
                 }
               }),
             ),
           ),
-          if (_expandedDays.contains(dayKey))
+          if (!_collapsedDays.contains(dayKey))
             SliverList.builder(
               itemCount: dayMap[dayKey]!.length,
               itemBuilder: (ctx, i) =>

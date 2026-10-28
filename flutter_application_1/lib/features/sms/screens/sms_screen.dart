@@ -145,7 +145,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
   static final _db = FirebaseFirestore.instance;
 
   int _currentPage = 1;
-  int _pageSize    = 25;
+  final int _pageSize = 10; // fixed: 10 rows per page on every list
   SmsOutcome? _filter; // null = All
   final _scrollCtrl = ScrollController();
   late final Stream<QuerySnapshot> _stream;
@@ -516,10 +516,7 @@ class _SmsLogTabState extends State<_SmsLogTab> {
             totalItems:        filtered.length,
             pageSize:          _pageSize,
             onPageChanged:     _onPageChanged,
-            onPageSizeChanged: (s) => setState(() {
-              _pageSize    = s;
-              _currentPage = 1;
-            }),
+
           ),
         ]);
       },

@@ -7,7 +7,7 @@ import 'package:flutter_application_1/core/utils/errors.dart';
 /// "Showing 11–20 of 312" + First / Prev / Next / Last for a [PagedQuery].
 class PageNav extends StatelessWidget {
   const PageNav({super.key, required this.pager, this.label = 'records'});
-  final PagedQuery<dynamic> pager;
+  final Pager pager;
   final String label;
 
   @override
