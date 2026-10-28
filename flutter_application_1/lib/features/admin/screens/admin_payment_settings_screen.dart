@@ -59,6 +59,9 @@ class _AdminPaymentSettingsScreenState
   // ── Credit limit state ────────────────────────────────────────────────────
   final _creditOrdersCtrl = TextEditingController();
   final _creditAmountCtrl = TextEditingController();
+  // Shown in both number fields while the limit is OFF.
+  final _noLimitCtrl      = TextEditingController(text: 'No limit');
+  bool    _creditEnabled = false;
   bool    _creditSaving = false;
   String? _creditError;
 
@@ -109,6 +112,7 @@ class _AdminPaymentSettingsScreenState
     FirestoreService.creditNotifier.removeListener(_onCredit);
     _creditOrdersCtrl.dispose();
     _creditAmountCtrl.dispose();
+    _noLimitCtrl.dispose();
     _refillCtrl.dispose();
     _halfRefillCtrl.dispose();
     _newGallonCtrl.dispose();
@@ -138,11 +142,15 @@ class _AdminPaymentSettingsScreenState
 
   void _initCreditControllers() {
     final c = FirestoreService.creditNotifier.value;
-    _creditOrdersCtrl.text = c.maxUnpaidOrders.toString();
-    _creditAmountCtrl.text = c.maxUnpaidAmount.toStringAsFixed(0);
+    _creditEnabled = c.enabled;
+    _creditOrdersCtrl.text =
+        (c.maxUnpaidOrders ?? CreditLimitModel.defaultMaxOrders).toString();
+    _creditAmountCtrl.text =
+        (c.maxUnpaidAmount ?? CreditLimitModel.defaultMaxAmount).toStringAsFixed(0);
   }
 
   bool get _creditValid {
+    if (!_creditEnabled) return true; // "No limit" — numbers not needed
     final o = int.tryParse(_creditOrdersCtrl.text.trim());
     final a = double.tryParse(_creditAmountCtrl.text.trim());
     return o != null && o >= 1 && o <= 20 &&
@@ -155,10 +163,12 @@ class _AdminPaymentSettingsScreenState
     try {
       final uid  = FirebaseAuth.instance.currentUser?.uid ?? '';
       final name = FirebaseAuth.instance.currentUser?.displayName;
+      // When OFF, keep any valid numbers so turning it back on restores them.
       await FirestoreService.saveCreditLimit(
         CreditLimitModel(
-          maxUnpaidOrders: int.parse(_creditOrdersCtrl.text.trim()),
-          maxUnpaidAmount: double.parse(_creditAmountCtrl.text.trim()),
+          enabled:         _creditEnabled,
+          maxUnpaidOrders: int.tryParse(_creditOrdersCtrl.text.trim()),
+          maxUnpaidAmount: double.tryParse(_creditAmountCtrl.text.trim()),
         ),
         uid, name,
       );
@@ -1231,7 +1241,8 @@ class _AdminPaymentSettingsScreenState
                 crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Credit Limit',
                       style: AppTextStyles.heading2.copyWith(color: AppColors.text)),
-                  Text('Maximum unpaid orders and balance before new orders are blocked',
+                  Text('Optionally block new orders once a customer reaches a '
+                      'maximum of unpaid orders or balance',
                       style: TextStyle(fontSize: 12, color: AppColors.muted)),
                 ],
               )),
@@ -1240,10 +1251,26 @@ class _AdminPaymentSettingsScreenState
             const SizedBox(height: 16),
 
             _card(children: [
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('Limit unpaid orders',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600,
+                        color: AppColors.text)),
+                subtitle: Text(
+                    _creditEnabled
+                        ? 'Customers at the limit cannot order or pay later.'
+                        : 'No limit — customers can always order and pay later.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)),
+                value: _creditEnabled,
+                activeThumbColor: AppColors.danger,
+                onChanged: (v) => setState(() => _creditEnabled = v),
+              ),
+              const SizedBox(height: 8),
               _label('MAX UNPAID ORDERS  (1–20)'),
               const SizedBox(height: 6),
               TextField(
-                controller: _creditOrdersCtrl,
+                controller: _creditEnabled ? _creditOrdersCtrl : _noLimitCtrl,
+                enabled: _creditEnabled,
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 decoration: InputDecoration(
@@ -1266,14 +1293,15 @@ class _AdminPaymentSettingsScreenState
               _label('MAX UNPAID AMOUNT  (₱0–₱5,000)'),
               const SizedBox(height: 6),
               TextField(
-                controller: _creditAmountCtrl,
+                controller: _creditEnabled ? _creditAmountCtrl : _noLimitCtrl,
+                enabled: _creditEnabled,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [
                   FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}'))
                 ],
                 decoration: InputDecoration(
                   hintText: '500',
-                  prefixText: '₱',
+                  prefixText: _creditEnabled ? '₱' : null,
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8)),
                   enabledBorder: OutlineInputBorder(

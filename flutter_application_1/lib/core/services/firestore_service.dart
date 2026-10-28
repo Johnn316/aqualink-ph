@@ -1366,7 +1366,10 @@ class FirestoreService {
     _creditSub?.cancel();
     _creditSub = _db.doc('config/credit').snapshots().listen((snap) {
       final data = snap.data();
-      if (data != null) creditNotifier.value = CreditLimitModel.fromMap(data);
+      // Missing doc = no limit.
+      creditNotifier.value = data != null
+          ? CreditLimitModel.fromMap(data)
+          : CreditLimitModel.defaults();
     }, onError: (_) {});
   }
 
