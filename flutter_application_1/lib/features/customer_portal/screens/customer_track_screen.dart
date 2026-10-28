@@ -16,7 +16,7 @@ class CustomerTrackScreen extends StatefulWidget {
 }
 
 class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
-  Stream<QuerySnapshot>? _activeOrdersStream;
+  Stream<List<QueryDocumentSnapshot>>? _activeOrdersStream;
   final Set<String> _cancellingIds   = {};
   final Set<String> _confirmingIds   = {};
   int _trackPage = 0;
@@ -46,18 +46,12 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           .collection('households').doc(householdId).get();
       final name = hSnap.data()?['name'] as String? ?? '';
       if (mounted) setState(() => _householdName = name);
-      _activeOrdersStream = FirebaseFirestore.instance
-          .collection('orders')
-          .where('householdId', isEqualTo: householdId)
-          .where('status', whereIn: _activeStatuses)
-          .snapshots();
-    } else {
-      _activeOrdersStream = FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: uid)
-          .where('status', whereIn: _activeStatuses)
-          .snapshots();
     }
+    // Own orders + household orders — pre-join orders have no householdId.
+    _activeOrdersStream = FirestoreService.streamOwnAndHousehold(
+      'orders', uid, householdId,
+      refine: (q) => q.where('status', whereIn: _activeStatuses),
+    );
     if (mounted) setState(() {});
   }
 
@@ -305,10 +299,15 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           child: Text('Not logged in.', style: TextStyle(color: AppColors.muted)));
     }
 
-    return StreamBuilder<QuerySnapshot>(
+    if (_activeOrdersStream == null) {
+      return Center(
+          child: CircularProgressIndicator(color: AppColors.accent));
+    }
+
+    return StreamBuilder<List<QueryDocumentSnapshot>>(
       // No orderBy here — combining whereIn + orderBy requires a composite
       // Firestore index that may not exist and causes silent hangs.
-      // We sort client-side instead (active orders are few).
+      // The merged stream is already sorted newest-first client-side.
       stream: _activeOrdersStream!,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -335,24 +334,14 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
           );
         }
         // Delivered/Picked Up: only show while customer confirmation is pending.
-        // Sort newest-first client-side.
-        final docs = (snapshot.data?.docs ?? []).where((d) {
+        final docs = (snapshot.data ?? []).where((d) {
           final data  = d.data() as Map<String, dynamic>;
           final st    = data['status'] as String? ?? '';
           if (st == 'Delivered' || st == 'Picked Up') {
             return data['customerConfirmedAt'] == null;
           }
           return true;
-        }).toList()
-          ..sort((a, b) {
-            final aTs = (a.data() as Map<String, dynamic>)['createdAt']
-                as Timestamp?;
-            final bTs = (b.data() as Map<String, dynamic>)['createdAt']
-                as Timestamp?;
-            if (aTs == null) return 1;
-            if (bTs == null) return -1;
-            return bTs.compareTo(aTs);
-          });
+        }).toList();
 
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),

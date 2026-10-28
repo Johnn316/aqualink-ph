@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 
 class CustomerMyGallonsScreen extends StatefulWidget {
@@ -12,7 +13,7 @@ class CustomerMyGallonsScreen extends StatefulWidget {
 }
 
 class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
-  Stream<QuerySnapshot>? _gallonsStream;
+  Stream<List<QueryDocumentSnapshot>>? _gallonsStream;
   int    _gallonsPage = 0;
   String _householdId = '';
   bool   _loadingHousehold = true;
@@ -37,20 +38,12 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
         .get();
     final hid = (custSnap.data()?['householdId'] as String?) ?? '';
 
-    Stream<QuerySnapshot> stream;
-    if (hid.isNotEmpty) {
-      stream = FirebaseFirestore.instance
-          .collection('gallons')
-          .where('householdId', isEqualTo: hid)
-          .limit(100)
-          .snapshots();
-    } else {
-      stream = FirebaseFirestore.instance
-          .collection('gallons')
-          .where('customerId', isEqualTo: uid)
-          .limit(50)
-          .snapshots();
-    }
+    // Own gallons + household gallons — gallons registered before joining
+    // have no householdId, so the household query alone misses them.
+    final stream = FirestoreService.streamOwnAndHousehold(
+      'gallons', uid, hid,
+      refine: (q) => q.limit(100),
+    );
     if (mounted) {
       setState(() {
         _householdId      = hid;
@@ -110,7 +103,7 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
           child: Text('Not logged in.', style: TextStyle(color: AppColors.muted)));
     }
 
-    return StreamBuilder<QuerySnapshot>(
+    return StreamBuilder<List<QueryDocumentSnapshot>>(
       stream: _gallonsStream!,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -135,14 +128,8 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
           return Center(
               child: CircularProgressIndicator(color: AppColors.accent));
         }
-        final docs = [...(snapshot.data?.docs ?? [])]
-          ..sort((a, b) {
-            final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-            final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-            if (aTs == null) return 1;
-            if (bTs == null) return -1;
-            return bTs.compareTo(aTs);
-          });
+        // Already merged, deduped and sorted newest first.
+        final docs = snapshot.data ?? [];
 
         final available  = docs.where((d) => (d.data() as Map)['status'] == 'Available').length;
         final inUse      = docs.where((d) => (d.data() as Map)['status'] == 'In Use').length;

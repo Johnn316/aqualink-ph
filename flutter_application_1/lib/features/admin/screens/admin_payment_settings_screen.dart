@@ -71,6 +71,7 @@ class _AdminPaymentSettingsScreenState
   bool   _backfillApplyRunning = false;
   int?   _backfillStamped;   // null = not yet run; set after dry run
   int?   _backfillSkipped;
+  int?   _backfillOrders;    // active orders missing householdId
 
   // ── GCash / station contact state ─────────────────────────────────────────
   final _nameCtrl           = TextEditingController();
@@ -403,6 +404,7 @@ class _AdminPaymentSettingsScreenState
         _backfillDryRunning = false;
         _backfillStamped    = (data['stamped'] as num?)?.toInt() ?? 0;
         _backfillSkipped    = (data['skipped'] as num?)?.toInt() ?? 0;
+        _backfillOrders     = (data['ordersChanged'] as num?)?.toInt() ?? 0;
       });
     } catch (e) {
       if (!mounted) return;
@@ -420,6 +422,7 @@ class _AdminPaymentSettingsScreenState
 
   Future<void> _applyBackfill() async {
     final stamped = _backfillStamped!;
+    final orders  = _backfillOrders ?? 0;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -433,7 +436,8 @@ class _AdminPaymentSettingsScreenState
                 color: AppColors.text)),
         content: Text(
           'This will stamp householdId on $stamped gallon'
-          '${stamped == 1 ? '' : 's'}.\n\nContinue?',
+          '${stamped == 1 ? '' : 's'} and $orders active order'
+          '${orders == 1 ? '' : 's'}.\n\nContinue?',
           style: TextStyle(fontSize: 13, color: AppColors.text2),
         ),
         actions: [
@@ -465,14 +469,17 @@ class _AdminPaymentSettingsScreenState
       final data   = result.data as Map<dynamic, dynamic>;
       if (!mounted) return;
       final applied = (data['stamped'] as num?)?.toInt() ?? stamped;
+      final appliedOrders = (data['ordersChanged'] as num?)?.toInt() ?? orders;
       setState(() {
         _backfillApplyRunning = false;
         _backfillStamped      = null;
         _backfillSkipped      = null;
+        _backfillOrders       = null;
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('Backfill applied — $applied gallon'
-            '${applied == 1 ? '' : 's'} updated.'),
+            '${applied == 1 ? '' : 's'} and $appliedOrders order'
+            '${appliedOrders == 1 ? '' : 's'} updated.'),
         backgroundColor: AppColors.accent2,
         behavior: SnackBarBehavior.floating,
         duration: const Duration(seconds: 5),
@@ -1443,9 +1450,9 @@ class _AdminPaymentSettingsScreenState
               ]),
               const SizedBox(height: 6),
               Text(
-                'Stamps householdId onto gallons that belong to household members '
-                'but are missing that field. Run a dry run first to preview the '
-                'count, then Apply to write the changes.',
+                'Stamps householdId onto gallons and active orders that belong to '
+                'household members but are missing that field. Run a dry run first '
+                'to preview the count, then Apply to write the changes.',
                 style: TextStyle(fontSize: 12, color: AppColors.muted),
               ),
               if (_backfillStamped != null) ...[
@@ -1463,11 +1470,13 @@ class _AdminPaymentSettingsScreenState
                         size: 13, color: AppColors.accent),
                     const SizedBox(width: 6),
                     Expanded(child: Text(
-                      _backfillStamped == 0
-                          ? 'All gallons already have householdId — nothing to do.'
+                      _backfillStamped == 0 && (_backfillOrders ?? 0) == 0
+                          ? 'All gallons and active orders already have householdId — nothing to do.'
                           : 'Dry run: $_backfillStamped gallon'
                             '${_backfillStamped == 1 ? '' : 's'} to stamp, '
-                            '${_backfillSkipped ?? 0} skipped.',
+                            '${_backfillSkipped ?? 0} skipped; '
+                            '${_backfillOrders ?? 0} active order'
+                            '${_backfillOrders == 1 ? '' : 's'} to stamp.',
                       style: TextStyle(fontSize: 12, color: AppColors.accent),
                     )),
                   ]),
@@ -1506,7 +1515,8 @@ class _AdminPaymentSettingsScreenState
                     height: 40,
                     child: ElevatedButton.icon(
                       onPressed: (_backfillStamped != null &&
-                                  _backfillStamped! > 0 &&
+                                  (_backfillStamped! > 0 ||
+                                   (_backfillOrders ?? 0) > 0) &&
                                   !_backfillApplyRunning &&
                                   !_backfillDryRunning)
                           ? _applyBackfill

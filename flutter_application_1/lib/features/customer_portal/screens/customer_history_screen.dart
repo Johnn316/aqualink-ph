@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
@@ -18,43 +19,43 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
   String _filter = 'All';
   final _filters = ['All', 'Delivered', 'Picked Up', 'Cancelled'];
   int _historyPage = 0;
-  Stream<QuerySnapshot>? _ordersStream;
-  Stream<QuerySnapshot>? _activeOrdersStream;
-  Stream<QuerySnapshot>? _householdOrdersStream;
+  Stream<List<QueryDocumentSnapshot>>? _ordersStream;
+  Stream<List<QueryDocumentSnapshot>>? _activeOrdersStream;
+
+  static const _activeStatuses = [
+    'Pending', 'Confirmed', 'On the Way to Pick Up',
+    'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup'
+  ];
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _initStreams();
+  }
+
+  // Own orders + household orders (deduped). Orders placed before joining a
+  // household have no householdId, so both queries are always needed.
+  Future<void> _initStreams() async {
     final uid = AuthService.currentUser?.uid;
-    if (uid != null) {
-      _ordersStream = FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: uid)
-          .limit(100)
-          .snapshots();
-      _activeOrdersStream = FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: uid)
-          .where('status', whereIn: [
-            'Pending', 'Confirmed', 'On the Way to Pick Up',
-            'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup'
-          ])
-          .snapshots();
-      // Load household orders if the customer is a household member.
-      FirebaseFirestore.instance.collection('customers').doc(uid).get().then((snap) {
-        final hid = snap.data()?['householdId'] as String? ?? '';
-        if (hid.isNotEmpty && mounted) {
-          setState(() {
-            _householdOrdersStream = FirebaseFirestore.instance
-                .collection('orders')
-                .where('householdId', isEqualTo: hid)
-                .limit(100)
-                .snapshots();
-          });
-        }
-      }).catchError((_) {});
-    }
+    if (uid == null) return;
+    var hid = '';
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('customers').doc(uid).get();
+      hid = snap.data()?['householdId'] as String? ?? '';
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _ordersStream = FirestoreService.streamOwnAndHousehold(
+        'orders', uid, hid,
+        refine: (q) => q.limit(100),
+      );
+      _activeOrdersStream = FirestoreService.streamOwnAndHousehold(
+        'orders', uid, hid,
+        refine: (q) => q.where('status', whereIn: _activeStatuses),
+      );
+    });
   }
 
   @override
@@ -137,11 +138,12 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
 
         // ── Order list ─────────────────────────────────────────────────
         Expanded(
-          child: StreamBuilder<QuerySnapshot>(
-            stream: _ordersStream!,
+          child: StreamBuilder<List<QueryDocumentSnapshot>>(
+            stream: _ordersStream,
             builder: (context, snapshot) {
               // Loading
-              if (snapshot.connectionState == ConnectionState.waiting) {
+              if (_ordersStream == null ||
+                  snapshot.connectionState == ConnectionState.waiting) {
                 return Center(
                     child: CircularProgressIndicator(
                         color: AppColors.accent));
@@ -170,31 +172,14 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                 );
               }
 
-              // Merge own orders + household orders (deduplicated by doc ID).
-              // isHistorical excluded; only completed orders shown.
-              return StreamBuilder<QuerySnapshot>(
-                stream: _householdOrdersStream ?? const Stream.empty(),
-                builder: (context, hSnap) {
-                  final ownDocs  = snapshot.data?.docs ?? [];
-                  final ownIds   = ownDocs.map((d) => d.id).toSet();
-                  final houseDocs = (hSnap.data?.docs ?? [])
-                      .where((d) => !ownIds.contains(d.id));
-                  final allRaw = [...ownDocs, ...houseDocs];
-
-              // Only completed orders — sort newest first client-side.
-              final allDocs = allRaw.where((d) {
+              // Own + household orders arrive merged, deduped and sorted
+              // newest first. isHistorical excluded; only completed orders shown.
+              final allDocs = (snapshot.data ?? []).where((d) {
                 final data = d.data() as Map<String, dynamic>;
                 if (data['isHistorical'] == true) return false;
                 final s = data['status'] as String? ?? '';
                 return s == 'Delivered' || s == 'Picked Up' || s == 'Cancelled';
-              }).toList()
-                ..sort((a, b) {
-                  final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-                  final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-                  if (aTs == null) return 1;
-                  if (bTs == null) return -1;
-                  return bTs.compareTo(aTs);
-                });
+              }).toList();
               final docs = _filter == 'All'
                   ? allDocs
                   : allDocs.where((d) {
@@ -206,11 +191,11 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
               if (docs.isEmpty) {
                 // For "All" filter, check if there's an in-progress order.
                 if (_filter == 'All' && _activeOrdersStream != null) {
-                  return StreamBuilder<QuerySnapshot>(
+                  return StreamBuilder<List<QueryDocumentSnapshot>>(
                     stream: _activeOrdersStream,
                     builder: (context, activeSnap) {
                       final hasActive =
-                          (activeSnap.data?.docs ?? []).isNotEmpty;
+                          (activeSnap.data ?? []).isNotEmpty;
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.all(28),
@@ -323,8 +308,6 @@ class _CustomerHistoryScreenState extends State<CustomerHistoryScreen> {
                   onPageChange: (p) => setState(() => _historyPage = p),
                 ),
               ]);
-                }, // inner StreamBuilder builder
-              );  // inner StreamBuilder
             },
           ),
         ),

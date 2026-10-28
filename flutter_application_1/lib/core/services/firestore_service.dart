@@ -7,6 +7,7 @@ import 'package:flutter_application_1/core/models/credit_limit_model.dart';
 import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/sort_utils.dart';
 
 class FirestoreService {
   static final _db = FirebaseFirestore.instance;
@@ -43,6 +44,87 @@ class FirestoreService {
         'isHistorical': false,
         'createdAt': FieldValue.serverTimestamp(),
       });
+
+  // ── Own + household docs (customer screens) ───────────────────────────────
+  /// Live docs from [collection] where customerId == [uid], merged with
+  /// householdId == [hid] when the customer is in a household. Orders and
+  /// gallons created before the customer joined carry no householdId, so the
+  /// household query alone misses them — never rely on it by itself.
+  /// Deduped by doc id, newest first. [refine] adds the same extra filters
+  /// (status, limit) to both queries. Safe to listen to more than once: late
+  /// listeners get the latest merged list immediately.
+  static Stream<List<QueryDocumentSnapshot>> streamOwnAndHousehold(
+    String collection,
+    String uid,
+    String hid, {
+    Query Function(Query q)? refine,
+  }) {
+    Query scoped(String field, String value) {
+      final q = _db.collection(collection).where(field, isEqualTo: value);
+      return refine == null ? q : refine(q);
+    }
+
+    final sources = [
+      scoped('customerId', uid).snapshots(),
+      if (hid.isNotEmpty) scoped('householdId', hid).snapshots(),
+    ];
+    final latest = List<QuerySnapshot?>.filled(sources.length, null);
+    final subs   = <StreamSubscription<QuerySnapshot>>[];
+    List<QueryDocumentSnapshot>? last;
+    late final StreamController<List<QueryDocumentSnapshot>> hub;
+
+    void emit() {
+      if (latest.any((s) => s == null)) return;
+      final byId = <String, QueryDocumentSnapshot>{};
+      for (final s in latest) {
+        for (final d in s!.docs) {
+          byId[d.id] = d;
+        }
+      }
+      final merged = byId.values.toList();
+      sortNewestFirst<QueryDocumentSnapshot>(merged, (d) {
+        final ts = (d.data() as Map<String, dynamic>?)?['createdAt'];
+        return ts is Timestamp ? ts.toDate() : null;
+      });
+      last = merged;
+      hub.add(merged);
+    }
+
+    hub = StreamController<List<QueryDocumentSnapshot>>.broadcast(
+      onListen: () {
+        for (var i = 0; i < sources.length; i++) {
+          subs.add(sources[i].listen(
+            (s) { latest[i] = s; emit(); },
+            onError: hub.addError,
+          ));
+        }
+      },
+      onCancel: () async {
+        for (final s in subs) {
+          await s.cancel();
+        }
+        subs.clear();
+        latest.fillRange(0, latest.length, null);
+      },
+    );
+
+    return Stream<List<QueryDocumentSnapshot>>.multi((listener) {
+      final cached = last;
+      if (cached != null) listener.add(cached);
+      final sub = hub.stream.listen(listener.add,
+          onError: listener.addError, onDone: listener.close);
+      listener.onCancel = sub.cancel;
+    });
+  }
+
+  /// One-shot read of [streamOwnAndHousehold].
+  static Future<List<QueryDocumentSnapshot>> getOwnAndHousehold(
+    String collection,
+    String uid,
+    String hid, {
+    Query Function(Query q)? refine,
+  }) =>
+      streamOwnAndHousehold(collection, uid, hid, refine: refine).first;
 
   /// Writes a historical order record for logbook backfill.
   /// Never touches inventory, gallons, or delivery flows — that is enforced
@@ -272,12 +354,13 @@ class FirestoreService {
 
   /// Auto-registers gallons when an order is marked Delivered.
   /// Creates one gallon record per quantity ordered, linked to the customer.
+  /// householdId is server-managed (rules deny it on client creates); the
+  /// stampGallonHousehold Cloud Function copies it from the customer.
   static Future<void> autoRegisterGallons({
     required String orderId,
     required String customerId,
     required String customerName,
     required int quantity,
-    String householdId = '',
   }) async {
     final prefix = orderId.length >= 6
         ? orderId.substring(0, 6).toUpperCase()
@@ -297,7 +380,6 @@ class FirestoreService {
         'registeredFrom': orderId,
         'createdAt':   FieldValue.serverTimestamp(),
         'lastUpdated': FieldValue.serverTimestamp(),
-        if (householdId.isNotEmpty) 'householdId': householdId,
       });
     }
     await batch.commit();
@@ -334,11 +416,11 @@ class FirestoreService {
     await batch.commit();
   }
 
+  /// householdId is stamped server-side — see [autoRegisterGallons].
   static Future<void> addGallonsForCustomer({
     required String customerId,
     required String customerName,
     required int quantity,
-    String householdId = '',
   }) async {
     final batch = _db.batch();
     for (int i = 0; i < quantity; i++) {
@@ -355,7 +437,6 @@ class FirestoreService {
         'condition':    'Good',
         'createdAt':    FieldValue.serverTimestamp(),
         'lastUpdated':  FieldValue.serverTimestamp(),
-        if (householdId.isNotEmpty) 'householdId': householdId,
       });
     }
     await batch.commit();

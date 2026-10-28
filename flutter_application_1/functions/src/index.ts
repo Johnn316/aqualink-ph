@@ -2,13 +2,13 @@ import { initializeApp } from 'firebase-admin/app';
 initializeApp();
 
 import { randomBytes }            from 'crypto';
-import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { onSchedule }             from 'firebase-functions/v2/scheduler';
 import { logger, setGlobalOptions } from 'firebase-functions/v2';
 
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB', cpu: 'gcf_gen1' });
-import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, Timestamp, DocumentReference } from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
@@ -1087,6 +1087,10 @@ export const leaveHousehold = onCall(
 // ════════════════════════════════════════════════════════════════════════════
 
 const GALLON_TERMINAL = ['Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+const ORDER_ACTIVE_STATUSES = [
+  'Pending', 'Confirmed', 'On the Way to Pick Up',
+  'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
+];
 
 function gallonLocationForStatus(status: string): string {
   if (['Gallons Collected', 'Refilling', 'Ready for Pickup'].includes(status)) {
@@ -1189,10 +1193,49 @@ export const syncGallonLocations = onDocumentWritten(
   },
 );
 
+// ── stampGallonHousehold / stampOrderHousehold ────────────────────────────
+// householdId is server-managed on gallons (rules deny it on client creates)
+// and may be missing on orders placed before the client loaded the customer
+// doc. Copy the owner's current householdId onto new docs so household
+// members see them. Never clears an existing value.
+async function stampHouseholdFromCustomer(
+  ref: DocumentReference,
+  data: Record<string, unknown> | undefined,
+): Promise<void> {
+  if (!data) return;
+  if ((data['householdId'] as string | undefined) ?? '') return;
+  if (data['isHistorical'] === true) return;
+  const customerId = (data['customerId'] as string | undefined) ?? '';
+  if (!customerId) return;
+  const custSnap = await getFirestore().collection('customers').doc(customerId).get();
+  const hid = (custSnap.data()?.['householdId'] as string | undefined) ?? '';
+  if (!hid) return;
+  await ref.update({ householdId: hid });
+}
+
+export const stampGallonHousehold = onDocumentCreated(
+  { document: 'gallons/{gallonId}', timeoutSeconds: 30 },
+  async (event) => {
+    if (!event.data) return;
+    await stampHouseholdFromCustomer(event.data.ref, event.data.data());
+  },
+);
+
+export const stampOrderHousehold = onDocumentCreated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    if (!event.data) return;
+    // The update re-fires recomputeUnpaidBalance, which then includes the
+    // order in the household aggregate.
+    await stampHouseholdFromCustomer(event.data.ref, event.data.data());
+  },
+);
+
 // ── backfillGallonHouseholds ───────────────────────────────────────────────
 // Admin/staff callable. Scans every gallon and sets householdId to match
-// the owning customer's current householdId. dryRun=true (default) reports
-// the count without writing.
+// the owning customer's current householdId, and stamps householdId on
+// household members' ACTIVE orders that are missing it (orders placed before
+// joining). dryRun=true (default) reports the counts without writing.
 export const backfillGallonHouseholds = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
@@ -1215,37 +1258,65 @@ export const backfillGallonHouseholds = onCall(
       hIdByUid[doc.id] = (doc.data()['householdId'] as string | undefined) ?? '';
     }
 
-    const galSnap = await db.collection('gallons').get();
-    let changed = 0;
-
     // Process in batches of 400 to stay under the 500-op limit.
     const BATCH_SIZE = 400;
     let batch = db.batch();
     let batchCount = 0;
+    const queue = async (
+      ref: DocumentReference,
+      update: Record<string, unknown>,
+    ): Promise<void> => {
+      if (dryRun) return;
+      batch.update(ref, update);
+      batchCount++;
+      if (batchCount >= BATCH_SIZE) {
+        await batch.commit();
+        batch = db.batch();
+        batchCount = 0;
+      }
+    };
 
+    const galSnap = await db.collection('gallons').get();
+    let changed = 0;
     for (const gDoc of galSnap.docs) {
       const customerId  = (gDoc.data()['customerId']  as string | undefined) ?? '';
       const currentHid  = (gDoc.data()['householdId'] as string | undefined) ?? '';
       const expectedHid = hIdByUid[customerId] ?? '';
       if (currentHid === expectedHid) continue;
       changed++;
-      if (!dryRun) {
-        if (expectedHid) {
-          batch.update(gDoc.ref, { householdId: expectedHid });
-        } else {
-          batch.update(gDoc.ref, { householdId: FieldValue.delete() });
-        }
-        batchCount++;
-        if (batchCount >= BATCH_SIZE) {
-          await batch.commit();
-          batch = db.batch();
-          batchCount = 0;
-        }
-      }
+      await queue(gDoc.ref, {
+        householdId: expectedHid ? expectedHid : FieldValue.delete(),
+      });
     }
+
+    // Active orders of household members that are missing householdId.
+    // Completed history is left as-is; customer screens merge own orders in.
+    const ordSnap = await db.collection('orders')
+      .where('status', 'in', ORDER_ACTIVE_STATUSES)
+      .get();
+    let ordersChanged = 0;
+    const touchedHouseholds = new Set<string>();
+    for (const oDoc of ordSnap.docs) {
+      const customerId  = (oDoc.data()['customerId']  as string | undefined) ?? '';
+      const currentHid  = (oDoc.data()['householdId'] as string | undefined) ?? '';
+      const expectedHid = hIdByUid[customerId] ?? '';
+      if (!expectedHid || currentHid === expectedHid) continue;
+      ordersChanged++;
+      touchedHouseholds.add(expectedHid);
+      await queue(oDoc.ref, { householdId: expectedHid });
+    }
+
     if (!dryRun && batchCount > 0) await batch.commit();
 
-    logger.info('backfillGallonHouseholds', { dryRun, changed });
-    return { dryRun, changed };
+    logger.info('backfillGallonHouseholds',
+      { dryRun, changed, ordersChanged, households: touchedHouseholds.size });
+    // stamped/skipped are the field names the admin screen reads.
+    return {
+      dryRun,
+      changed,
+      stamped:       changed,
+      skipped:       galSnap.size - changed,
+      ordersChanged,
+    };
   },
 );

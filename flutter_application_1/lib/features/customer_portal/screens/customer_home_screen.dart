@@ -31,12 +31,13 @@ class CustomerHomeScreen extends StatefulWidget {
 
 class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   String _name    = '';
-  int    _points  = 0;
+  int    _stamps  = 0;
+  String _householdId = '';
   String _address = '';
   bool   _bannerDismissed = false;
   StreamSubscription<DocumentSnapshot>? _nameSub;
   StreamSubscription<DocumentSnapshot>? _customerSub;
-  Stream<QuerySnapshot>? _ordersStream;
+  Stream<List<QueryDocumentSnapshot>>? _ordersStream;
   final Set<String> _cancellingIds = {};
 
   static const _cancelReasons = [
@@ -233,13 +234,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
     _loadBannerState();
-    final uid = AuthService.currentUser?.uid;
-    if (uid != null) {
-      _ordersStream = FirebaseFirestore.instance
-          .collection('orders')
-          .where('customerId', isEqualTo: uid)
-          .snapshots();
-    }
     _listenName();
     _listenCustomer();
   }
@@ -280,11 +274,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         .listen((snap) {
       if (!mounted) return;
       final data = snap.data() ?? {};
-      final pts  = data['points'] as int? ?? 0;
-      final addr = data['address'] as String? ?? '';
+      // Same balance field the Rewards screen shows.
+      final stamps = (data['stamps'] as num?)?.toInt() ?? 0;
+      final addr   = data['address'] as String? ?? '';
+      final hid    = data['householdId'] as String? ?? '';
       setState(() {
-        _points  = pts;
+        _stamps  = stamps;
         _address = addr;
+        // Own orders + household orders — pre-join orders have no householdId.
+        if (_ordersStream == null || hid != _householdId) {
+          _householdId  = hid;
+          _ordersStream = FirestoreService.streamOwnAndHousehold(
+              'orders', user.uid, hid);
+        }
       });
     });
   }
@@ -332,18 +334,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               style: TextStyle(color: AppColors.muted)));
     }
 
-    return StreamBuilder<QuerySnapshot>(
-      stream: _ordersStream!,
+    return StreamBuilder<List<QueryDocumentSnapshot>>(
+      stream: _ordersStream,
       builder: (context, snapshot) {
-        final rawDocs = snapshot.data?.docs ?? [];
-        // Sort client-side — avoids needing a Firestore composite index
-        final docs = [...rawDocs]..sort((a, b) {
-            final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-            final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
-            if (aTs == null) return 1;
-            if (bTs == null) return -1;
-            return bTs.compareTo(aTs);
-          });
+        // Already merged, deduped and sorted newest first.
+        final docs = snapshot.data ?? [];
         const doneStatuses = ['Delivered', 'Picked Up', 'Cancelled'];
         final filteredDocs = docs
             .where((d) => (d.data() as Map<String, dynamic>)['isHistorical'] != true)
@@ -550,8 +545,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       Icons.local_shipping_outlined,
                       AppColors.warn),
                   const SizedBox(width: 10),
-                  _statCard('Points',
-                      '$_points',
+                  _statCard('Stamps',
+                      '$_stamps',
                       Icons.star_rounded,
                       AppColors.warn,
                       onTap: widget.onRewards),
