@@ -51,6 +51,11 @@ class OrderModel {
   final bool feedbackSkipped;
   // Set when the ordering customer belongs to a household.
   final String householdId;
+  // Set by syncGallonLocations CF when a refill order includes gallons that
+  // are already in another active order.
+  final bool gallonConflict;
+  final List<String> conflictGallons; // gallon doc IDs with conflicts
+  final List<String> conflictWith;    // order IDs that hold those gallons
 
   const OrderModel({
     this.id,
@@ -94,6 +99,9 @@ class OrderModel {
     this.feedback,
     this.feedbackSkipped = false,
     this.householdId = '',
+    this.gallonConflict = false,
+    this.conflictGallons = const [],
+    this.conflictWith    = const [],
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -141,6 +149,9 @@ class OrderModel {
                            : null,
     feedbackSkipped:     d['feedbackSkipped'] as bool? ?? false,
     householdId:         d['householdId']     as String? ?? '',
+    gallonConflict:      d['gallonConflict']  as bool?   ?? false,
+    conflictGallons:     (d['conflictGallons'] as List<dynamic>? ?? []).cast<String>(),
+    conflictWith:        (d['conflictWith']    as List<dynamic>? ?? []).cast<String>(),
   );
 
   Map<String, dynamic> toMap() => {

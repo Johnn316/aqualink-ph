@@ -216,8 +216,13 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       return;
     }
     try {
-      final snap = await FirestoreService.gallons
-          .where('customerId', isEqualTo: user.uid)
+      // Determine household membership to include household-shared gallons.
+      final custDoc = await FirestoreService.getCustomer(user.uid);
+      final hid = (custDoc.data() as Map<String, dynamic>?)?['householdId'] as String? ?? '';
+
+      final snap = await (hid.isNotEmpty
+          ? FirestoreService.gallons.where('householdId', isEqualTo: hid)
+          : FirestoreService.gallons.where('customerId', isEqualTo: user.uid))
           .get();
       if (mounted) {
         final gallons = snap.docs
@@ -226,7 +231,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         setState(() {
           _myGallons      = gallons;
           _gallonsLoading = false;
-          // Auto-open New Gallon tab for customers who don't own one yet.
           if (gallons.isEmpty) _orderCategory = 'New Gallon';
         });
       }
@@ -744,7 +748,32 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                   ]),
                 )
-              else
+              else ...[
+                // All-gallons-busy banner
+                if (_myGallons.isNotEmpty &&
+                    _myGallons.every((g) =>
+                        ((g['activeOrderId'] as String?) ?? '').isNotEmpty)) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warn.withValues(alpha: 0.08),
+                      border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.info_outline, size: 15, color: AppColors.warn),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(
+                        'All your gallons are currently in an active order. '
+                        'Wait for it to complete before placing a new refill.',
+                        style: AppTextStyles.labelMd.copyWith(
+                            color: AppColors.warn),
+                      )),
+                    ]),
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Container(
                   decoration: BoxDecoration(
                     color: AppColors.surface,
@@ -753,99 +782,125 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   ),
                   child: Column(
                     children: _myGallons.asMap().entries.map((entry) {
-                      final g       = entry.value;
-                      final id      = g['id'] as String;
-                      final code    = g['gallonCode'] as String? ?? id;
-                      final status  = g['status']    as String? ?? 'Available';
-                      final fills   = g['fillCount'] as int?    ?? 0;
-                      final selected = _selectedGallonIds.contains(id);
-                      final isLast  = entry.key == _myGallons.length - 1;
+                      final g             = entry.value;
+                      final id            = g['id']            as String;
+                      final code          = g['gallonCode']    as String? ?? id;
+                      final status        = g['status']        as String? ?? 'Available';
+                      final fills         = g['fillCount']     as int?    ?? 0;
+                      final activeOrderId = (g['activeOrderId'] as String?) ?? '';
+                      final location      = (g['location']      as String?) ?? '';
+                      final isBusy        = activeOrderId.isNotEmpty;
+                      final selected      = _selectedGallonIds.contains(id);
+                      final isLast        = entry.key == _myGallons.length - 1;
 
                       return GestureDetector(
-                        onTap: () => setState(() {
-                          if (selected) {
-                            _selectedGallonIds.remove(id);
-                          } else {
-                            _selectedGallonIds.add(id);
-                          }
-                        }),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 12),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? AppColors.accent2.withValues(alpha: 0.07)
-                                : Colors.transparent,
-                            border: !isLast
-                                ? Border(bottom: BorderSide(
-                                    color: AppColors.border))
-                                : null,
-                            borderRadius: isLast
-                                ? const BorderRadius.vertical(
-                                    bottom: Radius.circular(10))
-                                : null,
-                          ),
-                          child: Row(children: [
-                            // Checkbox
-                            Container(
-                              width: 20, height: 20,
-                              decoration: BoxDecoration(
-                                color: selected
-                                    ? AppColors.accent2
-                                    : AppColors.surface2,
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(
-                                  color: selected
-                                      ? AppColors.accent2
-                                      : AppColors.border,
-                                ),
-                              ),
-                              child: selected
-                                  ? const Icon(Icons.check,
-                                      size: 13, color: Colors.white)
+                        onTap: isBusy
+                            ? null
+                            : () => setState(() {
+                                if (selected) {
+                                  _selectedGallonIds.remove(id);
+                                } else {
+                                  _selectedGallonIds.add(id);
+                                }
+                              }),
+                        child: Opacity(
+                          opacity: isBusy ? 0.45 : 1.0,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? AppColors.accent2.withValues(alpha: 0.07)
+                                  : Colors.transparent,
+                              border: !isLast
+                                  ? Border(bottom: BorderSide(
+                                      color: AppColors.border))
+                                  : null,
+                              borderRadius: isLast
+                                  ? const BorderRadius.vertical(
+                                      bottom: Radius.circular(10))
                                   : null,
                             ),
-                            const SizedBox(width: 12),
-                            // Gallon icon
-                            Container(
-                              width: 36, height: 36,
-                              decoration: BoxDecoration(
-                                color: AppColors.accent2.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(8),
+                            child: Row(children: [
+                              // Checkbox
+                              Container(
+                                width: 20, height: 20,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? AppColors.accent2
+                                      : AppColors.surface2,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: selected
+                                        ? AppColors.accent2
+                                        : AppColors.border,
+                                  ),
+                                ),
+                                child: selected
+                                    ? const Icon(Icons.check,
+                                        size: 13, color: Colors.white)
+                                    : null,
                               ),
-                              child: Icon(Icons.water_drop,
-                                  size: 18, color: AppColors.accent2),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(code, style: AppTextStyles.bodySmall.copyWith(
-                                    color: AppColors.text,
-                                    fontWeight: FontWeight.w600,
-                                    fontFeatures: const [FontFeature('tnum')])),
-                                Text('Fills: $fills  ·  Status: $status',
-                                    style: AppTextStyles.labelMd),
-                              ],
-                            )),
-                            // Status chip
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: AppColors.accent2.withValues(alpha: 0.1),
-                                borderRadius: BorderRadius.circular(4),
+                              const SizedBox(width: 12),
+                              // Gallon icon
+                              Container(
+                                width: 36, height: 36,
+                                decoration: BoxDecoration(
+                                  color: AppColors.accent2.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Icon(Icons.water_drop,
+                                    size: 18, color: AppColors.accent2),
                               ),
-                              child: Text('₱${_refillPrice.toStringAsFixed(0)}',
-                                  style: AppTextStyles.labelMd.copyWith(
-                                      color: AppColors.accent2)),
-                            ),
-                          ]),
+                              const SizedBox(width: 10),
+                              Expanded(child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(code, style: AppTextStyles.bodySmall.copyWith(
+                                      color: AppColors.text,
+                                      fontWeight: FontWeight.w600,
+                                      fontFeatures: const [FontFeature('tnum')])),
+                                  Text('Fills: $fills  ·  Status: $status',
+                                      style: AppTextStyles.labelMd),
+                                  if (isBusy && location.isNotEmpty)
+                                    Text(location,
+                                        style: AppTextStyles.labelMd.copyWith(
+                                            color: AppColors.warn)),
+                                ],
+                              )),
+                              // Price chip or busy indicator
+                              if (isBusy)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.warn.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('Busy',
+                                      style: AppTextStyles.labelMd.copyWith(
+                                          color: AppColors.warn)),
+                                )
+                              else
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent2.withValues(alpha: 0.1),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text('₱${_refillPrice.toStringAsFixed(0)}',
+                                      style: AppTextStyles.labelMd.copyWith(
+                                          color: AppColors.accent2)),
+                                ),
+                            ]),
+                          ),
                         ),
                       );
                     }).toList(),
                   ),
                 ),
+              ],
 
               if (_selectedGallonIds.isNotEmpty) ...[
                 const SizedBox(height: 8),

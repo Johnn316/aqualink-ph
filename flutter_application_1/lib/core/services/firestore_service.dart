@@ -277,6 +277,7 @@ class FirestoreService {
     required String customerId,
     required String customerName,
     required int quantity,
+    String householdId = '',
   }) async {
     final prefix = orderId.length >= 6
         ? orderId.substring(0, 6).toUpperCase()
@@ -296,6 +297,7 @@ class FirestoreService {
         'registeredFrom': orderId,
         'createdAt':   FieldValue.serverTimestamp(),
         'lastUpdated': FieldValue.serverTimestamp(),
+        if (householdId.isNotEmpty) 'householdId': householdId,
       });
     }
     await batch.commit();
@@ -336,6 +338,7 @@ class FirestoreService {
     required String customerId,
     required String customerName,
     required int quantity,
+    String householdId = '',
   }) async {
     final batch = _db.batch();
     for (int i = 0; i < quantity; i++) {
@@ -352,6 +355,7 @@ class FirestoreService {
         'condition':    'Good',
         'createdAt':    FieldValue.serverTimestamp(),
         'lastUpdated':  FieldValue.serverTimestamp(),
+        if (householdId.isNotEmpty) 'householdId': householdId,
       });
     }
     await batch.commit();

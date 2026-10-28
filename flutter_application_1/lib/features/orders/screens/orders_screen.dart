@@ -1658,6 +1658,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   const SizedBox(height: 2),
                   _householdChip(),
                 ],
+                if (o.gallonConflict) ...[
+                  const SizedBox(height: 2),
+                  _gallonConflictChip(),
+                ],
                 const SizedBox(height: 2),
                 Text(o.displayId,
                     style: TextStyle(
@@ -2190,6 +2194,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
             fontWeight: FontWeight.w600)),
   );
 
+  Widget _gallonConflictChip() => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: AppColors.danger.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(4),
+      border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
+    ),
+    child: Text('⚠ Gallon conflict',
+        style: TextStyle(fontSize: 10, color: AppColors.danger,
+            fontWeight: FontWeight.w600)),
+  );
+
   Widget _statusBadge(String status) {
     final color = switch (status) {
       'Delivered'             => AppColors.accent2,
@@ -2418,6 +2434,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             await FirestoreService.autoRegisterGallons(
               orderId: o.id!, customerId: o.customerId,
               customerName: o.customerName, quantity: o.quantity,
+              householdId: o.householdId,
             );
           }
         },
@@ -2445,6 +2462,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
             await FirestoreService.autoRegisterGallons(
               orderId: o.id!, customerId: o.customerId,
               customerName: o.customerName, quantity: o.quantity,
+              householdId: o.householdId,
             );
           }
         },
@@ -2517,6 +2535,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             customerId:   o.customerId,
                             customerName: o.customerName,
                             quantity:     o.quantity,
+                            householdId:  o.householdId,
                           );
                         }
                       }
@@ -3424,6 +3443,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                         customerId:   o.customerId,
                                         customerName: o.customerName,
                                         quantity:     o.quantity,
+                                        householdId:  o.householdId,
                                       );
                                     }
                                   }

@@ -251,7 +251,9 @@ service cloud.firestore {
          (!('householdId' in request.resource.data) ||
           request.resource.data.householdId ==
             get(/databases/$(database)/documents/customers/$(request.auth.uid))
-              .data.get('householdId', '')))
+              .data.get('householdId', '')) &&
+         // CF-only conflict fields must not be set by the client.
+         !request.resource.data.keys().hasAny(['gallonConflict', 'conflictGallons', 'conflictWith']))
       );
       allow update: if (isAdminOrStaff() &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.

@@ -1028,6 +1028,36 @@ class _QrScreenState extends State<QrScreen> {
           const SizedBox(height: 10),
         ],
 
+        // ── Gallon location (set by syncGallonLocations CF) ─────────────
+        if (g.activeOrderId.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.warn.withValues(alpha: 0.06),
+              border: Border.all(color: AppColors.warn.withValues(alpha: 0.3)),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(children: [
+              Icon(Icons.location_on_outlined, size: 14, color: AppColors.warn),
+              const SizedBox(width: 8),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(g.location.isNotEmpty ? g.location : 'In active order',
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.warn,
+                          fontWeight: FontWeight.w600)),
+                  Text('Order: ${g.activeOrderId}',
+                      style: TextStyle(fontSize: 11, color: AppColors.muted),
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                ],
+              )),
+            ]),
+          ),
+          const SizedBox(height: 10),
+        ],
+
         // ── Status actions ───────────────────────────────────────────────
         Wrap(spacing: 8, runSpacing: 8, children: [
           _actionBtn('Mark Available',

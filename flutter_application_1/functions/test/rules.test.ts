@@ -2991,4 +2991,62 @@ describe('households', () => {
       ),
     );
   });
+
+  // ── orders — CF-only conflict fields blocked on customer create ───────────
+  it('deny: customer cannot set gallonConflict on order create', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 250.0,
+        updatedAt: Timestamp.now(), updatedBy: 'admin', updatedByName: 'Admin',
+      });
+    });
+    await assertFails(
+      addDoc(collection(env.authenticatedContext(ownerUid).firestore(), 'orders'), {
+        customerId:      ownerUid,
+        customerName:    'HH Owner',
+        customerContact: '+639170000001',
+        address:         '1 Test St',
+        quantity:        1,
+        amount:          35,
+        orderCategory:   'Refill',
+        type:            'Delivery',
+        paymentMethod:   'Cash',
+        paymentStatus:   'Unpaid',
+        status:          'Pending',
+        notes:           '',
+        isHistorical:    false,
+        householdId:     HID,
+        gallonConflict:  true, // CF-only — must be denied
+      }),
+    );
+  });
+
+  it('deny: customer cannot set conflictGallons on order create', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'config', 'pricing'), {
+        refillPrice: 35.0, newGallonPrice: 250.0,
+        updatedAt: Timestamp.now(), updatedBy: 'admin', updatedByName: 'Admin',
+      });
+    });
+    await assertFails(
+      addDoc(collection(env.authenticatedContext(ownerUid).firestore(), 'orders'), {
+        customerId:      ownerUid,
+        customerName:    'HH Owner',
+        customerContact: '+639170000001',
+        address:         '1 Test St',
+        quantity:        1,
+        amount:          35,
+        orderCategory:   'Refill',
+        type:            'Delivery',
+        paymentMethod:   'Cash',
+        paymentStatus:   'Unpaid',
+        status:          'Pending',
+        notes:           '',
+        isHistorical:    false,
+        householdId:     HID,
+        conflictGallons: ['gal-abc'], // CF-only — must be denied
+        conflictWith:    ['ord-xyz'],
+      }),
+    );
+  });
 });

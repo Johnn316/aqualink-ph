@@ -13,19 +13,50 @@ class CustomerMyGallonsScreen extends StatefulWidget {
 
 class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
   Stream<QuerySnapshot>? _gallonsStream;
-  int _gallonsPage = 0;
+  int    _gallonsPage = 0;
+  String _householdId = '';
+  bool   _loadingHousehold = true;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _initStream();
+  }
+
+  Future<void> _initStream() async {
     final uid = AuthService.currentUser?.uid;
-    if (uid != null) {
-      _gallonsStream = FirebaseFirestore.instance
+    if (uid == null) {
+      if (mounted) setState(() => _loadingHousehold = false);
+      return;
+    }
+    // Look up the customer doc to see if they belong to a household.
+    final custSnap = await FirebaseFirestore.instance
+        .collection('customers')
+        .doc(uid)
+        .get();
+    final hid = (custSnap.data()?['householdId'] as String?) ?? '';
+
+    Stream<QuerySnapshot> stream;
+    if (hid.isNotEmpty) {
+      stream = FirebaseFirestore.instance
+          .collection('gallons')
+          .where('householdId', isEqualTo: hid)
+          .limit(100)
+          .snapshots();
+    } else {
+      stream = FirebaseFirestore.instance
           .collection('gallons')
           .where('customerId', isEqualTo: uid)
           .limit(50)
           .snapshots();
+    }
+    if (mounted) {
+      setState(() {
+        _householdId      = hid;
+        _gallonsStream    = stream;
+        _loadingHousehold = false;
+      });
     }
   }
 
@@ -37,7 +68,6 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
 
   void _onTheme() => setState(() {});
 
-  // Gallon status from QR tracking: 'Available' | 'In Use' | 'In Transit'
   Color _statusColor(String status) => switch (status) {
     'Available'  => AppColors.accent2,
     'In Use'     => AppColors.accent,
@@ -52,10 +82,30 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
     _            => Icons.help_outline,
   };
 
+  Color _locationColor(String location) => switch (location) {
+    'At station · Refilling' => AppColors.accent,
+    'Out for delivery'       => AppColors.warn,
+    _                        => AppColors.muted, // 'With customer'
+  };
+
+  IconData _locationIcon(String location) => switch (location) {
+    'At station · Refilling' => Icons.water_drop_outlined,
+    'Out for delivery'       => Icons.local_shipping_outlined,
+    _                        => Icons.home_outlined,
+  };
+
   @override
   Widget build(BuildContext context) {
-    final user = AuthService.currentUser;
-    if (user == null) {
+    if (AuthService.currentUser == null) {
+      return Center(
+          child: Text('Not logged in.', style: TextStyle(color: AppColors.muted)));
+    }
+
+    if (_loadingHousehold) {
+      return Center(child: CircularProgressIndicator(color: AppColors.accent));
+    }
+
+    if (_gallonsStream == null) {
       return Center(
           child: Text('Not logged in.', style: TextStyle(color: AppColors.muted)));
     }
@@ -87,30 +137,28 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
         }
         final docs = [...(snapshot.data?.docs ?? [])]
           ..sort((a, b) {
-            final aTs = (a.data() as Map<String, dynamic>)['createdAt']
-                as Timestamp?;
-            final bTs = (b.data() as Map<String, dynamic>)['createdAt']
-                as Timestamp?;
+            final aTs = (a.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
+            final bTs = (b.data() as Map<String, dynamic>)['createdAt'] as Timestamp?;
             if (aTs == null) return 1;
             if (bTs == null) return -1;
             return bTs.compareTo(aTs);
           });
 
-        final available = docs.where((d) =>
-            (d.data() as Map)['status'] == 'Available').length;
-        final inUse = docs.where((d) =>
-            (d.data() as Map)['status'] == 'In Use').length;
-        final inTransit = docs.where((d) =>
-            (d.data() as Map)['status'] == 'In Transit').length;
+        final available  = docs.where((d) => (d.data() as Map)['status'] == 'Available').length;
+        final inUse      = docs.where((d) => (d.data() as Map)['status'] == 'In Use').length;
+        final inTransit  = docs.where((d) => (d.data() as Map)['status'] == 'In Transit').length;
 
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('My Gallons',
-                style: AppTextStyles.heading1),
+            Text('My Gallons', style: AppTextStyles.heading1),
             const SizedBox(height: 4),
-            Text('Gallons registered under your account.',
-                style: AppTextStyles.bodySmall),
+            Text(
+              _householdId.isNotEmpty
+                  ? 'Gallons registered across your household.'
+                  : 'Gallons registered under your account.',
+              style: AppTextStyles.bodySmall,
+            ),
             const SizedBox(height: 16),
 
             if (docs.isNotEmpty) ...[
@@ -128,9 +176,9 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
               () {
                 const pageSize = 5;
                 final totalPages = ((docs.length + pageSize - 1) ~/ pageSize).clamp(1, 999);
-                final page  = _gallonsPage.clamp(0, totalPages - 1);
-                final start = page * pageSize;
-                final end   = (start + pageSize).clamp(start, docs.length);
+                final page     = _gallonsPage.clamp(0, totalPages - 1);
+                final start    = page * pageSize;
+                final end      = (start + pageSize).clamp(start, docs.length);
                 final pageDocs = docs.sublist(start, end);
                 return Expanded(
                   child: Column(children: [
@@ -177,12 +225,16 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
   );
 
   Widget _gallonCard(Map<String, dynamic> data, String id) {
-    final status    = data['status']     as String? ?? 'Available';
-    final qrCode    = data['qrCode']     as String? ?? '';
-    final galCode   = data['gallonCode'] as String? ?? '';
-    final fillCount = data['fillCount']  as int?    ?? 0;
-    final condition = data['condition']  as String? ?? 'Good';
-    final color     = _statusColor(status);
+    final status        = data['status']        as String? ?? 'Available';
+    final qrCode        = data['qrCode']        as String? ?? '';
+    final galCode       = data['gallonCode']    as String? ?? '';
+    final fillCount     = data['fillCount']     as int?    ?? 0;
+    final condition     = data['condition']     as String? ?? 'Good';
+    final activeOrderId = data['activeOrderId'] as String? ?? '';
+    final location      = data['location']      as String? ?? 'With customer';
+    final color         = _statusColor(status);
+    final showLocation  = activeOrderId.isNotEmpty;
+    final locColor      = _locationColor(location);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -219,6 +271,15 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
             style: AppTextStyles.labelMd.copyWith(
                 color: condition == 'Good' ? AppColors.muted : AppColors.warn),
           ),
+          if (showLocation) ...[
+            const SizedBox(height: 4),
+            Row(children: [
+              Icon(_locationIcon(location), size: 12, color: locColor),
+              const SizedBox(width: 4),
+              Flexible(child: Text(location,
+                  style: AppTextStyles.labelMd.copyWith(color: locColor))),
+            ]),
+          ],
         ])),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),

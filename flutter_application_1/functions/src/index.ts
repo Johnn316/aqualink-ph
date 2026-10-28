@@ -1055,6 +1055,14 @@ export const approveMember = onCall(
       tx.update(reqRef, { status: 'approved', updatedAt: FieldValue.serverTimestamp() });
     });
 
+    // Stamp householdId on all gallons belonging to the new member.
+    const galSnap = await db.collection('gallons').where('customerId', '==', targetUid).get();
+    if (!galSnap.empty) {
+      const galBatch = db.batch();
+      for (const g of galSnap.docs) galBatch.update(g.ref, { householdId: hid });
+      await galBatch.commit();
+    }
+
     logger.info('approveMember', { uid, targetUid, hid });
     return { success: true };
   },
@@ -1134,6 +1142,14 @@ export const removeMember = onCall(
     // the household, and the household aggregate loses their pending orders.
     await recomputeBalances(db, targetUid, hid);
 
+    // Clear householdId from removed member's gallons.
+    const galSnap = await db.collection('gallons').where('customerId', '==', targetUid).get();
+    if (!galSnap.empty) {
+      const galBatch = db.batch();
+      for (const g of galSnap.docs) galBatch.update(g.ref, { householdId: FieldValue.delete() });
+      await galBatch.commit();
+    }
+
     logger.info('removeMember', { uid, targetUid, hid });
     return { success: true };
   },
@@ -1191,7 +1207,184 @@ export const leaveHousehold = onCall(
 
     await recomputeBalances(db, uid, hid);
 
+    // Clear householdId from leaving member's gallons.
+    const galSnap = await db.collection('gallons').where('customerId', '==', uid).get();
+    if (!galSnap.empty) {
+      const galBatch = db.batch();
+      for (const g of galSnap.docs) galBatch.update(g.ref, { householdId: FieldValue.delete() });
+      await galBatch.commit();
+    }
+
     logger.info('leaveHousehold', { uid, hid });
     return { success: true };
+  },
+);
+
+// ════════════════════════════════════════════════════════════════════════════
+// Gallon locking
+// ════════════════════════════════════════════════════════════════════════════
+
+const GALLON_TERMINAL = ['Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+
+function gallonLocationForStatus(status: string): string {
+  if (['Gallons Collected', 'Refilling', 'Ready for Pickup'].includes(status)) {
+    return 'At station · Refilling';
+  }
+  if (status === 'In Transit') return 'Out for delivery';
+  return 'With customer';
+}
+
+// ── syncGallonLocations ────────────────────────────────────────────────────
+// Keeps activeOrderId + location in sync with the parent Refill order's status.
+// Detects conflicts when a new order claims gallons already held by another
+// active order, and writes gallonConflict/conflictGallons/conflictWith back.
+export const syncGallonLocations = onDocumentWritten(
+  { document: 'orders/{orderId}', region: 'asia-southeast1',
+    maxInstances: 10, timeoutSeconds: 60 },
+  async (event) => {
+    const orderId = event.params['orderId'];
+    const db      = getFirestore();
+    const after   = event.data?.after.data()  as Record<string, unknown> | undefined;
+    const before  = event.data?.before.data() as Record<string, unknown> | undefined;
+
+    // Document deleted — clear gallons from the old order.
+    if (!after) {
+      const prevIds = (before?.['gallonIds'] as string[] | undefined) ?? [];
+      if (prevIds.length === 0) return;
+      const batch = db.batch();
+      for (const gid of prevIds) {
+        batch.update(db.collection('gallons').doc(gid), {
+          activeOrderId: FieldValue.delete(),
+          location:      'With customer',
+        });
+      }
+      await batch.commit();
+      return;
+    }
+
+    // Only track Refill orders — New Gallon orders register gallons on delivery.
+    if ((after['orderCategory'] as string | undefined) !== 'Refill') return;
+
+    const gallonIds = (after['gallonIds'] as string[] | undefined) ?? [];
+    if (gallonIds.length === 0) return;
+
+    const status = (after['status'] as string | undefined) ?? '';
+
+    // Terminal → release locks.
+    if (GALLON_TERMINAL.includes(status)) {
+      const batch = db.batch();
+      for (const gid of gallonIds) {
+        batch.update(db.collection('gallons').doc(gid), {
+          activeOrderId: FieldValue.delete(),
+          location:      'With customer',
+        });
+      }
+      await batch.commit();
+      return;
+    }
+
+    const location = gallonLocationForStatus(status);
+
+    // Conflict detection: only relevant on create (no prior gallonIds).
+    const prevIds  = (before?.['gallonIds'] as string[] | undefined) ?? [];
+    const isCreate = prevIds.length === 0 && gallonIds.length > 0;
+
+    if (isCreate) {
+      const conflictGallons: string[] = [];
+      const conflictWith:    string[] = [];
+      for (const gid of gallonIds) {
+        const gSnap   = await db.collection('gallons').doc(gid).get();
+        const current = (gSnap.data()?.['activeOrderId'] as string | undefined) ?? '';
+        if (current && current !== orderId) {
+          conflictGallons.push(gid);
+          if (!conflictWith.includes(current)) conflictWith.push(current);
+        }
+      }
+      if (conflictGallons.length > 0) {
+        await db.collection('orders').doc(orderId).update({
+          gallonConflict:  true,
+          conflictGallons,
+          conflictWith,
+        });
+        // Still lock non-conflicting gallons.
+        const safe = gallonIds.filter(gid => !conflictGallons.includes(gid));
+        if (safe.length > 0) {
+          const batch = db.batch();
+          for (const gid of safe) {
+            batch.update(db.collection('gallons').doc(gid), { activeOrderId: orderId, location });
+          }
+          await batch.commit();
+        }
+        return;
+      }
+    }
+
+    // Lock all gallons to this order.
+    const batch = db.batch();
+    for (const gid of gallonIds) {
+      batch.update(db.collection('gallons').doc(gid), { activeOrderId: orderId, location });
+    }
+    await batch.commit();
+  },
+);
+
+// ── backfillGallonHouseholds ───────────────────────────────────────────────
+// Admin/staff callable. Scans every gallon and sets householdId to match
+// the owning customer's current householdId. dryRun=true (default) reports
+// the count without writing.
+export const backfillGallonHouseholds = onCall(
+  { region: 'asia-southeast1', maxInstances: 1, timeoutSeconds: 540 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db  = getFirestore();
+    const uid = request.auth.uid;
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const role = (userSnap.data()?.['role'] as string | undefined) ?? '';
+    if (role !== 'admin' && role !== 'staff') {
+      throw new HttpsError('permission-denied', 'Admin or staff access required.');
+    }
+
+    const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+
+    // Build customerId → householdId map.
+    const custSnap   = await db.collection('customers').get();
+    const hIdByUid: Record<string, string> = {};
+    for (const doc of custSnap.docs) {
+      hIdByUid[doc.id] = (doc.data()['householdId'] as string | undefined) ?? '';
+    }
+
+    const galSnap = await db.collection('gallons').get();
+    let changed = 0;
+
+    // Process in batches of 400 to stay under the 500-op limit.
+    const BATCH_SIZE = 400;
+    let batch = db.batch();
+    let batchCount = 0;
+
+    for (const gDoc of galSnap.docs) {
+      const customerId  = (gDoc.data()['customerId']  as string | undefined) ?? '';
+      const currentHid  = (gDoc.data()['householdId'] as string | undefined) ?? '';
+      const expectedHid = hIdByUid[customerId] ?? '';
+      if (currentHid === expectedHid) continue;
+      changed++;
+      if (!dryRun) {
+        if (expectedHid) {
+          batch.update(gDoc.ref, { householdId: expectedHid });
+        } else {
+          batch.update(gDoc.ref, { householdId: FieldValue.delete() });
+        }
+        batchCount++;
+        if (batchCount >= BATCH_SIZE) {
+          await batch.commit();
+          batch = db.batch();
+          batchCount = 0;
+        }
+      }
+    }
+    if (!dryRun && batchCount > 0) await batch.commit();
+
+    logger.info('backfillGallonHouseholds', { dryRun, changed });
+    return { dryRun, changed };
   },
 );

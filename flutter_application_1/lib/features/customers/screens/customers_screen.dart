@@ -1926,6 +1926,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           customerId: c.id!,
                           customerName: c.fullName,
                           quantity: qty,
+                          householdId: c.householdId,
                         );
                       } finally {
                         if (ctx.mounted) Navigator.pop(ctx);
