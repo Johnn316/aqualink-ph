@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:web/web.dart' as web;
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/routing/url_sync.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/new_customer_service.dart';
@@ -41,6 +42,8 @@ class _MainLayoutState extends State<MainLayout> {
   late final List<_NavItem> _navItems;
   late final List<Widget> _screens;
   String _userName = '';
+  late final bool _isAdmin;
+  StreamSubscription<String>? _popSub;
 
   // Screens are keyed by id; which ones exist depends on the role and, for
   // staff, the staff role (StaffRole.canSee). -1 = not available.
@@ -93,9 +96,12 @@ class _MainLayoutState extends State<MainLayout> {
     if (mounted) setState(() => _userName = name ?? '');
   }
 
-  void _selectScreen(int index) {
+  void _selectScreen(int index, {bool fromPop = false}) {
     if (index < 0 || index >= _navItems.length) return;
     setState(() => _selectedIndex = index);
+    if (!fromPop) {
+      UrlSync.push(UrlSync.staffPathForId(_navItems[index].id, isAdmin: _isAdmin));
+    }
     _markSeenTimer?.cancel();
     if (index == _ordersIdx || index == _deliveryIdx) {
       _markSeenTimer = Timer(const Duration(seconds: 5), () {
@@ -122,6 +128,7 @@ class _MainLayoutState extends State<MainLayout> {
     _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
     _newInboxSub = NewInboxService.instance.onNewMessage.listen(_onNewMessage);
     final isAdmin = widget.role == 'admin';
+    _isAdmin = isAdmin;
     final staffRole = CurrentUser.staffRole;
     bool can(String id) => StaffRole.canSee(widget.role, staffRole, id);
     final all = <(_NavItem, Widget Function())>[
@@ -169,6 +176,21 @@ class _MainLayoutState extends State<MainLayout> {
     _navItems = [for (final e in visible) e.$1];
     _screens  = [for (final e in visible) e.$2()];
     if (kUseEmulators) TestHooks.screenRequest.addListener(_onTestScreen);
+    // URL sync: read initial path, normalize, listen to Back/Forward.
+    UrlSync.init();
+    final initId = UrlSync.staffIdFromPath(UrlSync.currentPath, isAdmin: _isAdmin);
+    if (initId != null) {
+      final i = _idx(initId);
+      if (i >= 0) _selectedIndex = i;
+    }
+    UrlSync.replace(UrlSync.staffPathForId(_navItems[_selectedIndex].id, isAdmin: _isAdmin));
+    _popSub = UrlSync.pops.listen((path) {
+      if (!mounted) return;
+      final id = UrlSync.staffIdFromPath(path, isAdmin: _isAdmin);
+      if (id == null) return;
+      final i = _idx(id);
+      if (i >= 0) _selectScreen(i, fromPop: true);
+    });
   }
 
   void _onTestScreen() {
@@ -191,6 +213,7 @@ class _MainLayoutState extends State<MainLayout> {
     _newOrderSub?.cancel();
     _newInboxSub?.cancel();
     _markSeenTimer?.cancel();
+    _popSub?.cancel();
     for (final t in _toasts) { t.dispose(); }
     _toasts.clear();
     super.dispose();

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_application_1/core/debug/test_hooks.dart';
+import 'package:flutter_application_1/core/routing/url_sync.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -32,6 +33,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   String? _displayName;
   late final List<Widget> _screens;
   late final Stream<DocumentSnapshot> _customerStream;
+  StreamSubscription<String>? _popSub;
 
   // Toast stack (max 3, newest on top) — customer status-change notifications
   final _toasts = <_CustToastEntry>[];
@@ -74,35 +76,51 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     // Initialize screens once — closures are stable, no re-creation on rebuild.
     _screens = [
       CustomerHomeScreen(
-        onPlaceOrder: () => setState(() => _selectedIndex = 1),
-        onTrackOrder: () => setState(() => _selectedIndex = 4),
-        onRewards:    () => setState(() => _selectedIndex = 5),
-        onMessage:    () => setState(() => _selectedIndex = 6),
-        onProfile:    () => setState(() => _selectedIndex = _profileIndex),
+        onPlaceOrder: () => _navigateTo(1),
+        onTrackOrder: () => _navigateTo(4),
+        onRewards:    () => _navigateTo(5),
+        onMessage:    () => _navigateTo(6),
+        onProfile:    () => _navigateTo(_profileIndex),
       ),
       CustomerOrderScreen(
-        onTrackOrder: () => setState(() => _selectedIndex = 4),
-        onGoHome:     () => setState(() => _selectedIndex = 0),
-        onMessage:    () => setState(() => _selectedIndex = 6),
+        onTrackOrder: () => _navigateTo(4),
+        onGoHome:     () => _navigateTo(0),
+        onMessage:    () => _navigateTo(6),
       ),
       const CustomerMyGallonsScreen(),
       CustomerHistoryScreen(
-        onTrackOrder: () => setState(() => _selectedIndex = 4),
+        onTrackOrder: () => _navigateTo(4),
       ),
       CustomerTrackScreen(
-        onMessage: () => setState(() => _selectedIndex = 6),
+        onMessage: () => _navigateTo(6),
       ),
       const CustomerRewardsScreen(),
       const CustomerMessagesScreen(),
       const CustomerProfileScreen(),
     ];
+    // URL sync: read initial path, normalize, listen to Back/Forward.
+    UrlSync.init();
+    final initIdx = UrlSync.customerIndexFromPath(UrlSync.currentPath);
+    if (initIdx != null) _selectedIndex = initIdx;
+    UrlSync.replace(UrlSync.customerPathForIndex(_selectedIndex));
+    _popSub = UrlSync.pops.listen((path) {
+      if (!mounted) return;
+      final i = UrlSync.customerIndexFromPath(path);
+      if (i != null) setState(() => _selectedIndex = i);
+    });
+  }
+
+  void _navigateTo(int index) {
+    if (index < 0 || index >= _navItems.length) return;
+    setState(() => _selectedIndex = index);
+    UrlSync.push(UrlSync.customerPathForIndex(index));
   }
 
   void _onTestScreen() {
     final id = TestHooks.screenRequest.value?.toLowerCase();
     final i = _navItems.indexWhere((n) =>
         n.label.toLowerCase() == id || n.shortLabel.toLowerCase() == id);
-    if (i >= 0 && mounted) setState(() => _selectedIndex = i);
+    if (i >= 0 && mounted) _navigateTo(i);
   }
 
   @override
@@ -114,6 +132,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         .removeListener(_onUnconfirmedChanged);
     CustomerOrderNotificationService.instance.dispose();
     HouseholdService.instance.stop();
+    _popSub?.cancel();
     for (final t in _toasts) { t.dispose(); }
     _toasts.clear();
     super.dispose();
@@ -238,7 +257,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
             onDismiss:    () => _removeToast(e.id),
             onHoverEnter: () => e.pauseTimer(),
             onHoverExit:  () => e.startTimer(() => _removeToast(e.id)),
-            onView:       () => setState(() => _selectedIndex = 4),
+            onView:       () => _navigateTo(4),
           ),
         )).toList(),
       ),
@@ -307,7 +326,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     final isOrderBtn = index == 1;
 
     return GestureDetector(
-      onTap: () => setState(() => _selectedIndex = index),
+      onTap: () => _navigateTo(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         margin: const EdgeInsets.symmetric(horizontal: 3),
@@ -461,7 +480,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                 final isActive = _selectedIndex == idx;
                 return GestureDetector(
                   onTap: () {
-                    setState(() => _selectedIndex = idx);
+                    _navigateTo(idx);
                     Navigator.pop(context);
                   },
                   child: Container(
@@ -568,7 +587,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     return Tooltip(
       message: 'My Profile',
       child: GestureDetector(
-        onTap: () => setState(() => _selectedIndex = _profileIndex),
+        onTap: () => _navigateTo(_profileIndex),
         child: ValueListenableBuilder<List<HouseholdRequestModel>>(
           valueListenable: HouseholdService.instance.pendingRequests,
           builder: (_, reqs, _) => Stack(
@@ -640,7 +659,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                   label: item.label,
                   button: true,
                   child: GestureDetector(
-                    onTap: () => setState(() => _selectedIndex = navIdx),
+                    onTap: () => _navigateTo(navIdx),
                     behavior: HitTestBehavior.opaque,
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
