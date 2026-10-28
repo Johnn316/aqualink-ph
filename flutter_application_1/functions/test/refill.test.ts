@@ -30,7 +30,7 @@ async function clear() {
 function req(over: Record<string, unknown> = {}) {
   return parseRefillRequest({
     gallonIds: ['gal-1'], orderType: 'Delivery', paymentMethod: 'Cash',
-    address: '1 Test St', notes: '', gcashRefNumber: '',
+    address: '1 Test St', notes: '', gcashRefNumber: '', cashTendered: 100,
     clientRequestId: `crid-${Math.random().toString(36).slice(2, 12)}`,
     ...over,
   });
@@ -166,5 +166,23 @@ describe('placeRefillOrderCore', () => {
     assert.strictEqual(o['quantity'], 2);
     assert.strictEqual(o['amount'], 80);
     assert.ok(o['createdAt'] instanceof Timestamp);
+  });
+
+  it('Cash + Delivery requires "How much will you pay with"; Pick-up / GCash do not', () => {
+    assert.throws(() => req({ cashTendered: undefined }), /how much you will pay/);
+    assert.doesNotThrow(() => req({ cashTendered: undefined, orderType: 'Pick-up' }));
+    assert.doesNotThrow(() => req({ cashTendered: undefined, paymentMethod: 'GCash', gcashRefNumber: '1234567890' }));
+  });
+
+  it('cash tendered must be ≥ total and ≤ total + change cap', async () => {
+    // ₱35 order → changeCap1 default ₱100 → max tender ₱135
+    await expectError(placeRefillOrderCore(db, UID, req({ cashTendered: 20 })),
+      'invalid-argument', /less than the total/);
+    await expectError(placeRefillOrderCore(db, UID, req({ cashTendered: 136 })),
+      'invalid-argument', /too large/);
+    const { orderId } = await placeRefillOrderCore(db, UID, req({ cashTendered: 35 }));
+    const o = (await db.doc(`orders/${orderId}`).get()).data()!;
+    assert.strictEqual(o['cashTendered'], 35);
+    assert.strictEqual(o['change'], 0);
   });
 });

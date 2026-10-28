@@ -452,6 +452,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       !_atCreditLimit &&
       !(_orderCategory == 'New Gallon' && _availableStock == 0) &&
       !(_paymentMethod == 'GCash' && !_gcashRefValid);
+  /// Cash + Delivery: the rider needs to know what bill to expect, so the
+  /// amount is required. Optional for Pick-up and not asked for GCash.
+  bool get _tenderRequired =>
+      _paymentMethod == 'Cash' && _orderType == 'Delivery';
+  bool get _billOpen => _tenderRequired || _showBillInput;
+
   bool get _lowStock =>
       _orderCategory == 'New Gallon' && !_stockLoading &&
       _availableStock > 0 && _availableStock <= 5;
@@ -494,7 +500,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           'Not enough gallons in stock. Please try a smaller quantity or check back later.');
       return;
     }
-    if (_paymentMethod == 'Cash' && _showBillInput && _cashTendered > 0) {
+    if (_tenderRequired && _cashTendered <= 0) {
+      setState(() => _error =
+          'Please enter how much you will pay with (tap "Exact amount" if you have the exact cash).');
+      return;
+    }
+    if (_paymentMethod == 'Cash' && _billOpen && _cashTendered > 0) {
       if (_cashTendered < total) {
         setState(() => _error =
             'Amount is less than the total (₱${total.toStringAsFixed(2)}).');
@@ -1345,7 +1356,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
             // ── Bill Amount (Cash only) ───────────────────────────────────
             if (_paymentMethod == 'Cash') ...[
-              GestureDetector(
+              if (!_tenderRequired) GestureDetector(
                 onTap: () => setState(() {
                   _showBillInput = !_showBillInput;
                   if (!_showBillInput) {
@@ -1382,8 +1393,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 ),
               ),
 
-              if (_showBillInput) ...[
-                const SizedBox(height: 10),
+              if (_billOpen) ...[
+                if (!_tenderRequired) const SizedBox(height: 10),
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -1393,7 +1404,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('HOW MUCH WILL YOU PAY WITH?',
+                    Text(_tenderRequired
+                            ? 'HOW MUCH WILL YOU PAY WITH? (REQUIRED)'
+                            : 'HOW MUCH WILL YOU PAY WITH?',
                         style: AppTextStyles.labelMd.copyWith(letterSpacing: 0.7)),
                     const SizedBox(height: 8),
                     _buildBillChips(total),
@@ -1531,7 +1544,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       spacing: 6,
       runSpacing: 6,
       children: [
-        _billChip('Exact  ${_pesos(orderTotal)}', orderTotal),
+        _billChip('Exact amount  ${_pesos(orderTotal)}', orderTotal),
         for (final b in bills) _billChip(_pesos(b), b),
       ],
     );

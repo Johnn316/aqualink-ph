@@ -169,10 +169,16 @@ async function retryInventoryRace<T>(run: () => Promise<T>): Promise<T> {
 export async function appPlaceNewGallon(c: Client, opts: {
   qty: number; type?: 'Delivery' | 'Pick-up'; paymentMethod?: 'Cash' | 'GCash';
   householdId?: string; price?: number;
+  /** Cash only. Default: exact amount for Cash + Delivery; null omits it. */
+  cashTendered?: number | null;
 }): Promise<string> {
   const qty = opts.qty;
   const type = opts.type ?? 'Delivery';
   const price = opts.price ?? 250;
+  const method = opts.paymentMethod ?? 'Cash';
+  const tender = method !== 'Cash' ? null
+    : opts.cashTendered !== undefined ? opts.cashTendered
+      : type === 'Delivery' ? qty * price : null;
   const inv = await getDocs(query(collection(c.db, 'inventory'),
     where('name', '==', '5-Gallon Container'), limit(1)));
   const invRef = inv.docs[0].ref;
@@ -194,11 +200,12 @@ export async function appPlaceNewGallon(c: Client, opts: {
       amount:          qty * price,
       orderCategory:   'New Gallon',
       type,
-      paymentMethod:   opts.paymentMethod ?? 'Cash',
+      paymentMethod:   method,
       paymentStatus:   'Unpaid',
       status:          'Pending',
       notes:           '',
       inventoryItemName: '5-Gallon Container',
+      ...(tender !== null ? { cashTendered: tender, change: tender - qty * price } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),
@@ -209,10 +216,16 @@ export async function appPlaceNewGallon(c: Client, opts: {
 
 /** placeRefillOrder callable, as FirestoreService.placeRefillOrder sends it. */
 export async function appPlaceRefill(c: Client, gallonIds: string[], clientRequestId: string,
-    opts: { type?: 'Delivery' | 'Pick-up' } = {}): Promise<string> {
+    opts: { type?: 'Delivery' | 'Pick-up'; cashTendered?: number | null } = {}): Promise<string> {
+  const type = opts.type ?? 'Delivery';
+  // Cash + Delivery must say how much the customer will pay with; default to
+  // a ₱100 bill (covers 1–2 refills within the ₱100 change cap).
+  const tender = opts.cashTendered !== undefined ? opts.cashTendered
+    : type === 'Delivery' ? 100 : null;
   const res = await c.call<{ orderId: string }>('placeRefillOrder', {
-    gallonIds, orderType: opts.type ?? 'Delivery', paymentMethod: 'Cash',
+    gallonIds, orderType: type, paymentMethod: 'Cash',
     address: '1 Test St, Makati', notes: '', gcashRefNumber: '', clientRequestId,
+    ...(tender !== null ? { cashTendered: tender } : {}),
   });
   return res.orderId;
 }

@@ -660,6 +660,51 @@ describe('i2) Reward orders: own category, stock, refunds, backfill', function (
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('l) Money handling: cash tendered, GCash adjustments, partial payment', function () {
+  this.timeout(180_000);
+  let M: Client;
+  before(async () => {
+    await createUser('e2e-m', 'customer', 'Mia Money');
+    for (const [id, code] of [['g-m1', 'GAL-MMM001-01'], ['g-m2', 'GAL-MMM001-02']]) {
+      await admin.doc(`gallons/${id}`).set({
+        gallonCode: code, qrCode: `AQUALINK:${code}:e2e-m`, customerId: 'e2e-m',
+        customerName: 'Mia Money', status: 'In Use', fillCount: 1, condition: 'Good',
+        createdAt: ATs.now(),
+      });
+    }
+    M = await clientFor('e2e-m', 'Mia Money');
+  });
+
+  // ── Item 3: Cash + Delivery requires "How much will you pay with" ──
+  it('Cash + Delivery refill without cash tendered → refused; Pick-up allowed', async () => {
+    const err = await errorOf(appPlaceRefill(M, ['g-m1'], 'l-tender-none-1', { cashTendered: null }));
+    assert.strictEqual(err?.code, 'invalid-argument');
+    assert.match(err!.message, /how much you will pay/);
+    const pid = await appPlaceRefill(M, ['g-m1'], 'l-tender-pick-1', { type: 'Pick-up', cashTendered: null });
+    assert.strictEqual((await data(`orders/${pid}`))['cashTendered'], undefined);
+    await appCustomerCancel(M, pid);
+    await settle(() => data('gallons/g-m1'));
+  });
+  it('cash tendered above total + change cap → refused; Exact amount accepted with change 0', async () => {
+    const err = await errorOf(appPlaceRefill(M, ['g-m1'], 'l-tender-big-1', { cashTendered: 1000 }));
+    assert.strictEqual(err?.code, 'invalid-argument');
+    assert.match(err!.message, /too large/);
+    const id = await appPlaceRefill(M, ['g-m1'], 'l-tender-exact-1', { cashTendered: 35 });
+    const o = await data(`orders/${id}`);
+    assert.strictEqual(o['cashTendered'], 35);
+    assert.strictEqual(o['change'], 0);
+    await appCustomerCancel(M, id);
+    await settle(() => data('gallons/g-m1'));
+  });
+  it('New Gallon Cash + Delivery written without cashTendered → denied by rules', async () => {
+    const before = await invAvailable();
+    const code = await errorCode(appPlaceNewGallon(M, { qty: 1, cashTendered: null }));
+    assert.strictEqual(code, 'permission-denied');
+    assert.strictEqual(await invAvailable(), before, 'stock untouched when the order is refused');
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
 describe('j) SMS (dry run)', function () {
   this.timeout(180_000);
   async function logsFor(orderId: string) {

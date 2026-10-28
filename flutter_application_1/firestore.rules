@@ -70,6 +70,29 @@ service cloud.firestore {
           : pricing.get('newGallonPrice', 250.0);
     }
 
+    // Max change the rider may carry for an order total (config/pricing caps,
+    // same tiers as PricingModel.getChangeCap).
+    function changeCapFor(total) {
+      let pricingRef = /databases/$(database)/documents/config/pricing;
+      let pricing = exists(pricingRef) ? get(pricingRef).data : {};
+      return total < 100 ? pricing.get('changeCap1', 100)
+           : total < 1000 ? pricing.get('changeCap2', 500)
+           : pricing.get('changeCap3', 1000);
+    }
+
+    // Cash + Delivery orders must say what bill the customer will hand over:
+    // at least the total, at most total + change cap. Optional for Pick-up;
+    // when present it must still be in range.
+    function isValidTender(d) {
+      return d.paymentMethod != 'Cash'
+        ? !('cashTendered' in d)
+        : ('cashTendered' in d
+            ? d.cashTendered is int &&
+              d.cashTendered >= d.amount &&
+              d.cashTendered <= d.amount + changeCapFor(d.amount)
+            : d.type != 'Delivery');
+    }
+
     // Validates that the order amount equals qty × official unit price (±0.005
     // to absorb floating-point rounding in the client).
     function isValidOrderAmount(qty, amount, category) {
@@ -259,6 +282,7 @@ service cloud.firestore {
          (request.resource.data.paymentMethod != 'GCash' ||
           (request.resource.data.get('gcashRefNumber', '') is string &&
            request.resource.data.get('gcashRefNumber', '').size() > 0)) &&
+         isValidTender(request.resource.data) &&
          // Credit limit: deny if customer is at or over their unpaid order/amount limit.
          isBelowCreditLimit() &&
          // householdId, if present, must match the customer's own householdId.

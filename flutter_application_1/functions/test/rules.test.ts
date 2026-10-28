@@ -140,6 +140,7 @@ function validNewGallonOrder(uid: string) {
     status:           'Pending',
     notes:            '',
     inventoryItemName: '5-Gallon Container',
+    cashTendered:     250,        // required for Cash + Delivery (Exact amount)
     isHistorical:     false,
     createdAt:        serverTimestamp(),
   };
@@ -663,10 +664,51 @@ describe('orders/{orderId}', () => {
 
   it('allow: customer creates GCash order with gcashRefNumber', async () => {
     await assertSucceeds(
-      addDoc(collection(asCust().firestore(), 'orders'), {
-        ...validNewGallonOrder(UID.cust), paymentMethod: 'GCash', gcashRefNumber: 'GCX12345',
-      }),
+      addDoc(collection(asCust().firestore(), 'orders'), (() => {
+        const { cashTendered: _c, ...o } = validNewGallonOrder(UID.cust);
+        return { ...o, paymentMethod: 'GCash', gcashRefNumber: 'GCX12345' };
+      })()),
     );
+  });
+
+  // ── Cash + Delivery: "How much will you pay with" is required ───────────
+  describe('cash tendered — required for Cash + Delivery', () => {
+    const base = () => {
+      const o: Record<string, unknown> = { ...validNewGallonOrder(UID.cust) };
+      delete o['cashTendered'];
+      return o;
+    };
+    const place = (extra: Record<string, unknown>) =>
+      addDoc(collection(asCust().firestore(), 'orders'), { ...base(), ...extra });
+
+    it('deny: Cash + Delivery without cashTendered', async () => {
+      await assertFails(place({}));
+    });
+    it('allow: Cash + Delivery with the exact amount', async () => {
+      await assertSucceeds(place({ cashTendered: 250 }));
+    });
+    it('allow: Cash + Delivery at total + change cap (₱500 for ₱100–999)', async () => {
+      await assertSucceeds(place({ cashTendered: 750 }));
+    });
+    it('deny: Cash + Delivery above total + change cap', async () => {
+      await assertFails(place({ cashTendered: 751 }));
+    });
+    it('deny: Cash + Delivery below the total', async () => {
+      await assertFails(place({ cashTendered: 200 }));
+    });
+    it('deny: cashTendered not an integer / not a number', async () => {
+      await assertFails(place({ cashTendered: 250.5 }));
+      await assertFails(place({ cashTendered: '250' }));
+    });
+    it('allow: Cash + Pick-up without cashTendered', async () => {
+      await assertSucceeds(place({ type: 'Pick-up', address: 'Pick-up — Station' }));
+    });
+    it('deny: GCash order carrying cashTendered', async () => {
+      await assertFails(place({ paymentMethod: 'GCash', gcashRefNumber: '1234567890', cashTendered: 250 }));
+    });
+    it('allow: GCash + Delivery without cashTendered', async () => {
+      await assertSucceeds(place({ paymentMethod: 'GCash', gcashRefNumber: '1234567890' }));
+    });
   });
 
   // ── Server-side price check (config/pricing) ─────────────────────────────
@@ -691,6 +733,7 @@ describe('orders/{orderId}', () => {
     await assertSucceeds(
       addDoc(collection(asCust().firestore(), 'orders'), {
         ...validNewGallonOrder(UID.cust), quantity: 2, amount: 600, // 2 × 300
+        cashTendered: 600,
       }),
     );
   });
@@ -1991,6 +2034,8 @@ describe('orders — customer quantity limit (max 10)', () => {
     address:       '123 Test St',
     customerName:  'Test User',
     paymentMethod: 'Cash',
+    type:          'Delivery',
+    cashTendered:  qty * 250,
     createdAt:     serverTimestamp(),
   });
 
@@ -2436,6 +2481,7 @@ describe('credit limit — customer order denied when at limit', () => {
       status:        'Pending',
       notes:         '',
       inventoryItemName: '5-Gallon Container',
+      cashTendered:  250,
       isHistorical:  false,
       createdAt:     serverTimestamp(),
     };
@@ -3378,6 +3424,7 @@ describe('customer cancel / place — exact app payloads', () => {
       notes:           '',
       ...(isRefill && opts.gallonIds ? { gallonIds: opts.gallonIds } : {}),
       ...(!isRefill ? { inventoryItemName: '5-Gallon Container' } : {}),
+      ...(opts.type === 'Delivery' ? { cashTendered: isRefill ? 35 : 250 } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),
@@ -3587,6 +3634,7 @@ describe('credit limit — optional (config/credit.enabled)', () => {
       status:          'Pending',
       notes:           '',
       inventoryItemName: '5-Gallon Container',
+      cashTendered:    250,
       isHistorical:    false,
       createdAt:       serverTimestamp(),
     };
