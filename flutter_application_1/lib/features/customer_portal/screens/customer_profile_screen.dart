@@ -1281,6 +1281,9 @@ class _HouseholdCardState extends State<_HouseholdCard> {
                             fontWeight: FontWeight.w600)),
                     Text(r.contact,
                         style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                    if (r.leavingHouseholdId.isNotEmpty)
+                      Text('Will leave their own household',
+                          style: TextStyle(fontSize: 12, color: AppColors.muted)),
                   ])),
                   TextButton(
                     onPressed: _busy ? null : () => _approve(r.uid),

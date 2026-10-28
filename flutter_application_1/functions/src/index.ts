@@ -2,13 +2,15 @@ import { initializeApp } from 'firebase-admin/app';
 initializeApp();
 
 import { randomBytes }            from 'crypto';
-import { onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentUpdated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onCall, HttpsError }     from 'firebase-functions/v2/https';
 import { onSchedule }             from 'firebase-functions/v2/scheduler';
 import { logger, setGlobalOptions } from 'firebase-functions/v2';
 
 setGlobalOptions({ region: 'asia-southeast1', maxInstances: 3, memory: '256MiB', cpu: 'gcf_gen1' });
-import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import {
+  getFirestore, FieldValue, Timestamp, DocumentReference, QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { getAuth }                from 'firebase-admin/auth';
 import { uniSmsKey }              from './secrets';
 import { sendSms }                from './sms';
@@ -808,7 +810,12 @@ export const revokeInvite = onCall(
   },
 );
 
-// ── requestJoin(token, name, contact) ────────────────────────────────────────
+// ── requestJoin(token, name, contact, leaveCurrent?) ─────────────────────────
+// A customer already in a household may only request to join another one
+// when they own a SOLO household (only themselves). The first call without
+// leaveCurrent fails with failed-precondition + details.reason='solo-owner'
+// so the client can confirm; the retry with leaveCurrent=true saves the
+// request with leavingHouseholdId, and approveMember dissolves it.
 export const requestJoin = onCall(
   { timeoutSeconds: 30 },
   async (request) => {
@@ -820,15 +827,13 @@ export const requestJoin = onCall(
     const token   = ((request.data?.['token']   as string | undefined) ?? '').trim();
     const name    = ((request.data?.['name']    as string | undefined) ?? '').trim();
     const contact = ((request.data?.['contact'] as string | undefined) ?? '').trim();
+    const leaveCurrent = request.data?.['leaveCurrent'] === true;
     if (!token)   throw new HttpsError('invalid-argument', 'token is required.');
     if (!name)    throw new HttpsError('invalid-argument', 'name is required.');
     if (!contact) throw new HttpsError('invalid-argument', 'contact is required.');
 
     const custSnap = await db.collection('customers').doc(uid).get();
     if (!custSnap.exists) throw new HttpsError('not-found', 'Customer record not found.');
-    if (custSnap.data()?.['householdId']) {
-      throw new HttpsError('already-exists', 'You are already a member of a household.');
-    }
 
     const tokenSnap = await db.collection('inviteTokens').doc(token).get();
     if (!tokenSnap.exists) throw new HttpsError('not-found', 'Invite link is invalid or expired.');
@@ -844,6 +849,38 @@ export const requestJoin = onCall(
     const hid = tokenData['householdId'] as string;
     const hSnap = await db.collection('households').doc(hid).get();
     if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+    const targetName = (hSnap.data()?.['name'] as string | undefined) ??
+      (tokenData['householdName'] as string | undefined) ?? '';
+
+    // Existing household membership.
+    const currentHid = (custSnap.data()?.['householdId'] as string | undefined) ?? '';
+    let leavingHouseholdId = '';
+    if (currentHid) {
+      if (currentHid === hid) {
+        if (hSnap.data()?.['ownerUid'] === uid) {
+          throw new HttpsError('failed-precondition', "This is your own household's invite link.");
+        }
+        throw new HttpsError('already-exists', 'You are already a member of this household.');
+      }
+      const curSnap = await db.collection('households').doc(currentHid).get();
+      const curData = curSnap.data();
+      if (curSnap.exists && curData?.['ownerUid'] !== uid) {
+        throw new HttpsError('failed-precondition', 'Leave your current household first.');
+      }
+      const curMembers = (curData?.['memberUids'] as string[] | undefined) ?? [];
+      if (curMembers.some((m) => m !== uid)) {
+        throw new HttpsError('failed-precondition',
+          'You own a household with members. Remove them before joining another household.');
+      }
+      // Solo owner (or a dangling householdId whose household is gone).
+      if (!leaveCurrent) {
+        const curName = (curData?.['name'] as string | undefined) ?? '';
+        throw new HttpsError('failed-precondition',
+          `You'll leave your household '${curName}' to join '${targetName}'.`,
+          { reason: 'solo-owner', householdName: curName, targetName });
+      }
+      leavingHouseholdId = currentHid;
+    }
 
     const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
     if (memberUids.length >= 6) {
@@ -857,18 +894,23 @@ export const requestJoin = onCall(
       name,
       contact,
       status:    'pending',
+      leavingHouseholdId: leavingHouseholdId ? leavingHouseholdId : FieldValue.delete(),
       createdAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
 
-    logger.info('requestJoin', { uid, hid });
-    return { success: true, householdName: (tokenData['householdName'] as string) ?? '' };
+    logger.info('requestJoin', { uid, hid, leavingHouseholdId });
+    return { success: true, householdName: targetName };
   },
 );
 
 // ── approveMember(uid) ────────────────────────────────────────────────────────
+// When the request carries leavingHouseholdId, the requester's solo household
+// is dissolved in the same transaction: household doc deleted, its invite
+// tokens revoked, householdId cleared from their orders and moved to the new
+// household on their gallons.
 export const approveMember = onCall(
-  { timeoutSeconds: 30 },
+  { timeoutSeconds: 60 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
     const db  = getFirestore();
@@ -882,29 +924,69 @@ export const approveMember = onCall(
     const hid      = custSnap.data()?.['householdId'] as string | undefined;
     if (!hid) throw new HttpsError('not-found', 'You are not in a household.');
 
-    const hRef  = db.collection('households').doc(hid);
-    const hSnap = await hRef.get();
-    if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
-    if (hSnap.data()?.['ownerUid'] !== uid) {
-      throw new HttpsError('permission-denied', 'Only the owner can approve members.');
-    }
+    const hRef          = db.collection('households').doc(hid);
+    const reqRef        = hRef.collection('requests').doc(targetUid);
+    const targetCustRef = db.collection('customers').doc(targetUid);
 
-    const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
-    if (memberUids.length >= 6) {
-      throw new HttpsError('resource-exhausted', 'Household is full (max 6 members).');
-    }
-    if (memberUids.includes(targetUid)) {
-      throw new HttpsError('already-exists', 'User is already a member.');
-    }
-
-    const targetCustRef  = db.collection('customers').doc(targetUid);
-    const targetCustSnap = await targetCustRef.get();
-    if (targetCustSnap.data()?.['householdId']) {
-      throw new HttpsError('already-exists', 'This person is already in another household.');
-    }
-
-    const reqRef = db.collection('households').doc(hid).collection('requests').doc(targetUid);
     await db.runTransaction(async (tx) => {
+      // ── Reads ──
+      const [hSnap, reqSnap, targetCustSnap] = await Promise.all([
+        tx.get(hRef), tx.get(reqRef), tx.get(targetCustRef),
+      ]);
+      if (!hSnap.exists) throw new HttpsError('not-found', 'Household not found.');
+      if (hSnap.data()?.['ownerUid'] !== uid) {
+        throw new HttpsError('permission-denied', 'Only the owner can approve members.');
+      }
+      if (!reqSnap.exists || reqSnap.data()?.['status'] !== 'pending') {
+        throw new HttpsError('not-found', 'No pending request from this person.');
+      }
+      const memberUids = (hSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+      if (memberUids.length >= 6) {
+        throw new HttpsError('resource-exhausted', 'Household is full (max 6 members).');
+      }
+      if (memberUids.includes(targetUid)) {
+        throw new HttpsError('already-exists', 'User is already a member.');
+      }
+      if (!targetCustSnap.exists) {
+        throw new HttpsError('not-found', 'Customer record not found.');
+      }
+
+      const currentHid = (targetCustSnap.data()?.['householdId'] as string | undefined) ?? '';
+      const leavingHid = (reqSnap.data()?.['leavingHouseholdId'] as string | undefined) ?? '';
+      let dissolveRef: DocumentReference | null = null;
+      if (currentHid) {
+        if (currentHid !== leavingHid) {
+          throw new HttpsError('already-exists', 'This person is already in another household.');
+        }
+        const lRef  = db.collection('households').doc(currentHid);
+        const lSnap = await tx.get(lRef);
+        if (lSnap.exists) {
+          const lMembers = (lSnap.data()?.['memberUids'] as string[] | undefined) ?? [];
+          if (lSnap.data()?.['ownerUid'] !== targetUid || lMembers.some((m) => m !== targetUid)) {
+            throw new HttpsError('failed-precondition',
+              'This person\'s own household now has other members. Ask them to remove them first.');
+          }
+          dissolveRef = lRef;
+        }
+      }
+
+      const galSnap = await tx.get(
+        db.collection('gallons').where('customerId', '==', targetUid));
+      let tokenDocs: QueryDocumentSnapshot[] = [];
+      let inviteDocs: QueryDocumentSnapshot[] = [];
+      let orderDocs: QueryDocumentSnapshot[] = [];
+      if (currentHid) {
+        const [tSnap, iSnap, oSnap] = await Promise.all([
+          tx.get(db.collection('inviteTokens').where('householdId', '==', currentHid)),
+          tx.get(db.collection('households').doc(currentHid).collection('invites')),
+          tx.get(db.collection('orders').where('householdId', '==', currentHid)),
+        ]);
+        tokenDocs  = tSnap.docs.filter((d) => d.data()['revoked'] !== true);
+        inviteDocs = iSnap.docs.filter((d) => d.data()['revoked'] !== true);
+        orderDocs  = oSnap.docs;
+      }
+
+      // ── Writes ──
       tx.update(hRef, {
         memberUids: FieldValue.arrayUnion(targetUid),
         updatedAt:  FieldValue.serverTimestamp(),
@@ -915,15 +997,20 @@ export const approveMember = onCall(
         updatedAt:     FieldValue.serverTimestamp(),
       });
       tx.update(reqRef, { status: 'approved', updatedAt: FieldValue.serverTimestamp() });
+      // Gallons move to the new household (replaces any old householdId).
+      for (const g of galSnap.docs) tx.update(g.ref, { householdId: hid });
+      if (dissolveRef) tx.delete(dissolveRef);
+      for (const t of tokenDocs) {
+        tx.update(t.ref, { revoked: true, revokedAt: FieldValue.serverTimestamp() });
+      }
+      for (const i of inviteDocs) {
+        tx.update(i.ref, { revoked: true, revokedAt: FieldValue.serverTimestamp() });
+      }
+      for (const o of orderDocs) tx.update(o.ref, { householdId: FieldValue.delete() });
     });
 
-    // Stamp householdId on all gallons belonging to the new member.
-    const galSnap = await db.collection('gallons').where('customerId', '==', targetUid).get();
-    if (!galSnap.empty) {
-      const galBatch = db.batch();
-      for (const g of galSnap.docs) galBatch.update(g.ref, { householdId: hid });
-      await galBatch.commit();
-    }
+    // Balances: the customer's own aggregate and the new household's.
+    await recomputeBalances(db, targetUid, hid);
 
     logger.info('approveMember', { uid, targetUid, hid });
     return { success: true };
@@ -1087,6 +1174,10 @@ export const leaveHousehold = onCall(
 // ════════════════════════════════════════════════════════════════════════════
 
 const GALLON_TERMINAL = ['Delivered', 'Picked Up', 'Completed', 'Cancelled'];
+const ORDER_ACTIVE_STATUSES = [
+  'Pending', 'Confirmed', 'On the Way to Pick Up',
+  'Gallons Collected', 'Refilling', 'In Transit', 'Ready for Pickup',
+];
 
 function gallonLocationForStatus(status: string): string {
   if (['Gallons Collected', 'Refilling', 'Ready for Pickup'].includes(status)) {
@@ -1189,10 +1280,49 @@ export const syncGallonLocations = onDocumentWritten(
   },
 );
 
+// ── stampGallonHousehold / stampOrderHousehold ────────────────────────────
+// householdId is server-managed on gallons (rules deny it on client creates)
+// and may be missing on orders placed before the client loaded the customer
+// doc. Copy the owner's current householdId onto new docs so household
+// members see them. Never clears an existing value.
+async function stampHouseholdFromCustomer(
+  ref: DocumentReference,
+  data: Record<string, unknown> | undefined,
+): Promise<void> {
+  if (!data) return;
+  if ((data['householdId'] as string | undefined) ?? '') return;
+  if (data['isHistorical'] === true) return;
+  const customerId = (data['customerId'] as string | undefined) ?? '';
+  if (!customerId) return;
+  const custSnap = await getFirestore().collection('customers').doc(customerId).get();
+  const hid = (custSnap.data()?.['householdId'] as string | undefined) ?? '';
+  if (!hid) return;
+  await ref.update({ householdId: hid });
+}
+
+export const stampGallonHousehold = onDocumentCreated(
+  { document: 'gallons/{gallonId}', timeoutSeconds: 30 },
+  async (event) => {
+    if (!event.data) return;
+    await stampHouseholdFromCustomer(event.data.ref, event.data.data());
+  },
+);
+
+export const stampOrderHousehold = onDocumentCreated(
+  { document: 'orders/{orderId}', timeoutSeconds: 30 },
+  async (event) => {
+    if (!event.data) return;
+    // The update re-fires recomputeUnpaidBalance, which then includes the
+    // order in the household aggregate.
+    await stampHouseholdFromCustomer(event.data.ref, event.data.data());
+  },
+);
+
 // ── backfillGallonHouseholds ───────────────────────────────────────────────
 // Admin/staff callable. Scans every gallon and sets householdId to match
-// the owning customer's current householdId. dryRun=true (default) reports
-// the count without writing.
+// the owning customer's current householdId, and stamps householdId on
+// household members' ACTIVE orders that are missing it (orders placed before
+// joining). dryRun=true (default) reports the counts without writing.
 export const backfillGallonHouseholds = onCall(
   { maxInstances: 1, timeoutSeconds: 540 },
   async (request) => {
@@ -1215,37 +1345,65 @@ export const backfillGallonHouseholds = onCall(
       hIdByUid[doc.id] = (doc.data()['householdId'] as string | undefined) ?? '';
     }
 
-    const galSnap = await db.collection('gallons').get();
-    let changed = 0;
-
     // Process in batches of 400 to stay under the 500-op limit.
     const BATCH_SIZE = 400;
     let batch = db.batch();
     let batchCount = 0;
+    const queue = async (
+      ref: DocumentReference,
+      update: Record<string, unknown>,
+    ): Promise<void> => {
+      if (dryRun) return;
+      batch.update(ref, update);
+      batchCount++;
+      if (batchCount >= BATCH_SIZE) {
+        await batch.commit();
+        batch = db.batch();
+        batchCount = 0;
+      }
+    };
 
+    const galSnap = await db.collection('gallons').get();
+    let changed = 0;
     for (const gDoc of galSnap.docs) {
       const customerId  = (gDoc.data()['customerId']  as string | undefined) ?? '';
       const currentHid  = (gDoc.data()['householdId'] as string | undefined) ?? '';
       const expectedHid = hIdByUid[customerId] ?? '';
       if (currentHid === expectedHid) continue;
       changed++;
-      if (!dryRun) {
-        if (expectedHid) {
-          batch.update(gDoc.ref, { householdId: expectedHid });
-        } else {
-          batch.update(gDoc.ref, { householdId: FieldValue.delete() });
-        }
-        batchCount++;
-        if (batchCount >= BATCH_SIZE) {
-          await batch.commit();
-          batch = db.batch();
-          batchCount = 0;
-        }
-      }
+      await queue(gDoc.ref, {
+        householdId: expectedHid ? expectedHid : FieldValue.delete(),
+      });
     }
+
+    // Active orders of household members that are missing householdId.
+    // Completed history is left as-is; customer screens merge own orders in.
+    const ordSnap = await db.collection('orders')
+      .where('status', 'in', ORDER_ACTIVE_STATUSES)
+      .get();
+    let ordersChanged = 0;
+    const touchedHouseholds = new Set<string>();
+    for (const oDoc of ordSnap.docs) {
+      const customerId  = (oDoc.data()['customerId']  as string | undefined) ?? '';
+      const currentHid  = (oDoc.data()['householdId'] as string | undefined) ?? '';
+      const expectedHid = hIdByUid[customerId] ?? '';
+      if (!expectedHid || currentHid === expectedHid) continue;
+      ordersChanged++;
+      touchedHouseholds.add(expectedHid);
+      await queue(oDoc.ref, { householdId: expectedHid });
+    }
+
     if (!dryRun && batchCount > 0) await batch.commit();
 
-    logger.info('backfillGallonHouseholds', { dryRun, changed });
-    return { dryRun, changed };
+    logger.info('backfillGallonHouseholds',
+      { dryRun, changed, ordersChanged, households: touchedHouseholds.size });
+    // stamped/skipped are the field names the admin screen reads.
+    return {
+      dryRun,
+      changed,
+      stamped:       changed,
+      skipped:       galSnap.size - changed,
+      ordersChanged,
+    };
   },
 );

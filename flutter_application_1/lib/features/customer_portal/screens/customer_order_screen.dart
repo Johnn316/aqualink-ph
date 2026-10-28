@@ -170,6 +170,27 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               }
             } catch (_) {}
           }
+          // The aggregates only count orders stamped with the household, so
+          // a member's pre-join unpaid orders are missing. Count own +
+          // household unpaid orders directly and show whichever is higher.
+          try {
+            final unpaid = await FirestoreService.getOwnAndHousehold(
+              'orders', user.uid, householdId,
+              refine: (q) => q
+                  .where('paymentStatus', isEqualTo: 'Unpaid')
+                  .where('status', whereIn: ['Delivered', 'Picked Up', 'Completed']),
+            );
+            final mergedBalance = unpaid.fold<double>(0, (s, d) =>
+                s + (((d.data() as Map<String, dynamic>)['amount'] as num?)
+                        ?.toDouble() ?? 0));
+            if (unpaid.length > effectiveUnpaidCount) {
+              effectiveUnpaidCount = unpaid.length;
+            }
+            if (mergedBalance > effectiveUnpaidBalance) {
+              effectiveUnpaidBalance = mergedBalance;
+            }
+          } catch (_) {}
+          if (!mounted) return;
           setState(() {
             if (savedAddress.isNotEmpty) {
               _addressCtrl.text = savedAddress;
@@ -220,12 +241,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       final custDoc = await FirestoreService.getCustomer(user.uid);
       final hid = (custDoc.data() as Map<String, dynamic>?)?['householdId'] as String? ?? '';
 
-      final snap = await (hid.isNotEmpty
-          ? FirestoreService.gallons.where('householdId', isEqualTo: hid)
-          : FirestoreService.gallons.where('customerId', isEqualTo: user.uid))
-          .get();
+      // Own gallons + household gallons — gallons registered before joining
+      // have no householdId. activeOrderId on each drives the busy check.
+      final docs = await FirestoreService.getOwnAndHousehold(
+          'gallons', user.uid, hid);
       if (mounted) {
-        final gallons = snap.docs
+        final gallons = docs
             .map((d) => {'id': d.id, ...d.data() as Map<String, dynamic>})
             .toList();
         setState(() {

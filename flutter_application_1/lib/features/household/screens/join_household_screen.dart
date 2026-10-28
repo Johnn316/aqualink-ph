@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
@@ -93,7 +94,9 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
     }
   }
 
-  Future<void> _sendJoinRequest(User user) async {
+  // Shows "Request Sent!" only after requestJoin succeeded on the server;
+  // every failure shows the server's real reason.
+  Future<void> _sendJoinRequest(User user, {bool leaveCurrent = false}) async {
     setState(() => _state = _JoinState.requesting);
     try {
       final custSnap = await FirebaseFirestore.instance
@@ -105,24 +108,75 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
 
       await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
           .httpsCallable('requestJoin')
-          .call({'token': widget.token, 'name': name, 'contact': contact});
+          .call({
+            'token':   widget.token,
+            'name':    name,
+            'contact': contact,
+            if (leaveCurrent) 'leaveCurrent': true,
+          });
 
       if (mounted) { setState(() => _state = _JoinState.waiting); }
     } on FirebaseFunctionsException catch (e) {
+      // Joiner owns a solo household — confirm leaving it, then retry.
+      final details = e.details;
+      if (!leaveCurrent &&
+          e.code == 'failed-precondition' &&
+          details is Map && details['reason'] == 'solo-owner') {
+        final current = details['householdName'] as String? ?? '';
+        final target  = details['targetName'] as String? ?? _householdName;
+        if (!mounted) return;
+        final ok = await _confirmLeaveSolo(current, target);
+        if (!mounted) return;
+        if (ok) {
+          await _sendJoinRequest(user, leaveCurrent: true);
+        } else {
+          setState(() {
+            _state    = _JoinState.error;
+            _errorMsg = 'Join request cancelled. You are still in "$current".';
+          });
+        }
+        return;
+      }
       if (mounted) {
         setState(() {
           _state    = _JoinState.error;
-          _errorMsg = e.message ?? 'Failed to send join request.';
+          _errorMsg = friendlyError(e);
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _state    = _JoinState.error;
-          _errorMsg = 'Failed to send join request. Please try again.';
+          _errorMsg = friendlyError(e);
         });
       }
     }
+  }
+
+  Future<bool> _confirmLeaveSolo(String current, String target) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Leave your household?',
+            style: TextStyle(color: AppColors.text, fontSize: 15)),
+        content: Text(
+            "You'll leave your household '$current' to join '$target'. Continue?",
+            style: TextStyle(color: AppColors.text2, fontSize: 13)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
   }
 
   Future<void> _submitAuth() async {
@@ -177,7 +231,7 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
       if (mounted) {
         setState(() {
           _authBusy  = false;
-          _authError = e.toString();
+          _authError = friendlyError(e);
         });
       }
     }
@@ -220,10 +274,12 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
               textAlign: TextAlign.center,
               style: TextStyle(color: AppColors.text, fontSize: 15,
                   fontWeight: FontWeight.w600)),
-          const SizedBox(height: 12),
-          Text('Contact the household owner for a new invite link.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          if (_state == _JoinState.invalid) ...[
+            const SizedBox(height: 12),
+            Text('Contact the household owner for a new invite link.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          ],
         ]);
 
       case _JoinState.waiting:

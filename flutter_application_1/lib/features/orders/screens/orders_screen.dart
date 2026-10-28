@@ -2434,7 +2434,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
             await FirestoreService.autoRegisterGallons(
               orderId: o.id!, customerId: o.customerId,
               customerName: o.customerName, quantity: o.quantity,
-              householdId: o.householdId,
             );
           }
         },
@@ -2462,7 +2461,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
             await FirestoreService.autoRegisterGallons(
               orderId: o.id!, customerId: o.customerId,
               customerName: o.customerName, quantity: o.quantity,
-              householdId: o.householdId,
             );
           }
         },
@@ -2535,7 +2533,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             customerId:   o.customerId,
                             customerName: o.customerName,
                             quantity:     o.quantity,
-                            householdId:  o.householdId,
                           );
                         }
                       }
@@ -3443,7 +3440,6 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                         customerId:   o.customerId,
                                         customerName: o.customerName,
                                         quantity:     o.quantity,
-                                        householdId:  o.householdId,
                                       );
                                     }
                                   }
@@ -4058,6 +4054,7 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
         status:            'Pending',
         notes:             _notesCtrl.text.trim(),
         inventoryItemName: _orderCategory == 'New Gallon' ? '5-Gallon Container' : null,
+        householdId:       _selectedCustomer!.householdId,
       ).toMap());
       if (mounted) Navigator.pop(context);
     } catch (e) {

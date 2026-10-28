@@ -751,7 +751,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                                 await FirestoreService.autoRegisterGallons(
                                   orderId: o.id!, customerId: o.customerId,
                                   customerName: o.customerName, quantity: o.quantity,
-                                  householdId: o.householdId,
                                 );
                               }
                             },
@@ -1005,7 +1004,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           await FirestoreService.autoRegisterGallons(
             orderId: o.id!, customerId: o.customerId,
             customerName: o.customerName, quantity: o.quantity,
-            householdId: o.householdId,
           );
         }
       },
@@ -1027,7 +1025,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           await FirestoreService.autoRegisterGallons(
             orderId: o.id!, customerId: o.customerId,
             customerName: o.customerName, quantity: o.quantity,
-            householdId: o.householdId,
           );
         }
       },
@@ -1050,7 +1047,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           await FirestoreService.autoRegisterGallons(
             orderId: o.id!, customerId: o.customerId,
             customerName: o.customerName, quantity: o.quantity,
-            householdId: o.householdId,
           );
         }
       },
@@ -1072,7 +1068,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           await FirestoreService.autoRegisterGallons(
             orderId: o.id!, customerId: o.customerId,
             customerName: o.customerName, quantity: o.quantity,
-            householdId: o.householdId,
           );
         }
       },

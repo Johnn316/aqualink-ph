@@ -40,6 +40,8 @@ class HouseholdRequestModel {
   final String contact;
   final String status; // 'pending' | 'approved' | 'declined'
   final DateTime? createdAt;
+  /// Requester's own solo household, dissolved on approval ('' if none).
+  final String leavingHouseholdId;
 
   const HouseholdRequestModel({
     required this.uid,
@@ -47,6 +49,7 @@ class HouseholdRequestModel {
     required this.contact,
     required this.status,
     this.createdAt,
+    this.leavingHouseholdId = '',
   });
 
   factory HouseholdRequestModel.fromMap(String uid, Map<String, dynamic> d) =>
@@ -56,5 +59,6 @@ class HouseholdRequestModel {
         contact:   d['contact'] as String? ?? '',
         status:    d['status']  as String? ?? 'pending',
         createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
+        leavingHouseholdId: d['leavingHouseholdId'] as String? ?? '',
       );
 }
