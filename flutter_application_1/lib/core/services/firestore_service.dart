@@ -990,6 +990,130 @@ class FirestoreService {
 
   static Future<void> deleteInventoryItem(String id) => inventory.doc(id).delete();
 
+  // ── Gallon damage & replacement ────────────────────────────────────────────
+
+  /// Marks a gallon as Damaged (with reason) and bumps the Gallon inventory
+  /// damaged counter by 1 (available → damaged).
+  static Future<void> markGallonDamaged({
+    required String gallonId,
+    required String gallonCode,
+    required String reason,
+  }) async {
+    final batch = _db.batch();
+
+    // 1. Update gallon doc.
+    batch.update(gallons.doc(gallonId), {
+      'condition':     'Damaged',
+      'damagedReason': reason,
+      'damagedAt':     FieldValue.serverTimestamp(),
+    });
+
+    // 2. Audit entry.
+    AuditService.addTo(batch, AuditService.entry(
+      action: 'mark_damaged', targetType: 'gallon', targetId: gallonId,
+      targetLabel: gallonCode,
+      summary: 'Marked damaged. Reason: $reason',
+    ));
+
+    await batch.commit();
+
+    // 3. Bump inventory damaged counter (best-effort — separate transaction).
+    try {
+      final snap = await inventory
+          .where('name', isEqualTo: '5-Gallon Container')
+          .limit(1)
+          .get();
+      if (snap.docs.isNotEmpty) {
+        final ref = inventory.doc(snap.docs.first.id);
+        await _db.runTransaction((tx) async {
+          final doc       = await tx.get(ref);
+          final cur       = doc.data() as Map<String, dynamic>;
+          final available = (cur['available'] as int? ?? 0);
+          final damaged   = (cur['damaged']   as int? ?? 0);
+          final deduct    = 1.clamp(0, available);
+          tx.update(ref, {
+            'available': available - deduct,
+            'damaged':   damaged   + deduct,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        });
+      }
+    } catch (_) {}
+  }
+
+  /// Replaces a damaged gallon with a new one (same owner, new code).
+  /// Original gallon is marked 'Replaced'. Returns the new gallon id.
+  static Future<String> replaceGallon({
+    required String originalGallonId,
+    required String originalGallonCode,
+    required String customerId,
+    required String customerName,
+    String householdId = '',
+  }) async {
+    final newRef   = gallons.doc();
+    final prefix   = newRef.id.substring(0, 6).toUpperCase();
+    final newCode  = 'GAL-$prefix-01';
+    final newQr    = 'AQUALINK:$newCode:$customerId';
+
+    final batch = _db.batch();
+
+    // 1. Create replacement gallon.
+    batch.set(newRef, {
+      'gallonCode':    newCode,
+      'qrCode':        newQr,
+      'customerId':    customerId,
+      'customerName':  customerName,
+      'status':        'In Use',
+      'fillCount':     0,
+      'condition':     'Good',
+      'printed':       false,
+      'location':      'With customer',
+      if (householdId.isNotEmpty) 'householdId': householdId,
+      'replacedFrom':  originalGallonId,
+      'createdAt':     FieldValue.serverTimestamp(),
+    });
+
+    // 2. Mark original as Replaced.
+    batch.update(gallons.doc(originalGallonId), {
+      'condition':  'Replaced',
+      'replacedBy': newRef.id,
+    });
+
+    // 3. Audit entries.
+    AuditService.addTo(batch, AuditService.entry(
+      action: 'replace_gallon', targetType: 'gallon', targetId: originalGallonId,
+      targetLabel: originalGallonCode,
+      summary: 'Replaced damaged gallon $originalGallonCode → new $newCode',
+      after: 'replacedBy: ${newRef.id}',
+    ));
+
+    await batch.commit();
+
+    // 4. Bump inventory — add 1 available for the new gallon (best-effort).
+    try {
+      final snap = await inventory
+          .where('name', isEqualTo: '5-Gallon Container')
+          .limit(1)
+          .get();
+      if (snap.docs.isNotEmpty) {
+        final ref = inventory.doc(snap.docs.first.id);
+        await _db.runTransaction((tx) async {
+          final doc   = await tx.get(ref);
+          final cur   = doc.data() as Map<String, dynamic>;
+          final total = (cur['total']     as int? ?? 0);
+          final avail = (cur['available'] as int? ?? 0);
+          tx.update(ref, {
+            'total':     total + 1,
+            'available': avail + 1,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        });
+      }
+    } catch (_) {}
+
+    return newRef.id;
+  }
+
   /// Deducts [quantity] from a specific inventory item matched by its [name] field.
   /// Moves stock from [available] to [outInUse] (for containers given to customers).
   /// Throws if there is not enough available stock.

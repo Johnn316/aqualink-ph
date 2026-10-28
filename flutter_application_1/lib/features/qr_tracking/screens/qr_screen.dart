@@ -1006,26 +1006,28 @@ class _QrScreenState extends State<QrScreen> {
               AppColors.warn, () => _updateStatus(g.id!, 'In Use')),
           _actionBtn('Mark In Transit',
               AppColors.accent, () => _updateStatus(g.id!, 'In Transit')),
-          _actionBtn(g.condition == 'Damaged' ? 'Mark Good' : 'Mark Damaged', AppColors.danger,
-              () async {
-            final next = g.condition == 'Damaged' ? 'Good' : 'Damaged';
-            try {
-              await FirestoreService.gallons.doc(g.id).update(
-                  {'condition': next, 'lastUpdated': FieldValue.serverTimestamp()});
-              if (mounted) {
-                setState(() => _scanned = GallonModel.fromMap(g.id!, {
-                  ...g.toMap(), 'condition': next, 'location': g.location,
-                  'activeOrderId': g.activeOrderId,
-                }));
-                _gPager.refresh();
+          if (g.condition == 'Damaged') ...[
+            _actionBtn('Mark Good', AppColors.accent2, () async {
+              try {
+                await FirestoreService.gallons.doc(g.id).update(
+                    {'condition': 'Good', 'lastUpdated': FieldValue.serverTimestamp()});
+                if (mounted) {
+                  setState(() => _scanned = GallonModel.fromMap(g.id!, {
+                    ...g.toMap(), 'condition': 'Good', 'location': g.location,
+                    'activeOrderId': g.activeOrderId,
+                  }));
+                  _gPager.refresh();
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(friendlyError(e)), backgroundColor: AppColors.danger));
+                }
               }
-            } catch (e) {
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(friendlyError(e)), backgroundColor: AppColors.danger));
-              }
-            }
-          }),
+            }),
+            _actionBtn('Replace Gallon', AppColors.accent, () => _showReplaceDialog(g)),
+          ] else
+            _actionBtn('Mark Damaged', AppColors.danger, () => _showMarkDamagedDialog(g)),
           _actionBtn('Print Label', AppColors.accent, () async {
             if (_busyPrintIds.contains(g.id)) return;
             setState(() => _busyPrintIds.add(g.id!));
@@ -1060,6 +1062,181 @@ class _QrScreenState extends State<QrScreen> {
         context: context,
         customerName: customerName,
         orders: orders);
+  }
+
+  void _showMarkDamagedDialog(GallonModel g) {
+    final reasonCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (dlgCtx) => StatefulBuilder(
+        builder: (dlgCtx, setS) {
+          final canSave = reasonCtrl.text.trim().isNotEmpty;
+          return Dialog(
+            backgroundColor: AppColors.surface,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: Column(mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Mark Damaged', style: AppTextStyles.heading2),
+                  const SizedBox(height: 4),
+                  Text(g.gallonCode,
+                      style: AppTextStyles.bodySmall.copyWith(color: AppColors.muted)),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: reasonCtrl,
+                    maxLength: 200,
+                    maxLines: 3,
+                    onChanged: (_) => setS(() {}),
+                    style: TextStyle(fontSize: 13, color: AppColors.text),
+                    decoration: InputDecoration(
+                      labelText: 'Reason for damage',
+                      labelStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                      hintText: 'e.g. cracked, broken handle…',
+                      hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                      isDense: true,
+                      counterStyle: TextStyle(fontSize: 10, color: AppColors.muted),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.border)),
+                      focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: BorderSide(color: AppColors.danger)),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(children: [
+                    Expanded(child: OutlinedButton(
+                      onPressed: () => Navigator.pop(dlgCtx),
+                      style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.muted,
+                          side: BorderSide(color: AppColors.border),
+                          minimumSize: const Size(0, 44)),
+                      child: const Text('Cancel'),
+                    )),
+                    const SizedBox(width: 12),
+                    Expanded(child: ElevatedButton(
+                      onPressed: canSave ? () async {
+                        final reason = reasonCtrl.text.trim();
+                        Navigator.pop(dlgCtx);
+                        try {
+                          await FirestoreService.markGallonDamaged(
+                            gallonId: g.id!,
+                            gallonCode: g.gallonCode,
+                            reason: reason,
+                          );
+                          if (mounted) {
+                            setState(() => _scanned = GallonModel.fromMap(g.id!, {
+                              ...g.toMap(), 'condition': 'Damaged',
+                              'location': g.location,
+                              'activeOrderId': g.activeOrderId,
+                            }));
+                            _gPager.refresh();
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text('${g.gallonCode} marked damaged.'),
+                                backgroundColor: AppColors.danger));
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(friendlyError(e)),
+                                backgroundColor: AppColors.danger));
+                          }
+                        }
+                      } : null,
+                      style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 44)),
+                      child: const Text('Mark Damaged'),
+                    )),
+                  ]),
+                ]),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  void _showReplaceDialog(GallonModel g) {
+    showDialog(
+      context: context,
+      builder: (dlgCtx) => Dialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Replace Gallon', style: AppTextStyles.heading2),
+              const SizedBox(height: 8),
+              Text('A new gallon will be issued to ${g.customerName} '
+                  'with a new code. The damaged gallon ${g.gallonCode} '
+                  'will be marked Replaced.',
+                  style: AppTextStyles.bodySmall.copyWith(height: 1.5)),
+              const SizedBox(height: 20),
+              Row(children: [
+                Expanded(child: OutlinedButton(
+                  onPressed: () => Navigator.pop(dlgCtx),
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.muted,
+                      side: BorderSide(color: AppColors.border),
+                      minimumSize: const Size(0, 44)),
+                  child: const Text('Cancel'),
+                )),
+                const SizedBox(width: 12),
+                Expanded(child: ElevatedButton(
+                  onPressed: () async {
+                    Navigator.pop(dlgCtx);
+                    try {
+                      final newId = await FirestoreService.replaceGallon(
+                        originalGallonId: g.id!,
+                        originalGallonCode: g.gallonCode,
+                        customerId: g.customerId,
+                        customerName: g.customerName,
+                        householdId: g.householdId,
+                      );
+                      if (mounted) {
+                        setState(() => _scanned = GallonModel.fromMap(g.id!, {
+                          ...g.toMap(), 'condition': 'Replaced',
+                          'location': g.location,
+                          'activeOrderId': g.activeOrderId,
+                        }));
+                        _gPager.refresh();
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(
+                                '${g.gallonCode} replaced. New gallon ID: $newId'),
+                            backgroundColor: AppColors.accent2));
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                            content: Text(friendlyError(e)),
+                            backgroundColor: AppColors.danger));
+                      }
+                    }
+                  },
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 44)),
+                  child: const Text('Issue Replacement'),
+                )),
+              ]),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _infoRow(String label, String value,
