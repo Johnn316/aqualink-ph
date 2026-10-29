@@ -1,124 +1,124 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
-import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/payments/payment_collection_error.dart';
 import 'package:flutter_application_1/core/payments/payment_request_id.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
-import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
-/// Shows a dialog that lets staff collect payment for one or more unpaid orders.
+typedef CollectPaymentSubmitter =
+    Future<Map<String, dynamic>> Function({
+      required List<String> orderIds,
+      required String paymentMethod,
+      required double amountReceived,
+      required double expectedOutstanding,
+      required String requestId,
+      String? gcashRefNumber,
+      double? cashTendered,
+    });
+
+/// Shared staff collection dialog used by Orders, Customers, and Delivery.
 Future<bool> showCollectPaymentDialog({
   required BuildContext context,
   required String customerName,
   required List<OrderModel> orders,
+  CollectPaymentSubmitter submitPayment = FirestoreService.collectPayment,
 }) async {
   if (orders.isEmpty) return false;
-  final isPhone = MediaQuery.sizeOf(context).width < 600;
-
-  if (isPhone) {
+  final phone = MediaQuery.sizeOf(context).width < 600;
+  Widget body() => _CollectPaymentContent(
+    customerName: customerName,
+    orders: orders,
+    submitPayment: submitPayment,
+  );
+  if (phone) {
     return await showModalBottomSheet<bool>(
-      context: context,
-      isDismissible: false,
-      enableDrag: false,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => DraggableScrollableSheet(
-        initialChildSize: 0.92,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (_, sc) => Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: const BorderRadius.only(
-              topLeft:  Radius.circular(24),
-              topRight: Radius.circular(24),
-            ),
-          ),
-          child: Column(children: [
-            const SizedBox(height: 12),
-            Center(
-              child: Container(
-                width: 36, height: 4,
-                decoration: BoxDecoration(
-                  color: AppColors.border,
-                  borderRadius: BorderRadius.circular(2),
+          context: context,
+          isDismissible: false,
+          enableDrag: false,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (ctx) {
+            final m = MediaQuery.of(ctx);
+            final height =
+                m.size.height - m.viewInsets.bottom - m.viewPadding.top;
+            return AnimatedPadding(
+              duration: const Duration(milliseconds: 180),
+              padding: EdgeInsets.only(bottom: m.viewInsets.bottom),
+              child: SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: math.max(320, height - 8),
+                  child: Material(
+                    color: AppColors.surface,
+                    clipBehavior: Clip.antiAlias,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(24),
+                    ),
+                    child: body(),
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: _CollectPaymentContent(
-                customerName: customerName,
-                orders: orders,
-                scrollController: sc,
-              ),
-            ),
-          ]),
-        ),
-      ),
-    ) ?? false;
+            );
+          },
+        ) ??
+        false;
   }
-
   return await showGeneralDialog<bool>(
-    context: context,
-    barrierDismissible: false,
-    barrierLabel: '',
-    barrierColor: Colors.black54,
-    transitionDuration: const Duration(milliseconds: 220),
-    transitionBuilder: (ctx2, anim, sec, child) => FadeTransition(
-      opacity: anim,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.92, end: 1.0).animate(
-          CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-        ),
-        child: child,
-      ),
-    ),
-    pageBuilder: (ctx3, a1, a2) => Center(
-      child: Material(
-        color: Colors.transparent,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 500, maxHeight: 640),
-          child: Container(
-            margin: const EdgeInsets.all(24),
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.18),
-                  blurRadius: 32,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: _CollectPaymentContent(
-              customerName: customerName,
-              orders: orders,
-            ),
+        context: context,
+        barrierDismissible: false,
+        barrierLabel: 'Collect Payment',
+        barrierColor: Colors.black54,
+        transitionDuration: const Duration(milliseconds: 180),
+        transitionBuilder: (_, a, _, child) => FadeTransition(
+          opacity: a,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: .96, end: 1).animate(a),
+            child: child,
           ),
         ),
-      ),
-    ),
-  ) ?? false;
+        pageBuilder: (ctx, _, _) {
+          final m = MediaQuery.of(ctx);
+          final h =
+              m.size.height - m.viewInsets.bottom - m.viewPadding.vertical - 32;
+          return AnimatedPadding(
+            duration: const Duration(milliseconds: 180),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + m.viewInsets.bottom),
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 560,
+                    maxHeight: math.max(320, math.min(680, h)),
+                  ),
+                  child: Material(
+                    color: AppColors.surface,
+                    elevation: 20,
+                    clipBehavior: Clip.antiAlias,
+                    borderRadius: BorderRadius.circular(24),
+                    child: body(),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ) ??
+      false;
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
 
 class _CollectPaymentContent extends StatefulWidget {
   final String customerName;
   final List<OrderModel> orders;
-  final ScrollController? scrollController;
-
+  final CollectPaymentSubmitter submitPayment;
   const _CollectPaymentContent({
     required this.customerName,
     required this.orders,
-    this.scrollController,
+    required this.submitPayment,
   });
-
   @override
   State<_CollectPaymentContent> createState() => _CollectPaymentContentState();
 }
@@ -127,50 +127,25 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   late List<OrderModel> _orders;
   late List<bool> _selected;
   late final String _requestId;
-  String  _paymentMethod = 'Cash';
-  final   _tenderCtrl    = TextEditingController();
-  final   _gcashRefCtrl  = TextEditingController();
-  double  _cashTendered  = 0;
-  // Partial payment: staff record what the customer could pay now; the
-  // orders stay Unpaid until the balance is cleared.
-  bool    _partial       = false;
-  final   _partialCtrl   = TextEditingController();
-  double  _partialAmt    = 0;
-  bool    _saving        = false;
+  final _tender = TextEditingController(),
+      _partialCtrl = TextEditingController(),
+      _gcash = TextEditingController();
+  String _method = 'Cash';
+  double _cash = 0, _partialAmount = 0;
+  bool _partial = false, _saving = false;
   String? _error;
 
-  double get _selectedTotal => [
-    for (int i = 0; i < _orders.length; i++)
-      if (_selected[i]) _orders[i].balanceDue,
-  ].fold(0.0, (a, b) => a + b);
-
-  double get _selectedOriginal => [
-    for (int i = 0; i < _orders.length; i++)
-      if (_selected[i]) _orders[i].amount,
-  ].fold(0.0, (a, b) => a + b);
-
-  double get _selectedPreviouslyPaid => [
-    for (int i = 0; i < _orders.length; i++)
-      if (_selected[i]) _orders[i].amountPaid,
-  ].fold(0.0, (a, b) => a + b);
-
-  String? _partialErr(double total) {
-    if (!_partial) return null;
-    if (_partialAmt <= 0) return 'Enter the amount received.';
-    if (_partialAmt >= total) {
-      return 'That covers the full balance — turn off Partial payment.';
+  Iterable<OrderModel> get _chosen sync* {
+    for (var i = 0; i < _orders.length; i++) {
+      if (_selected[i]) yield _orders[i];
     }
-    return null;
   }
 
-  bool get _isGcash => _paymentMethod == 'GCash';
-
-  bool _isRefValid(String v) => RegExp(r'^\d{10,13}$').hasMatch(v.trim());
-
-  String? _tErr(double total) {
-    if (_isGcash || _partial) return null;
-    return tenderError(_cashTendered, total, FirestoreService.pricingNotifier.value);
-  }
+  int get _count => _selected.where((v) => v).length;
+  double get _total => _chosen.fold(0, (v, o) => v + o.balanceDue);
+  double get _original => _chosen.fold(0, (v, o) => v + o.amount);
+  double get _paid => _chosen.fold(0, (v, o) => v + o.amountPaid);
+  bool get _isGcash => _method == 'GCash';
 
   @override
   void initState() {
@@ -178,574 +153,616 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
     _orders = List.of(widget.orders);
     _selected = List.filled(_orders.length, true);
     _requestId = newPaymentRequestId();
-    _tenderCtrl.addListener(() {
-      final raw = _tenderCtrl.text.replaceAll(',', '');
-      setState(() => _cashTendered = double.tryParse(raw) ?? 0);
-    });
-    _partialCtrl.addListener(() {
-      final raw = _partialCtrl.text.replaceAll(',', '');
-      setState(() => _partialAmt = double.tryParse(raw) ?? 0);
-    });
+    _tender.addListener(_readTender);
+    _partialCtrl.addListener(_readPartial);
   }
 
+  void _readTender() => setState(() {
+    _cash = _number(_tender.text);
+    _error = null;
+  });
+  void _readPartial() => setState(() {
+    _partialAmount = _number(_partialCtrl.text);
+    _error = null;
+  });
+  double _number(String value) =>
+      double.tryParse(value.replaceAll(',', '')) ?? 0;
   @override
   void dispose() {
-    _tenderCtrl.dispose();
+    _tender.removeListener(_readTender);
+    _partialCtrl.removeListener(_readPartial);
+    _tender.dispose();
     _partialCtrl.dispose();
-    _gcashRefCtrl.dispose();
+    _gcash.dispose();
     super.dispose();
   }
 
-  Future<void> _confirm() async {
-    setState(() { _error = null; _saving = true; });
-    final selectedIds = [
-      for (int i = 0; i < _orders.length; i++)
-        if (_selected[i]) _orders[i].id!,
-    ];
-    final total = _selectedTotal;
-    if (selectedIds.isEmpty) {
-      setState(() { _saving = false; _error = 'Select at least one order.'; });
-      return;
+  bool _validRef() => RegExp(r'^\d{10,13}$').hasMatch(_gcash.text.trim());
+  String? _partialError(double total) {
+    if (!_partial) return null;
+    if (_partialAmount <= 0) return 'Enter the amount received.';
+    if (_partialAmount >= total) {
+      return 'That covers the full balance — turn off Partial payment.';
     }
-    if (_isGcash && !_isRefValid(_gcashRefCtrl.text)) {
+    return null;
+  }
+
+  String? _cashError(double total) => _isGcash || _partial
+      ? null
+      : tenderError(_cash, total, FirestoreService.pricingNotifier.value);
+
+  Future<void> _confirm() async {
+    setState(() {
+      _error = null;
+      _saving = true;
+    });
+    final ids = _chosen.map((o) => o.id!).toList(), total = _total;
+    final validation = ids.isEmpty
+        ? 'Select at least one order.'
+        : _isGcash && !_validRef()
+        ? 'Enter a valid 10–13 digit GCash reference.'
+        : _cashError(total) ?? _partialError(total);
+    if (validation != null) {
       setState(() {
         _saving = false;
-        _error  = 'Enter a valid 10–13 digit GCash reference.';
+        _error = validation;
       });
       return;
     }
-    final tErrMsg = _tErr(total);
-    if (!_isGcash && tErrMsg != null) {
-      setState(() { _saving = false; _error = tErrMsg; });
-      return;
-    }
-    final pErrMsg = _partialErr(total);
-    if (pErrMsg != null) {
-      setState(() { _saving = false; _error = pErrMsg; });
-      return;
-    }
-
-    final nav = Navigator.of(context);
-    final msg = ScaffoldMessenger.of(context);
-
+    final amount = _partial ? _partialAmount : total;
+    final nav = Navigator.of(context),
+        messenger = ScaffoldMessenger.of(context);
     try {
-      final amountToRecord = _partial ? _partialAmt : total;
-      final result = await FirestoreService.collectPayment(
-        orderIds:       selectedIds,
-        paymentMethod:  _paymentMethod,
-        amountReceived: amountToRecord,
+      final result = await widget.submitPayment(
+        orderIds: ids,
+        paymentMethod: _method,
+        amountReceived: amount,
         expectedOutstanding: total,
         requestId: _requestId,
-        gcashRefNumber: _isGcash ? _gcashRefCtrl.text.trim() : null,
-        cashTendered: !_isGcash
-            ? (_partial ? amountToRecord : _cashTendered)
-            : null,
+        gcashRefNumber: _isGcash ? _gcash.text.trim() : null,
+        cashTendered: !_isGcash ? (_partial ? amount : _cash) : null,
       );
-      if (mounted) {
-        nav.pop(true);
-        final remaining = (result['remainingAfter'] as num?)?.toDouble() ??
-            (total - amountToRecord).clamp(0, double.infinity);
-        msg.showSnackBar(SnackBar(
-          content: Text(remaining > 0
-              ? 'Payment ${pesoFmt(amountToRecord)} recorded. '
-                'Remaining balance ${pesoFmt(remaining)}.'
-              : 'Selected outstanding balance settled.'),
+      if (!mounted) return;
+      nav.pop(true);
+      final remaining =
+          (result['remainingAfter'] as num?)?.toDouble() ??
+          (total - amount).clamp(0, double.infinity);
+      messenger.showSnackBar(
+        SnackBar(
           backgroundColor: AppColors.accent2,
-        ));
-      }
+          content: Text(
+            remaining > 0
+                ? 'Payment ${pesoFmt(amount)} recorded. Remaining balance ${pesoFmt(remaining)}.'
+                : 'Selected outstanding balance settled.',
+          ),
+        ),
+      );
     } catch (e) {
-      final message = friendlyError(e);
-      await _refreshOrders();
+      final failure = classifyPaymentCollectionFailure(e);
+      if (failure.kind == PaymentCollectionFailureKind.staleBalance) {
+        await _refreshOrders();
+        if (!mounted) return;
+        if (_partial && _partialAmount >= _total) _partialCtrl.clear();
+      }
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = '$message The displayed balances have been refreshed.';
+          _error = failure.message;
         });
       }
     }
   }
 
   Future<void> _refreshOrders() async {
-    final selectedIds = <String>{
-      for (int i = 0; i < _orders.length; i++)
-        if (_selected[i] && _orders[i].id != null) _orders[i].id!,
-    };
+    final chosen = _chosen.map((o) => o.id).whereType<String>().toSet();
     try {
       final snaps = await Future.wait([
-        for (final order in _orders)
-          FirestoreService.orders.doc(order.id!).get(),
+        for (final o in _orders) FirestoreService.orders.doc(o.id!).get(),
       ]);
       if (!mounted) return;
-      final fresh = <OrderModel>[
-        for (final snap in snaps)
-          if (snap.exists)
+      final fresh = [
+        for (final s in snaps)
+          if (s.exists)
             OrderModel.fromMap(
-              snap.id,
-              Map<String, dynamic>.from(snap.data() as Map),
+              s.id,
+              Map<String, dynamic>.from(s.data() as Map),
             ),
-      ].where((order) =>
-          order.paymentStatus == 'Unpaid' && order.balanceDue > 0).toList();
+      ].where((o) => o.paymentStatus == 'Unpaid' && o.balanceDue > 0).toList();
       setState(() {
         _orders = fresh;
-        _selected = [
-          for (final order in fresh) selectedIds.contains(order.id),
-        ];
+        _selected = [for (final o in fresh) chosen.contains(o.id)];
       });
     } catch (_) {
-      // Keep the last visible snapshot; the actionable callable error remains.
+      debugPrint('[collectPayment] authoritative balance refresh failed');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final total  = _selectedTotal;
-    final change = (!_isGcash && !_partial && _cashTendered > 0 && _cashTendered >= total)
-        ? _cashTendered - total
+    final total = _total, amount = _partial ? _partialAmount : _total;
+    final remaining = (total - amount).clamp(0, double.infinity).toDouble();
+    final cashError = _cashError(total), partialError = _partialError(total);
+    final change =
+        !_isGcash &&
+            !_partial &&
+            _cash >= total &&
+            total > 0 &&
+            cashError == null
+        ? _cash - total
         : null;
-    final tErrMsg = _tErr(total);
-    final pErrMsg = _partialErr(total);
-    final canPay  = !_saving && _selected.contains(true) && total > 0 &&
-        (_isGcash ? _isRefValid(_gcashRefCtrl.text)
-                  : _partial || (tErrMsg == null && _cashTendered >= total)) &&
-        (!_partial || pErrMsg == null);
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 8, 0, 0),
-      child: ListView(
-        controller: widget.scrollController,
-        padding: const EdgeInsets.all(4),
-        shrinkWrap: widget.scrollController == null,
-        children: [
-          // ── Header ─────────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-            child: Row(children: [
-              Container(
-                width: 44, height: 44,
-                decoration: BoxDecoration(
-                  color: AppColors.danger.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(Icons.payments_outlined,
-                    size: 22, color: AppColors.danger),
+    final canPay =
+        !_saving &&
+        _count > 0 &&
+        total > 0 &&
+        (_isGcash
+            ? _validRef()
+            : _partial || (cashError == null && _cash >= total)) &&
+        (!_partial || partialError == null);
+    return Column(
+      children: [
+        _header(),
+        Divider(height: 1, color: AppColors.border),
+        Expanded(
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            children: [
+              _ordersBox(),
+              const SizedBox(height: 14),
+              _balanceBox(total),
+              const SizedBox(height: 18),
+              const Text(
+                'Payment',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(child: _methodButton('Cash', Icons.money_rounded)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: _methodButton(
+                      'GCash',
+                      Icons.account_balance_wallet_outlined,
+                    ),
+                  ),
+                ],
+              ),
+              SwitchListTile.adaptive(
+                value: _partial,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Partial payment',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Keep the remaining balance unpaid.',
+                  style: TextStyle(fontSize: 13, color: AppColors.muted),
+                ),
+                onChanged: _saving
+                    ? null
+                    : (v) => setState(() {
+                        _partial = v;
+                        _error = null;
+                        if (!v) _partialCtrl.clear();
+                      }),
+              ),
+              if (_partial)
+                _moneyField(
+                  _partialCtrl,
+                  'Amount received now',
+                  partialError ??
+                      (_partialAmount > 0
+                          ? 'Remaining balance: ${pesoFmt(remaining)}'
+                          : null),
+                  partialError != null && _partialAmount > 0,
+                ),
+              if (!_isGcash && !_partial) ...[
+                _moneyField(
+                  _tender,
+                  'Cash tendered',
+                  cashError,
+                  cashError != null && _cash > 0,
+                ),
+                if (change != null) ...[
+                  const SizedBox(height: 10),
+                  _valueBanner('Change', change),
+                ],
+              ],
+              if (_isGcash)
+                TextField(
+                  controller: _gcash,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  maxLength: 13,
+                  decoration: _decoration(
+                    'GCash reference number',
+                    hint: '10–13 digits',
+                  ).copyWith(counterText: ''),
+                  onChanged: (_) => setState(() => _error = null),
+                ),
+              if (_count > 0 && total > 0) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface2,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      _summary('Amount to record', amount, strong: true),
+                      if (!_isGcash && !_partial && _cash > 0)
+                        _summary('Cash tendered', _cash),
+                      _summary(
+                        'Remaining after payment',
+                        remaining,
+                        strong: true,
+                        color: _partial ? AppColors.warn : AppColors.accent2,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Divider(height: 1, color: AppColors.border),
+        _footer(canPay, amount),
+      ],
+    );
+  }
+
+  Widget _header() => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Collect Payment',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                widget.customerName,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: AppColors.accent2.withValues(alpha: .1),
+            borderRadius: BorderRadius.circular(99),
+          ),
+          child: Text(
+            '$_count selected',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppColors.accent2,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Close',
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          icon: const Icon(Icons.close_rounded),
+        ),
+      ],
+    ),
+  );
+
+  Widget _ordersBox() => Container(
+    decoration: BoxDecoration(
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: ExpansionTile(
+      initiallyExpanded: _orders.length == 1,
+      tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+      childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+      title: Text(
+        _orders.length == 1 ? 'Selected order' : 'Order breakdown',
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+      ),
+      subtitle: Text(
+        '$_count of ${_orders.length} selected',
+        style: TextStyle(fontSize: 12, color: AppColors.muted),
+      ),
+      children: [for (var i = 0; i < _orders.length; i++) _orderTile(i)],
+    ),
+  );
+
+  Widget _orderTile(int i) {
+    final o = _orders[i];
+    return CheckboxListTile(
+      value: _selected[i],
+      dense: true,
+      controlAffinity: ListTileControlAffinity.leading,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      onChanged: _saving
+          ? null
+          : (v) => setState(() {
+              _selected[i] = v ?? false;
+              _error = null;
+            }),
+      title: Text(
+        '${_date(o.createdAt)} · ${o.categoryLabel} × ${o.quantity}',
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        'Original ${pesoFmt(o.amount)} · Paid ${pesoFmt(o.amountPaid)}',
+        style: TextStyle(fontSize: 12, color: AppColors.muted),
+      ),
+      secondary: Text(
+        pesoFmt(o.balanceDue),
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w700,
+          color: AppColors.danger,
+          fontFeatures: const [FontFeature('tnum')],
+        ),
+      ),
+    );
+  }
+
+  Widget _balanceBox(double total) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: AppColors.danger.withValues(alpha: .06),
+      border: Border.all(color: AppColors.danger.withValues(alpha: .22)),
+      borderRadius: BorderRadius.circular(14),
+    ),
+    child: Column(
+      children: [
+        _summary('Original selected total', _original),
+        _summary('Previously confirmed payments', _paid),
+        const SizedBox(height: 8),
+        Divider(height: 1, color: AppColors.danger.withValues(alpha: .2)),
+        const SizedBox(height: 10),
+        _summary(
+          'Current outstanding balance',
+          total,
+          strong: true,
+          prominent: true,
+          color: AppColors.danger,
+        ),
+      ],
+    ),
+  );
+
+  Widget _footer(bool canPay, double amount) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_error != null) ...[
+              Container(
+                key: const Key('collect-payment-error'),
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.danger.withValues(alpha: .08),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Collect Payment',
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 18,
+                      color: AppColors.danger,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        softWrap: true,
                         style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w700)),
-                    Text(widget.customerName,
-                        style: AppTextStyles.bodySmall
-                            .copyWith(color: AppColors.muted)),
+                          fontSize: 13,
+                          height: 1.3,
+                          color: AppColors.danger,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ]),
-          ),
-
-          const SizedBox(height: 16),
-
-          // ── Order checklist ─────────────────────────────────────────────
-          ...List.generate(_orders.length, (i) {
-            final o = _orders[i];
-            return CheckboxListTile(
-              value: _selected[i],
-              onChanged: _saving
-                  ? null
-                  : (v) => setState(() => _selected[i] = v ?? false),
-              dense: true,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: Text(
-                '${_fmtDate(o.createdAt)} · ${o.categoryLabel} × ${o.quantity}',
-                style: const TextStyle(fontSize: 13),
-              ),
-              subtitle: Text(
-                'Original ${pesoFmt(o.amount)} · Previously paid ${pesoFmt(o.amountPaid)}\n'
-                'Current outstanding ${pesoFmt(o.balanceDue)}',
-                style:
-                    TextStyle(fontSize: 11, color: AppColors.muted),
-              ),
-              secondary: Text(
-                pesoFmt(o.balanceDue),
-                style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.danger,
-                    fontFeatures:
-                        const [FontFeature('tnum')]),
-              ),
-            );
-          }),
-
-          const Divider(height: 24),
-
-          // ── Total ────────────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(children: [
-              Expanded(child: Column(children: [
-                _summaryRow('Original selected total', _selectedOriginal),
-                _summaryRow('Previously paid', _selectedPreviouslyPaid),
-                _summaryRow('Combined outstanding', total,
-                    valueColor: AppColors.danger, strong: true),
-              ])),
-            ]),
-          ),
-
-          const SizedBox(height: 16),
-
-          // ── Payment method ────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Row(children: [
-              Expanded(
-                  child: _methodBtn(
-                      'Cash', Icons.money_rounded)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: _methodBtn('GCash',
-                      Icons.account_balance_wallet_outlined)),
-            ]),
-          ),
-
-          const SizedBox(height: 4),
-
-          // ── Partial payment ──────────────────────────────────────────────
-          SwitchListTile(
-            value: _partial,
-            dense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-            title: const Text('Partial payment',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            subtitle: Text(
-                'Order stays Unpaid until the balance is paid. '
-                'Stamps are given only when fully paid.',
-                style: TextStyle(fontSize: 12, color: AppColors.muted)),
-            onChanged: _saving ? null : (v) => setState(() {
-              _partial = v;
-              _error = null;
-              if (!v) _partialCtrl.clear();
-            }),
-          ),
-          if (_partial) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: TextField(
-                controller: _partialCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [const TenderInputFormatter()],
-                decoration: InputDecoration(
-                  labelText: 'Amount received now',
-                  hintText: '0',
-                  prefixText: '₱',
-                  helperText: pErrMsg ?? (_partialAmt > 0
-                      ? 'Remaining balance: ${pesoFmt(total - _partialAmt)}'
-                      : null),
-                  helperStyle: TextStyle(fontSize: 12,
-                      color: pErrMsg != null && _partialAmt > 0
-                          ? AppColors.danger : AppColors.muted),
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 12),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-          ],
-
-          const SizedBox(height: 8),
-
-          // ── Cash: tender + change ─────────────────────────────────────────
-          if (!_isGcash && !_partial) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: TextField(
-                controller: _tenderCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [const TenderInputFormatter()],
-                decoration: InputDecoration(
-                  labelText: 'Cash Tendered',
-                  hintText: '0',
-                  prefixText: '₱',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  enabledBorder: OutlineInputBorder(
-                      borderSide:
-                          BorderSide(color: AppColors.border),
-                      borderRadius: BorderRadius.circular(8)),
-                  focusedBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                          color: AppColors.accent, width: 1.5),
-                      borderRadius: BorderRadius.circular(8)),
-                  contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 12),
-                ),
-              ),
-            ),
-            if (tErrMsg != null)
-              Padding(
-                padding:
-                    const EdgeInsets.fromLTRB(4, 4, 4, 0),
-                child: Text(tErrMsg,
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: AppColors.danger)),
-              ),
-            if (change != null && tErrMsg == null) ...[
               const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: AppColors.accent2
-                        .withValues(alpha: 0.08),
-                    border: Border.all(
-                        color: AppColors.accent2
-                            .withValues(alpha: 0.3)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(children: [
-                    Icon(Icons.change_circle_outlined,
-                        size: 14, color: AppColors.accent2),
-                    const SizedBox(width: 6),
-                    Text('Change',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.muted)),
-                    const Spacer(),
-                    Text(
-                      pesoFmt(change),
-                      style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.accent2,
-                          fontFeatures: const [
-                            FontFeature('tnum')
-                          ]),
+            ],
+            Row(
+              children: [
+                TextButton(
+                  onPressed: _saving
+                      ? null
+                      : () => Navigator.pop(context, false),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                        disabledBackgroundColor: AppColors.accent2.withValues(
+                          alpha: .4,
+                        ),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: canPay ? _confirm : null,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.check_circle_rounded, size: 18),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _saving
+                              ? 'Processing…'
+                              : 'Confirm Payment ${pesoFmt(amount)}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
                     ),
-                  ]),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _methodButton(String method, IconData icon) {
+    final selected = _method == method;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _saving
+            ? null
+            : () => setState(() {
+                _method = method;
+                _error = null;
+              }),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppColors.accent2.withValues(alpha: .12)
+                : AppColors.surface2,
+            border: Border.all(
+              color: selected ? AppColors.accent2 : AppColors.border,
+              width: selected ? 1.5 : 1,
+            ),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 17,
+                color: selected ? AppColors.accent2 : AppColors.muted,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                method,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected ? AppColors.accent2 : AppColors.muted,
                 ),
               ),
             ],
-          ],
-
-          // ── GCash ref field ───────────────────────────────────────────────
-          if (_isGcash) ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: TextField(
-                controller: _gcashRefCtrl,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly
-                ],
-                maxLength: 13,
-                decoration: InputDecoration(
-                  labelText: 'GCash Reference Number',
-                  hintText: '10–13 digits',
-                  counterText: '',
-                  border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  enabledBorder: OutlineInputBorder(
-                      borderSide:
-                          BorderSide(color: AppColors.border),
-                      borderRadius: BorderRadius.circular(8)),
-                  focusedBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                          color: AppColors.accent, width: 1.5),
-                      borderRadius: BorderRadius.circular(8)),
-                  contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 12),
-                ),
-                onChanged: (_) => setState(() {}),
-              ),
-            ),
-          ],
-
-          if (_selected.contains(true) && total > 0) ...[
-            const SizedBox(height: 12),
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppColors.surface2,
-                border: Border.all(color: AppColors.border),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Column(children: [
-                _summaryRow(
-                  'Amount to record',
-                  _partial ? _partialAmt : total,
-                  strong: true,
-                ),
-                if (!_isGcash && !_partial && _cashTendered > 0)
-                  _summaryRow('Cash tendered', _cashTendered),
-                _summaryRow(
-                  'Remaining after payment',
-                  (total - (_partial ? _partialAmt : total))
-                      .clamp(0, double.infinity),
-                  valueColor: _partial ? AppColors.warn : AppColors.accent2,
-                  strong: true,
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _partial
-                        ? 'The remaining balance stays unpaid until it is settled.'
-                        : 'This settles the selected outstanding balance after server verification.',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
-                  ),
-                ),
-              ]),
-            ),
-          ],
-
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Text(_error!,
-                  style: TextStyle(
-                      fontSize: 12, color: AppColors.danger)),
-            ),
-          ],
-
-          const SizedBox(height: 16),
-
-          // ── Confirm button ────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent2,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor:
-                      AppColors.accent2.withValues(alpha: 0.4),
-                  shape: const StadiumBorder(),
-                  elevation: 0,
-                ),
-                icon: _saving
-                    ? const SizedBox(
-                        width: 16, height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white))
-                    : const Icon(Icons.check_circle_rounded,
-                        size: 18),
-                label: Text(
-                  _saving
-                      ? 'Processing…'
-                      : 'Confirm Payment ${pesoFmt(_partial ? _partialAmt : total)}',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13),
-                ),
-                onPressed: canPay ? _confirm : null,
-              ),
-            ),
           ),
-
-          const SizedBox(height: 10),
-
-          // ── Cancel button ─────────────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: SizedBox(
-              width: double.infinity,
-              height: 44,
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.muted,
-                  shape: const StadiumBorder(),
-                ),
-                onPressed:
-                    _saving ? null : () => Navigator.pop(context, false),
-                child: const Text('Cancel',
-                    style: TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 13)),
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 8),
-        ],
-      ),
-    );
-  }
-
-  Widget _methodBtn(String method, IconData icon) {
-    final sel = _paymentMethod == method;
-    return GestureDetector(
-      onTap: _saving
-          ? null
-          : () => setState(() => _paymentMethod = method),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          color: sel
-              ? AppColors.accent2.withValues(alpha: 0.12)
-              : AppColors.surface2,
-          border: Border.all(
-            color: sel ? AppColors.accent2 : AppColors.border,
-            width: sel ? 1.5 : 1,
-          ),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon,
-                size: 16,
-                color: sel ? AppColors.accent2 : AppColors.muted),
-            const SizedBox(width: 6),
-            Text(
-              method,
-              style: TextStyle(
-                  fontSize: 13,
-                  fontWeight:
-                      sel ? FontWeight.w700 : FontWeight.w400,
-                  color: sel ? AppColors.accent2 : AppColors.muted),
-            ),
-          ],
         ),
       ),
     );
   }
 
-  Widget _summaryRow(String label, double amount,
-      {Color? valueColor, bool strong = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(children: [
-        Expanded(child: Text(label,
-            style: TextStyle(fontSize: 12, color: AppColors.muted))),
+  Widget _moneyField(
+    TextEditingController c,
+    String label,
+    String? helper,
+    bool error,
+  ) => TextField(
+    controller: c,
+    keyboardType: TextInputType.number,
+    inputFormatters: [const TenderInputFormatter()],
+    decoration: _decoration(label).copyWith(
+      prefixText: '₱',
+      helperText: helper,
+      helperMaxLines: 2,
+      helperStyle: TextStyle(color: error ? AppColors.danger : AppColors.muted),
+    ),
+  );
+  InputDecoration _decoration(String label, {String? hint}) => InputDecoration(
+    labelText: label,
+    hintText: hint,
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+  );
+  Widget _valueBanner(String label, double value) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+    decoration: BoxDecoration(
+      color: AppColors.accent2.withValues(alpha: .08),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Row(
+      children: [
+        Text(label, style: TextStyle(fontSize: 13, color: AppColors.muted)),
+        const Spacer(),
+        Text(
+          pesoFmt(value),
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: AppColors.accent2,
+          ),
+        ),
+      ],
+    ),
+  );
+  Widget _summary(
+    String label,
+    double amount, {
+    Color? color,
+    bool strong = false,
+    bool prominent = false,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: prominent ? 15 : 13,
+              fontWeight: strong ? FontWeight.w700 : FontWeight.w400,
+              color: strong ? AppColors.text : AppColors.muted,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
         Text(
           pesoFmt(amount),
           style: TextStyle(
-            fontSize: strong ? 14 : 12,
-            fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
-            color: valueColor ?? AppColors.text,
+            fontSize: prominent
+                ? 22
+                : strong
+                ? 16
+                : 13,
+            fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+            color: color ?? AppColors.text,
             fontFeatures: const [FontFeature('tnum')],
           ),
         ),
-      ]),
-    );
-  }
-
-  String _fmtDate(DateTime? dt) {
-    if (dt == null) return '—';
-    return '${dt.month}/${dt.day}';
-  }
+      ],
+    ),
+  );
+  String _date(DateTime? d) => d == null ? '—' : '${d.month}/${d.day}';
 }

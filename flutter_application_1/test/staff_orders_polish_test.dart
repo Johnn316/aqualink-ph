@@ -3,12 +3,52 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
+import 'package:flutter_application_1/core/payments/payment_collection_error.dart';
 import 'package:flutter_application_1/core/payments/payment_request_id.dart';
 import 'package:flutter_application_1/core/widgets/responsive_date_range_picker.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('collect payment error handling', () {
+    test('stale balance is refreshable and requires review', () {
+      final failure = classifyPaymentCollectionFailure({
+        'code': 'firebase_functions/failed-precondition',
+        'message': 'The outstanding balance changed to P350.00.',
+      });
+
+      expect(failure.kind, PaymentCollectionFailureKind.staleBalance);
+      expect(
+        failure.message,
+        'The outstanding balance has changed. Please review the updated amount before confirming.',
+      );
+    });
+
+    test('internal callable failure is not mislabeled as refreshed', () {
+      final failure = classifyPaymentCollectionFailure({
+        'code': 'firebase_functions/internal',
+        'message': 'internal',
+      });
+
+      expect(failure.kind, PaymentCollectionFailureKind.internal);
+      expect(failure.message, isNot(contains('refreshed')));
+      expect(failure.message, isNot(equals('internal')));
+    });
+
+    test('other callable validation remains actionable', () {
+      final failure = classifyPaymentCollectionFailure({
+        'code': 'firebase_functions/invalid-argument',
+        'message': 'Payment exceeds the current outstanding balance.',
+      });
+
+      expect(failure.kind, PaymentCollectionFailureKind.other);
+      expect(
+        failure.message,
+        'Payment exceeds the current outstanding balance.',
+      );
+    });
+  });
+
   group('staff Orders RangeError regression', () {
     test('payment request ids never use a zero or 32-bit boundary', () {
       final random = _RecordingRandom();
