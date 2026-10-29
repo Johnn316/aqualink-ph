@@ -1,0 +1,172 @@
+# AquaLink PH — Handover Document
+
+> Last updated: 2026-10-29. See `AGENTS.md` for build/deploy rules and architecture constraints.
+
+---
+
+## Feature list by portal
+
+### Customer portal (`/`)
+
+| Screen | Features |
+|--------|----------|
+| **Home** | Greeting, queue-ahead count, next-delivery ETA, Water Quality card (non-empty `config/trust` fields only), store hours / closure banner, household banner, reward stamp progress, busiest-times advisory |
+| **Order** | Gallon picker with live busy-state, "Select all available" button, household merge (own + household gallons), delivery address with geolocation ("Use my current location"), Landmark field, payment method selector (cash/GCash), GCash QR dialog, order note, store-hours gate (banner when closed), daily-capacity gate, `placeRefillOrder` callable, credit-limit check |
+| **My Gallons** | Owned gallons list with status chips, "X still at home" count, gallon code (AQ-XXXXXX format), return status |
+| **History** | Past orders paginated, order detail, receipt view |
+| **Track** | Live order status with queue number chip, delivery stage progress |
+| **Rewards** | Stamp card, reward balance, redemption history |
+| **Messages** | Inbox thread list, read/reply to messages from staff, welcome message from AquaLink on first login |
+| **Profile** | Edit name/address/phone, geolocation button, Landmark field, privacy notice, household link/join |
+| **First-open** | Welcome popup ("I understand") — shown once, stored in `localStorage` |
+| **Help/FAQ** | Reads `config/faq`; shows non-empty fields with labels; "FAQ coming soon" if empty |
+
+### Staff portal (`/staff`)
+
+Sub-roles: **Cashier** (orders, delivery, customers, messages), **Rider** (delivery, customers), **Refiller** (inventory, QR tracking), **Staff** (all screens). Admin sees all.
+
+| Screen | Features |
+|--------|----------|
+| **Dashboard** | KPI cards (orders today, revenue, gallons out, outstanding balance), queue counter, daily capacity progress, store-hours / closure status card, busiest-times chart |
+| **Orders** | Paginated order list with gallon chips (GAL-01·GAL-03), filter/search toolbar, order detail, collect payment dialog, GCash adjustments, mark delivered, archive, print label (single or batch A4 3×4 grid), same-day same-address stop grouping |
+| **Delivery** | Delivery queue grouped by same-day household/address stops, delivery detail, payment collection, "Open in Google Maps" (uses lat/lng when present), print batch labels |
+| **Customers** | Search, customer profile, order history per customer, household view, masked phone, AQ-XXXXXX code, "Open in Google Maps" for customer address |
+| **Inventory** | Gallon list with status, QR label print, mark Damaged (reason dialog → replacement issued, audit log, inventory counts adjusted), archive |
+| **QR Tracking** | QR scanner, gallon lookup, status update |
+| **Analytics** | Monthly sales charts, WMA forecast, MAPE, month picker with year-grouped sections |
+| **Logbook** | Transaction log, month picker with year-grouped section headers |
+| **Expenses** | Log and view operational expenses |
+| **SMS** | Compose and send bulk SMS via Semaphore (dry-run in emulator) |
+| **Messages (inbox)** | Staff ↔ customer message threads |
+| **Archive** | Soft-deleted records |
+| **Audit Log** | Admin-only; all sensitive action records |
+
+### Admin portal (`/admin`)
+
+All staff screens plus:
+
+| Screen | Features |
+|--------|----------|
+| **Manage Staff** | Add/edit staff accounts, assign sub-roles |
+| **Password Resets** | Initiate forced password reset for a customer or staff |
+| **Payment Settings** | GCash number, payment methods enabled/disabled, credit limit defaults |
+| **FAQ Editor** | Edit `config/faq` fields (prices, hours, delivery area, GCash steps, refund policy, rewards, households) |
+| **Water Quality & Permits** | Edit `config/trust` (water test date/result, lab, filter/UV maintenance, sanitary permit, business permit, DTI/BIR, optional permit photos); customer Home shows only non-empty fields |
+| **Closure Announcement** | Set store closed with message + optional auto-reopen datetime; sends SMS blast |
+| **Branding** | Edit `config/branding` (app name, business name, tagline, primary color) |
+
+### Super Admin
+
+- Flag: `isSuperAdmin: true` on user document (writable only by existing super admins or Admin SDK).
+- Extra section in Admin settings: manage `config/branding` writes (enforced by Firestore rules).
+
+---
+
+## Cloud Functions (gen2, `asia-southeast1`, `maxInstances: 3`)
+
+| Function | Trigger | Purpose |
+|----------|---------|---------|
+| `placeRefillOrder` | `onCall` | Validates, creates order, checks store hours + daily capacity, sends SMS |
+| `assignQueueNumber` | `onDocumentCreated('orders/{id}')` | Atomic queue counter increment |
+| `updateBusyTimes` | `onDocumentCreated('orders/{id}')` | Increments `stats/busyTimes.byHour[hour]` |
+| `checkDailyCapacity` | (helper called by `placeRefillOrder`) | Reads/increments `stats/dailyCapacity_DATE` |
+| `setClosureStatus` | `onCall` | Writes `settings/closure`, optional SMS blast, audit log |
+| `checkAutoReopen` | Scheduled | Auto-reopens store if `reopenAt` has passed |
+| `sendWelcomeMessage` | `onDocumentCreated('users/{uid}')` | Creates welcome inbox message for new customer |
+| `archiveOrder` | `onCall` | Moves order to archive subcollection |
+| `customerSearch` | `onCall` | Server-side customer search |
+| `updateSessionId` | `onCall` | Writes new `sessionId` on login; used by `SessionGuard` |
+
+---
+
+## Test counts (current)
+
+| Suite | Count | Command |
+|-------|-------|---------|
+| `flutter test` | **188** | `flutter test` |
+| `test:rules` | **391** | `cd functions && npm run test:rules` |
+| `test:refill` | **13** | `cd functions && npm run test:refill` |
+| `test:e2e` | **61** | `cd functions && npm run test:e2e` |
+| **Total** | **653** | |
+
+---
+
+## Open bugs (priority order)
+
+### BUG 1 — CRITICAL (defense blocker): Firestore SDK random crash on single device
+
+**Symptom:** `"INTERNAL ASSERTION FAILED: Unexpected state (ID: ca9)"` then `"(ID: b815)"` in the Chrome/Safari console. Occurs when placing an order on the customer Order screen, or when rapidly tapping between bottom-nav tabs. After the crash the Firestore client is dead: all screens show empty data or endless loading; raw SDK error text may appear in the UI. A page refresh fixes it.
+
+`0d8ce86` partially fixed listener churn (streams created inside `build()` and session teardown order), but the crash still occurs.
+
+**Fix in this order (commit each part separately):**
+
+**PART B — Firestore web settings** (in `main.dart`, before any Firestore use):
+```dart
+FirebaseFirestore.instance.settings = const Settings(
+  persistenceEnabled: false,
+  webExperimentalAutoDetectLongPolling: true,
+);
+```
+`persistenceEnabled: false` disables the IndexedDB cache that the JS SDK must sync across tabs — the main source of the assertion. `webExperimentalAutoDetectLongPolling: true` avoids WebChannel failures on mobile Safari.
+
+**PART C — Safety net** (global error hooks):
+- `FlutterError.onError` and `PlatformDispatcher.instance.onError` in `main.dart`
+- JS `window.addEventListener('error', ...)` and `window.addEventListener('unhandledrejection', ...)` in `web/index.html`
+- Detection: message contains `"INTERNAL ASSERTION FAILED"` or `"Firestore"` + `"terminated"`
+- Response: show full-screen "Reconnecting…" overlay → `window.location.reload()` once per 30 s (`sessionStorage` guard key `al_reload_guard`)
+- The user stays signed in and returns to the same URL.
+- `friendlyError` must map these to `"Something went wrong. Please refresh and try again."` (never show raw SDK text).
+
+**PART A — Root cause audit** (most thorough fix):
+- Audit every screen and service for: streams created in `build()`/getters, listeners re-subscribed on `setState`/route/URL changes, duplicate listeners on the same query, listeners not cancelled in `dispose()`, teardown/recreate on Order→Track navigation.
+- Keep main tab screens alive with `IndexedStack` (already done in layouts) — verify screens are not remounted on tab switch.
+- Move config-doc listeners (`settings/storeHours`, `settings/closure`, `config/branding`, `config/trust`, `config/faq`, `stats/queueCounter`) into app-wide singletons — never one per screen.
+- In debug builds: log a warning when the same Firestore query gets a second active listener.
+- Test: switch tabs 50× quickly (customer and staff layouts) with no assertion. Place 10 orders in a row navigating Order→Track→Order with no assertion.
+
+### BUG 4 — Raw SDK errors shown to users
+
+`friendlyError` must map `"INTERNAL ASSERTION FAILED"`, `"FIRESTORE"`, and unknown Firestore internal errors to `"Something went wrong. Please refresh and try again."` and `debugPrint` the original message. No raw SDK text should ever reach a `SnackBar` or error widget.
+
+### BUG 5 — No onboarding after registration
+
+A new customer who registers has no guided onboarding: the app jumps straight to Home. Expected: a 3-step flow (Welcome → Add address/location → How ordering works → Home).
+
+### BUG 6 — Welcome popup may not show for a new account
+
+The first-open welcome popup (`localStorage` key `aqualink_welcome_seen`) may not appear for a newly registered account if the key is read before the customer layout mounts. Verify the load order and ensure the popup always shows once.
+
+### BUG 7 — Analytics incomplete
+
+Only WMA/MAPE unit tests exist. Missing features:
+- ▲/▼ comparisons vs previous period on KPI cards
+- KPIs: average order value, repeat rate, cancellation rate + top reasons, average delivery time, gallons per customer, collection rate, outstanding trend, rewards redeemed
+- Sales breakdown by type and payment method
+- Top 10 customers chart
+- Peak hours chart (from `stats/busyTimes`)
+- Forecast-vs-actual chart with MAPE + "How the forecast works" expandable panel
+- Rule-based insight generator (3–5 sentences, unit-tested, no AI) at the top of Analytics and a short version on Dashboard
+- Recommendation cards
+- "What this shows / how calculated / date range" caption on every chart
+- "Exclude test data" toggle
+- Label for logbook data gap
+
+---
+
+## Prompt 5 — final verification (after bugs)
+
+- Add missing rules/e2e tests for Prompts 3–4 features (location, batching, FAQ, trust, damaged gallon, branding, super admin).
+- Verify numbers agree across Dashboard / Orders / Logbook / Analytics / CSV exports.
+- Dead-code audit (remove unused imports, unreachable branches, debug prints left in).
+- Rewrite `docs/system-test-report.md` as the final version for the capstone paper.
+
+---
+
+## Known limitations / things changed outside the app
+
+- **Favicon / app icon:** set in `web/favicon.png` and `web/icons/`; not managed by Flutter build.
+- **Firebase email templates:** customized in the Firebase Console (Auth → Templates); not in this repo.
+- **UniSMS sender name:** configured in the Semaphore dashboard; the app only sends the API key (Cloud Function env) and message text.
+- **Firebase Hosting CSP:** in `firebase.json` `headers` section; must be updated there, not in `web/index.html` meta tags.
+- **FlutterFire versions:** `cloud_firestore: ^5.4.3`, `firebase_core: ^3.6.0`, `firebase_auth: ^5.3.2` — already at max compatible patch. Firebase JS SDK 11.9.1 (bundled by FlutterFire). No upgrade available without a major version bump.
