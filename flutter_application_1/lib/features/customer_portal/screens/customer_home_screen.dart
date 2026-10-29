@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/welcome_state.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_profile_screen.dart';
 import 'package:flutter_application_1/core/analytics/busy_time_helper.dart';
 import 'package:flutter_application_1/features/household/widgets/household_banners.dart';
@@ -242,17 +243,24 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   void _maybeShowWelcome() {
+    final uid = AuthService.currentUser?.uid ?? '';
+    if (uid.isEmpty) return;
+    final storageKey = welcomeStorageKey(uid);
     try {
-      if (web.window.localStorage.getItem(_kWelcomeSeenKey) != null) return;
+      if (web.window.localStorage.getItem(storageKey) != null) return;
     } catch (_) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      try { web.window.localStorage.setItem(_kWelcomeSeenKey, '1'); } catch (_) {}
+      try {
+        if (web.window.localStorage.getItem(storageKey) != null) return;
+      } catch (_) {
+        return;
+      }
       showDialog(
         context: context,
-        barrierDismissible: true,
+        barrierDismissible: false,
         builder: (dlgCtx) => AlertDialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -282,7 +290,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: () => Navigator.pop(dlgCtx),
+                onPressed: () {
+                  try {
+                    web.window.localStorage.setItem(storageKey, '1');
+                  } catch (_) {}
+                  Navigator.pop(dlgCtx);
+                },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.accent,
                   foregroundColor: Colors.white,
@@ -290,7 +303,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8)),
                 ),
-                child: const Text('Get Started',
+                child: const Text('I understand',
                     style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ),
@@ -354,7 +367,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   static const _kBannerDismissKey = 'aq_addr_banner_dismissed';
-  static const _kWelcomeSeenKey   = 'aq_welcome_seen';
 
   void _loadBannerState() {
     try {
