@@ -187,6 +187,17 @@ The numeric audit also added or confirmed bounds and formatters for Logbook quan
 
 ---
 
+## Customer portal final polishing — COMPLETE
+
+- Customer authentication/profile resolution now gates the portal through explicit loading, error, missing-profile, password-change, onboarding, and dashboard-ready states. A missing legacy `onboardingComplete` field is treated as an existing account; only an explicit `false` starts onboarding.
+- Dashboard totals and rewards stay in a consistent loading state until the essential customer and order sources resolve, so unknown values are never rendered as zero. The redundant delivery-address reminder and the independent first-open dashboard welcome dialog were removed.
+- Onboarding and Profile location actions now obtain one browser position only after a user tap, persist it to the existing customer schema, read it back, and show success only after verification. Written addresses remain separate and editable; permission, HTTPS, timeout, save, and read-back failures remain actionable.
+- The Order screen waits for profile, gallon, and inventory readiness before showing the form; it preloads the saved profile location, preserves order-specific overrides, and uses a stable narrow/wide product-card layout from the first visible form frame.
+- Staff Orders and Delivery continue to open the order's stored address/coordinates through the existing map-link workflow; no staff/admin UI or authorization path was changed.
+- Verification: `flutter analyze` — 0 issues; focused customer/routing tests — 36 passed, including 15 new account-gate, dashboard-state, location-persistence, order-readiness, and 390 px/1366 px layout tests. The full project suites were intentionally not rerun for this customer-only polishing batch.
+
+---
+
 ## Known limitations / things changed outside the app
 
 - **Favicon / app icon:** set in `web/favicon.png` and `web/icons/`; not managed by Flutter build.

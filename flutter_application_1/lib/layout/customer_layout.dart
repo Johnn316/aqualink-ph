@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_application_1/core/debug/test_hooks.dart';
+import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/routing/url_sync.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -111,7 +112,6 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         onTrackOrder: () => _navigateTo(4),
         onRewards: () => _navigateTo(5),
         onMessage: () => _navigateTo(6),
-        onProfile: () => _navigateTo(_profileIndex),
       ),
       CustomerOrderScreen(
         onTrackOrder: () => _navigateTo(4),
@@ -245,21 +245,98 @@ class _CustomerLayoutState extends State<CustomerLayout> {
     return StreamBuilder<DocumentSnapshot>(
       stream: _customerStream,
       builder: (context, snap) {
-        final mustChange =
-            snap.data?.data() != null &&
-            (snap.data!.data() as Map<String, dynamic>)['mustChangePassword'] ==
-                true;
-        if (mustChange) {
-          return const ForcePasswordChangeScreen();
-        }
-        final customerData = snap.data?.data() as Map<String, dynamic>? ?? {};
-        if (customerData['onboardingComplete'] == false) {
-          return const CustomerOnboardingScreen();
-        }
-        return _buildPortal(context);
+        final data = snap.data?.data() as Map<String, dynamic>?;
+        final stage = CustomerAccountGate.resolve(
+          profileResolved: snap.hasData || snap.hasError,
+          profileExists: snap.data?.exists == true,
+          hasError: snap.hasError,
+          profile: data,
+        );
+        return switch (stage) {
+          CustomerAccountStage.profileLoading => _buildAccountGate(
+            icon: Icons.water_drop_rounded,
+            title: 'Loading your account…',
+            message: 'We’re getting your profile ready.',
+            loading: true,
+          ),
+          CustomerAccountStage.profileError => _buildAccountGate(
+            icon: Icons.cloud_off_outlined,
+            title: 'We couldn’t load your account',
+            message: 'Check your connection, then try again.',
+            actionLabel: 'Retry',
+            onAction: () => web.window.location.reload(),
+          ),
+          CustomerAccountStage.missingProfile => _buildAccountGate(
+            icon: Icons.manage_accounts_outlined,
+            title: 'Your profile needs attention',
+            message:
+                'Your sign-in is valid, but the customer profile is missing. Please contact the station or sign out and try the correct account.',
+            actionLabel: 'Sign out',
+            onAction: AuthService.signOut,
+          ),
+          CustomerAccountStage.forcePasswordChange =>
+            const ForcePasswordChangeScreen(),
+          CustomerAccountStage.onboardingRequired =>
+            const CustomerOnboardingScreen(),
+          CustomerAccountStage.dashboardReady => _buildPortal(context),
+        };
       },
     );
   }
+
+  Widget _buildAccountGate({
+    required IconData icon,
+    required String title,
+    required String message,
+    bool loading = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) => Scaffold(
+    backgroundColor: AppColors.bg,
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loading)
+                  const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: CircularProgressIndicator(strokeWidth: 3),
+                  )
+                else
+                  Icon(icon, size: 48, color: AppColors.accent),
+                const SizedBox(height: 18),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  message,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.muted, height: 1.45),
+                ),
+                if (actionLabel != null && onAction != null) ...[
+                  const SizedBox(height: 20),
+                  ElevatedButton(onPressed: onAction, child: Text(actionLabel)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 
   // Bottom nav items: Home, Order, Track, Rewards, Messages
   static const _bottomNavIndices = [0, 1, 4, 5, 6];

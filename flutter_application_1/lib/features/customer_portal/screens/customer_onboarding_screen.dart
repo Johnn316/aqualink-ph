@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/customer/customer_location_flow.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/geolocation_web.dart';
@@ -26,6 +27,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
   double? _lat;
   double? _lng;
   double? _accuracy;
+  String? _locationMessage;
 
   @override
   void dispose() {
@@ -40,12 +42,35 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       _error = null;
     });
     try {
-      final result = await getCurrentLocation();
+      final user = AuthService.currentUser;
+      if (user == null) throw StateError('Please sign in again.');
+      final ref = FirebaseFirestore.instance
+          .collection('customers')
+          .doc(user.uid);
+      final result = await CustomerLocationFlow.capturePersistAndVerify(
+        locate: getCurrentLocation,
+        persist: (location) => ref.update({
+          'lat': location.lat,
+          'lng': location.lng,
+          'locationAccuracy': location.accuracy,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }),
+        readBack: () async {
+          final data = (await ref.get()).data() ?? {};
+          final lat = (data['lat'] as num?)?.toDouble();
+          final lng = (data['lng'] as num?)?.toDouble();
+          final accuracy = (data['locationAccuracy'] as num?)?.toDouble();
+          if (lat == null || lng == null || accuracy == null) return null;
+          return (lat: lat, lng: lng, accuracy: accuracy);
+        },
+      );
       if (!mounted) return;
       setState(() {
         _lat = result.lat;
         _lng = result.lng;
         _accuracy = result.accuracy;
+        _locationMessage =
+            'Location saved. Your written address is still required.';
       });
     } catch (error) {
       if (mounted) setState(() => _error = friendlyError(error));
@@ -202,7 +227,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       ),
       const SizedBox(height: 8),
       Text(
-        'We’ll pre-fill this address whenever you place an order.',
+        'Enter the address a rider can read. The optional GPS pin adds a map reference and does not replace this written address.',
         textAlign: TextAlign.center,
         style: AppTextStyles.bodySmall,
       ),
@@ -240,9 +265,17 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
                 _lat == null ? Icons.my_location : Icons.check_circle_outline,
               ),
         label: Text(
-          _lat == null ? 'Use my current location' : 'Location added',
+          _lat == null ? 'Use my current location' : 'Location saved ✓',
         ),
       ),
+      if (_locationMessage != null) ...[
+        const SizedBox(height: 6),
+        Text(
+          _locationMessage!,
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: AppColors.accent2),
+        ),
+      ],
       const SizedBox(height: 18),
       ElevatedButton(
         onPressed: _saving ? null : _saveAddress,
