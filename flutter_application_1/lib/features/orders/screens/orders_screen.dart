@@ -2,6 +2,7 @@
 import 'dart:js_interop';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
+import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/orders/order_filters.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
@@ -244,7 +245,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Timer? _kpiDebounce;
 
   // ── Optimistic save indicator ─────────────────────────────────────────────
-  final Set<String> _savingPaymentIds = {};
+  final Set<String> _collectingPaymentIds = {};
 
   @override
   void initState() {
@@ -774,8 +775,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Widget _rowMenu(BuildContext context, OrderModel o) {
     final isComplete  = kFinishedStatuses.contains(o.status);
-    final canMarkPaid = o.paymentStatus == 'Unpaid' && o.status != 'Cancelled' &&
-        Can.takePayment && o.paymentMethod != 'GCash';
+    final canCollect = canCollectPayment(o, authorized: Can.takePayment);
     final canCancel   = !isComplete && Can.setStatus('Cancelled');
     final showReceipt = o.status == 'Delivered' || o.status == 'Picked Up' ||
         o.status == 'Completed' || o.paymentStatus == 'Paid';
@@ -795,7 +795,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
       onSelected: (v) {
         switch (v) {
           case 'details': _showOrderDetail(context, o);
-          case 'paid':    _markPaid(context, o);
+          case 'collect': _collectOrderPayment(context, o);
           case 'notify':  _notifyCustomer(context, o);
           case 'receipt': showDialog(context: context, builder: (_) => ReceiptDialog(order: o));
           case 'cancel':  _confirmCancel(context, o);
@@ -804,8 +804,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       },
       itemBuilder: (_) => [
         item('details', Icons.open_in_new, 'Details'),
-        if (canMarkPaid && !_savingPaymentIds.contains(o.id))
-          item('paid', Icons.payments_outlined, 'Mark Paid', AppColors.accent2),
+        if (canCollect && !_collectingPaymentIds.contains(o.id))
+          item('collect', Icons.payments_outlined, 'Collect Payment', AppColors.accent2),
         if (_smsEnabled && _hasNotifyableStatus(o))
           item('notify', Icons.sms_outlined, 'Notify customer'),
         if (showReceipt) item('receipt', Icons.receipt_outlined, 'Receipt'),
@@ -815,23 +815,30 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
-  Future<void> _markPaid(BuildContext context, OrderModel o) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final ok = await confirmPaymentToggle(context, o, 'Paid');
-    if (ok != true) return;
-    if (mounted) setState(() => _savingPaymentIds.add(o.id!));
+  Future<void> _collectOrderPayment(BuildContext context, OrderModel o) async {
+    if (o.id == null || !canCollectPayment(o, authorized: Can.takePayment)) return;
+    setState(() => _collectingPaymentIds.add(o.id!));
     try {
-      await FirestoreService.updateOrderPayment(o.id!, 'Paid',
-          byUid: _currentUid ?? '', byName: _currentUserName ?? '');
-      _history.refresh();
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(
-        content: Text(friendlyError(e)),
-        backgroundColor: AppColors.danger,
-      ));
+      await _collectOrders(context, o.customerName, [o]);
     } finally {
-      if (mounted) setState(() => _savingPaymentIds.remove(o.id!));
+      if (mounted) setState(() => _collectingPaymentIds.remove(o.id!));
     }
+  }
+
+  Future<void> _collectOrders(
+      BuildContext context, String customerName, List<OrderModel> orders) async {
+    final eligible = eligibleCollectionOrders(
+      orders,
+      authorized: Can.takePayment,
+    );
+    if (eligible.isEmpty || !context.mounted) return;
+    final collected = await showCollectPaymentDialog(
+      context: context,
+      customerName: customerName,
+      orders: eligible,
+    );
+    if (!collected || !mounted) return;
+    await Future.wait([_history.refresh(), _refreshTotals(), _refreshKpis()]);
   }
 
   /// Exports what the toolbar shows (all pages, not just this one).
@@ -1146,11 +1153,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
     final name = (_customerMap[customerId]?['fullName'] as String?) ?? 'Customer';
     List<OrderModel> debt;
     try {
-      final snap = await FirestoreService.streamUnpaidOrders(customerId).first;
-      debt = snap.docs
+      final householdId =
+          (_customerMap[customerId]?['householdId'] as String?) ?? '';
+      final docs = await FirestoreService.fetchCustomerDebtOrders(
+        customerId,
+        householdId: householdId,
+      );
+      debt = docs
           .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-          .where(isDebt)
           .toList();
+      debt = eligibleCollectionOrders(debt, authorized: Can.takePayment);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1206,6 +1218,15 @@ class _OrdersScreenState extends State<OrdersScreen> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx),
               child: const Text('Close')),
+          if (debt.isNotEmpty && Can.takePayment)
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _collectOrders(context, name, debt);
+              },
+              icon: const Icon(Icons.payments_outlined, size: 16),
+              label: const Text('Collect Payment'),
+            ),
         ],
       ),
     );
@@ -2036,8 +2057,48 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                   ]),
                 ),
 
+                if (canCollectPayment(o, authorized: Can.takePayment)) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: _updatingPayment
+                          ? null
+                          : () async {
+                              final navigator = Navigator.of(context);
+                              setState(() => _updatingPayment = true);
+                              final collected = await showCollectPaymentDialog(
+                                context: context,
+                                customerName: o.customerName,
+                                orders: [o],
+                              );
+                              if (!mounted) return;
+                              setState(() => _updatingPayment = false);
+                              if (collected) navigator.pop(true);
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent2,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      icon: _updatingPayment
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.payments_outlined, size: 16),
+                      label: const Text('Collect Payment'),
+                    ),
+                  ),
+                ],
+
                 // Mark Paid / Mark Unpaid — visible regardless of delivery status
-                if (!isCancelled && Can.takePayment) ...[
+                if (!isCancelled && Can.takePayment &&
+                    (isPaid || !isDebt(o))) ...[
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,

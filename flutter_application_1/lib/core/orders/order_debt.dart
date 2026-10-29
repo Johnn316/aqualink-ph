@@ -11,6 +11,27 @@ bool isDebt(OrderModel o) =>
     o.paymentStatus == 'Unpaid' &&
     kDebtStatuses.contains(o.status);
 
+/// One collection eligibility rule shared by Delivery, Orders and Customers.
+bool canCollectPayment(OrderModel order, {required bool authorized}) =>
+    authorized && isDebt(order) && order.balanceDue > 0;
+
+/// Filters and de-duplicates collection candidates, including household query
+/// results where the customer's own order may appear in both result sets.
+List<OrderModel> eligibleCollectionOrders(
+  Iterable<OrderModel> orders, {
+  required bool authorized,
+}) {
+  if (!authorized) return const [];
+  final seen = <String>{};
+  return [
+    for (final order in orders)
+      if (canCollectPayment(order, authorized: true) &&
+          order.id != null &&
+          seen.add(order.id!))
+        order,
+  ];
+}
+
 /// Read-only customer debt totals derived from the same handed-over order rule
 /// used by the unpaid-balance Cloud Function.
 class DebtSummary {

@@ -884,12 +884,29 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               )),
               GestureDetector(
                 onTap: () async {
-                  final unpaidSnap =
-                      await FirestoreService.streamUnpaidOrders(o.customerId).first;
+                  List<QueryDocumentSnapshot> docs;
+                  try {
+                    docs = await FirestoreService.fetchCustomerDebtOrders(
+                      o.customerId,
+                      householdId: o.householdId,
+                    );
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                        content: Text(friendlyError(e)),
+                        backgroundColor: AppColors.danger,
+                      ));
+                    }
+                    return;
+                  }
                   if (!context.mounted) return;
-                  final unpaidOrders = unpaidSnap.docs
-                      .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-                      .toList();
+                  final unpaidOrders = eligibleCollectionOrders(
+                    docs.map((d) => OrderModel.fromMap(
+                      d.id,
+                      d.data() as Map<String, dynamic>,
+                    )),
+                    authorized: Can.takePayment,
+                  );
                   if (unpaidOrders.isEmpty) return;
                   await showCollectPaymentDialog(
                     context: context,

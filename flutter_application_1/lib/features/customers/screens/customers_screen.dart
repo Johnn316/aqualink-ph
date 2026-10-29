@@ -371,7 +371,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
       ]),
     );
     final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (c.unpaidBalance > 0)
+      if (c.unpaidBalance > 0 && Can.takePayment)
         _iconBtn(Icons.payments_outlined, AppColors.danger, 'Collect', () => _showCollect(context, c)),
       _iconBtn(Icons.water_drop_outlined, AppColors.accent, 'Gallons', () => _showGallonsDialog(context, c)),
       _iconBtn(Icons.edit, AppColors.muted, 'Edit', () => _showEditDialog(context, c)),
@@ -481,6 +481,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   scrollController: scrollCtrl,
                   onGallons: () => _showGallonsDialog(context, c),
                   onAddGallon: () => _showAddGallonDialog(context, c),
+                  onCollect: () => _showCollect(context, c),
                   onEdit: () => _showEditDialog(context, c),
                   onToggleVerify: () => _toggleVerify(context, c),
                   onToggleBlock: () => _toggleBlock(context, c),
@@ -510,6 +511,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   role: widget.role,
                   onGallons: () => _showGallonsDialog(context, c),
                   onAddGallon: () => _showAddGallonDialog(context, c),
+                  onCollect: () => _showCollect(context, c),
                   onEdit: () => _showEditDialog(context, c),
                   onToggleVerify: () => _toggleVerify(context, c),
                   onToggleBlock: () => _toggleBlock(context, c),
@@ -1331,19 +1333,45 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
   // ── Gallon management ─────────────────────────────────────────────────────
 
-  void _showCollect(BuildContext context, CustomerModel c) async {
-    final snap =
-        await FirestoreService.streamUnpaidOrders(c.id!).first;
-    if (!context.mounted) return;
-    final orders = snap.docs
+  Future<bool> _showCollect(BuildContext context, CustomerModel c) async {
+    if (c.id == null || !Can.takePayment) return false;
+    List<QueryDocumentSnapshot> docs;
+    try {
+      docs = await FirestoreService.fetchCustomerDebtOrders(
+        c.id!,
+        householdId: c.householdId,
+      );
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(friendlyError(e)),
+          backgroundColor: AppColors.danger,
+        ));
+      }
+      return false;
+    }
+    if (!context.mounted) return false;
+    final orders = eligibleCollectionOrders(
+      docs
         .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
-        .toList();
-    if (orders.isEmpty) return;
-    await showCollectPaymentDialog(
+        .toList(),
+      authorized: Can.takePayment,
+    );
+    if (orders.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('No eligible outstanding orders remain.'),
+      ));
+      return false;
+    }
+    final collected = await showCollectPaymentDialog(
       context: context,
       customerName: c.fullName,
       orders: orders,
     );
+    if (collected && mounted) {
+      await Future.wait([_pager.refresh(), _loadKpis()]);
+    }
+    return collected;
   }
 
   void _showGallonsDialog(BuildContext context, CustomerModel c) {
@@ -1637,6 +1665,7 @@ class _CustomerDetailContent extends StatefulWidget {
   final ScrollController? scrollController;
   final VoidCallback onGallons;
   final VoidCallback onAddGallon;
+  final Future<bool> Function() onCollect;
   final VoidCallback onEdit;
   final VoidCallback onToggleVerify;
   final VoidCallback onToggleBlock;
@@ -1649,6 +1678,7 @@ class _CustomerDetailContent extends StatefulWidget {
     this.scrollController,
     required this.onGallons,
     required this.onAddGallon,
+    required this.onCollect,
     required this.onEdit,
     required this.onToggleVerify,
     required this.onToggleBlock,
@@ -1661,12 +1691,37 @@ class _CustomerDetailContent extends StatefulWidget {
 }
 
 class _CustomerDetailContentState extends State<_CustomerDetailContent> {
-  late final Future<List<OrderModel>> _ordersFuture;
+  late Future<List<OrderModel>> _ordersFuture;
+  late Future<List<OrderModel>> _debtFuture;
 
   @override
   void initState() {
     super.initState();
     _ordersFuture = _fetchRecentOrders();
+    _debtFuture = _fetchDebtOrders();
+  }
+
+  Future<List<OrderModel>> _fetchDebtOrders() async {
+    final customer = widget.customer;
+    if (customer.id == null || !Can.takePayment) return [];
+    final docs = await FirestoreService.fetchCustomerDebtOrders(
+      customer.id!,
+      householdId: customer.householdId,
+    );
+    return eligibleCollectionOrders(
+      docs.map((d) =>
+          OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>)),
+      authorized: Can.takePayment,
+    );
+  }
+
+  Future<void> _collectPayment() async {
+    final collected = await widget.onCollect();
+    if (!collected || !mounted) return;
+    setState(() {
+      _ordersFuture = _fetchRecentOrders();
+      _debtFuture = _fetchDebtOrders();
+    });
   }
 
   Future<List<OrderModel>> _fetchRecentOrders() async {
@@ -2068,6 +2123,81 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
         Divider(color: AppColors.border, height: 1),
         const SizedBox(height: 14),
 
+        // ── Account balance ──────────────────────────────────────
+        Text('Outstanding Balance',
+            style: TextStyle(fontSize: 11, color: AppColors.muted,
+                fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+        const SizedBox(height: 8),
+        FutureBuilder<List<OrderModel>>(
+          future: _debtFuture,
+          builder: (context, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return const LinearProgressIndicator(minHeight: 2);
+            }
+            if (snap.hasError) {
+              return Row(children: [
+                Expanded(child: Text('Outstanding orders could not be loaded.',
+                    style: TextStyle(fontSize: 12, color: AppColors.danger))),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _debtFuture = _fetchDebtOrders();
+                  }),
+                  child: const Text('Retry'),
+                ),
+              ]);
+            }
+            final orders = snap.data ?? const <OrderModel>[];
+            final summary = DebtSummary.fromOrders(orders);
+            if (orders.isEmpty) {
+              return Text('No eligible outstanding orders.',
+                  style: TextStyle(fontSize: 12, color: AppColors.muted));
+            }
+            return Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.danger.withValues(alpha: 0.06),
+                border: Border.all(
+                    color: AppColors.danger.withValues(alpha: 0.3)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Expanded(child: Text(
+                      '${pesoFmt(summary.remaining)} · ${summary.orderCount} eligible '
+                      'order${summary.orderCount == 1 ? '' : 's'}',
+                      style: TextStyle(fontSize: 14, color: AppColors.danger,
+                          fontWeight: FontWeight.w700),
+                    )),
+                    TextButton.icon(
+                      onPressed: _collectPayment,
+                      icon: const Icon(Icons.payments_outlined, size: 15),
+                      label: const Text('Collect'),
+                    ),
+                  ]),
+                  for (final order in orders)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Row(children: [
+                        Expanded(child: Text(order.displayId,
+                            style: AppTextStyles.bodySmall)),
+                        Text(pesoFmt(order.balanceDue),
+                            style: TextStyle(fontSize: 12,
+                                color: AppColors.text,
+                                fontWeight: FontWeight.w600)),
+                      ]),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+
+        const SizedBox(height: 14),
+        Divider(color: AppColors.border, height: 1),
+        const SizedBox(height: 14),
+
         // ── Gallons row ──────────────────────────────────────────────────
         Row(children: [
           Expanded(
@@ -2420,6 +2550,23 @@ class _OrderMiniDialog extends StatelessWidget {
             _row('Confirmed payments', pesoFmt(o.amountPaid)),
             _row('Remaining balance', pesoFmt(o.balanceDue)),
             _row('Payment', '${o.paymentMethod} · ${paymentLabel(o)}'),
+            if (o.payments.any((payment) => payment.kind == 'payment')) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Confirmed payment history',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted,
+                        fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(height: 5),
+              for (final payment in o.payments.where(
+                  (entry) => entry.kind == 'payment'))
+                _row(
+                  payment.at == null ? 'Payment' : fmtDateTime(payment.at!),
+                  '${pesoFmt(payment.amount)} · ${payment.method}'
+                  '${payment.byName.isEmpty ? '' : ' · ${payment.byName}'}',
+                ),
+            ],
             if (o.notes != null && o.notes!.isNotEmpty)
               _row('Notes', o.notes!),
             const SizedBox(height: 12),

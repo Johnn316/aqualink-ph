@@ -2,6 +2,21 @@
 
 Audit date: 2026-10-29. Scope: staff/admin payment reconciliation and a bounded health review of staff workflows. No production data, deployment, migration, or real SMS request was used.
 
+## Final staff polish follow-up (2026-10-30)
+
+### Staff Orders RangeError — fixed
+
+The throwing expression was `_CollectPaymentContentState.initState()` calling `Random.secure().nextInt(1 << 32)`. In the web random implementation the unsigned 32-bit boundary can be coerced to `0`, producing `RangeError: max must be in range 0 < max ≤ 2^32, was 0` before the dialog renders. Request IDs now combine four `nextInt(1 << 16)` segments. Empty Orders pages and filter resets were separately verified and were not the source of this exception.
+
+### Date range and payment entry points — fixed
+
+- The Material date-range picker now uses zero dialog inset plus `SafeArea` on a 390 px phone and centered insets yielding a 560×640 dialog at 1366×768. Apply, Cancel, clear-filter and inclusive-date conversion remain unchanged.
+- Delivery, Orders and Customers use `showCollectPaymentDialog` and the same `canCollectPayment` debt rule. Orders exposes collection in row menus, balance breakdown and eligible order details.
+- Customers fetches only the selected customer's and household's eligible debt queries, excludes historical records and de-duplicates by order ID. The detail view lists current remainders and stored confirmed payment movements.
+- A successful dialog returns an explicit result. Orders refreshes history/totals/KPIs; Customers refreshes its cursor page/KPIs and reloads open detail data.
+- The callable, allocation formulas, audit evidence, idempotency and concurrency enforcement were not reimplemented or weakened.
+- Focused Flutter tests passed 52/52 and focused emulator payment tests passed 10/10. The Chrome-only Collect Payment presentation test stalled at test loading on this workstation and remains part of the manual 390 px/1366 px checklist.
+
 ## Confirmed defects and fixes
 
 ### Partial-payment reconciliation — high severity, fixed

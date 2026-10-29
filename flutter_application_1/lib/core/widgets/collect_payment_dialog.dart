@@ -9,16 +9,16 @@ import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 /// Shows a dialog that lets staff collect payment for one or more unpaid orders.
-Future<void> showCollectPaymentDialog({
+Future<bool> showCollectPaymentDialog({
   required BuildContext context,
   required String customerName,
   required List<OrderModel> orders,
 }) async {
-  if (orders.isEmpty) return;
+  if (orders.isEmpty) return false;
   final isPhone = MediaQuery.sizeOf(context).width < 600;
 
   if (isPhone) {
-    await showModalBottomSheet<void>(
+    return await showModalBottomSheet<bool>(
       context: context,
       isDismissible: false,
       enableDrag: false,
@@ -58,11 +58,10 @@ Future<void> showCollectPaymentDialog({
           ]),
         ),
       ),
-    );
-    return;
+    ) ?? false;
   }
 
-  await showGeneralDialog<void>(
+  return await showGeneralDialog<bool>(
     context: context,
     barrierDismissible: false,
     barrierLabel: '',
@@ -104,7 +103,7 @@ Future<void> showCollectPaymentDialog({
         ),
       ),
     ),
-  );
+  ) ?? false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -243,7 +242,7 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
             : null,
       );
       if (mounted) {
-        nav.pop();
+        nav.pop(true);
         final remaining = (result['remainingAfter'] as num?)?.toDouble() ??
             (total - amountToRecord).clamp(0, double.infinity);
         msg.showSnackBar(SnackBar(
@@ -670,7 +669,7 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
                   shape: const StadiumBorder(),
                 ),
                 onPressed:
-                    _saving ? null : () => Navigator.pop(context),
+                    _saving ? null : () => Navigator.pop(context, false),
                 child: const Text('Cancel',
                     style: TextStyle(
                         fontWeight: FontWeight.w500,

@@ -1523,6 +1523,35 @@ class FirestoreService {
           .where('status',        whereIn: _unpaidCompletedStatuses)
           .snapshots();
 
+  /// Bounded staff read for a customer's own and household debt orders.
+  /// Query results are de-duplicated because an own order may also carry the
+  /// same householdId. This does not scan unrelated customers' orders.
+  static Future<List<QueryDocumentSnapshot>> fetchCustomerDebtOrders(
+    String customerId, {
+    String householdId = '',
+  }) async {
+    Query debtQuery(Query query) => query
+        .where('paymentStatus', isEqualTo: 'Unpaid')
+        .where('status',        whereIn: _unpaidCompletedStatuses);
+
+    final snapshots = await Future.wait<QuerySnapshot>([
+      debtQuery(orders
+          .where('customerId', isEqualTo: customerId)
+          .where('isHistorical', isEqualTo: false)).get(),
+      if (householdId.isNotEmpty)
+        debtQuery(orders.where('householdId', isEqualTo: householdId)).get(),
+    ]);
+    final byId = <String, QueryDocumentSnapshot>{};
+    for (final snapshot in snapshots) {
+      for (final doc in snapshot.docs) {
+        final data = doc.data() as Map<String, dynamic>? ?? const {};
+        if (data['isHistorical'] as bool? ?? false) continue;
+        byId[doc.id] = doc;
+      }
+    }
+    return byId.values.toList();
+  }
+
   /// Records a confirmed staff collection through the trusted callable.
   /// The server re-reads every order, checks the displayed balance is still
   /// current, allocates oldest-first, and reserves [requestId] atomically so a

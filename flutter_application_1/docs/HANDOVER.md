@@ -209,6 +209,15 @@ The numeric audit also added or confirmed bounds and formatters for Logbook quan
 - Added callable, rules, E2E, accounting/deduplication, permissions, and responsive widget coverage. Chrome widget execution remains a manual acceptance item on this workstation because both the new test and an existing browser test stalled before execution.
 - Deployment is owner-only and must coordinate Functions, rules, indexes, and web. No migration is required. See `docs/STAFF_PORTAL_AUDIT.md` for invariants, known risks, and smoke steps.
 
+## Staff portal final payment workflow polish — COMPLETE
+
+- Fixed the Staff Orders red-screen `RangeError`: the collection dialog used `Random.secure().nextInt(1 << 32)`, whose web boundary can be coerced to zero. Request IDs now use four web-safe 16-bit random segments while retaining one stable idempotency key per dialog.
+- Custom date ranges now retain Flutter's Material picker with a safe full-screen phone layout and a centered 560×640 desktop frame.
+- Orders row actions, order details, Delivery and Customers now open the same callable-backed Collect Payment dialog. Legacy direct `Mark Paid` is no longer the Orders debt-settlement action.
+- Customer details show authoritative eligible own/household orders, current remaining balances and stored confirmed payment movements. Own/household reads are bounded, historical records are excluded and duplicate order IDs are removed.
+- Successful Orders collection refreshes history, totals and KPIs. Successful Customers collection refreshes its cursor page, KPIs, detail debt and recent-order data.
+- Focused verification: Flutter payment/filter/layout/authorization tests 52 passed; `test:payment` 10 passed; `flutter analyze` 0 issues. The Chrome-only Collect Payment presentation suite again stalled while loading on this workstation, so its 390 px/1366 px browser acceptance remains manual. Full regression suites remain owner-run per the final-polish instructions.
+
 ## Known limitations / things changed outside the app
 
 - **Favicon / app icon:** set in `web/favicon.png` and `web/icons/`; not managed by Flutter build.

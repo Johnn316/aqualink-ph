@@ -1,9 +1,11 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/payments/payment_request_id.dart';
 import 'package:flutter_application_1/core/widgets/responsive_date_range_picker.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -53,8 +55,135 @@ void main() {
       expect(1366 - layout.insetPadding.horizontal, 560);
       expect(768 - layout.insetPadding.vertical, 640);
     });
+
+    for (final viewport in [const Size(390, 844), const Size(1366, 768)]) {
+      testWidgets(
+        'applies visible dialog bounds at ${viewport.width.toInt()}px',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = viewport;
+          addTearDown(tester.view.resetDevicePixelRatio);
+          addTearDown(tester.view.resetPhysicalSize);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: ResponsiveDateRangePicker(
+                  child: Dialog(
+                    child: SizedBox(
+                      key: const Key('calendar-content'),
+                      width: viewport.width * 2,
+                      height: viewport.height * 2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          final size = tester.getSize(
+            find.byKey(const Key('calendar-content')),
+          );
+
+          if (viewport.width < 600) {
+            expect(size.width, viewport.width);
+            expect(size.height, viewport.height);
+          } else {
+            expect(size, const Size(560, 640));
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
+
+  group('shared staff payment eligibility', () {
+    test('Orders and Customers expose only authorized debt orders', () {
+      final debt = _order(id: 'debt', status: 'Delivered');
+      final pending = _order(id: 'pending', status: 'Pending');
+      final settled = _order(
+        id: 'settled',
+        status: 'Completed',
+        paymentStatus: 'Paid',
+        amountPaid: 250,
+      );
+
+      expect(canCollectPayment(debt, authorized: true), isTrue);
+      expect(canCollectPayment(debt, authorized: false), isFalse);
+      expect(canCollectPayment(pending, authorized: true), isFalse);
+      expect(canCollectPayment(settled, authorized: true), isFalse);
+    });
+
+    test('partial balance reopens at the latest remaining amount', () {
+      final partial = _order(
+        id: 'partial',
+        status: 'Picked Up',
+        amount: 4385,
+        amountPaid: 2000,
+      );
+      final summary = DebtSummary.fromOrders([partial]);
+
+      expect(summary.orderTotal, 4385);
+      expect(summary.confirmedPayments, 2000);
+      expect(summary.remaining, 2385);
+      expect(canCollectPayment(partial, authorized: true), isTrue);
+    });
+
+    test('household candidates are de-duplicated by order id', () {
+      final ownCopy = _order(id: 'shared', status: 'Delivered');
+      final householdCopy = _order(id: 'shared', status: 'Delivered');
+      final householdOrder = _order(id: 'household', status: 'Completed');
+
+      final eligible = eligibleCollectionOrders([
+        ownCopy,
+        householdCopy,
+        householdOrder,
+      ], authorized: true);
+      expect(eligible.map((order) => order.id), ['shared', 'household']);
+      expect(DebtSummary.fromOrders(eligible).remaining, 500);
+    });
+
+    test('stale or fully settled balances disappear on refresh', () {
+      final before = _order(
+        id: 'order-1',
+        status: 'Completed',
+        amountPaid: 100,
+      );
+      final after = _order(
+        id: 'order-1',
+        status: 'Completed',
+        paymentStatus: 'Paid',
+        amountPaid: 250,
+      );
+
+      expect(
+        eligibleCollectionOrders([before], authorized: true),
+        hasLength(1),
+      );
+      expect(eligibleCollectionOrders([after], authorized: true), isEmpty);
+    });
   });
 }
+
+OrderModel _order({
+  required String id,
+  required String status,
+  double amount = 250,
+  double amountPaid = 0,
+  String paymentStatus = 'Unpaid',
+}) => OrderModel(
+  id: id,
+  customerId: 'customer-1',
+  customerName: 'Pat Customer',
+  customerContact: '+639171234567',
+  address: '1 Test Street',
+  quantity: 1,
+  amount: amount,
+  type: 'Delivery',
+  paymentMethod: 'Cash',
+  paymentStatus: paymentStatus,
+  status: status,
+  amountPaid: amountPaid,
+);
 
 class _RecordingRandom implements Random {
   final List<int> maxValues = [];
