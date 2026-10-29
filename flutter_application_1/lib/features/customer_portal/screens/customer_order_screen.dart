@@ -2262,13 +2262,25 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 // ── Items 4, 5, 7: operational banner shown above the order form ───────────────
 // Shows a single-line orange/red banner when the store is closed, outside hours,
 // or fully booked. Multiple conditions are concatenated.
-class _OperationalBanner extends StatelessWidget {
+class _OperationalBanner extends StatefulWidget {
   const _OperationalBanner();
+  @override
+  State<_OperationalBanner> createState() => _OperationalBannerState();
+}
+
+class _OperationalBannerState extends State<_OperationalBanner> {
+  late final Stream<List<DocumentSnapshot>> _stream;
+
+  @override
+  void initState() {
+    super.initState();
+    _stream = _combinedStream();
+  }
 
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<List<DocumentSnapshot>>(
-      stream: _combinedStream(),
+      stream: _stream,
       builder: (ctx, snap) {
         if (!snap.hasData) return const SizedBox.shrink();
         final closure    = snap.data![0];

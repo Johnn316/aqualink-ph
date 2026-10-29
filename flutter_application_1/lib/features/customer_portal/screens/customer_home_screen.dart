@@ -46,6 +46,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   // (inline snapshots() in build() causes Firestore SDK assertion failures).
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _closureStream;
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _busyTimesStream;
+  late final Stream<DocumentSnapshot> _faqStream;
+  late final Stream<DocumentSnapshot> _trustStream;
 
   static const _cancelReasons = [
     'Changed my mind',
@@ -231,6 +233,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     FirestoreService.pricingNotifier.addListener(_onPricing);
     _closureStream = FirebaseFirestore.instance.doc('settings/closure').snapshots();
     _busyTimesStream = FirebaseFirestore.instance.doc('stats/busyTimes').snapshots();
+    _faqStream = FirestoreService.streamFaq();
+    _trustStream = FirestoreService.streamTrust();
     _loadBannerState();
     _listenName();
     _listenCustomer();
@@ -765,7 +769,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
                 // ── FAQ ───────────────────────────────────────────────
                 StreamBuilder<DocumentSnapshot>(
-                  stream: FirestoreService.streamFaq(),
+                  stream: _faqStream,
                   builder: (ctx, snap) {
                     if (!snap.hasData) return const SizedBox.shrink();
                     final data = snap.data!.data() as Map<String, dynamic>? ?? {};
@@ -805,7 +809,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
                 // ── Water quality & permits ────────────────────────────
                 StreamBuilder<DocumentSnapshot>(
-                  stream: FirestoreService.streamTrust(),
+                  stream: _trustStream,
                   builder: (ctx, snap) {
                     if (!snap.hasData) return const SizedBox.shrink();
                     final data = snap.data!.data() as Map<String, dynamic>? ?? {};
