@@ -221,6 +221,142 @@ void main() {
     });
   });
 
+  group('refill gallon pagination and selection', () {
+    List<String> gallons(int count) => [for (var i = 1; i <= count; i++) 'g$i'];
+
+    test('zero and five gallons fit without pagination', () {
+      expect(CustomerGallonPagination.totalPagesFor(0), 0);
+      expect(CustomerGallonPagination.pageItems(<String>[], 0), isEmpty);
+      expect(CustomerGallonPagination.totalPagesFor(5), 1);
+      expect(CustomerGallonPagination.shouldShowControls(0), isFalse);
+      expect(CustomerGallonPagination.shouldShowControls(5), isFalse);
+      expect(CustomerGallonPagination.pageItems(gallons(5), 0), gallons(5));
+    });
+
+    test('six, ten and twenty gallons use five entries per page', () {
+      expect(CustomerGallonPagination.totalPagesFor(6), 2);
+      expect(CustomerGallonPagination.shouldShowControls(6), isTrue);
+      expect(CustomerGallonPagination.totalPagesFor(10), 2);
+      expect(CustomerGallonPagination.totalPagesFor(20), 4);
+      expect(CustomerGallonPagination.pageItems(gallons(6), 1), ['g6']);
+      expect(CustomerGallonPagination.pageItems(gallons(20), 3), [
+        'g16',
+        'g17',
+        'g18',
+        'g19',
+        'g20',
+      ]);
+    });
+
+    test('selection persists independently of the visible page', () {
+      var selected = CustomerGallonPagination.toggleSelection(
+        selectedIds: <String>{},
+        gallonId: 'g2',
+        eligibleIds: gallons(10),
+      );
+      selected = CustomerGallonPagination.toggleSelection(
+        selectedIds: selected,
+        gallonId: 'g8',
+        eligibleIds: gallons(10),
+      );
+
+      expect(selected, {'g2', 'g8'});
+      expect(
+        CustomerGallonPagination.pageItems(gallons(10), 0),
+        contains('g2'),
+      );
+      expect(
+        CustomerGallonPagination.pageItems(gallons(10), 1),
+        contains('g8'),
+      );
+    });
+
+    test('busy gallons stay unselected and realtime changes remove them', () {
+      final eligibleWithoutBusy = gallons(6).where((id) => id != 'g3');
+      expect(
+        CustomerGallonPagination.toggleSelection(
+          selectedIds: <String>{},
+          gallonId: 'g3',
+          eligibleIds: eligibleWithoutBusy,
+        ),
+        isEmpty,
+      );
+      expect(
+        CustomerGallonPagination.reconcileSelection(
+          selectedIds: {'g2', 'g3', 'g6'},
+          eligibleIds: eligibleWithoutBusy,
+        ),
+        {'g2', 'g6'},
+      );
+    });
+
+    test('select all spans pages and respects the callable limit of ten', () {
+      final selected = CustomerGallonPagination.selectAcrossAllPages(
+        selectedIds: <String>{},
+        eligibleIds: gallons(20),
+      );
+      expect(selected.length, CustomerGallonPagination.maxSelection);
+      expect(selected, gallons(10).toSet());
+      expect(
+        CustomerGallonPagination.selectAcrossAllPages(
+          selectedIds: selected,
+          eligibleIds: gallons(20),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('manual selection cannot exceed the callable limit', () {
+      var selected = gallons(10).toSet();
+      selected = CustomerGallonPagination.toggleSelection(
+        selectedIds: selected,
+        gallonId: 'g11',
+        eligibleIds: gallons(20),
+      );
+      expect(selected.length, 10);
+      expect(selected, isNot(contains('g11')));
+    });
+
+    test('removed gallons are stale selections and are discarded', () {
+      expect(
+        CustomerGallonPagination.reconcileSelection(
+          selectedIds: {'g1', 'g6'},
+          eligibleIds: gallons(5),
+        ),
+        {'g1'},
+      );
+    });
+
+    test('page index clamps when realtime data shrinks', () {
+      expect(
+        CustomerGallonPagination.clampPageIndex(pageIndex: 3, itemCount: 6),
+        1,
+      );
+      expect(
+        CustomerGallonPagination.clampPageIndex(pageIndex: 3, itemCount: 0),
+        0,
+      );
+    });
+
+    test('selected count produces the unchanged refill total', () {
+      expect(
+        CustomerGallonPagination.totalPrice(selectedCount: 6, price: 35),
+        210,
+      );
+    });
+
+    test('390px and 1366px use stable pagination control layouts', () {
+      expect(
+        CustomerGallonPagination.controlsLayoutForViewport(390),
+        CustomerGallonPaginationLayout.stacked,
+      );
+      expect(
+        CustomerGallonPagination.controlsLayoutForViewport(1366),
+        CustomerGallonPaginationLayout.inline,
+      );
+    });
+  });
+
   group('profile draft protection', () {
     test('realtime snapshots cannot replace an unsaved local edit', () {
       final guard = CustomerProfileDraftGuard();

@@ -63,6 +63,8 @@ class CustomerDashboardStats {
 
 enum CustomerOrderProductLayout { stacked, sideBySide }
 
+enum CustomerGallonPaginationLayout { stacked, inline }
+
 class CustomerOrderReadiness {
   const CustomerOrderReadiness._();
 
@@ -78,6 +80,87 @@ class CustomerOrderReadiness {
         ? CustomerOrderProductLayout.stacked
         : CustomerOrderProductLayout.sideBySide;
   }
+}
+
+/// Pure pagination and selection rules for the customer refill selector.
+///
+/// The 10-gallon maximum mirrors `parseRefillRequest` in
+/// `functions/src/refill.ts`; the backend remains the source of truth.
+class CustomerGallonPagination {
+  const CustomerGallonPagination._();
+
+  static const int pageSize = 5;
+  static const int maxSelection = 10;
+
+  static int totalPagesFor(int itemCount) =>
+      itemCount <= 0 ? 0 : (itemCount + pageSize - 1) ~/ pageSize;
+
+  static bool shouldShowControls(int itemCount) => itemCount > pageSize;
+
+  static int clampPageIndex({required int pageIndex, required int itemCount}) {
+    final pages = totalPagesFor(itemCount);
+    if (pages == 0) return 0;
+    return pageIndex.clamp(0, pages - 1);
+  }
+
+  static List<T> pageItems<T>(List<T> items, int pageIndex) {
+    final page = clampPageIndex(pageIndex: pageIndex, itemCount: items.length);
+    final start = page * pageSize;
+    final end = (start + pageSize).clamp(0, items.length);
+    return items.sublist(start, end);
+  }
+
+  static Set<String> reconcileSelection({
+    required Set<String> selectedIds,
+    required Iterable<String> eligibleIds,
+  }) {
+    final selected = <String>{};
+    for (final id in eligibleIds) {
+      if (selectedIds.contains(id)) selected.add(id);
+      if (selected.length == maxSelection) break;
+    }
+    return selected;
+  }
+
+  static Set<String> toggleSelection({
+    required Set<String> selectedIds,
+    required String gallonId,
+    required Iterable<String> eligibleIds,
+  }) {
+    final eligible = eligibleIds.toSet();
+    final next = reconcileSelection(
+      selectedIds: selectedIds,
+      eligibleIds: eligible,
+    );
+    if (next.remove(gallonId)) return next;
+    if (!eligible.contains(gallonId) || next.length >= maxSelection) {
+      return next;
+    }
+    return next..add(gallonId);
+  }
+
+  /// Selects eligible gallons across every page, capped at the callable's
+  /// maximum. Repeating the action deselects those gallons.
+  static Set<String> selectAcrossAllPages({
+    required Set<String> selectedIds,
+    required Iterable<String> eligibleIds,
+  }) {
+    final eligible = eligibleIds.toList(growable: false);
+    final target = eligible.take(maxSelection).toSet();
+    if (target.isNotEmpty && target.every(selectedIds.contains)) return {};
+    return target;
+  }
+
+  static double totalPrice({
+    required int selectedCount,
+    required double price,
+  }) => selectedCount * price;
+
+  static CustomerGallonPaginationLayout controlsLayoutForViewport(
+    double width,
+  ) => width < 480
+      ? CustomerGallonPaginationLayout.stacked
+      : CustomerGallonPaginationLayout.inline;
 }
 
 /// Prevents realtime profile snapshots from replacing text the customer has
