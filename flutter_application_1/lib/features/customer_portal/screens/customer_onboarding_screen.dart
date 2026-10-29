@@ -50,9 +50,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       final result = await CustomerLocationFlow.capturePersistAndVerify(
         locate: getCurrentLocation,
         persist: (location) => ref.update({
-          'lat': location.lat,
-          'lng': location.lng,
-          'locationAccuracy': location.accuracy,
+          ...CustomerLocationFlow.profileFields(location),
           'updatedAt': FieldValue.serverTimestamp(),
         }),
         readBack: () async {

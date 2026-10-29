@@ -7,6 +7,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/customer/customer_location_flow.dart';
+import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
@@ -41,6 +42,8 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   final _addressCtrl = TextEditingController();
   final _landmarkCtrl = TextEditingController();
   final _addressFocus = FocusNode();
+  final _draftGuard = CustomerProfileDraftGuard();
+  bool _syncingProfileText = false;
 
   bool _loading = true;
   bool _saving = false;
@@ -72,6 +75,15 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   @override
   void initState() {
     super.initState();
+    for (final controller in [
+      _firstNameCtrl,
+      _lastNameCtrl,
+      _contactCtrl,
+      _addressCtrl,
+      _landmarkCtrl,
+    ]) {
+      controller.addListener(_markProfileEdited);
+    }
     themeNotifier.addListener(_onTheme);
     _loadProfile();
     _listenVerified();
@@ -91,6 +103,20 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       _household = svc.household.value;
       _pendingRequests = svc.pendingRequests.value;
     });
+  }
+
+  void _markProfileEdited() {
+    if (!_syncingProfileText) _draftGuard.markEdited();
+  }
+
+  void _syncProfileText(void Function() update) {
+    _syncingProfileText = true;
+    try {
+      update();
+      _draftGuard.markSynced();
+    } finally {
+      _syncingProfileText = false;
+    }
   }
 
   void _listenVerified() {
@@ -121,30 +147,26 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               _householdRole = hr;
             });
           }
-          // Sync name from firstName/lastName if available, else fullName.
-          final fn = (data['firstName'] ?? '') as String;
-          final ln = (data['lastName'] ?? '') as String;
-          final full = (data['fullName'] ?? data['name'] ?? '') as String;
-          final incomingFirst = fn.isNotEmpty ? fn : _splitFirst(full);
-          final incomingLast = ln.isNotEmpty ? ln : _splitLast(full);
-          final raw = (data['contact'] ?? '') as String;
-          final incomingContact = phPhoneSuffixFormatted(raw);
-          final incomingAddress = (data['address'] ?? '') as String;
-          final incomingLandmark = (data['landmark'] ?? '') as String;
-          if (_firstNameCtrl.text != incomingFirst) {
-            _firstNameCtrl.text = incomingFirst;
-          }
-          if (_lastNameCtrl.text != incomingLast) {
-            _lastNameCtrl.text = incomingLast;
-          }
-          if (_contactCtrl.text != incomingContact) {
-            _contactCtrl.text = incomingContact;
-          }
-          if (_addressCtrl.text != incomingAddress) {
-            _addressCtrl.text = incomingAddress;
-          }
-          if (_landmarkCtrl.text != incomingLandmark) {
-            _landmarkCtrl.text = incomingLandmark;
+          // Keep realtime account metadata fresh, but never replace an
+          // unsaved local form draft (for example when saving a GPS pin emits
+          // a customer-document snapshot).
+          if (_draftGuard.shouldAcceptRemoteText) {
+            final fn = (data['firstName'] ?? '') as String;
+            final ln = (data['lastName'] ?? '') as String;
+            final full = (data['fullName'] ?? data['name'] ?? '') as String;
+            final incomingFirst = fn.isNotEmpty ? fn : _splitFirst(full);
+            final incomingLast = ln.isNotEmpty ? ln : _splitLast(full);
+            final raw = (data['contact'] ?? '') as String;
+            final incomingContact = phPhoneSuffixFormatted(raw);
+            final incomingAddress = (data['address'] ?? '') as String;
+            final incomingLandmark = (data['landmark'] ?? '') as String;
+            _syncProfileText(() {
+              _firstNameCtrl.text = incomingFirst;
+              _lastNameCtrl.text = incomingLast;
+              _contactCtrl.text = incomingContact;
+              _addressCtrl.text = incomingAddress;
+              _landmarkCtrl.text = incomingLandmark;
+            });
           }
           final lat = (data['lat'] as num?)?.toDouble();
           final lng = (data['lng'] as num?)?.toDouble();
@@ -235,12 +257,14 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         final fn = (data['firstName'] ?? '') as String;
         final ln = (data['lastName'] ?? '') as String;
         final full = (data['fullName'] ?? data['name'] ?? '') as String;
-        _firstNameCtrl.text = fn.isNotEmpty ? fn : _splitFirst(full);
-        _lastNameCtrl.text = ln.isNotEmpty ? ln : _splitLast(full);
         final savedContact = (data['contact'] ?? '') as String;
-        _contactCtrl.text = phPhoneSuffixFormatted(savedContact);
-        _addressCtrl.text = (data['address'] ?? '') as String;
-        _landmarkCtrl.text = (data['landmark'] ?? '') as String;
+        _syncProfileText(() {
+          _firstNameCtrl.text = fn.isNotEmpty ? fn : _splitFirst(full);
+          _lastNameCtrl.text = ln.isNotEmpty ? ln : _splitLast(full);
+          _contactCtrl.text = phPhoneSuffixFormatted(savedContact);
+          _addressCtrl.text = (data['address'] ?? '') as String;
+          _landmarkCtrl.text = (data['landmark'] ?? '') as String;
+        });
         _savedLat = (data['lat'] as num?)?.toDouble();
         _savedLng = (data['lng'] as num?)?.toDouble();
         _savedAccuracy = (data['locationAccuracy'] as num?)?.toDouble();
@@ -400,6 +424,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       }
 
       if (mounted) {
+        _draftGuard.markSynced();
         final msg = contactChanged
             ? 'Number updated. SMS updates will go to +63 ${PhPhone.mask(newNorm)}.'
             : 'Profile updated successfully!';
@@ -473,9 +498,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       final result = await CustomerLocationFlow.capturePersistAndVerify(
         locate: getCurrentLocation,
         persist: (location) => ref.update({
-          'lat': location.lat,
-          'lng': location.lng,
-          'locationAccuracy': location.accuracy,
+          ...CustomerLocationFlow.profileFields(location),
           'updatedAt': FieldValue.serverTimestamp(),
         }),
         readBack: () async {

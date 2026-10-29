@@ -79,3 +79,15 @@ class CustomerOrderReadiness {
         : CustomerOrderProductLayout.sideBySide;
   }
 }
+
+/// Prevents realtime profile snapshots from replacing text the customer has
+/// edited locally but has not saved yet.
+class CustomerProfileDraftGuard {
+  bool _dirty = false;
+
+  bool get shouldAcceptRemoteText => !_dirty;
+
+  void markEdited() => _dirty = true;
+
+  void markSynced() => _dirty = false;
+}

@@ -179,6 +179,14 @@ void main() {
         throwsStateError,
       );
     });
+
+    test('profile patch contains only location fields', () {
+      expect(CustomerLocationFlow.profileFields(point), {
+        'lat': point.lat,
+        'lng': point.lng,
+        'locationAccuracy': point.accuracy,
+      });
+    });
   });
 
   group('order initialization and responsive layout', () {
@@ -210,6 +218,19 @@ void main() {
         CustomerOrderReadiness.productLayoutForViewport(1366),
         CustomerOrderProductLayout.sideBySide,
       );
+    });
+  });
+
+  group('profile draft protection', () {
+    test('realtime snapshots cannot replace an unsaved local edit', () {
+      final guard = CustomerProfileDraftGuard();
+      expect(guard.shouldAcceptRemoteText, isTrue);
+
+      guard.markEdited();
+      expect(guard.shouldAcceptRemoteText, isFalse);
+
+      guard.markSynced();
+      expect(guard.shouldAcceptRemoteText, isTrue);
     });
   });
 }
