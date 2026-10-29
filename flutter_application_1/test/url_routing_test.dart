@@ -11,27 +11,30 @@ void main() {
     test('exact match for all canonical paths', () {
       final expected = {
         '/staff/dashboard': 'dashboard',
-        '/staff/orders':    'orders',
-        '/staff/delivery':  'delivery',
+        '/staff/orders': 'orders',
+        '/staff/delivery': 'delivery',
         '/staff/customers': 'customers',
         '/staff/inventory': 'inventory',
         '/staff/analytics': 'analytics',
-        '/staff/logbook':   'logbook',
-        '/staff/expenses':  'expenses',
-        '/staff/sms':       'sms',
-        '/staff/settings':  'payments',
-        '/staff/archive':   'archive',
+        '/staff/logbook': 'logbook',
+        '/staff/expenses': 'expenses',
+        '/staff/sms': 'sms',
+        '/staff/settings': 'settings',
+        '/staff/archive': 'settings',
       };
       for (final e in expected.entries) {
-        expect(UrlSyncPaths.staffIdFromPath(e.key), e.value,
-            reason: '${e.key} → ${e.value}');
+        expect(
+          UrlSyncPaths.staffIdFromPath(e.key),
+          e.value,
+          reason: '${e.key} → ${e.value}',
+        );
       }
     });
 
     test('falls back to segment after /staff/ for unknown paths', () {
       expect(UrlSyncPaths.staffIdFromPath('/staff/qr'), 'qr');
-      expect(UrlSyncPaths.staffIdFromPath('/staff/audit'), 'audit');
-      expect(UrlSyncPaths.staffIdFromPath('/staff/resets'), 'resets');
+      expect(UrlSyncPaths.staffIdFromPath('/staff/audit'), 'settings');
+      expect(UrlSyncPaths.staffIdFromPath('/staff/resets'), 'settings');
     });
 
     test('returns null for truly unrelated paths', () {
@@ -45,17 +48,23 @@ void main() {
     test('exact match for all canonical admin paths', () {
       final expected = {
         '/admin/dashboard': 'dashboard',
-        '/admin/orders':    'orders',
-        '/admin/settings':  'payments',
+        '/admin/orders': 'orders',
+        '/admin/settings': 'settings',
       };
       for (final e in expected.entries) {
-        expect(UrlSyncPaths.staffIdFromPath(e.key, isAdmin: true), e.value,
-            reason: '${e.key} → ${e.value}');
+        expect(
+          UrlSyncPaths.staffIdFromPath(e.key, isAdmin: true),
+          e.value,
+          reason: '${e.key} → ${e.value}',
+        );
       }
     });
 
     test('fallback works for admin portal', () {
-      expect(UrlSyncPaths.staffIdFromPath('/admin/staff', isAdmin: true), 'staff');
+      expect(
+        UrlSyncPaths.staffIdFromPath('/admin/staff', isAdmin: true),
+        'settings',
+      );
     });
   });
 
@@ -64,25 +73,80 @@ void main() {
   group('staffPathForId', () {
     test('generates correct staff paths', () {
       expect(UrlSyncPaths.staffPathForId('dashboard'), '/staff/dashboard');
-      expect(UrlSyncPaths.staffPathForId('orders'),    '/staff/orders');
-      expect(UrlSyncPaths.staffPathForId('payments'),  '/staff/settings');
+      expect(UrlSyncPaths.staffPathForId('orders'), '/staff/orders');
+      expect(
+        UrlSyncPaths.staffPathForId('settings'),
+        '/staff/settings/store-payments',
+      );
     });
 
     test('generates correct admin paths', () {
-      expect(UrlSyncPaths.staffPathForId('dashboard', isAdmin: true), '/admin/dashboard');
-      expect(UrlSyncPaths.staffPathForId('payments',  isAdmin: true), '/admin/settings');
+      expect(
+        UrlSyncPaths.staffPathForId('dashboard', isAdmin: true),
+        '/admin/dashboard',
+      );
+      expect(
+        UrlSyncPaths.staffPathForId('settings', isAdmin: true),
+        '/admin/settings/store-payments',
+      );
     });
 
     test('round-trips: staffIdFromPath ∘ staffPathForId = id', () {
-      for (final id in ['dashboard', 'orders', 'delivery', 'analytics', 'sms']) {
+      for (final id in [
+        'dashboard',
+        'orders',
+        'delivery',
+        'analytics',
+        'sms',
+        'settings',
+      ]) {
         final path = UrlSyncPaths.staffPathForId(id);
-        expect(UrlSyncPaths.staffIdFromPath(path), id, reason: 'round-trip for $id');
+        expect(
+          UrlSyncPaths.staffIdFromPath(path),
+          id,
+          reason: 'round-trip for $id',
+        );
       }
     });
 
-    test('payments ↔ settings canonical pair', () {
-      expect(UrlSyncPaths.staffPathForId('payments'), '/staff/settings');
-      expect(UrlSyncPaths.staffIdFromPath('/staff/settings'), 'payments');
+    test('legacy settings ids map into the settings hub', () {
+      expect(
+        UrlSyncPaths.staffPathForId('payments'),
+        '/staff/settings/store-payments',
+      );
+      expect(
+        UrlSyncPaths.staffPathForId('branding'),
+        '/staff/settings/branding',
+      );
+      expect(UrlSyncPaths.staffIdFromPath('/staff/settings'), 'settings');
+      expect(UrlSyncPaths.staffIdFromPath('/staff/archive'), 'settings');
+    });
+
+    test('each settings section has a stable staff and admin URL', () {
+      for (final section in [
+        'store-payments',
+        'branding',
+        'quality',
+        'faq',
+        'staff',
+        'records',
+      ]) {
+        final staffPath = UrlSyncPaths.staffPathForSettingsSection(section);
+        final adminPath = UrlSyncPaths.staffPathForSettingsSection(
+          section,
+          isAdmin: true,
+        );
+        expect(UrlSyncPaths.settingsSectionFromPath(staffPath), section);
+        expect(
+          UrlSyncPaths.settingsSectionFromPath(adminPath, isAdmin: true),
+          section,
+        );
+        expect(UrlSyncPaths.staffIdFromPath(staffPath), 'settings');
+        expect(
+          UrlSyncPaths.staffIdFromPath(adminPath, isAdmin: true),
+          'settings',
+        );
+      }
     });
   });
 
@@ -91,18 +155,21 @@ void main() {
   group('customerIndexFromPath', () {
     test('maps all known paths to correct indices', () {
       final expected = {
-        '/home':     0,
-        '/order':    1,
-        '/gallons':  2,
-        '/history':  3,
-        '/track':    4,
-        '/rewards':  5,
+        '/home': 0,
+        '/order': 1,
+        '/gallons': 2,
+        '/history': 3,
+        '/track': 4,
+        '/rewards': 5,
         '/messages': 6,
-        '/profile':  7,
+        '/profile': 7,
       };
       for (final e in expected.entries) {
-        expect(UrlSyncPaths.customerIndexFromPath(e.key), e.value,
-            reason: '${e.key} → ${e.value}');
+        expect(
+          UrlSyncPaths.customerIndexFromPath(e.key),
+          e.value,
+          reason: '${e.key} → ${e.value}',
+        );
       }
     });
 
@@ -128,8 +195,11 @@ void main() {
         7: '/profile',
       };
       for (final e in expected.entries) {
-        expect(UrlSyncPaths.customerPathForIndex(e.key), e.value,
-            reason: '${e.key} → ${e.value}');
+        expect(
+          UrlSyncPaths.customerPathForIndex(e.key),
+          e.value,
+          reason: '${e.key} → ${e.value}',
+        );
       }
     });
 
@@ -137,12 +207,19 @@ void main() {
       expect(UrlSyncPaths.customerPathForIndex(99), '/home');
     });
 
-    test('round-trips: customerIndexFromPath ∘ customerPathForIndex = index', () {
-      for (var i = 0; i <= 7; i++) {
-        final path = UrlSyncPaths.customerPathForIndex(i);
-        expect(UrlSyncPaths.customerIndexFromPath(path), i, reason: 'round-trip for $i');
-      }
-    });
+    test(
+      'round-trips: customerIndexFromPath ∘ customerPathForIndex = index',
+      () {
+        for (var i = 0; i <= 7; i++) {
+          final path = UrlSyncPaths.customerPathForIndex(i);
+          expect(
+            UrlSyncPaths.customerIndexFromPath(path),
+            i,
+            reason: 'round-trip for $i',
+          );
+        }
+      },
+    );
   });
 
   // ── redirect path ───────────────────────────────────────────────────────
@@ -159,12 +236,21 @@ void main() {
     });
 
     test('saveRedirectPath ignores root, portal roots, /register, /join', () {
-      for (final ignored in ['/', '/staff', '/admin', '/customer',
-                             '/register', '/join/abc123']) {
+      for (final ignored in [
+        '/',
+        '/staff',
+        '/admin',
+        '/customer',
+        '/register',
+        '/join/abc123',
+      ]) {
         UrlSyncPaths.pendingRedirectPath = null;
         UrlSyncPaths.saveRedirectPath(ignored);
-        expect(UrlSyncPaths.pendingRedirectPath, isNull,
-            reason: '"$ignored" should be ignored');
+        expect(
+          UrlSyncPaths.pendingRedirectPath,
+          isNull,
+          reason: '"$ignored" should be ignored',
+        );
       }
     });
 

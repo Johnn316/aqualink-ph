@@ -55,6 +55,8 @@ All staff screens plus:
 | **Closure Announcement** | Set store closed with message + optional auto-reopen datetime; sends SMS blast |
 | **Branding** | Edit `config/branding` (app name, business name, tagline, primary color) |
 
+Navigation is grouped into collapsible **Daily** and **Business** sections on desktop. Admin-only tools are consolidated under **Settings**, with URL-addressable sections for Store & Payments, Branding, Quality & Permits, FAQ, Staff, and Records. On phones, four role-relevant primary destinations plus **More** are shown in the bottom bar.
+
 ### Super Admin
 
 - Flag: `isSuperAdmin: true` on user document (writable only by existing super admins or Admin SDK).
@@ -84,11 +86,11 @@ All staff screens plus:
 
 | Suite | Count | Command |
 |-------|-------|---------|
-| `flutter test` | **197** | `flutter test` |
+| `flutter test` | **201** | `flutter test` |
 | `test:rules` | **398** | `cd functions && npm run test:rules` |
 | `test:refill` | **13** | `cd functions && npm run test:refill` |
 | `test:e2e` | **64** | `cd functions && npm run test:e2e` |
-| **Total** | **672** | |
+| **Total** | **676** | |
 
 ---
 

@@ -37,7 +37,10 @@ class UrlSync {
     if (_popHandler != null) return;
     _popHandler = _emitCurrentPath.toJS;
     globalContext.callMethod(
-        'addEventListener'.toJS, 'popstate'.toJS, _popHandler!);
+      'addEventListener'.toJS,
+      'popstate'.toJS,
+      _popHandler!,
+    );
   }
 
   static void _emitCurrentPath() => _ctrl.add(currentPath);
@@ -45,7 +48,10 @@ class UrlSync {
   static void dispose() {
     if (_popHandler != null) {
       globalContext.callMethod(
-          'removeEventListener'.toJS, 'popstate'.toJS, _popHandler!);
+        'removeEventListener'.toJS,
+        'popstate'.toJS,
+        _popHandler!,
+      );
       _popHandler = null;
     }
   }
@@ -69,6 +75,14 @@ class UrlSync {
 
   static String staffPathForId(String id, {bool isAdmin = false}) =>
       UrlSyncPaths.staffPathForId(id, isAdmin: isAdmin);
+
+  static String staffPathForSettingsSection(
+    String section, {
+    bool isAdmin = false,
+  }) => UrlSyncPaths.staffPathForSettingsSection(section, isAdmin: isAdmin);
+
+  static String? settingsSectionFromPath(String path, {bool isAdmin = false}) =>
+      UrlSyncPaths.settingsSectionFromPath(path, isAdmin: isAdmin);
 
   // ── Customer path ↔ screen index (delegates to UrlSyncPaths) ────────────
 

@@ -7,30 +7,39 @@ class UrlSyncPaths {
 
   static const Map<String, String> _staffUrlToId = {
     '/staff/dashboard': 'dashboard',
-    '/staff/orders':    'orders',
-    '/staff/delivery':  'delivery',
+    '/staff/orders': 'orders',
+    '/staff/delivery': 'delivery',
     '/staff/customers': 'customers',
     '/staff/inventory': 'inventory',
     '/staff/analytics': 'analytics',
-    '/staff/logbook':   'logbook',
-    '/staff/expenses':  'expenses',
-    '/staff/sms':       'sms',
-    '/staff/settings':  'payments',
-    '/staff/archive':   'archive',
+    '/staff/logbook': 'logbook',
+    '/staff/expenses': 'expenses',
+    '/staff/sms': 'sms',
+    '/staff/settings': 'settings',
+    '/staff/archive': 'settings',
     '/admin/dashboard': 'dashboard',
-    '/admin/orders':    'orders',
-    '/admin/delivery':  'delivery',
+    '/admin/orders': 'orders',
+    '/admin/delivery': 'delivery',
     '/admin/customers': 'customers',
     '/admin/inventory': 'inventory',
     '/admin/analytics': 'analytics',
-    '/admin/logbook':   'logbook',
-    '/admin/expenses':  'expenses',
-    '/admin/sms':       'sms',
-    '/admin/settings':  'payments',
-    '/admin/archive':   'archive',
+    '/admin/logbook': 'logbook',
+    '/admin/expenses': 'expenses',
+    '/admin/sms': 'sms',
+    '/admin/settings': 'settings',
+    '/admin/archive': 'settings',
+    '/admin/audit': 'settings',
+    '/admin/payments': 'settings',
+    '/admin/branding': 'settings',
+    '/admin/trust': 'settings',
+    '/admin/faq': 'settings',
+    '/admin/staff': 'settings',
+    '/admin/resets': 'settings',
   };
 
   static String? staffIdFromPath(String path, {bool isAdmin = false}) {
+    final settingsSection = settingsSectionFromPath(path, isAdmin: isAdmin);
+    if (settingsSection != null) return 'settings';
     final id = _staffUrlToId[path];
     if (id != null) return id;
     final prefix = isAdmin ? '/admin/' : '/staff/';
@@ -41,9 +50,59 @@ class UrlSyncPaths {
   }
 
   static String staffPathForId(String id, {bool isAdmin = false}) {
-    const canonicalSuffix = {'payments': 'settings'};
-    final suffix = canonicalSuffix[id] ?? id;
+    const settingAliases = {
+      'payments': 'store-payments',
+      'branding': 'branding',
+      'trust': 'quality',
+      'faq': 'faq',
+      'staff': 'staff',
+      'resets': 'staff',
+      'archive': 'records',
+      'audit': 'records',
+    };
+    final section = settingAliases[id];
+    if (id == 'settings' || section != null) {
+      return staffPathForSettingsSection(
+        section ?? 'store-payments',
+        isAdmin: isAdmin,
+      );
+    }
+    final suffix = id;
     return '${isAdmin ? '/admin' : '/staff'}/$suffix';
+  }
+
+  static String staffPathForSettingsSection(
+    String section, {
+    bool isAdmin = false,
+  }) => '${isAdmin ? '/admin' : '/staff'}/settings/$section';
+
+  static String? settingsSectionFromPath(String path, {bool isAdmin = false}) {
+    final root = isAdmin ? '/admin' : '/staff';
+    if (path == '$root/settings') return 'store-payments';
+    if (path.startsWith('$root/settings/')) {
+      final section = path.substring('$root/settings/'.length).split('/').first;
+      const valid = {
+        'store-payments',
+        'branding',
+        'quality',
+        'faq',
+        'staff',
+        'records',
+      };
+      return valid.contains(section) ? section : null;
+    }
+    const legacy = {
+      'payments': 'store-payments',
+      'branding': 'branding',
+      'trust': 'quality',
+      'faq': 'faq',
+      'staff': 'staff',
+      'resets': 'staff',
+      'archive': 'records',
+      'audit': 'records',
+    };
+    if (!path.startsWith('$root/')) return null;
+    return legacy[path.substring('$root/'.length).split('/').first];
   }
 
   // ── Customer path ↔ screen index ──────────────────────────────────────
@@ -60,18 +119,17 @@ class UrlSyncPaths {
   };
 
   static const Map<String, int> _customerPathToIndex = {
-    '/home':     0,
-    '/order':    1,
-    '/gallons':  2,
-    '/history':  3,
-    '/track':    4,
-    '/rewards':  5,
+    '/home': 0,
+    '/order': 1,
+    '/gallons': 2,
+    '/history': 3,
+    '/track': 4,
+    '/rewards': 5,
     '/messages': 6,
-    '/profile':  7,
+    '/profile': 7,
   };
 
-  static int? customerIndexFromPath(String path) =>
-      _customerPathToIndex[path];
+  static int? customerIndexFromPath(String path) => _customerPathToIndex[path];
 
   static String customerPathForIndex(int index) =>
       _customerIndexToPath[index] ?? '/home';

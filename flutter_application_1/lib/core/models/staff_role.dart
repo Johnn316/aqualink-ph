@@ -3,24 +3,45 @@
 /// they had before roles existed. firestore.rules enforces the key
 /// boundaries (staffRole() there must stay in sync with this file).
 class StaffRole {
-  static const all      = 'Staff (all)';
-  static const cashier  = 'Cashier';
-  static const rider    = 'Rider';
+  static const all = 'Staff (all)';
+  static const cashier = 'Cashier';
+  static const rider = 'Rider';
   static const refiller = 'Refiller';
   static const values = [all, cashier, rider, refiller];
 
   static String of(String? raw) => values.contains(raw) ? raw! : all;
 
   static const _screens = <String, Set<String>>{
-    all:      {'dashboard', 'orders', 'qr', 'delivery', 'inventory', 'customers', 'inbox', 'sms'},
-    cashier:  {'orders', 'customers', 'inbox'},
-    rider:    {'delivery', 'qr'},
+    all: {
+      'dashboard',
+      'orders',
+      'qr',
+      'delivery',
+      'inventory',
+      'customers',
+      'inbox',
+      'sms',
+    },
+    cashier: {'orders', 'customers', 'inbox'},
+    rider: {'delivery', 'qr'},
     refiller: {'orders', 'inventory', 'qr'},
   };
 
   /// Admin-only screens.
-  static const adminOnly = {'analytics', 'expenses', 'logbook', 'staff', 'resets',
-                            'payments', 'archive', 'audit', 'faq', 'trust', 'branding'};
+  static const adminOnly = {
+    'analytics',
+    'expenses',
+    'logbook',
+    'staff',
+    'resets',
+    'payments',
+    'archive',
+    'audit',
+    'faq',
+    'trust',
+    'branding',
+    'settings',
+  };
 
   static bool canSee(String role, String staffRole, String screen) {
     if (role == 'admin') return true;
@@ -44,13 +65,27 @@ class StaffRole {
     if (_isAdmin(role)) return true;
     switch (of(s)) {
       case refiller:
-        return const {'Gallons Collected', 'Refilling', 'Ready for Pickup', 'In Transit'}
-            .contains(status);
+        return const {
+          'Gallons Collected',
+          'Refilling',
+          'Ready for Pickup',
+          'In Transit',
+        }.contains(status);
       case rider:
-        return const {'On the Way to Pick Up', 'Gallons Collected', 'In Transit',
-                      'Delivered', 'Picked Up'}.contains(status);
+        return const {
+          'On the Way to Pick Up',
+          'Gallons Collected',
+          'In Transit',
+          'Delivered',
+          'Picked Up',
+        }.contains(status);
       case cashier:
-        return const {'Confirmed', 'Picked Up', 'Completed', 'Cancelled'}.contains(status);
+        return const {
+          'Confirmed',
+          'Picked Up',
+          'Completed',
+          'Cancelled',
+        }.contains(status);
       default:
         return true;
     }
@@ -65,9 +100,9 @@ class StaffRole {
       _isAdmin(role) || {all, refiller}.contains(of(s));
 
   static String describe(String s) => switch (of(s)) {
-    cashier  => 'Orders, Quick Sale, Collect payment, Customers, Inbox',
-    rider    => 'Delivery (status steps + collect at delivery), QR',
+    cashier => 'Orders, Quick Sale, Collect payment, Customers, Inbox',
+    rider => 'Delivery (status steps + collect at delivery), QR',
     refiller => 'Orders status (Refilling / Ready), Inventory, QR',
-    _        => 'All staff screens',
+    _ => 'All staff screens',
   };
 }

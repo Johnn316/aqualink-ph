@@ -8,11 +8,11 @@ AquaLink PH was verified as an integrated Flutter Web and Firebase water-refill 
 
 All automated suites run against the local `demo-aqualink` Firebase emulator project. No production deployment or migration was performed, no production data was changed, and SMS remained in emulator dry-run mode.
 
-Final automated result: **667 tests passed** with **0 Flutter analyzer issues**.
+Final automated result: **676 tests passed** with **0 Flutter analyzer issues**.
 
 | Suite | Scope | Result |
 |---|---|---:|
-| Flutter tests | Models, calculators, widgets, routing, errors, CSV, forecast, analytics, onboarding support | **192 / 192 passed** |
+| Flutter tests | Models, calculators, widgets, routing, errors, CSV, forecast, analytics, phone validation and responsive navigation | **201 / 201 passed** |
 | Firestore rules | Role and field-level authorization across all collections | **398 / 398 passed** |
 | Refill callable | Refill ownership, locking, pricing, inventory and idempotency | **13 / 13 passed** |
 | End-to-end emulator | Auth, rules, Functions and cross-feature workflows | **64 / 64 passed** |
