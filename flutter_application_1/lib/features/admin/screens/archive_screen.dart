@@ -49,6 +49,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   late final PagedQuery<ArchivedItem> _pager =
       PagedQuery(query: _query(), map: (d) => ArchivedItem(d.id, d.data()!));
   final Set<String> _busy = {};
+  // Created once to prevent listener churn when build() reruns.
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _archiveCfgStream;
 
   Query<Map<String, dynamic>> _query() {
     Query<Map<String, dynamic>> q = _col;
@@ -62,6 +64,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   @override
   void initState() {
     super.initState();
+    _archiveCfgStream = FirebaseFirestore.instance.doc('config/archive').snapshots();
     _pager.first();
   }
 
@@ -173,7 +176,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
   }
 
   Widget _purgeCard() => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-    stream: FirebaseFirestore.instance.doc('config/archive').snapshots(),
+    stream: _archiveCfgStream,
     builder: (context, snap) {
       final d = snap.data?.data() ?? const {};
       final auto = d['autoPurge'] == true;

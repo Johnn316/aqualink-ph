@@ -144,6 +144,11 @@ class SessionService {
         debugPrint('[session] replaced by another device — signing out');
         _write(uid, null);
         currentId = null;
+        // Cancel the listener FIRST to stop it from firing again while
+        // sign-out unwinds other Firestore listeners (prevents the SDK
+        // assertion "Unexpected state (ID: ca9 / b815)").
+        _sub?.cancel();
+        _sub = null;
         onStale?.call(staleMessage);
       }
     }, onError: (Object e) => debugPrint('[session] listener: $e'));

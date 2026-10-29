@@ -42,6 +42,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   StreamSubscription<DocumentSnapshot>? _customerSub;
   Stream<List<QueryDocumentSnapshot>>? _ordersStream;
   final Set<String> _cancellingIds = {};
+  // Streams created once in initState to prevent listener churn on rebuild
+  // (inline snapshots() in build() causes Firestore SDK assertion failures).
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _closureStream;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _busyTimesStream;
 
   static const _cancelReasons = [
     'Changed my mind',
@@ -225,6 +229,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     super.initState();
     themeNotifier.addListener(_onTheme);
     FirestoreService.pricingNotifier.addListener(_onPricing);
+    _closureStream = FirebaseFirestore.instance.doc('settings/closure').snapshots();
+    _busyTimesStream = FirebaseFirestore.instance.doc('stats/busyTimes').snapshots();
     _loadBannerState();
     _listenName();
     _listenCustomer();
@@ -419,8 +425,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
                 // ── Item 7: Closure announcement banner ─────────────────
                 StreamBuilder<DocumentSnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .doc('settings/closure').snapshots(),
+                  stream: _closureStream,
                   builder: (ctx, snap) {
                     if (!snap.hasData) return const SizedBox.shrink();
                     final d = snap.data!.data() as Map<String, dynamic>? ?? {};
@@ -701,8 +706,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
                 // ── Best time to order ─────────────────────────────────
                 StreamBuilder<DocumentSnapshot>(
-                  stream: FirebaseFirestore.instance
-                      .doc('stats/busyTimes').snapshots(),
+                  stream: _busyTimesStream,
                   builder: (ctx, snap) {
                     if (!snap.hasData) return const SizedBox.shrink();
                     final raw = Map<String, dynamic>.from(
