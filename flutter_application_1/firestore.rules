@@ -14,6 +14,11 @@ service cloud.firestore {
                .data.get('active', true) != false;
     }
     function isAdmin()        { return isSignedIn() && role() == 'admin'    && isActive(); }
+    function isSuperAdmin() {
+      return isAdmin() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.get('isSuperAdmin', false) == true;
+    }
     function isStaff()        { return isSignedIn() && role() == 'staff'    && isActive(); }
     function isCustomer()     { return isSignedIn() && role() == 'customer'; }
     function isAdminOrStaff() { return isAdmin() || isStaff(); }
@@ -230,17 +235,23 @@ service cloud.firestore {
     //   • Only an admin may change the 'role' or 'verified' fields.
     match /users/{uid} {
       allow read:   if isSignedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isAdmin() ||
+      allow create: if (isAdmin() &&
+                        (request.resource.data.get('isSuperAdmin', false) != true ||
+                         isSuperAdmin())) ||
                        (isSignedIn() && request.auth.uid == uid &&
-                        request.resource.data.role == 'customer');
-      allow update: if isAdmin() ||
+                        request.resource.data.role == 'customer' &&
+                        request.resource.data.get('isSuperAdmin', false) != true);
+      allow update: if (isAdmin() &&
+                        (!request.resource.data.diff(resource.data)
+                          .affectedKeys().hasAny(['isSuperAdmin']) || isSuperAdmin())) ||
         // H-1: self-update blocked if deactivated; active/role/verified are immutable.
         // L-3: email must look like an address; contact capped at 15 chars.
         (isSignedIn() && isActive() &&
          request.auth.uid == uid &&
          // staffRole is admin-set (a staff member must not widen their own access).
          !request.resource.data.diff(resource.data)
-           .affectedKeys().hasAny(['role', 'verified', 'active', 'staffRole']) &&
+           .affectedKeys().hasAny(['role', 'verified', 'active', 'staffRole',
+                                   'isSuperAdmin']) &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email']) ||
           (request.resource.data.email is string &&
            request.resource.data.email.size() <= 200 &&
@@ -605,7 +616,7 @@ service cloud.firestore {
         request.resource.data.source == 'client' &&
         request.resource.data.action in ['price_change', 'settings_change', 'role_change',
           'staff_status', 'refund', 'payment_edit', 'overpayment', 'archive_settings',
-          'sign_out_everywhere'] &&
+          'sign_out_everywhere', 'mark_damaged'] &&
         request.resource.data.actorName is string && request.resource.data.actorName.size() <= 100 &&
         request.resource.data.targetType is string && request.resource.data.targetType.size() <= 40 &&
         request.resource.data.targetId is string && request.resource.data.targetId.size() <= 128 &&
@@ -636,7 +647,8 @@ service cloud.firestore {
     // Only admin can write — includes config/sms (SMS feature toggle and templates).
     match /config/{doc} {
       allow read:  if isSignedIn();
-      allow write: if isAdmin();
+      allow write: if (doc == 'branding' && isSuperAdmin()) ||
+                      (doc != 'branding' && isAdmin());
     }
 
     // ── SMS log ───────────────────────────────────────────────────────────────

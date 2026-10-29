@@ -139,8 +139,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
     ctrl.dispose();
     if (ok != true) return;
     await _act('*', () async {
-      final n = await ArchiveService.emptyArchive(typed);
-      debugPrint('emptyArchive deleted $n');
+      await ArchiveService.emptyArchive(typed);
     }, 'Archive emptied.');
   }
 

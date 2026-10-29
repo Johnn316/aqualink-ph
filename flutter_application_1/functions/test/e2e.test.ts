@@ -39,7 +39,7 @@ const INV = 'inventory/inv-5gal';
 const H   = 'hh-albino';
 const S   = 'hh-solo-c';
 
-let staff: Client, staff2: Client, adminC: Client;
+let staff: Client, staff2: Client, adminC: Client, superAdminC: Client;
 let A: Client, B: Client, C: Client, D: Client;
 
 async function invAvailable(): Promise<number> {
@@ -70,6 +70,8 @@ before(async function () {
 
   // Users
   await createUser('e2e-admin', 'admin', 'Ada Admin');
+  await createUser('e2e-super', 'admin', 'Sofia Super Admin');
+  await admin.doc('users/e2e-super').update({ isSuperAdmin: true });
   await createUser('e2e-staff', 'staff', 'Sam Staff');
   await createUser('e2e-staff2', 'staff', 'Sue Staff');
   await createUser('e2e-a', 'customer', 'John Mark Albino', { householdId: H, householdRole: 'owner' });
@@ -100,8 +102,9 @@ before(async function () {
   await g('g-d1', 'GAL-DDD001-01', 'e2e-d');
   await g('g-d2', 'GAL-DDD001-02', 'e2e-d');
 
-  [adminC, staff, staff2, A, B, C, D] = await Promise.all([
-    clientFor('e2e-admin', 'Ada Admin'), clientFor('e2e-staff', 'Sam Staff'),
+  [adminC, superAdminC, staff, staff2, A, B, C, D] = await Promise.all([
+    clientFor('e2e-admin', 'Ada Admin'), clientFor('e2e-super', 'Sofia Super Admin'),
+    clientFor('e2e-staff', 'Sam Staff'),
     clientFor('e2e-staff2', 'Sue Staff'),
     clientFor('e2e-a', 'John Mark Albino'), clientFor('e2e-b', 'Kenzo Austria'),
     clientFor('e2e-c', 'Carla Solo'), clientFor('e2e-d', 'Dina Dela Cruz'),
@@ -1269,6 +1272,82 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('o2) Prompt 5 feature verification', function () {
+  this.timeout(120_000);
+
+  it('persists delivery location and preserves two same-address orders for batching', async () => {
+    const address = '88 Shared Stop, Makati';
+    const first = await appPlaceNewGallon(D, {
+      qty: 1, address, landmark: 'Red gate',
+      lat: 14.5547, lng: 121.0244, locationAccuracy: 9,
+    });
+    const second = await appPlaceNewGallon(D, { qty: 1, address });
+    const firstData = await data(`orders/${first}`);
+    assert.strictEqual(firstData['address'], address);
+    assert.strictEqual(firstData['landmark'], 'Red gate');
+    assert.strictEqual(firstData['lat'], 14.5547);
+    const sameStop = await getDocs(query(collection(staff.db, 'orders'),
+      where('address', '==', address)));
+    assert.deepStrictEqual(new Set(sameStop.docs.map((item) => item.id)),
+      new Set([first, second]));
+  });
+
+  it('round-trips FAQ/trust and restricts branding to super admin', async () => {
+    await setDoc(doc(adminC.db, 'config', 'faq'), {
+      items: [{ q: 'Delivery area?', a: 'Within the service area.' }],
+    });
+    await setDoc(doc(adminC.db, 'config', 'trust'), {
+      waterTestResult: 'Passed', sanitaryPermit: 'SP-2026',
+    });
+    assert.strictEqual((await getDoc(doc(D.db, 'config', 'faq'))).data()?.['items'][0]['q'],
+      'Delivery area?');
+    assert.strictEqual((await getDoc(doc(D.db, 'config', 'trust'))).data()?.['waterTestResult'],
+      'Passed');
+    assert.strictEqual(await errorCode(setDoc(doc(adminC.db, 'config', 'branding'), {
+      stationName: 'Not allowed',
+    })), 'permission-denied');
+    await setDoc(doc(superAdminC.db, 'config', 'branding'), {
+      stationName: 'AquaLink Test', stationTagline: 'Verified branding',
+    });
+    assert.strictEqual((await data('config/branding'))['stationName'], 'AquaLink Test');
+  });
+
+  it('marks a gallon damaged, issues one server-owned replacement, and audits both actions', async () => {
+    await admin.doc('gallons/p5-damaged').set({
+      gallonCode: 'GAL-P5D001-01', qrCode: 'AQUALINK:GAL-P5D001-01:e2e-d',
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz', householdId: '',
+      status: 'In Use', condition: 'Good', fillCount: 2,
+    });
+    const batch = writeBatch(staff.db);
+    batch.update(doc(staff.db, 'gallons', 'p5-damaged'), {
+      condition: 'Damaged', damagedReason: 'Cracked neck', damagedAt: serverTimestamp(),
+    });
+    batch.set(doc(collection(staff.db, 'auditLog')), {
+      at: serverTimestamp(), actorUid: 'e2e-staff', actorName: 'Sam Staff',
+      actorRole: 'staff', action: 'mark_damaged', targetType: 'gallon',
+      targetId: 'p5-damaged', targetLabel: 'GAL-P5D001-01',
+      summary: 'Marked damaged. Reason: Cracked neck', before: '', after: '', source: 'client',
+    });
+    await batch.commit();
+    const inventoryBefore = await data(INV);
+    const result = await staff.call<{ replacementId: string; gallonCode: string }>(
+      'replaceDamagedGallon', { originalGallonId: 'p5-damaged' });
+    const original = await data('gallons/p5-damaged');
+    const replacement = await data(`gallons/${result.replacementId}`);
+    const inventoryAfter = await data(INV);
+    assert.strictEqual(original['condition'], 'Replaced');
+    assert.strictEqual(original['replacedBy'], result.replacementId);
+    assert.strictEqual(replacement['location'], 'With customer');
+    assert.strictEqual(replacement['replacedFrom'], 'p5-damaged');
+    assert.strictEqual(inventoryAfter['total'], (inventoryBefore['total'] as number) + 1);
+    assert.strictEqual(inventoryAfter['available'], (inventoryBefore['available'] as number) + 1);
+    const audit = await admin.collection('auditLog')
+      .where('targetId', '==', 'p5-damaged').get();
+    assert.ok(audit.docs.some((item) => item.data()['action'] === 'mark_damaged'));
+    assert.ok(audit.docs.some((item) => item.data()['action'] === 'replace_gallon'));
+  });
+});
+
 describe('p) Daily capacity counter (bug-0 regression)', function () {
   this.timeout(60_000);
   it('trackDailyCapacity writes a valid 2-segment doc path after an order is placed', async () => {

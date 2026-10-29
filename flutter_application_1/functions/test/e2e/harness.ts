@@ -169,6 +169,8 @@ async function retryInventoryRace<T>(run: () => Promise<T>): Promise<T> {
 export async function appPlaceNewGallon(c: Client, opts: {
   qty: number; type?: 'Delivery' | 'Pick-up'; paymentMethod?: 'Cash' | 'GCash';
   householdId?: string; price?: number;
+  address?: string; landmark?: string;
+  lat?: number; lng?: number; locationAccuracy?: number;
   /** Cash only. Default: exact amount for Cash + Delivery; null omits it. */
   cashTendered?: number | null;
   /** GCash only: "Amount sent" (default exact). */
@@ -200,7 +202,7 @@ export async function appPlaceNewGallon(c: Client, opts: {
       customerId:      c.uid,
       customerName:    c.name,
       customerContact: '+639171234567',
-      address:         type === 'Delivery' ? '1 Test St, Makati' : 'Pick-up — Station',
+      address:         type === 'Delivery' ? (opts.address ?? '1 Test St, Makati') : 'Pick-up — Station',
       quantity:        qty,
       amount:          qty * price,
       orderCategory:   'New Gallon',
@@ -217,6 +219,10 @@ export async function appPlaceNewGallon(c: Client, opts: {
         ...(sent > qty * price ? { overpaid: true, changeDue: sent - qty * price } : {}),
       } : {}),
       ...(opts.householdId ? { householdId: opts.householdId } : {}),
+      ...(opts.landmark ? { landmark: opts.landmark } : {}),
+      ...(opts.lat !== undefined ? {
+        lat: opts.lat, lng: opts.lng, locationAccuracy: opts.locationAccuracy,
+      } : {}),
       ...(opts.sessionId ? { sessionId: opts.sessionId } : {}),
       isHistorical:    false,
       createdAt:       serverTimestamp(),

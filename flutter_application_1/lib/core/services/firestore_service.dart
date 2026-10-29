@@ -1045,73 +1045,12 @@ class FirestoreService {
   /// Original gallon is marked 'Replaced'. Returns the new gallon id.
   static Future<String> replaceGallon({
     required String originalGallonId,
-    required String originalGallonCode,
-    required String customerId,
-    required String customerName,
-    String householdId = '',
   }) async {
-    final newRef   = gallons.doc();
-    final prefix   = newRef.id.substring(0, 6).toUpperCase();
-    final newCode  = 'GAL-$prefix-01';
-    final newQr    = 'AQUALINK:$newCode:$customerId';
-
-    final batch = _db.batch();
-
-    // 1. Create replacement gallon.
-    batch.set(newRef, {
-      'gallonCode':    newCode,
-      'qrCode':        newQr,
-      'customerId':    customerId,
-      'customerName':  customerName,
-      'status':        'In Use',
-      'fillCount':     0,
-      'condition':     'Good',
-      'printed':       false,
-      'location':      'With customer',
-      if (householdId.isNotEmpty) 'householdId': householdId,
-      'replacedFrom':  originalGallonId,
-      'createdAt':     FieldValue.serverTimestamp(),
-    });
-
-    // 2. Mark original as Replaced.
-    batch.update(gallons.doc(originalGallonId), {
-      'condition':  'Replaced',
-      'replacedBy': newRef.id,
-    });
-
-    // 3. Audit entries.
-    AuditService.addTo(batch, AuditService.entry(
-      action: 'replace_gallon', targetType: 'gallon', targetId: originalGallonId,
-      targetLabel: originalGallonCode,
-      summary: 'Replaced damaged gallon $originalGallonCode → new $newCode',
-      after: 'replacedBy: ${newRef.id}',
-    ));
-
-    await batch.commit();
-
-    // 4. Bump inventory — add 1 available for the new gallon (best-effort).
-    try {
-      final snap = await inventory
-          .where('name', isEqualTo: '5-Gallon Container')
-          .limit(1)
-          .get();
-      if (snap.docs.isNotEmpty) {
-        final ref = inventory.doc(snap.docs.first.id);
-        await _db.runTransaction((tx) async {
-          final doc   = await tx.get(ref);
-          final cur   = doc.data() as Map<String, dynamic>;
-          final total = (cur['total']     as int? ?? 0);
-          final avail = (cur['available'] as int? ?? 0);
-          tx.update(ref, {
-            'total':     total + 1,
-            'available': avail + 1,
-            'updatedAt': FieldValue.serverTimestamp(),
-          });
-        });
-      }
-    } catch (_) {}
-
-    return newRef.id;
+    final result = await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+        .httpsCallable('replaceDamagedGallon')
+        .call(SessionService.stamp({'originalGallonId': originalGallonId}));
+    final data = Map<String, dynamic>.from(result.data as Map);
+    return data['replacementId'] as String;
   }
 
   /// Deducts [quantity] from a specific inventory item matched by its [name] field.

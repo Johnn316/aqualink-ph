@@ -50,10 +50,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   Object? _ordersError;
   // Optimistic status shown while a status write is in flight.
   final Map<String, String> _optimistic = {};
-  final Map<String, Stopwatch> _tapClock = {};
   // Built cards, reused while nothing they depend on changed.
   final Map<String, (int, Widget)> _cardCache = {};
-  int _cardMisses = 0;
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
   final Set<String> _busyStatus   = {};
@@ -136,7 +134,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void _listenOrders() {
     final now = DateTime.now();
     void apply(QuerySnapshot snap, Map<String, OrderModel> into, String label) {
-      final sw = Stopwatch()..start();
       for (final c in snap.docChanges) {
         if (c.type == DocumentChangeType.removed) {
           into.remove(c.doc.id);
@@ -155,16 +152,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         final want = _optimistic[c.doc.id];
         if (want != null && o.status == want) {
           _optimistic.remove(c.doc.id);
-          final t = _tapClock.remove(c.doc.id);
-          if (t != null) {
-            debugPrint('[perf] delivery ${o.displayId} → $want visible after ${t.elapsedMilliseconds}ms');
-          }
         }
       }
       if (!mounted) return;
       setState(() => _ordersLoaded = true);
-      debugPrint('[perf] delivery $label snapshot: ${snap.docChanges.length} change(s) '
-          'of ${snap.docs.length}, applied in ${sw.elapsedMilliseconds}ms');
     }
     _orderSubs
       ..add(FirestoreService.streamActiveOrders().listen(
@@ -249,12 +240,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final buildClock = Stopwatch()..start();
-    _cardMisses = 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      debugPrint('[perf] delivery build+layout ${buildClock.elapsedMilliseconds}ms, '
-          'cards rebuilt $_cardMisses');
-    });
     return Builder(
       builder: (context) {
         if (_ordersError != null) return _streamError();
@@ -583,7 +568,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
     final hit = _cardCache[id];
     if (hit != null && hit.$1 == sig) return hit.$2;
-    _cardMisses++;
     final w = Padding(
       key: ValueKey('delivery-$id'),
       padding: const EdgeInsets.only(bottom: 12),
@@ -942,20 +926,15 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               Future<void> runStatusTx(Future<void> Function() action) async {
                 if (isBusy) return;
                 final messenger = ScaffoldMessenger.of(context);
-                final clock = Stopwatch()..start();
                 // Optimistic: the card shows the next status right away.
                 setState(() {
                   _busyStatus.add(o.id!);
                   _optimistic[o.id!] = nextSt;
-                  _tapClock[o.id!] = clock;
                 });
                 try {
                   await action();
-                  debugPrint('[perf] delivery ${o.displayId} → $nextSt: '
-                      'write ${clock.elapsedMilliseconds}ms');
                 } on StaleOrderException catch (e) {
                   _optimistic.remove(o.id);
-                  _tapClock.remove(o.id);
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
                       content: Text(friendlyError(e)),
@@ -964,7 +943,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   }
                 } catch (e) {
                   _optimistic.remove(o.id);
-                  _tapClock.remove(o.id);
                   if (mounted) {
                     messenger.showSnackBar(SnackBar(
                       content: Text(friendlyError(e)),
@@ -1229,10 +1207,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     if (confirmed != true || !mounted || o.id == null) return;
 
     setState(() => _busySmsSend.add(o.id!));
-    final clock = Stopwatch()..start();
     try {
       final result = await FirestoreService.notifyCustomerSms(o.id!);
-      debugPrint('[perf] callable notifyCustomerSms ${clock.elapsedMilliseconds}ms');
       if (!mounted) return;
       final sent   = result['smsSent'] as bool? ?? false;
       final reason = result['reason']  as String?;

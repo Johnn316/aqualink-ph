@@ -39,6 +39,89 @@ before(async () => {
   });
 });
 
+describe('Prompts 3-4 feature coverage', () => {
+  beforeEach(seed);
+
+  it('location: customer saves own coordinates but cannot edit another profile', async () => {
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+      address: '5 Map St, Makati', landmark: 'Blue gate',
+      lat: 14.5547, lng: 121.0244, locationAccuracy: 12,
+    }));
+    await assertFails(updateDoc(doc(asCust().firestore(), 'customers', UID.cust2), {
+      lat: 14.5, lng: 121.0,
+    }));
+  });
+
+  it('location: customer order accepts delivery coordinates and landmark', async () => {
+    await assertSucceeds(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust),
+      lat: 14.5547, lng: 121.0244, locationAccuracy: 12,
+      landmark: 'Across the barangay hall',
+    }));
+  });
+
+  for (const configDoc of ['faq', 'trust']) {
+    it(`${configDoc}: signed-in users read, admin writes, staff cannot write`, async () => {
+      await assertSucceeds(setDoc(doc(asAdmin().firestore(), 'config', configDoc), {
+        updatedAt: serverTimestamp(), value: 'verified',
+      }));
+      await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', configDoc)));
+      await assertFails(setDoc(doc(asStaff().firestore(), 'config', configDoc), { value: 'tampered' }));
+    });
+  }
+
+  it('branding: only a super admin can write; all signed-in roles can read', async () => {
+    const payload = { stationName: 'AquaLink', stationTagline: 'Fresh water' };
+    await assertFails(setDoc(doc(asAdmin().firestore(), 'config', 'branding'), payload));
+    await assertFails(setDoc(doc(asStaff().firestore(), 'config', 'branding'), payload));
+    await assertSucceeds(setDoc(doc(asSuperAdmin().firestore(), 'config', 'branding'), payload));
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', 'branding')));
+  });
+
+  it('super admin: self-registration and regular admin cannot grant the flag', async () => {
+    const selfUid = 'self-super-attempt';
+    const self = env.authenticatedContext(selfUid, {}).firestore();
+    await assertFails(setDoc(doc(self, 'users', selfUid), {
+      role: 'customer', isSuperAdmin: true,
+    }));
+    await assertFails(updateDoc(doc(asAdmin().firestore(), 'users', UID.admin), {
+      isSuperAdmin: true,
+    }));
+    await assertFails(setDoc(doc(asAdmin().firestore(), 'users', 'created-super-attempt'), {
+      role: 'admin', active: true, isSuperAdmin: true,
+    }));
+    await assertSucceeds(setDoc(doc(asSuperAdmin().firestore(), 'users', 'created-super'), {
+      role: 'admin', active: true, isSuperAdmin: true,
+    }));
+    await assertSucceeds(updateDoc(doc(asSuperAdmin().firestore(), 'users', UID.admin), {
+      isSuperAdmin: true,
+    }));
+  });
+
+  it('damaged gallon: staff records damage and the required audit atomically', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'gallons', 'damage-test'), {
+        gallonCode: 'GAL-DAMAGE-01', customerId: UID.cust,
+        condition: 'Good', status: 'In Use',
+      });
+    });
+    const db = asStaff().firestore();
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'gallons', 'damage-test'), {
+      condition: 'Damaged', damagedReason: 'Cracked neck',
+      damagedAt: serverTimestamp(),
+    });
+    batch.set(doc(collection(db, 'auditLog')), {
+      at: serverTimestamp(), actorUid: UID.staff, actorName: 'Staff',
+      actorRole: 'staff', action: 'mark_damaged', targetType: 'gallon',
+      targetId: 'damage-test', targetLabel: 'GAL-DAMAGE-01',
+      summary: 'Marked damaged. Reason: Cracked neck',
+      before: '', after: '', source: 'client',
+    });
+    await assertSucceeds(batch.commit());
+  });
+});
+
 afterEach(async () => {
   await env.clearFirestore();
 });
@@ -51,6 +134,7 @@ after(async () => {
 
 const UID = {
   admin:       'admin-uid',
+  superAdmin:  'super-admin-uid',
   staff:       'staff-uid',
   deactStaff:  'deact-staff-uid',
   deactAdmin:  'deact-admin-uid',
@@ -61,6 +145,7 @@ const UID = {
 
 function anon()          { return env.unauthenticatedContext(); }
 function asAdmin()       { return env.authenticatedContext(UID.admin,      {}); }
+function asSuperAdmin()  { return env.authenticatedContext(UID.superAdmin, {}); }
 function asStaff()       { return env.authenticatedContext(UID.staff,      {}); }
 function asDeactStaff()  { return env.authenticatedContext(UID.deactStaff, {}); }
 function asDeactAdmin()  { return env.authenticatedContext(UID.deactAdmin, {}); }
@@ -71,6 +156,7 @@ async function seed() {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, 'users', UID.admin),      { role: 'admin',    active: true });
+    await setDoc(doc(db, 'users', UID.superAdmin), { role: 'admin',    active: true, isSuperAdmin: true });
     await setDoc(doc(db, 'users', UID.staff),      { role: 'staff',    active: true });
     await setDoc(doc(db, 'users', UID.deactStaff), { role: 'staff',    active: false });
     await setDoc(doc(db, 'users', UID.deactAdmin), { role: 'admin',    active: false });

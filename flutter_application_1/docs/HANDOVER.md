@@ -76,6 +76,7 @@ All staff screens plus:
 | `archiveOrder` | `onCall` | Moves order to archive subcollection |
 | `customerSearch` | `onCall` | Server-side customer search |
 | `updateSessionId` | `onCall` | Writes new `sessionId` on login; used by `SessionGuard` |
+| `replaceDamagedGallon` | `onCall` | Issues a server-owned replacement gallon, updates inventory and writes an audit record |
 
 ---
 
@@ -83,17 +84,22 @@ All staff screens plus:
 
 | Suite | Count | Command |
 |-------|-------|---------|
-| `flutter test` | **188** | `flutter test` |
-| `test:rules` | **391** | `cd functions && npm run test:rules` |
+| `flutter test` | **192** | `flutter test` |
+| `test:rules` | **398** | `cd functions && npm run test:rules` |
 | `test:refill` | **13** | `cd functions && npm run test:refill` |
-| `test:e2e` | **61** | `cd functions && npm run test:e2e` |
-| **Total** | **653** | |
+| `test:e2e` | **64** | `cd functions && npm run test:e2e` |
+| **Total** | **667** | |
 
 ---
 
-## Open bugs (priority order)
+## Resolved bugs
 
-### BUG 1 — CRITICAL (defense blocker): Firestore SDK random crash on single device
+### BUG 1 — FIXED: Firestore SDK random crash on single device
+
+Fixed by commits `32941dd`, `d53e42b`, and `75c2075`. Firestore web settings, guarded recovery, listener lifecycle auditing and centralized config streams are in place.
+
+<details>
+<summary>Original report and remediation checklist</summary>
 
 **Symptom:** `"INTERNAL ASSERTION FAILED: Unexpected state (ID: ca9)"` then `"(ID: b815)"` in the Chrome/Safari console. Occurs when placing an order on the customer Order screen, or when rapidly tapping between bottom-nav tabs. After the crash the Firestore client is dead: all screens show empty data or endless loading; raw SDK error text may appear in the UI. A page refresh fixes it.
 
@@ -125,19 +131,29 @@ FirebaseFirestore.instance.settings = const Settings(
 - In debug builds: log a warning when the same Firestore query gets a second active listener.
 - Test: switch tabs 50× quickly (customer and staff layouts) with no assertion. Place 10 orders in a row navigating Order→Track→Order with no assertion.
 
-### BUG 4 — Raw SDK errors shown to users
+</details>
+
+### BUG 4 — FIXED: Raw SDK errors shown to users
+
+Fixed by commit `d53e42b`.
 
 `friendlyError` must map `"INTERNAL ASSERTION FAILED"`, `"FIRESTORE"`, and unknown Firestore internal errors to `"Something went wrong. Please refresh and try again."` and `debugPrint` the original message. No raw SDK text should ever reach a `SnackBar` or error widget.
 
-### BUG 5 — No onboarding after registration
+### BUG 5 — FIXED: No onboarding after registration
+
+Fixed by commit `28f6261`.
 
 A new customer who registers has no guided onboarding: the app jumps straight to Home. Expected: a 3-step flow (Welcome → Add address/location → How ordering works → Home).
 
-### BUG 6 — Welcome popup may not show for a new account
+### BUG 6 — FIXED: Welcome popup may not show for a new account
+
+Fixed by commit `65fd6bb`.
 
 The first-open welcome popup (`localStorage` key `aqualink_welcome_seen`) may not appear for a newly registered account if the key is read before the customer layout mounts. Verify the load order and ensure the popup always shows once.
 
-### BUG 7 — Analytics incomplete
+### BUG 7 — FIXED: Analytics incomplete
+
+Fixed by commit `9234d27`.
 
 Only WMA/MAPE unit tests exist. Missing features:
 - ▲/▼ comparisons vs previous period on KPI cards
@@ -154,12 +170,12 @@ Only WMA/MAPE unit tests exist. Missing features:
 
 ---
 
-## Prompt 5 — final verification (after bugs)
+## Prompt 5 — COMPLETE: final verification
 
-- Add missing rules/e2e tests for Prompts 3–4 features (location, batching, FAQ, trust, damaged gallon, branding, super admin).
-- Verify numbers agree across Dashboard / Orders / Logbook / Analytics / CSV exports.
-- Dead-code audit (remove unused imports, unreachable branches, debug prints left in).
-- Rewrite `docs/system-test-report.md` as the final version for the capstone paper.
+- Added rules and end-to-end coverage for location, batching, FAQ, trust, damaged-gallon replacement, branding and super-admin authorization.
+- Verified Dashboard, Orders, Logbook, Analytics and CSV financial values use the shared `LedgerCalc` definitions.
+- Removed stale instrumentation, redundant replacement parameters and successful-operation debug prints; `flutter analyze` is clean.
+- Rewrote `docs/system-test-report.md` as the final capstone verification report.
 
 ---
 

@@ -1200,10 +1200,6 @@ class _QrScreenState extends State<QrScreen> {
                     try {
                       final newId = await FirestoreService.replaceGallon(
                         originalGallonId: g.id!,
-                        originalGallonCode: g.gallonCode,
-                        customerId: g.customerId,
-                        customerName: g.customerName,
-                        householdId: g.householdId,
                       );
                       if (mounted) {
                         setState(() => _scanned = GallonModel.fromMap(g.id!, {

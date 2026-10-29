@@ -166,10 +166,7 @@ class AuthService {
       // Without a forced refresh the first write can fire with request.auth == null
       // → isSignedIn() = false → PERMISSION_DENIED on every subsequent rule.
       try {
-        final tok = await cred.user!.getIdToken(true);
-        debugPrint(
-          '[registerUser:token] OK uid=$uid token=${(tok ?? '').substring(0, (tok?.length ?? 0) >= 8 ? 8 : tok?.length ?? 0)}…',
-        );
+        await cred.user!.getIdToken(true);
       } catch (e) {
         throw Exception(
           await _cleanup(cred, email, password, 'token-refresh', e),
@@ -188,7 +185,6 @@ class AuthService {
             'uid': uid,
             'createdAt': FieldValue.serverTimestamp(),
           });
-          debugPrint('[registerUser:phoneIndex] OK key=$normalizedPhone');
         } catch (e) {
           final friendly =
               (e is FirebaseException && e.code == 'permission-denied')
@@ -219,7 +215,6 @@ class AuthService {
           'contact': contact.trim(),
           'createdAt': FieldValue.serverTimestamp(),
         });
-        debugPrint('[registerUser:users] OK uid=$uid');
       } catch (e) {
         throw Exception(await _cleanup(cred, email, password, 'users doc', e));
       }
@@ -256,9 +251,6 @@ class AuthService {
               'termsVersion': '1.0',
             },
           });
-          debugPrint(
-            '[registerUser:customers] OK uid=$uid termsAccepted=$termsAccepted',
-          );
         } catch (e) {
           throw Exception(
             await _cleanup(cred, email, password, 'customers doc', e),
@@ -270,7 +262,6 @@ class AuthService {
       if (role.toLowerCase() == 'customer') {
         try {
           await cred.user!.sendEmailVerification();
-          debugPrint('[registerUser:verify] email sent uid=$uid');
         } catch (e) {
           debugPrint('[registerUser:verify] failed (ignored): $e');
         }
@@ -311,7 +302,6 @@ class AuthService {
           EmailAuthProvider.credential(email: email, password: password),
         );
         await user.delete();
-        debugPrint('[registerUser] Auth cleanup OK (${user.uid})');
       } catch (deleteErr) {
         debugPrint(
           '[registerUser] Auth cleanup FAILED (${user.uid}): $deleteErr',

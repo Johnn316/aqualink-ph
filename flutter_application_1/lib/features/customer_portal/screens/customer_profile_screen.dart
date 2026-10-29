@@ -268,10 +268,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
         // Only mark changed if user actually entered a new number (non-empty).
         contactChanged   = newNorm.isNotEmpty && newNorm != oldNorm;
 
-        debugPrint('[_save] rawContact="$rawContact" len=${rawContact.length} '
-                   'newNorm="$newNorm" oldContact="$oldContact" '
-                   'len=${oldContact.length} oldNorm="$oldNorm" '
-                   'contactChanged=$contactChanged');
 
         // ── Phone index swap (only when number actually changed) ────────────
         if (contactChanged) {
@@ -279,8 +275,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           final newIndexSnap = await tx.get(
               db.collection('phoneIndex').doc(newNorm));
           final newIndexUid = newIndexSnap.data()?['uid'] as String?;
-          debugPrint('[_save:phoneIndex:new] exists=${newIndexSnap.exists} '
-                     'uid=$newIndexUid');
           if (newIndexSnap.exists && newIndexUid != user.uid) {
             throw Exception('__phone_taken__');
           }
@@ -292,18 +286,12 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
             final oldIndexSnap = await tx.get(
                 db.collection('phoneIndex').doc(oldNorm));
             final oldIndexUid = oldIndexSnap.data()?['uid'] as String?;
-            debugPrint('[_save:phoneIndex:old] key="$oldNorm" '
-                       'exists=${oldIndexSnap.exists} uid=$oldIndexUid');
             if (oldIndexSnap.exists && oldIndexUid == user.uid) {
               tx.delete(db.collection('phoneIndex').doc(oldNorm));
-            } else {
-              debugPrint('[_save:phoneIndex:old] skipped (missing or '
-                         'different uid) — legacy account');
             }
           }
 
           // Write the new phoneIndex entry.
-          debugPrint('[_save:phoneIndex:create] key="$newNorm"');
           tx.set(db.collection('phoneIndex').doc(newNorm), {
             'uid':       user.uid,
             'createdAt': FieldValue.serverTimestamp(),
@@ -328,8 +316,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           customerFields['locationAccuracy'] = _savedAccuracy;
         }
         if (contactChanged) customerFields['contact'] = newNorm;
-        debugPrint('[_save:customers] fields=${customerFields.keys.toList()} '
-                   'contact=${customerFields['contact']}');
         tx.update(db.collection('customers').doc(user.uid), customerFields);
 
         // ── Users update — name always; contact only when it changed ─────────
@@ -338,8 +324,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           'updatedAt': FieldValue.serverTimestamp(),
         };
         if (contactChanged) usersFields['contact'] = newNorm;
-        debugPrint('[_save:users] fields=${usersFields.keys.toList()} '
-                   'contact=${usersFields['contact']}');
         tx.update(db.collection('users').doc(user.uid), usersFields);
       });
 

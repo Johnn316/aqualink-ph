@@ -1980,6 +1980,85 @@ export const findDuplicateGallonOrders = onCall(
 );
 
 
+// Issues a replacement for a damaged gallon. This is server-side because
+// location and householdId are protected tracking fields in Firestore rules.
+export const replaceDamagedGallon = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  const actor = await actorFor(db, request.auth.uid);
+  if (actor.role !== 'admin' &&
+      !(actor.role === 'staff' && ['Staff (all)', 'Refiller'].includes(actor.staffRole ?? ''))) {
+    throw new HttpsError('permission-denied', 'Inventory access required.');
+  }
+
+  const originalId = String(request.data?.['originalGallonId'] ?? '').trim();
+  if (!originalId) throw new HttpsError('invalid-argument', 'Gallon is required.');
+  const originalRef = db.collection('gallons').doc(originalId);
+  const replacementRef = db.collection('gallons').doc();
+  const prefix = replacementRef.id.substring(0, 6).toUpperCase();
+  const newCode = `GAL-${prefix}-01`;
+  const inventorySnap = await db.collection('inventory')
+    .where('name', '==', '5-Gallon Container').limit(1).get();
+
+  await db.runTransaction(async (tx) => {
+    const originalSnap = await tx.get(originalRef);
+    if (!originalSnap.exists) throw new HttpsError('not-found', 'Gallon not found.');
+    const original = originalSnap.data() ?? {};
+    if (original['condition'] !== 'Damaged') {
+      throw new HttpsError('failed-precondition', 'Only a damaged gallon can be replaced.');
+    }
+    if (original['replacedBy']) {
+      throw new HttpsError('already-exists', 'This gallon already has a replacement.');
+    }
+
+    const customerId = String(original['customerId'] ?? '');
+    const customerName = String(original['customerName'] ?? '');
+    const householdId = String(original['householdId'] ?? '');
+    tx.create(replacementRef, {
+      gallonCode: newCode,
+      qrCode: `AQUALINK:${newCode}:${customerId}`,
+      customerId,
+      customerName,
+      status: 'In Use',
+      fillCount: 0,
+      condition: 'Good',
+      printed: false,
+      location: 'With customer',
+      ...(householdId ? { householdId } : {}),
+      replacedFrom: originalId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    tx.update(originalRef, {
+      condition: 'Replaced',
+      replacedBy: replacementRef.id,
+      replacedAt: FieldValue.serverTimestamp(),
+    });
+    if (!inventorySnap.empty) {
+      tx.update(inventorySnap.docs[0]!.ref, {
+        total: FieldValue.increment(1),
+        available: FieldValue.increment(1),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    tx.create(db.collection('auditLog').doc(), {
+      at: FieldValue.serverTimestamp(),
+      actorUid: actor.uid,
+      actorName: actor.name,
+      actorRole: actor.role,
+      action: 'replace_gallon',
+      targetType: 'gallon',
+      targetId: originalId,
+      targetLabel: String(original['gallonCode'] ?? originalId),
+      summary: `Replaced damaged gallon with ${newCode}`,
+      after: `replacedBy: ${replacementRef.id}`,
+      source: 'server',
+    });
+  });
+
+  return { replacementId: replacementRef.id, gallonCode: newCode };
+});
+
 // ── Recycle bin (archive) ────────────────────────────────────────────────────
 // See archive.ts. Staff may archive; only an admin restores or deletes.
 export const archiveItem = onCall({ timeoutSeconds: 30 }, async (request) => {
