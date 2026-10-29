@@ -86,11 +86,12 @@ Navigation is grouped into collapsible **Daily** and **Business** sections on de
 
 | Suite | Count | Command |
 |-------|-------|---------|
-| `flutter test` | **201** | `flutter test` |
-| `test:rules` | **398** | `cd functions && npm run test:rules` |
+| `flutter test` | **232** | `flutter test` |
+| `test:rules` | **399** | `cd functions && npm run test:rules` |
 | `test:refill` | **13** | `cd functions && npm run test:refill` |
-| `test:e2e` | **64** | `cd functions && npm run test:e2e` |
-| **Total** | **676** | |
+| `test:e2e` | **66** | `cd functions && npm run test:e2e` |
+| `test:payment` (focused) | **10** | `cd functions && npm run test:payment` |
+| **Required-suite total** | **710** | Focused payment tests listed separately. |
 
 ---
 
@@ -197,6 +198,16 @@ The numeric audit also added or confirmed bounds and formatters for Logbook quan
 - Verification: `flutter analyze` — 0 issues; focused customer/routing tests — 36 passed, including 15 new account-gate, dashboard-state, location-persistence, order-readiness, and 390 px/1366 px layout tests. The full project suites were intentionally not rerun for this customer-only polishing batch.
 
 ---
+
+## Staff portal payment reconciliation — COMPLETE
+
+- Fixed the confirmed partial-payment display defect: the Orders balance breakdown now sums current `balanceDue`, not original order amounts. For ₱4,385 original less ₱2,000 confirmed, all staff views reopen at ₱2,385 outstanding.
+- Moved staff collection to the trusted `collectPayment` callable. It validates the active session/role, re-reads selected debt orders, rejects stale/invalid/overpayments, allocates oldest-first, separates cash tender/change, and reserves an actor/request idempotency key in the same transaction.
+- Collect Payment now distinguishes original, previously paid, current outstanding, amount to record, and remaining after payment. Stale failures reload current order balances.
+- Added server-side Orders filtering for Partially paid, retained the existing Customers Has balance query, and added a Customers Refresh fallback compatible with cursor pagination.
+- Expanded order/customer payment visibility and payment-log evidence without fabricating missing fields on legacy records.
+- Added callable, rules, E2E, accounting/deduplication, permissions, and responsive widget coverage. Chrome widget execution remains a manual acceptance item on this workstation because both the new test and an existing browser test stalled before execution.
+- Deployment is owner-only and must coordinate Functions, rules, indexes, and web. No migration is required. See `docs/STAFF_PORTAL_AUDIT.md` for invariants, known risks, and smoke steps.
 
 ## Known limitations / things changed outside the app
 
