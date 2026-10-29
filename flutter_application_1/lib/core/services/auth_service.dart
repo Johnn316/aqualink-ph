@@ -8,7 +8,7 @@ import 'session_service.dart';
 
 class AuthService {
   static final _auth = FirebaseAuth.instance;
-  static final _db   = FirebaseFirestore.instance;
+  static final _db = FirebaseFirestore.instance;
 
   static User? get currentUser => _auth.currentUser;
   static Stream<User?> get authStateChanges => _auth.authStateChanges();
@@ -48,7 +48,9 @@ class AuthService {
     if (!doc.exists) {
       // Auth succeeded but no users doc — registration was incomplete.
       // Sign out first so _AuthGate resets; store message so the new LoginScreen shows it.
-      debugPrint('[AuthService.signIn] users doc missing for ${cred.user!.uid}');
+      debugPrint(
+        '[AuthService.signIn] users doc missing for ${cred.user!.uid}',
+      );
       _pendingRegistrationError =
           'Account setup incomplete — please contact the station.';
       SessionService.abortSignIn();
@@ -67,7 +69,8 @@ class AuthService {
   }
 
   /// Shown on the next LoginScreen (e.g. "signed in on another device").
-  static void setPendingMessage(String message) => _pendingRegistrationError = message;
+  static void setPendingMessage(String message) =>
+      _pendingRegistrationError = message;
 
   static Future<void> signOut({bool forgetSession = true}) {
     CurrentUser.clear();
@@ -78,7 +81,7 @@ class AuthService {
   static Future<String?> getRole() async {
     final user = _auth.currentUser;
     if (user == null) return null;
-    final doc  = await _db.collection('users').doc(user.uid).get();
+    final doc = await _db.collection('users').doc(user.uid).get();
     final data = doc.data();
     if (data == null) {
       debugPrint('[AuthService.getRole] users doc missing for ${user.uid}');
@@ -92,10 +95,10 @@ class AuthService {
       return null;
     }
     final role = (data['role'] as String?)?.toLowerCase();
-    CurrentUser.uid          = user.uid;
-    CurrentUser.role         = role ?? '';
-    CurrentUser.staffRole    = data['staffRole'] as String? ?? '';
-    CurrentUser.name         = data['name'] as String? ?? user.email ?? '';
+    CurrentUser.uid = user.uid;
+    CurrentUser.role = role ?? '';
+    CurrentUser.staffRole = data['staffRole'] as String? ?? '';
+    CurrentUser.name = data['name'] as String? ?? user.email ?? '';
     CurrentUser.isSuperAdmin = data['isSuperAdmin'] as bool? ?? false;
     return role;
   }
@@ -135,9 +138,9 @@ class AuthService {
     required String role,
     String contact = '',
     String address = '',
-    bool   termsAccepted = false,
+    bool termsAccepted = false,
   }) async {
-    final fullName        = '$firstName $lastName'.trim();
+    final fullName = '$firstName $lastName'.trim();
     final normalizedPhone = normalizePHPhone(contact.trim());
 
     // Block _AuthGate from reacting to the auth state change fired by
@@ -158,109 +161,123 @@ class AuthService {
     final uid = cred.user!.uid;
 
     try {
-    // ── Step 2: Token refresh ─────────────────────────────────────────────────
-    // Flutter Web: Firestore SDK picks up auth tokens asynchronously.
-    // Without a forced refresh the first write can fire with request.auth == null
-    // → isSignedIn() = false → PERMISSION_DENIED on every subsequent rule.
-    try {
-      final tok = await cred.user!.getIdToken(true);
-      debugPrint('[registerUser:token] OK uid=$uid token=${(tok ?? '').substring(0, (tok?.length ?? 0) >= 8 ? 8 : tok?.length ?? 0)}…');
-    } catch (e) {
-      throw Exception(await _cleanup(cred, email, password, 'token-refresh', e));
-    }
-
-    // ── Step 3 (if phone provided): phoneIndex create ────────────────────────
-    // Rule  : allow create if isSignedIn() && uid == request.auth.uid
-    //         allow update ONLY for admin
-    // A set() on a new doc → create (allowed).
-    // A set() on an existing doc → update (denied for non-admin) → permission-denied
-    // → translated to a user-friendly duplicate-number message below.
-    if (normalizedPhone.isNotEmpty) {
+      // ── Step 2: Token refresh ─────────────────────────────────────────────────
+      // Flutter Web: Firestore SDK picks up auth tokens asynchronously.
+      // Without a forced refresh the first write can fire with request.auth == null
+      // → isSignedIn() = false → PERMISSION_DENIED on every subsequent rule.
       try {
-        await _db.collection('phoneIndex').doc(normalizedPhone).set({
-          'uid':       uid,
+        final tok = await cred.user!.getIdToken(true);
+        debugPrint(
+          '[registerUser:token] OK uid=$uid token=${(tok ?? '').substring(0, (tok?.length ?? 0) >= 8 ? 8 : tok?.length ?? 0)}…',
+        );
+      } catch (e) {
+        throw Exception(
+          await _cleanup(cred, email, password, 'token-refresh', e),
+        );
+      }
+
+      // ── Step 3 (if phone provided): phoneIndex create ────────────────────────
+      // Rule  : allow create if isSignedIn() && uid == request.auth.uid
+      //         allow update ONLY for admin
+      // A set() on a new doc → create (allowed).
+      // A set() on an existing doc → update (denied for non-admin) → permission-denied
+      // → translated to a user-friendly duplicate-number message below.
+      if (normalizedPhone.isNotEmpty) {
+        try {
+          await _db.collection('phoneIndex').doc(normalizedPhone).set({
+            'uid': uid,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+          debugPrint('[registerUser:phoneIndex] OK key=$normalizedPhone');
+        } catch (e) {
+          final friendly =
+              (e is FirebaseException && e.code == 'permission-denied')
+              ? Exception(
+                  'This phone number is already registered — please sign in.',
+                )
+              : e;
+          throw Exception(
+            await _cleanup(cred, email, password, 'phoneIndex', friendly),
+          );
+        }
+      }
+
+      // ── Step 4: users/{uid} ───────────────────────────────────────────────────
+      // Rule  : allow create: if isAdmin()
+      //           || (isSignedIn()
+      //               && request.auth.uid == uid
+      //               && request.resource.data.role == 'customer')
+      // Write : users/{uid}
+      //         { name, email, role: 'customer', contact, createdAt: serverTimestamp() }
+      // Match : request.auth.uid == uid  → uid == uid  ✓
+      //         request.resource.data.role == 'customer'  → 'customer'  ✓
+      try {
+        await _db.collection('users').doc(uid).set({
+          'name': fullName,
+          'email': email.trim(),
+          'role': 'customer',
+          'contact': contact.trim(),
           'createdAt': FieldValue.serverTimestamp(),
         });
-        debugPrint('[registerUser:phoneIndex] OK key=$normalizedPhone');
+        debugPrint('[registerUser:users] OK uid=$uid');
       } catch (e) {
-        final friendly = (e is FirebaseException && e.code == 'permission-denied')
-            ? Exception('This phone number is already registered — please sign in.')
-            : e;
-        throw Exception(await _cleanup(cred, email, password, 'phoneIndex', friendly));
+        throw Exception(await _cleanup(cred, email, password, 'users doc', e));
       }
-    }
 
-    // ── Step 4: users/{uid} ───────────────────────────────────────────────────
-    // Rule  : allow create: if isAdmin()
-    //           || (isSignedIn()
-    //               && request.auth.uid == uid
-    //               && request.resource.data.role == 'customer')
-    // Write : users/{uid}
-    //         { name, email, role: 'customer', contact, createdAt: serverTimestamp() }
-    // Match : request.auth.uid == uid  → uid == uid  ✓
-    //         request.resource.data.role == 'customer'  → 'customer'  ✓
-    try {
-      await _db.collection('users').doc(uid).set({
-        'name':      fullName,
-        'email':     email.trim(),
-        'role':      'customer',
-        'contact':   contact.trim(),
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-      debugPrint('[registerUser:users] OK uid=$uid');
-    } catch (e) {
-      throw Exception(await _cleanup(cred, email, password, 'users doc', e));
-    }
-
-    // ── Step 5: customers/{uid} ───────────────────────────────────────────────
-    // Rule  : allow create: if isSignedIn() && (
-    //           isAdminOrStaff()
-    //           || (request.auth.uid == customerId
-    //               && request.resource.data.termsAcceptedAt == request.time
-    //               && request.resource.data.termsVersion is string))
-    // Write : customers/{uid}  (customerId == uid)
-    //         { uid, fullName, firstName, lastName, email, contact, address,
-    //           type: 'New', points: 0, createdAt: serverTimestamp(),
-    //           termsAcceptedAt: serverTimestamp(), termsVersion: '1.0' }
-    // Match : request.auth.uid == customerId  → uid == uid  ✓
-    //         termsAcceptedAt == request.time → serverTimestamp() ← SDK must resolve
-    //         termsVersion is string          → '1.0'  ✓
-    if (role.toLowerCase() == 'customer') {
-      try {
-        await _db.collection('customers').doc(uid).set({
-          'uid':       uid,
-          'fullName':  fullName,
-          'firstName': firstName.trim(),
-          'lastName':  lastName.trim(),
-          'email':     email.trim(),
-          'contact':   contact.trim(),
-          'address':   address.trim(),
-          'type':      'New',
-          'points':    0,
-          'createdAt': FieldValue.serverTimestamp(),
-          if (termsAccepted) ...{
-            'termsAcceptedAt': FieldValue.serverTimestamp(),
-            'termsVersion':    '1.0',
-          },
-        });
-        debugPrint('[registerUser:customers] OK uid=$uid termsAccepted=$termsAccepted');
-      } catch (e) {
-        throw Exception(await _cleanup(cred, email, password, 'customers doc', e));
+      // ── Step 5: customers/{uid} ───────────────────────────────────────────────
+      // Rule  : allow create: if isSignedIn() && (
+      //           isAdminOrStaff()
+      //           || (request.auth.uid == customerId
+      //               && request.resource.data.termsAcceptedAt == request.time
+      //               && request.resource.data.termsVersion is string))
+      // Write : customers/{uid}  (customerId == uid)
+      //         { uid, fullName, firstName, lastName, email, contact, address,
+      //           type: 'New', points: 0, createdAt: serverTimestamp(),
+      //           termsAcceptedAt: serverTimestamp(), termsVersion: '1.0' }
+      // Match : request.auth.uid == customerId  → uid == uid  ✓
+      //         termsAcceptedAt == request.time → serverTimestamp() ← SDK must resolve
+      //         termsVersion is string          → '1.0'  ✓
+      if (role.toLowerCase() == 'customer') {
+        try {
+          await _db.collection('customers').doc(uid).set({
+            'uid': uid,
+            'fullName': fullName,
+            'firstName': firstName.trim(),
+            'lastName': lastName.trim(),
+            'email': email.trim(),
+            'contact': contact.trim(),
+            'address': address.trim(),
+            'type': 'New',
+            'points': 0,
+            'onboardingComplete': false,
+            'createdAt': FieldValue.serverTimestamp(),
+            if (termsAccepted) ...{
+              'termsAcceptedAt': FieldValue.serverTimestamp(),
+              'termsVersion': '1.0',
+            },
+          });
+          debugPrint(
+            '[registerUser:customers] OK uid=$uid termsAccepted=$termsAccepted',
+          );
+        } catch (e) {
+          throw Exception(
+            await _cleanup(cred, email, password, 'customers doc', e),
+          );
+        }
       }
-    }
 
-    // ── Step 6: Email verification (customer only, errors silently ignored) ──
-    if (role.toLowerCase() == 'customer') {
-      try {
-        await cred.user!.sendEmailVerification();
-        debugPrint('[registerUser:verify] email sent uid=$uid');
-      } catch (e) {
-        debugPrint('[registerUser:verify] failed (ignored): $e');
+      // ── Step 6: Email verification (customer only, errors silently ignored) ──
+      if (role.toLowerCase() == 'customer') {
+        try {
+          await cred.user!.sendEmailVerification();
+          debugPrint('[registerUser:verify] email sent uid=$uid');
+        } catch (e) {
+          debugPrint('[registerUser:verify] failed (ignored): $e');
+        }
       }
-    }
 
-    // Stay signed in — _AuthGate will call getRole() and route to CustomerLayout.
-    return uid;
+      // Stay signed in — _AuthGate will call getRole() and route to CustomerLayout.
+      return uid;
     } finally {
       registering.value = false;
     }
@@ -273,8 +290,13 @@ class AuthService {
   // Tags the error with the failing step, sets _pendingRegistrationError,
   // deletes the orphaned Auth account, and returns the tagged string for rethrowing.
   static Future<String> _cleanup(
-      UserCredential cred, String email, String password, String step, Object e) async {
-    final code   = e is FirebaseException ? e.code : 'client';
+    UserCredential cred,
+    String email,
+    String password,
+    String step,
+    Object e,
+  ) async {
+    final code = e is FirebaseException ? e.code : 'client';
     final detail = _unwrapWebError(e);
     final tagged = 'Registration failed at [$step]: [$code] $detail';
     debugPrint('[registerUser] $tagged');
@@ -286,11 +308,14 @@ class AuthService {
     if (user != null) {
       try {
         await user.reauthenticateWithCredential(
-            EmailAuthProvider.credential(email: email, password: password));
+          EmailAuthProvider.credential(email: email, password: password),
+        );
         await user.delete();
         debugPrint('[registerUser] Auth cleanup OK (${user.uid})');
       } catch (deleteErr) {
-        debugPrint('[registerUser] Auth cleanup FAILED (${user.uid}): $deleteErr');
+        debugPrint(
+          '[registerUser] Auth cleanup FAILED (${user.uid}): $deleteErr',
+        );
         _pendingRegistrationError =
             '$tagged\n\nEmail reserved — contact the station to remove it.';
         // delete() failed — sign out explicitly so _AuthGate doesn't route an
