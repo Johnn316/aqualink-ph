@@ -2173,7 +2173,7 @@ async function checkDailyCapacity(db: ReturnType<typeof getFirestore>): Promise<
   if (!capSnap.exists || capSnap.data()?.['enabled'] !== true) return;
   const limit = (capSnap.data()!['dailyLimit'] as number | undefined) ?? 50;
   const today = new Date(Date.now() + 8 * 3_600_000).toISOString().split('T')[0]!;
-  const countSnap = await db.doc(`stats/dailyCapacity/${today}`).get();
+  const countSnap = await db.doc(`stats/dailyCapacity_${today}`).get();
   const count = (countSnap.data()?.['count'] as number | undefined) ?? 0;
   if (count >= limit) {
     throw new HttpsError('failed-precondition',
@@ -2189,7 +2189,7 @@ export const trackDailyCapacity = onDocumentCreated(
     if (!d || d['isHistorical'] === true) return;
     const today = new Date(Date.now() + 8 * 3_600_000).toISOString().split('T')[0]!;
     const db = getFirestore();
-    await db.doc(`stats/dailyCapacity/${today}`).set(
+    await db.doc(`stats/dailyCapacity_${today}`).set(
       { count: FieldValue.increment(1), date: today },
       { merge: true },
     );

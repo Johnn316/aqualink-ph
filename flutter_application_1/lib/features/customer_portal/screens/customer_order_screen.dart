@@ -2367,7 +2367,7 @@ class _OperationalBanner extends StatelessWidget {
         db.doc('settings/closure').get(),
         db.doc('settings/storeHours').get(),
         db.doc('settings/capacity').get(),
-        db.doc('stats/dailyCapacity/$today').get(),
+        db.doc('stats/dailyCapacity_$today').get(),
       ]);
     });
   }

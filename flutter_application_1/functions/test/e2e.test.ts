@@ -1267,3 +1267,27 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
     metrics['maxInstancesValues'] = overrides.join(',');
   });
 });
+
+// ═════════════════════════════════════════════════════════════════════════
+describe('p) Daily capacity counter (bug-0 regression)', function () {
+  this.timeout(60_000);
+  it('trackDailyCapacity writes a valid 2-segment doc path after an order is placed', async () => {
+    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().split('T')[0]!;
+    const capDocPath = `stats/dailyCapacity_${today}`;
+    // Snapshot before
+    const before = ((await admin.doc(capDocPath).get()).data()?.['count'] as number | undefined) ?? 0;
+    // Place a new-gallon order to trigger the CF
+    const id = await appPlaceNewGallon(D, { qty: 1 });
+    // Wait for the trigger to write
+    await waitFor('capacity doc written', async () => {
+      const snap = await admin.doc(capDocPath).get();
+      return snap.exists && ((snap.data()?.['count'] as number) ?? 0) > before;
+    });
+    const snap = await admin.doc(capDocPath).get();
+    assert.ok(snap.exists, `capacity doc ${capDocPath} must exist`);
+    assert.strictEqual(typeof snap.data()?.['count'], 'number', 'count must be a number');
+    assert.ok((snap.data()!['count'] as number) > before, 'count incremented');
+    // Clean up order so it doesn't affect other tests
+    await admin.doc(`orders/${id}`).delete();
+  });
+});
