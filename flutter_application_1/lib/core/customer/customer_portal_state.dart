@@ -178,6 +178,59 @@ class CustomerGallonPagination {
       : CustomerGallonPaginationLayout.inline;
 }
 
+class CustomerCheckoutSubmissionGate {
+  bool _inFlight = false;
+
+  bool get inFlight => _inFlight;
+
+  bool tryStart() {
+    if (_inFlight) return false;
+    _inFlight = true;
+    return true;
+  }
+
+  void finish() => _inFlight = false;
+}
+
+class CustomerCheckoutAddress {
+  const CustomerCheckoutAddress._();
+
+  static bool canReuseSavedCoordinates({
+    required String savedAddress,
+    required String orderAddress,
+    required double? savedLat,
+    required double? savedLng,
+  }) =>
+      savedLat != null &&
+      savedLng != null &&
+      savedAddress.trim().toLowerCase() == orderAddress.trim().toLowerCase();
+}
+
+class CustomerCheckoutReview {
+  const CustomerCheckoutReview({
+    required this.category,
+    required this.quantity,
+    required this.gallonCodes,
+    required this.orderType,
+    required this.address,
+    required this.paymentMethod,
+    required this.notes,
+    required this.unitPrice,
+  });
+
+  final String category;
+  final int quantity;
+  final List<String> gallonCodes;
+  final String orderType;
+  final String address;
+  final String paymentMethod;
+  final String notes;
+  final double unitPrice;
+
+  double get total => quantity * unitPrice;
+  String get deliverySummary => orderType == 'Delivery' ? address : 'Pick-up';
+}
+
 /// Prevents realtime profile snapshots from replacing text the customer has
 /// edited locally but has not saved yet.
 class CustomerProfileDraftGuard {

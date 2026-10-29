@@ -387,4 +387,81 @@ void main() {
       expect(guard.shouldAcceptRemoteText, isTrue);
     });
   });
+
+  group('compact checkout state', () {
+    test('changed address cannot inherit a mismatched saved map pin', () {
+      expect(
+        CustomerCheckoutAddress.canReuseSavedCoordinates(
+          savedAddress: ' 12 Rizal Street ',
+          orderAddress: '12 rizal street',
+          savedLat: 14.5,
+          savedLng: 121.0,
+        ),
+        isTrue,
+      );
+      expect(
+        CustomerCheckoutAddress.canReuseSavedCoordinates(
+          savedAddress: '12 Rizal Street',
+          orderAddress: '99 Mabini Street',
+          savedLat: 14.5,
+          savedLng: 121.0,
+        ),
+        isFalse,
+      );
+      expect(
+        CustomerCheckoutAddress.canReuseSavedCoordinates(
+          savedAddress: '12 Rizal Street',
+          orderAddress: '12 Rizal Street',
+          savedLat: null,
+          savedLng: 121.0,
+        ),
+        isFalse,
+      );
+    });
+
+    test('submission gate rejects a duplicate until the request finishes', () {
+      final gate = CustomerCheckoutSubmissionGate();
+      expect(gate.tryStart(), isTrue);
+      expect(gate.inFlight, isTrue);
+      expect(gate.tryStart(), isFalse);
+      gate.finish();
+      expect(gate.inFlight, isFalse);
+      expect(gate.tryStart(), isTrue);
+    });
+
+    test('review keeps checkout details and calculates the exact total', () {
+      final review = CustomerCheckoutReview(
+        category: 'Refill',
+        quantity: 3,
+        gallonCodes: const ['G-001', 'G-002', 'G-003'],
+        orderType: 'Delivery',
+        address: '12 Rizal Street',
+        paymentMethod: 'GCash',
+        notes: 'Blue gate',
+        unitPrice: 35,
+      );
+
+      expect(review.total, 105);
+      expect(review.gallonCodes, hasLength(3));
+      expect(review.deliverySummary, '12 Rizal Street');
+      expect(review.paymentMethod, 'GCash');
+      expect(review.notes, 'Blue gate');
+    });
+
+    test('pickup review does not require or display a delivery address', () {
+      final review = CustomerCheckoutReview(
+        category: 'New Gallon',
+        quantity: 2,
+        gallonCodes: const [],
+        orderType: 'Pick-up',
+        address: '',
+        paymentMethod: 'Cash',
+        notes: '',
+        unitPrice: 220,
+      );
+
+      expect(review.total, 440);
+      expect(review.deliverySummary, 'Pick-up');
+    });
+  });
 }

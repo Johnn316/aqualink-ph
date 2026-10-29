@@ -11,10 +11,10 @@ import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
-import 'package:flutter_application_1/core/utils/geolocation_web.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
+import 'package:flutter_application_1/features/customer_portal/widgets/customer_gallon_picker.dart';
 import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
 
 class CustomerOrderScreen extends StatefulWidget {
@@ -40,6 +40,18 @@ class CustomerOrderScreen extends StatefulWidget {
 Uint8List _dataUrlBytes(String dataUrl) {
   final comma = dataUrl.indexOf(',');
   return base64Decode(dataUrl.substring(comma + 1));
+}
+
+class _AddressDraft {
+  const _AddressDraft({
+    required this.address,
+    required this.landmark,
+    required this.saveAsDefault,
+  });
+
+  final String address;
+  final String landmark;
+  final bool saveAsDefault;
 }
 
 /// Formats [v] as a whole-peso string with a thousands comma for ≥ ₱1,000.
@@ -68,12 +80,17 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   String _orderType = 'Delivery';
   String _paymentMethod = 'Cash';
   bool _loading = false;
-  bool _geoLoading = false;
+  bool _reviewing = false;
   String? _error;
   String? _success;
   double? _orderLat;
   double? _orderLng;
   double? _orderAccuracy;
+  String _savedAddress = '';
+  double? _savedLat;
+  double? _savedLng;
+  double? _savedAccuracy;
+  bool _saveAddressAsDefault = false;
   bool _profileLoading = true;
   Object? _profileLoadError;
   Object? _gallonsLoadError;
@@ -108,7 +125,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   // Refill — customer's registered gallons
   List<Map<String, dynamic>> _myGallons = [];
   Set<String> _selectedGallonIds = {};
-  int _gallonPageIndex = 0;
+  final ValueNotifier<List<CustomerGallonChoice>> _gallonChoices =
+      ValueNotifier<List<CustomerGallonChoice>>(<CustomerGallonChoice>[]);
   // Live gallon locks: gallons (own + household) and the status of the
   // order each lock points to, so busy gallons are disabled immediately.
   StreamSubscription<List<QueryDocumentSnapshot>>? _gallonsSub;
@@ -120,6 +138,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   // One idempotency key per checkout visit: a double tap or retry returns
   // the same order from placeRefillOrder instead of creating another.
   String _clientRequestId = _newRequestId();
+  final CustomerCheckoutSubmissionGate _submissionGate =
+      CustomerCheckoutSubmissionGate();
 
   static String _newRequestId() {
     final r = Random.secure();
@@ -170,8 +190,25 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       } catch (_) {
         _lockStatus[aid] = '?'; // not readable — keep it disabled
       }
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _publishGallonChoices();
+      }
     }
+  }
+
+  void _publishGallonChoices() {
+    _gallonChoices.value = [
+      for (final gallon in _myGallons)
+        CustomerGallonChoice(
+          id: gallon['id'] as String,
+          code: gallon['gallonCode'] as String? ?? gallon['id'] as String,
+          status: gallon['status'] as String? ?? 'Available',
+          fillCount: gallon['fillCount'] as int? ?? 0,
+          price: _refillPrice,
+          busyLabel: _busyLabel(gallon),
+        ),
+    ];
   }
 
   bool _gallonsLoading = true;
@@ -214,6 +251,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   void dispose() {
     _gallonsSub?.cancel();
     _activeOrdersSub?.cancel();
+    _gallonChoices.dispose();
     themeNotifier.removeListener(_onTheme);
     FirestoreService.pricingNotifier.removeListener(_onPricing);
     FirestoreService.creditNotifier.removeListener(_onPricing);
@@ -228,7 +266,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   }
 
   void _onTheme() => setState(() {});
-  void _onPricing() => setState(() {});
+  void _onPricing() {
+    setState(() {});
+    _publishGallonChoices();
+  }
 
   // ── Load customer profile + saved address ─────────────────────────────────
   Future<void> _loadProfile() async {
@@ -321,6 +362,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           } catch (_) {}
           if (!mounted) return;
           setState(() {
+            _savedAddress = savedAddress.isNotEmpty
+                ? savedAddress
+                : householdAddress;
+            _savedLat = savedLat;
+            _savedLng = savedLng;
+            _savedAccuracy = savedAccuracy;
             if (savedAddress.isNotEmpty) {
               _addressCtrl.text = savedAddress;
             } else if (householdAddress.isNotEmpty) {
@@ -416,11 +463,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                           .where((g) => _busyLabel(g) == null)
                           .map((g) => g['id'] as String),
                     );
-                _gallonPageIndex = CustomerGallonPagination.clampPageIndex(
-                  pageIndex: _gallonPageIndex,
-                  itemCount: gallons.length,
-                );
               });
+              _publishGallonChoices();
               first = false;
               _resolveLocks();
             },
@@ -466,6 +510,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     .map((g) => g['id'] as String),
               );
             });
+            _publishGallonChoices();
           }, onError: (_) {});
     } catch (error) {
       if (mounted) {
@@ -651,78 +696,412 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   int get _effectiveQty =>
       _orderCategory == 'Refill' ? _selectedGallonIds.length : _quantity;
 
-  Future<void> _useCurrentLocation() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        constraints: const BoxConstraints(maxWidth: 420),
-        title: Text(
-          'Use Current Location?',
-          style: TextStyle(
-            color: AppColors.text,
-            fontSize: 15,
-            fontWeight: FontWeight.bold,
+  Future<void> _showAddressEditor() async {
+    final address = TextEditingController(text: _addressCtrl.text);
+    final landmark = TextEditingController(text: _landmarkCtrl.text);
+    var saveAsDefault = _saveAddressAsDefault;
+
+    Widget editor(BuildContext sheetContext) => StatefulBuilder(
+      builder: (context, setEditorState) => SingleChildScrollView(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            18,
+            20,
+            18 + MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Change Delivery Address', style: AppTextStyles.heading2),
+              const SizedBox(height: 6),
+              Text(
+                'Use a different address for this order. Changing the text removes the saved map pin so staff never receives mismatched coordinates.',
+                style: AppTextStyles.bodySmall,
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: address,
+                autofocus: true,
+                maxLines: 2,
+                maxLength: 200,
+                onChanged: (_) => setEditorState(() {}),
+                decoration: _inputDeco(
+                  'Complete delivery address',
+                ).copyWith(counterText: ''),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: landmark,
+                maxLength: 100,
+                decoration: _inputDeco(
+                  'Landmark (optional)',
+                ).copyWith(counterText: ''),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: saveAsDefault,
+                onChanged: (value) =>
+                    setEditorState(() => saveAsDefault = value ?? false),
+                title: const Text('Save as my default delivery address'),
+                subtitle: const Text(
+                  'Otherwise this change applies only to this order.',
+                ),
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(sheetContext),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: address.text.trim().isEmpty
+                          ? null
+                          : () => Navigator.pop(
+                              sheetContext,
+                              _AddressDraft(
+                                address: address.text.trim(),
+                                landmark: landmark.text.trim(),
+                                saveAsDefault: saveAsDefault,
+                              ),
+                            ),
+                      child: const Text('Use This Address'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
-        content: Text(
-          'AquaLink will read your device location once and attach the pin to '
-          'this order when you submit it. It does not replace the written address.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Allow'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+
+    final isPhone = MediaQuery.sizeOf(context).width < 700;
+    final result = isPhone
+        ? await showModalBottomSheet<_AddressDraft>(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: AppColors.surface,
+            builder: editor,
+          )
+        : await showDialog<_AddressDraft>(
+            context: context,
+            builder: (dialogContext) => Dialog(
+              backgroundColor: AppColors.surface,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520),
+                child: editor(dialogContext),
+              ),
+            ),
+          );
+    address.dispose();
+    landmark.dispose();
+    if (result == null || !mounted) return;
+    final reusesSavedPin = CustomerCheckoutAddress.canReuseSavedCoordinates(
+      savedAddress: _savedAddress,
+      orderAddress: result.address,
+      savedLat: _savedLat,
+      savedLng: _savedLng,
+    );
     setState(() {
-      _geoLoading = true;
+      _addressCtrl.text = result.address;
+      _landmarkCtrl.text = result.landmark;
+      _saveAddressAsDefault = result.saveAsDefault;
+      _orderLat = reusesSavedPin ? _savedLat : null;
+      _orderLng = reusesSavedPin ? _savedLng : null;
+      _orderAccuracy = reusesSavedPin ? _savedAccuracy : null;
       _error = null;
     });
-    try {
-      final result = await getCurrentLocation();
-      if (!mounted) return;
-      setState(() {
-        _orderLat = result.lat;
-        _orderLng = result.lng;
-        _orderAccuracy = result.accuracy;
-        _geoLoading = false;
-        _success =
-            'Location pin added to this order. It will be saved when you place the order.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _geoLoading = false;
-        _error = friendlyError(e);
-      });
-    }
   }
 
   // Save delivery address back to profile (best effort).
   Future<void> _saveAddress(String uid) async {
-    if (_orderType != 'Delivery' || _addressCtrl.text.trim().isEmpty) return;
+    if (_orderType != 'Delivery' ||
+        !_saveAddressAsDefault ||
+        _addressCtrl.text.trim().isEmpty) {
+      return;
+    }
+    final keepsSavedPin = CustomerCheckoutAddress.canReuseSavedCoordinates(
+      savedAddress: _savedAddress,
+      orderAddress: _addressCtrl.text,
+      savedLat: _savedLat,
+      savedLng: _savedLng,
+    );
     try {
       await FirebaseFirestore.instance.collection('customers').doc(uid).set({
         'address': _addressCtrl.text.trim(),
+        'landmark': _landmarkCtrl.text.trim(),
+        if (!keepsSavedPin) ...{
+          'lat': FieldValue.delete(),
+          'lng': FieldValue.delete(),
+          'locationAccuracy': FieldValue.delete(),
+        },
       }, SetOptions(merge: true));
     } catch (_) {}
   }
 
+  Future<void> _showGallonPicker() async {
+    Widget picker(BuildContext pickerContext) => CustomerGallonPicker(
+      choices: _gallonChoices,
+      initialSelection: _selectedGallonIds,
+      onCancel: () => Navigator.pop(pickerContext),
+      onConfirm: (selection) => Navigator.pop(pickerContext, selection),
+    );
+
+    final isPhone = MediaQuery.sizeOf(context).width < 700;
+    final result = isPhone
+        ? await showModalBottomSheet<Set<String>>(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: AppColors.surface,
+            builder: (sheetContext) => FractionallySizedBox(
+              heightFactor: 0.92,
+              child: picker(sheetContext),
+            ),
+          )
+        : await showDialog<Set<String>>(
+            context: context,
+            builder: (dialogContext) => Dialog(
+              backgroundColor: AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 620,
+                  maxHeight: 720,
+                ),
+                child: picker(dialogContext),
+              ),
+            ),
+          );
+    if (result == null || !mounted) return;
+    setState(() {
+      _selectedGallonIds = CustomerGallonPagination.reconcileSelection(
+        selectedIds: result,
+        eligibleIds: _myGallons
+            .where((gallon) => _busyLabel(gallon) == null)
+            .map((gallon) => gallon['id'] as String),
+      );
+      _error = null;
+    });
+  }
+
   // ── Place order ───────────────────────────────────────────────────────────
+  String? _checkoutValidationError() {
+    final total = _currentTotal;
+    if (_atCreditLimit) {
+      return 'Please settle your outstanding balance with staff before ordering again.';
+    }
+    if (_orderCategory == 'Refill' && _selectedGallonIds.isEmpty) {
+      return 'Please select at least one gallon to refill.';
+    }
+    if (_orderCategory == 'Refill' &&
+        _selectedGallonIds.length > CustomerGallonPagination.maxSelection) {
+      return 'You can select up to ${CustomerGallonPagination.maxSelection} gallons per online refill order.';
+    }
+    if (_orderType == 'Delivery' && _addressCtrl.text.trim().isEmpty) {
+      return 'Please enter your delivery address.';
+    }
+    if (_outOfStock) {
+      return 'Not enough gallons in stock. Please try a smaller quantity or check back later.';
+    }
+    if (_tenderRequired && _cashTendered <= 0) {
+      return 'Please enter how much you will pay with.';
+    }
+    if (_paymentMethod == 'Cash' && _billOpen && _cashTendered > 0) {
+      if (_cashTendered < total) {
+        return 'Amount is less than the total (₱${total.toStringAsFixed(2)}).';
+      }
+      if (_cashTendered >
+          FirestoreService.pricingNotifier.value.getMaxTender(total)) {
+        return 'Cash tendered is too large for the allowed change.';
+      }
+    }
+    if (_paymentMethod == 'GCash') {
+      if (!_gcashRefValid) {
+        return 'GCash reference number must be 10–13 digits.';
+      }
+      return _gcashSentError(total);
+    }
+    return null;
+  }
+
+  void _reviewOrder() {
+    final error = _checkoutValidationError();
+    if (error != null) {
+      setState(() => _error = error);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _error = null;
+      _success = null;
+      _reviewing = true;
+    });
+  }
+
+  Widget _reviewScreen() {
+    final selectedCodes = [
+      for (final gallon in _myGallons)
+        if (_selectedGallonIds.contains(gallon['id']))
+          gallon['gallonCode'] as String? ?? gallon['id'] as String,
+    ];
+    final review = CustomerCheckoutReview(
+      category: _orderCategory,
+      quantity: _effectiveQty,
+      gallonCodes: selectedCodes,
+      orderType: _orderType,
+      address: _addressCtrl.text.trim(),
+      paymentMethod: _paymentMethod,
+      notes: _notesCtrl.text.trim(),
+      unitPrice: _unitPrice,
+    );
+    final qty = review.quantity;
+    final total = review.total;
+    final change = _paymentMethod == 'Cash' && _cashTendered >= total
+        ? _cashTendered - total
+        : 0.0;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 500),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Review & Confirm', style: AppTextStyles.heading1),
+              const SizedBox(height: 4),
+              Text(
+                'Check every detail before placing your order.',
+                style: AppTextStyles.bodySmall,
+              ),
+              const SizedBox(height: 16),
+              _reviewCard([
+                _reviewRow('Product', _orderCategory),
+                _reviewRow('Quantity', '$qty gallon${qty == 1 ? '' : 's'}'),
+                if (selectedCodes.isNotEmpty)
+                  _reviewRow('Selected gallons', selectedCodes.join(', ')),
+                _reviewRow('Order type', _orderType),
+                if (_orderType == 'Delivery')
+                  _reviewRow('Address', _addressCtrl.text.trim()),
+                if (_orderType == 'Delivery' &&
+                    _landmarkCtrl.text.trim().isNotEmpty)
+                  _reviewRow('Landmark', _landmarkCtrl.text.trim()),
+                _reviewRow('Payment', _paymentMethod),
+                if (_paymentMethod == 'Cash')
+                  _reviewRow('Cash tendered', _pesos(_cashTendered)),
+                if (_paymentMethod == 'Cash' && change > 0)
+                  _reviewRow('Expected change', _pesos(change)),
+                if (_paymentMethod == 'GCash')
+                  _reviewRow('GCash reference', _gcashRefCtrl.text.trim()),
+                if (_paymentMethod == 'GCash')
+                  _reviewRow('Amount sent', _pesos(_gcashSent)),
+                if (_notesCtrl.text.trim().isNotEmpty)
+                  _reviewRow('Notes', _notesCtrl.text.trim()),
+              ]),
+              const SizedBox(height: 12),
+              _reviewCard([
+                _reviewRow(
+                  '$qty × ${_orderCategory == 'Refill' ? 'Refill' : 'New Gallon'}',
+                  _pesos(total),
+                ),
+                Divider(color: AppColors.border),
+                _reviewRow('Total', _pesos(total), strong: true),
+              ]),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                _msgBox(_error!, AppColors.danger),
+              ],
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _loading
+                          ? null
+                          : () => setState(() {
+                              _reviewing = false;
+                              _error = null;
+                            }),
+                      child: const Text('Back to Edit'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _loading ? null : _placeOrder,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, 48),
+                      ),
+                      child: _loading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Text('Place Order'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _reviewCard(List<Widget> children) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Column(children: children),
+  );
+
+  Widget _reviewRow(String label, String value, {bool strong = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 120,
+              child: Text(label, style: AppTextStyles.bodySmall),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.text,
+                  fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
   Future<void> _placeOrder() async {
     // A second tap before the button rebuilds must not submit again
     // (placeRefillOrder is idempotent too, via _clientRequestId).
@@ -827,6 +1206,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         setState(() => _error = sentErr);
         return;
       }
+      if (!_submissionGate.tryStart()) return;
       // Scoped duplicate ref check — pass customerId so the query matches the
       // Firestore rule that requires customerId == uid on customer list queries.
       // Any permission error is treated as "no duplicate" to avoid blocking checkout.
@@ -844,6 +1224,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
       if (!mounted) return;
       if (dup != null) {
+        _submissionGate.finish();
         setState(() {
           _loading = false;
           _error =
@@ -853,6 +1234,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       }
     }
 
+    if (_paymentMethod != 'GCash' && !_submissionGate.tryStart()) return;
     setState(() {
       _loading = true;
       _error = null;
@@ -924,9 +1306,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               : null,
           amountSent: _paymentMethod == 'GCash' ? _gcashSent.toInt() : null,
           landmark: _landmarkCtrl.text.trim(),
-          lat: _orderLat,
-          lng: _orderLng,
-          locationAccuracy: _orderAccuracy,
+          lat: _orderType == 'Delivery' ? _orderLat : null,
+          lng: _orderType == 'Delivery' ? _orderLng : null,
+          locationAccuracy: _orderType == 'Delivery' ? _orderAccuracy : null,
         );
         await _saveAddress(user.uid);
         if (!mounted) return;
@@ -939,6 +1321,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           _gcashSentCtrl.clear();
           _cashTendered = 0;
           _showBillInput = false;
+          _reviewing = false;
           _error = null;
         });
         widget.onTrackOrder?.call();
@@ -972,6 +1355,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _gcashSentCtrl.clear();
         _cashTendered = 0;
         _showBillInput = false;
+        _reviewing = false;
         _error = null;
         _success = null;
       });
@@ -984,6 +1368,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           : friendlyError(e);
       setState(() => _error = msg);
     } finally {
+      _submissionGate.finish();
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -1081,6 +1466,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     final initError = _profileLoadError ?? _gallonsLoadError ?? _stockLoadError;
     if (initError != null) return _initializationError(initError);
     if (!ready) return _initializationLoading();
+    if (_reviewing) return _reviewScreen();
     final productLayout = CustomerOrderReadiness.productLayoutForViewport(
       MediaQuery.sizeOf(context).width,
     );
@@ -1404,398 +1790,65 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                   )
                 else ...[
-                  // Selection summary + all-pages bulk action.
-                  () {
-                    final availIds = _myGallons
-                        .where((g) => _busyLabel(g) == null)
-                        .map((g) => g['id'] as String)
-                        .toList();
-                    final bulkIds = availIds
-                        .take(CustomerGallonPagination.maxSelection)
-                        .toList();
-                    final allSelected =
-                        bulkIds.isNotEmpty &&
-                        bulkIds.every(_selectedGallonIds.contains);
-                    return Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '${_selectedGallonIds.length} selected · '
-                            'Max ${CustomerGallonPagination.maxSelection} per order',
-                            style: AppTextStyles.labelMd.copyWith(
-                              color: AppColors.text2,
-                            ),
-                          ),
-                        ),
-                        if (availIds.isNotEmpty)
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _selectedGallonIds =
-                                  CustomerGallonPagination.selectAcrossAllPages(
-                                    selectedIds: _selectedGallonIds,
-                                    eligibleIds: availIds,
-                                  );
-                            }),
-                            style: TextButton.styleFrom(
-                              foregroundColor: AppColors.accent2,
-                              minimumSize: const Size(0, 36),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                              ),
-                            ),
-                            child: Text(
-                              allSelected
-                                  ? 'Deselect all'
-                                  : availIds.length >
-                                        CustomerGallonPagination.maxSelection
-                                  ? 'Select ${CustomerGallonPagination.maxSelection} · all pages'
-                                  : 'Select all · all pages',
-                              style: AppTextStyles.labelMd.copyWith(
-                                color: AppColors.accent2,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  }(),
-                  const SizedBox(height: 4),
-                  // All-gallons-busy banner
-                  if (_myGallons.isNotEmpty &&
-                      _myGallons.every((g) => _busyLabel(g) != null)) ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.warn.withValues(alpha: 0.08),
-                        border: Border.all(
-                          color: AppColors.warn.withValues(alpha: 0.3),
-                        ),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.info_outline,
-                            size: 15,
-                            color: AppColors.warn,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'All your gallons are currently in an active order. '
-                              'Wait for it to complete before placing a new refill.',
-                              style: AppTextStyles.labelMd.copyWith(
-                                color: AppColors.warn,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
                   Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: AppColors.surface,
                       border: Border.all(color: AppColors.border),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Column(
-                      children:
-                          CustomerGallonPagination.pageItems(
-                            _myGallons,
-                            _gallonPageIndex,
-                          ).asMap().entries.map((entry) {
-                            final g = entry.value;
-                            final id = g['id'] as String;
-                            final code = g['gallonCode'] as String? ?? id;
-                            final status =
-                                g['status'] as String? ?? 'Available';
-                            final fills = g['fillCount'] as int? ?? 0;
-                            final location = (g['location'] as String?) ?? '';
-                            final busyLabel = _busyLabel(g);
-                            final isBusy = busyLabel != null;
-                            final selected = _selectedGallonIds.contains(id);
-                            final visibleCount =
-                                CustomerGallonPagination.pageItems(
-                                  _myGallons,
-                                  _gallonPageIndex,
-                                ).length;
-                            final isLast = entry.key == visibleCount - 1;
-
-                            return GestureDetector(
-                              onTap: isBusy
-                                  ? null
-                                  : () => setState(() {
-                                      if (selected) {
-                                        _selectedGallonIds.remove(id);
-                                      } else {
-                                        final eligibleIds = _myGallons
-                                            .where(
-                                              (item) =>
-                                                  _busyLabel(item) == null,
-                                            )
-                                            .map(
-                                              (item) => item['id'] as String,
-                                            );
-                                        _selectedGallonIds =
-                                            CustomerGallonPagination.toggleSelection(
-                                              selectedIds: _selectedGallonIds,
-                                              gallonId: id,
-                                              eligibleIds: eligibleIds,
-                                            );
-                                      }
-                                    }),
-                              child: Opacity(
-                                opacity: isBusy ? 0.45 : 1.0,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? AppColors.accent2.withValues(
-                                            alpha: 0.07,
-                                          )
-                                        : Colors.transparent,
-                                    border: !isLast
-                                        ? Border(
-                                            bottom: BorderSide(
-                                              color: AppColors.border,
-                                            ),
-                                          )
-                                        : null,
-                                    borderRadius: isLast
-                                        ? const BorderRadius.vertical(
-                                            bottom: Radius.circular(10),
-                                          )
-                                        : null,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      // Checkbox
-                                      Container(
-                                        width: 20,
-                                        height: 20,
-                                        decoration: BoxDecoration(
-                                          color: selected
-                                              ? AppColors.accent2
-                                              : AppColors.surface2,
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                          border: Border.all(
-                                            color: selected
-                                                ? AppColors.accent2
-                                                : AppColors.border,
-                                          ),
-                                        ),
-                                        child: selected
-                                            ? const Icon(
-                                                Icons.check,
-                                                size: 13,
-                                                color: Colors.white,
-                                              )
-                                            : null,
-                                      ),
-                                      const SizedBox(width: 12),
-                                      // Gallon icon
-                                      Container(
-                                        width: 36,
-                                        height: 36,
-                                        decoration: BoxDecoration(
-                                          color: AppColors.accent2.withValues(
-                                            alpha: 0.1,
-                                          ),
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          Icons.water_drop,
-                                          size: 18,
-                                          color: AppColors.accent2,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              code,
-                                              style: AppTextStyles.bodySmall
-                                                  .copyWith(
-                                                    color: AppColors.text,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontFeatures: const [
-                                                      FontFeature('tnum'),
-                                                    ],
-                                                  ),
-                                            ),
-                                            Text(
-                                              'Fills: $fills  ·  Status: $status',
-                                              style: AppTextStyles.labelMd,
-                                            ),
-                                            if (isBusy)
-                                              Text(
-                                                location.isNotEmpty
-                                                    ? '$busyLabel · $location'
-                                                    : busyLabel,
-                                                style: AppTextStyles.labelMd
-                                                    .copyWith(
-                                                      color: AppColors.warn,
-                                                    ),
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                      // Price chip or busy indicator
-                                      if (isBusy)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.warn.withValues(
-                                              alpha: 0.1,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              4,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            'Busy',
-                                            style: AppTextStyles.labelMd
-                                                .copyWith(
-                                                  color: AppColors.warn,
-                                                ),
-                                          ),
-                                        )
-                                      else
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: AppColors.accent2.withValues(
-                                              alpha: 0.1,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              4,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            '₱${_refillPrice.toStringAsFixed(0)}',
-                                            style: AppTextStyles.labelMd
-                                                .copyWith(
-                                                  color: AppColors.accent2,
-                                                ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                    ),
-                  ),
-                  if (CustomerGallonPagination.shouldShowControls(
-                    _myGallons.length,
-                  )) ...[
-                    const SizedBox(height: 8),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final pages = CustomerGallonPagination.totalPagesFor(
-                          _myGallons.length,
-                        );
-                        final previous = OutlinedButton.icon(
-                          onPressed: _gallonPageIndex == 0
-                              ? null
-                              : () => setState(() => _gallonPageIndex--),
-                          icon: const Icon(Icons.chevron_left, size: 18),
-                          label: const Text('Previous'),
-                        );
-                        final indicator = Text(
-                          'Page ${_gallonPageIndex + 1} of $pages',
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        );
-                        final next = OutlinedButton.icon(
-                          onPressed: _gallonPageIndex >= pages - 1
-                              ? null
-                              : () => setState(() => _gallonPageIndex++),
-                          iconAlignment: IconAlignment.end,
-                          icon: const Icon(Icons.chevron_right, size: 18),
-                          label: const Text('Next'),
-                        );
-                        final layout =
-                            CustomerGallonPagination.controlsLayoutForViewport(
-                              constraints.maxWidth,
-                            );
-                        if (layout == CustomerGallonPaginationLayout.stacked) {
-                          return Column(
-                            children: [
-                              indicator,
-                              const SizedBox(height: 6),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [previous, next],
-                              ),
-                            ],
-                          );
-                        }
-                        return Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [previous, indicator, next],
-                        );
-                      },
-                    ),
-                  ],
-                ],
-
-                if (_selectedGallonIds.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent2.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(7),
-                      border: Border.all(
-                        color: AppColors.accent2.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.check_circle_outline,
-                          size: 14,
-                          color: AppColors.accent2,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${_selectedGallonIds.length} gallon${_selectedGallonIds.length == 1 ? '' : 's'} selected',
+                                    style: AppTextStyles.bodySmall.copyWith(
+                                      color: AppColors.text,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Subtotal ₱${CustomerGallonPagination.totalPrice(selectedCount: _selectedGallonIds.length, price: _refillPrice).toStringAsFixed(0)} · Max ${CustomerGallonPagination.maxSelection}',
+                                    style: AppTextStyles.labelMd,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ElevatedButton.icon(
+                              onPressed: _showGallonPicker,
+                              icon: const Icon(
+                                Icons.water_drop_outlined,
+                                size: 16,
+                              ),
+                              label: Text(
+                                _selectedGallonIds.isEmpty
+                                    ? 'Choose Gallons'
+                                    : 'Change',
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.accent2,
+                                foregroundColor: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${_selectedGallonIds.length} gallon'
-                          '${_selectedGallonIds.length > 1 ? 's' : ''} selected  '
-                          '·  Total: ₱${CustomerGallonPagination.totalPrice(selectedCount: _selectedGallonIds.length, price: _refillPrice).toStringAsFixed(0)}',
-                          style: AppTextStyles.bodySmall.copyWith(
-                            color: AppColors.accent2,
-                            fontWeight: FontWeight.w600,
+                        if (_myGallons.every((g) => _busyLabel(g) != null)) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'All gallons are Busy in an active order. They remain visible in the picker but cannot be selected.',
+                            style: AppTextStyles.labelMd.copyWith(
+                              color: AppColors.warn,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -2059,73 +2112,62 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               if (_orderType == 'Delivery') ...[
                 _label('Delivery Address'),
                 const SizedBox(height: 6),
-                TextField(
-                  controller: _addressCtrl,
-                  maxLines: 2,
-                  maxLength: 200,
-                  style: TextStyle(fontSize: 13, color: AppColors.text),
-                  decoration: _inputDeco(
-                    'Enter your complete delivery address',
-                  ).copyWith(counterText: ''),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 44,
-                  child: OutlinedButton.icon(
-                    onPressed: _geoLoading ? null : _useCurrentLocation,
-                    icon: _geoLoading
-                        ? SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: AppColors.accent,
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.surface,
+                    border: Border.all(color: AppColors.border),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.location_on_outlined,
+                        size: 18,
+                        color: AppColors.accent,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _addressCtrl.text.trim().isEmpty
+                                  ? 'No delivery address saved'
+                                  : _addressCtrl.text.trim(),
+                              style: AppTextStyles.bodySmall.copyWith(
+                                color: AppColors.text,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          )
-                        : Icon(
-                            Icons.my_location,
-                            size: 16,
-                            color: AppColors.accent,
-                          ),
-                    label: Text(
-                      _orderLat != null
-                          ? 'Location pin ready ✓ (update)'
-                          : 'Use my current location',
-                      style: TextStyle(fontSize: 12, color: AppColors.accent),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: BorderSide(
-                        color: AppColors.accent.withValues(alpha: 0.4),
+                            if (_landmarkCtrl.text.trim().isNotEmpty)
+                              Text(
+                                'Landmark: ${_landmarkCtrl.text.trim()}',
+                                style: AppTextStyles.labelMd,
+                              ),
+                            const SizedBox(height: 3),
+                            Text(
+                              _orderLat != null
+                                  ? 'Saved map pin included for staff.'
+                                  : _addressCtrl.text.trim() ==
+                                        _savedAddress.trim()
+                                  ? 'No saved map pin. You can add one from Profile.'
+                                  : 'Order-specific address · no mismatched map pin.',
+                              style: AppTextStyles.labelMd.copyWith(
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                      TextButton(
+                        onPressed: _showAddressEditor,
+                        child: const Text('Change'),
                       ),
-                    ),
+                    ],
                   ),
-                ),
-                if (_orderLat != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Location: ${_orderLat!.toStringAsFixed(5)}, '
-                    '${_orderLng!.toStringAsFixed(5)} '
-                    '(±${_orderAccuracy!.toStringAsFixed(0)} m)',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
-                  ),
-                  Text(
-                    'This pin is attached to this order only after you submit it. The written address remains required.',
-                    style: TextStyle(fontSize: 11, color: AppColors.muted),
-                  ),
-                ],
-                const SizedBox(height: 8),
-                _label('Landmark (optional)'),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: _landmarkCtrl,
-                  maxLength: 100,
-                  style: TextStyle(fontSize: 13, color: AppColors.text),
-                  decoration: _inputDeco(
-                    'e.g. Near the blue gate, beside sari-sari store',
-                  ).copyWith(counterText: ''),
                 ),
                 const SizedBox(height: 16),
               ],
@@ -2498,7 +2540,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
 
               // ── Submit button ─────────────────────────────────────────────
               GestureDetector(
-                onTap: _canPlaceOrder ? _placeOrder : null,
+                onTap: _canPlaceOrder ? _reviewOrder : null,
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(vertical: 14),
@@ -2532,7 +2574,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                           ),
                         )
                       : Text(
-                          'Place Order',
+                          'Review Order',
                           textAlign: TextAlign.center,
                           style: AppTextStyles.bodyCustomer.copyWith(
                             fontWeight: FontWeight.bold,
