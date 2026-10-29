@@ -1,9 +1,8 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/payments/payment_request_id.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
@@ -179,8 +178,7 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
     super.initState();
     _orders = List.of(widget.orders);
     _selected = List.filled(_orders.length, true);
-    _requestId = '${DateTime.now().microsecondsSinceEpoch}_'
-        '${Random.secure().nextInt(1 << 32)}';
+    _requestId = newPaymentRequestId();
     _tenderCtrl.addListener(() {
       final raw = _tenderCtrl.text.replaceAll(',', '');
       setState(() => _cashTendered = double.tryParse(raw) ?? 0);

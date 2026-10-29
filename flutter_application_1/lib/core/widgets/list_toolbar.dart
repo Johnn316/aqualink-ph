@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/widgets/responsive_date_range_picker.dart';
 
 /// One choice in a toolbar dropdown. `value == ''` means "All".
 class ToolbarOption {
@@ -209,6 +210,7 @@ class _ListToolbarState extends State<ListToolbar> {
         initialDateRange: widget.date == null ? null
             : DateTimeRange(start: widget.date!.start,
                 end: widget.date!.end.subtract(const Duration(days: 1))),
+        builder: (context, child) => ResponsiveDateRangePicker(child: child!),
       );
       if (range == null) return;
       widget.onDate?.call(DateFilterValue.of(DatePreset.custom, custom: range));
