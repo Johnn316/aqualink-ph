@@ -48,6 +48,37 @@ async function invAvailable(): Promise<number> {
 async function stamps(uid: string): Promise<number> {
   return ((await data(`customers/${uid}`))['stamps'] as number) ?? 0;
 }
+async function waitForRewardAward(
+  orderId: string,
+  customerId: string,
+  expectedStamps: number,
+): Promise<void> {
+  // The trigger itself has a 60-second execution timeout. Under a busy emulator
+  // it can be queued beyond waitFor's generic 30-second bound, so wait for the
+  // complete transaction state and report what was actually observed.
+  await waitFor(`reward award for ${orderId}`, async () => {
+    const [orderSnap, customerSnap, logSnap] = await Promise.all([
+      admin.doc(`orders/${orderId}`).get(),
+      admin.doc(`customers/${customerId}`).get(),
+      admin.collection(`customers/${customerId}/stampLog`).where('orderId', '==', orderId).get(),
+    ]);
+    const order = orderSnap.data() ?? {};
+    const customer = customerSnap.data() ?? {};
+    const observed = {
+      status: order['status'],
+      paymentStatus: order['paymentStatus'],
+      stampsAwarded: order['stampsAwarded'],
+      customerStamps: customer['stamps'] ?? 0,
+      stampLogCount: logSnap.size,
+    };
+    if (observed.stampsAwarded === true &&
+        observed.customerStamps === expectedStamps &&
+        observed.stampLogCount === 1) {
+      return true;
+    }
+    throw new Error(`reward transaction incomplete: ${JSON.stringify(observed)}`);
+  }, 70_000);
+}
 async function balances(pathStr: string): Promise<[number, number]> {
   const d = await data(pathStr);
   return [(d['unpaidCount'] as number) ?? 0, (d['unpaidBalance'] as number) ?? 0];
@@ -126,7 +157,7 @@ describe('a) New Gallon delivery qty 3', function () {
     await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'Cash');
     await appAutoRegisterGallons(staff, id, 'e2e-d', 'Dina Dela Cruz', 3);
 
-    await waitFor('stamps +3', async () => (await stamps('e2e-d')) === st0 + 3);
+    await waitForRewardAward(id, 'e2e-d', st0 + 3);
     // Re-fire the stamp trigger with an unrelated staff write — must not award again.
     await updateDoc(doc(staff.db, 'orders', id), { notes: 'gate code 1234', updatedAt: serverTimestamp() });
     await settle(() => stamps('e2e-d'));
@@ -1037,6 +1068,11 @@ describe('o) True pagination: cursors, count(), search keys', function () {
       return s.docs.every((d) => Array.isArray(d.data()['searchKeys']) &&
         (d.data()['searchKeys'] as string[]).includes('paula'));
     }, 60_000);
+    await waitFor('staff pagination query has all fixtures', async () => {
+      const s = await getDocs(base());
+      if (s.size === N) return true;
+      throw new Error(`expected ${N} documents, observed ${s.size}: ${s.docs.map((d) => d.id).join(',')}`);
+    }, 60_000);
   });
   // Same query PagedQuery/OrderFilters build for: history, type Delivery, search "paula".
   const base = () => query(collection(staff.db, 'orders'),
@@ -1046,13 +1082,20 @@ describe('o) True pagination: cursors, count(), search keys', function () {
     where('searchKeys', 'array-contains', 'paula'),
     orderBy('createdAt', 'desc'));
   const expected = () => [...ids].reverse(); // newest first
+  const nextPage = async (previous: Awaited<ReturnType<typeof getDocs>>) => {
+    const cursor = previous.docs.at(-1);
+    if (cursor == null) return null;
+    return getDocs(query(base(), startAfter(cursor), limit(10)));
+  };
 
   it('count() total and pages of 10 via startAfter cursors', async () => {
     const total = (await getCountFromServer(base())).data().count;
     assert.strictEqual(total, N);
     const p1 = await getDocs(query(base(), limit(10)));
-    const p2 = await getDocs(query(base(), startAfter(p1.docs[9]), limit(10)));
-    const p3 = await getDocs(query(base(), startAfter(p2.docs[9]), limit(10)));
+    const p2 = await nextPage(p1);
+    assert.ok(p2, 'page 1 must provide a cursor for page 2');
+    const p3 = await nextPage(p2);
+    assert.ok(p3, 'page 2 must provide a cursor for page 3');
     assert.deepStrictEqual(p1.docs.map((d) => d.id), expected().slice(0, 10));
     assert.deepStrictEqual(p2.docs.map((d) => d.id), expected().slice(10, 20));
     assert.deepStrictEqual(p3.docs.map((d) => d.id), expected().slice(20));
@@ -1062,6 +1105,13 @@ describe('o) True pagination: cursors, count(), search keys', function () {
     const prev = await getDocs(query(base(), endBefore(last.docs[0]), limitToLast(10)));
     assert.deepStrictEqual(prev.docs.map((d) => d.id), expected().slice(10, 20));
     metrics['paginationPages'] = `${p1.size}/${p2.size}/${p3.size} of ${total}`;
+  });
+  it('does not create a startAfter cursor after the end of the list', async () => {
+    const last = await getDocs(query(base(), limitToLast(N % 10)));
+    const empty = await nextPage(last);
+    assert.ok(empty, 'the non-empty last page provides its final cursor');
+    assert.strictEqual(empty.size, 0);
+    assert.strictEqual(await nextPage(empty), null, 'an empty page has no cursor');
   });
   it('a filter change gives a new total from page 1 (Paid only, Amount sort)', async () => {
     const paidQ = query(collection(staff.db, 'orders'),
