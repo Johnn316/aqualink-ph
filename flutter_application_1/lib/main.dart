@@ -1,8 +1,9 @@
 ﻿import 'dart:js_interop';
 
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'core/routing/url_sync.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'core/constants/app_colors.dart';
@@ -64,6 +65,12 @@ void main() async {
       appId: '1:128246091405:web:30ce802a12500c807edcc4',
     ),
   );
+  if (kIsWeb) {
+    FirebaseFirestore.instance.settings = const Settings(
+      persistenceEnabled: false,
+      webExperimentalAutoDetectLongPolling: true,
+    );
+  }
   TestHooks.connectEmulators();
   final testLogin = TestHooks.loginEmail;
   if (testLogin != null && AuthService.currentUser == null) {
