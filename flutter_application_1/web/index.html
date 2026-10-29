@@ -497,6 +497,37 @@
       } catch(_) {}
     }
   </script>
+  <script>
+    // Safety net: detects Firestore SDK assertion errors and reloads once per 30 s.
+    // The user stays signed in (Firebase Auth persists in localStorage) and returns
+    // to the same URL. A spinning overlay is shown during the brief delay.
+    function _alReload() {
+      var key = 'al_reload_guard';
+      var now = Date.now();
+      var last = parseInt(sessionStorage.getItem(key) || '0', 10);
+      if (now - last < 30000) return;
+      sessionStorage.setItem(key, String(now));
+      var el = document.createElement('div');
+      el.id = 'al-reconnect';
+      el.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:99999;color:#fff;font-family:sans-serif;font-size:1.1rem;flex-direction:column;gap:12px;';
+      el.innerHTML = '<div style="width:40px;height:40px;border:3px solid rgba(255,255,255,0.3);border-top-color:#fff;border-radius:50%;animation:_alSpin 0.8s linear infinite"></div><div>Reconnecting…</div><style>@keyframes _alSpin{to{transform:rotate(360deg)}}</style>';
+      document.body.appendChild(el);
+      setTimeout(function() { window.location.reload(); }, 800);
+    }
+
+    function _isFirestoreAssertionMsg(msg) {
+      return msg.indexOf('INTERNAL ASSERTION FAILED') >= 0 ||
+             (msg.indexOf('Firestore') >= 0 && msg.indexOf('terminated') >= 0);
+    }
+
+    window.addEventListener('error', function(e) {
+      if (_isFirestoreAssertionMsg((e && e.message) || '')) { _alReload(); }
+    });
+    window.addEventListener('unhandledrejection', function(e) {
+      var msg = (e && e.reason && (e.reason.message || String(e.reason))) || '';
+      if (_isFirestoreAssertionMsg(msg)) { _alReload(); }
+    });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

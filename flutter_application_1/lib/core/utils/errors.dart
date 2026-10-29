@@ -70,6 +70,13 @@ String friendlyError(Object e) {
   }
   debugPrint('[friendlyError] code=${code ?? '-'} message=$message');
 
+  // Firestore SDK internal assertion errors — never show raw SDK text.
+  final rawMsg = err.toString();
+  if (rawMsg.contains('INTERNAL ASSERTION FAILED') ||
+      (rawMsg.contains('Firestore') && rawMsg.contains('terminated'))) {
+    return 'Something went wrong. Please refresh and try again.';
+  }
+
   switch (code) {
     case 'permission-denied':
       return _kPermissionDenied;

@@ -1,4 +1,5 @@
 ﻿import 'dart:js_interop';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
@@ -23,6 +24,20 @@ import 'layout/customer_layout.dart';
 /// Triggers the HTML splash fade-out in index.html.
 @JS('_alReady')
 external void _jsAlReady();
+
+/// Triggers the Firestore-crash safety net: shows a reconnecting overlay
+/// and reloads the page (at most once per 30 s, sessionStorage-guarded).
+@JS('_alReload')
+external void _jsAlReload();
+
+bool _isFirestoreAssertion(String msg) =>
+    msg.contains('INTERNAL ASSERTION FAILED') ||
+    (msg.contains('Firestore') && msg.contains('terminated'));
+
+void _scheduleReload() {
+  if (!kIsWeb) return;
+  try { _jsAlReload(); } catch (_) {}
+}
 
 /// Reads the URL path and returns the portal: 'admin', 'staff', 'customer', 'register', or 'join'.
 String _getPortal() {
@@ -83,6 +98,28 @@ void main() async {
   FirestoreService.initPricing();
   FirestoreService.initStamps();
   BrandingService.start();
+
+  // Global error hooks: catch Firestore SDK assertion failures that slip past
+  // the listener-churn fixes and trigger a guarded page reload (Part C).
+  FlutterError.onError = (FlutterErrorDetails details) {
+    final msg = details.toString();
+    if (_isFirestoreAssertion(msg)) {
+      _scheduleReload();
+    } else {
+      FlutterError.presentError(details);
+    }
+    debugPrint('[flutter-error] $msg');
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    final msg = error.toString();
+    if (_isFirestoreAssertion(msg)) {
+      _scheduleReload();
+      return true;
+    }
+    debugPrint('[platform-error] $msg\n$stack');
+    return false;
+  };
+
   runApp(AquaLinkApp(portal: _getPortal(), joinToken: _getJoinToken()));
 }
 
