@@ -1315,6 +1315,26 @@ class FirestoreService {
   static Stream<DocumentSnapshot> streamTrust() =>
       _db.doc('config/trust').snapshots();
 
+  // ── Busy times ───────────────────────────────────────────────────────────
+
+  /// App-wide hourly order counts from stats/busyTimes (h0..h23).
+  static final ValueNotifier<Map<String, int>> busyTimesNotifier =
+      ValueNotifier(const {});
+  static StreamSubscription<DocumentSnapshot>? _busyTimesSub;
+
+  /// Starts the single shared busy-times listener. Repeated calls are no-ops.
+  static void initBusyTimes() {
+    if (_busyTimesSub != null) return;
+    _busyTimesSub = _db.doc('stats/busyTimes').snapshots().listen((snap) {
+      final data = snap.data() ?? {};
+      busyTimesNotifier.value = {
+        for (final entry in data.entries)
+          if (entry.key.startsWith('h') && entry.value is num)
+            entry.key: (entry.value as num).toInt(),
+      };
+    }, onError: (_) {});
+  }
+
   /// Saves water quality / permit fields (admin only).
   static Future<void> saveTrust(Map<String, String> fields) =>
       setConfigAudited('config/trust', fields,

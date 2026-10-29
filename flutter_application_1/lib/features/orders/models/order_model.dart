@@ -108,6 +108,7 @@ class OrderModel {
   final double? lng;
   final double? locationAccuracy;
   final String landmark;
+  final bool isTestData;
 
   const OrderModel({
     this.id,
@@ -176,6 +177,7 @@ class OrderModel {
     this.lng,
     this.locationAccuracy,
     this.landmark = '',
+    this.isTestData = false,
   });
 
   factory OrderModel.fromMap(String id, Map<String, dynamic> d) => OrderModel(
@@ -251,6 +253,7 @@ class OrderModel {
     lng:                 (d['lng'] as num?)?.toDouble(),
     locationAccuracy:    (d['locationAccuracy'] as num?)?.toDouble(),
     landmark:            d['landmark'] as String? ?? '',
+    isTestData:          d['isTestData'] as bool? ?? d['isTest'] as bool? ?? false,
   );
 
   Map<String, dynamic> toMap() => {

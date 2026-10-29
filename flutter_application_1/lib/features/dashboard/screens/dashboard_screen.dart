@@ -16,6 +16,7 @@ import '../../orders/models/order_model.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../inventory/models/inventory_model.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
+import 'package:flutter_application_1/core/analytics/analytics_metrics.dart';
 
 class DashboardScreen extends StatefulWidget {
   final VoidCallback? onNavigateToOrders;
@@ -206,6 +207,19 @@ class _DashboardScreenState extends State<DashboardScreen>
               final today = LedgerCalc.compute(
                   orders: orders, start: dayStart, end: dayEnd,
                   includeHistorical: false);
+              final previousStart = dayStart.subtract(const Duration(days: 1));
+              final previous = LedgerCalc.compute(
+                  orders: orders, start: previousStart, end: dayStart,
+                  includeHistorical: false);
+              final todayOrders = orders.where((order) =>
+                  order.createdAt != null &&
+                  !order.createdAt!.isBefore(dayStart) &&
+                  order.createdAt!.isBefore(dayEnd));
+              final todayMetrics = AnalyticsMetrics.calculate(
+                periodOrders: todayOrders,
+                totals: today,
+                previousTotals: previous,
+              );
               final needsAction    = orders.where((o) => o.status == 'Pending').length;
               final outForDelivery = orders
                   .where((o) => o.type == 'Delivery' && o.status == 'In Transit')
@@ -275,6 +289,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                             )),
                           ]),
                         ),
+
+                      _insightBanner(todayMetrics),
+                      const SizedBox(height: 12),
 
                       // ── KPI row ───────────────────────────────────────
                       _kpiRow(
@@ -373,6 +390,24 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   // ── KPI row ───────────────────────────────────────────────────────────────
+  Widget _insightBanner(AnalyticsMetrics metrics) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppColors.accent.withValues(alpha: 0.07),
+          border: Border.all(color: AppColors.accent.withValues(alpha: 0.25)),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.auto_awesome_outlined, size: 17, color: AppColors.accent),
+          const SizedBox(width: 9),
+          Expanded(child: Text(
+            AnalyticsInsights.short(metrics),
+            style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.text2),
+          )),
+        ]),
+      );
+
   Widget _kpiRow({
     required int todayActive,
     required int gallonsSold,
