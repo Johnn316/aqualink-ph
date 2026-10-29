@@ -14,6 +14,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/services/new_customer_service.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
@@ -181,6 +182,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     style: TextStyle(fontSize: 12, color: AppColors.muted)),
               ]),
               Wrap(spacing: 8, runSpacing: 8, children: [
+                SizedBox(height: 44, child: OutlinedButton.icon(
+                  onPressed: _pager.loading ? null : () async {
+                    await Future.wait([_pager.refresh(), _loadKpis()]);
+                  },
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Refresh'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.muted,
+                    side: BorderSide(color: AppColors.border),
+                  ),
+                )),
                 if (widget.role == 'admin') ...[
                   SizedBox(height: 44, child: OutlinedButton.icon(
                     onPressed: _seederRunning ? null : () => _normalizePhones(context),
@@ -333,7 +345,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
           overflow: TextOverflow.ellipsis)),
       if (isNew) ...[_newPill(), const SizedBox(width: 6)],
       if (c.unpaidBalance > 0) ...[
-        Text(pesoFmt(c.unpaidBalance), style: TextStyle(fontSize: 14, color: AppColors.danger,
+        Text('Outstanding ${pesoFmt(c.unpaidBalance)}', style: TextStyle(fontSize: 14, color: AppColors.danger,
             fontWeight: FontWeight.w700, fontFeatures: const [FontFeature('tnum')])),
         const SizedBox(width: 8),
       ],
@@ -2404,8 +2416,10 @@ class _OrderMiniDialog extends StatelessWidget {
             _row('Type',    o.type),
             _row('Category', o.categoryLabel),
             _row('Qty',     '${o.quantity}'),
-            _row('Amount',  '₱${o.amount.toStringAsFixed(2)}'),
-            _row('Payment', '${o.paymentMethod} · ${o.paymentStatus}'),
+            _row('Original amount', pesoFmt(o.amount)),
+            _row('Confirmed payments', pesoFmt(o.amountPaid)),
+            _row('Remaining balance', pesoFmt(o.balanceDue)),
+            _row('Payment', '${o.paymentMethod} · ${paymentLabel(o)}'),
             if (o.notes != null && o.notes!.isNotEmpty)
               _row('Notes', o.notes!),
             const SizedBox(height: 12),

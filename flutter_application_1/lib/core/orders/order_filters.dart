@@ -18,7 +18,7 @@ class OrderFilters {
   String search = '';
   String sort = 'newest';     // newest | oldest | amount
   String status = '';         // a status, or ''
-  String payment = '';        // paid | unpaid | pod | ''
+  String payment = '';        // paid | unpaid | partial | pod | ''
   String type = '';           // Delivery | Pick-up | Walk-in | Reward | ''
   DateFilterValue? date;
 
@@ -51,7 +51,8 @@ class OrderFilters {
         options: [for (final s in statuses) ToolbarOption(s, s)]),
     const ToolbarFilter(key: 'payment', label: 'Payment', icon: Icons.payments_outlined, options: [
       ToolbarOption('paid', 'Paid'),
-      ToolbarOption('unpaid', 'Unpaid'),
+      ToolbarOption('unpaid', 'Unpaid / outstanding'),
+      ToolbarOption('partial', 'Partially paid'),
       ToolbarOption('pod', 'Pay on delivery'),
     ]),
     const ToolbarFilter(key: 'type', label: 'Type', icon: Icons.local_shipping_outlined, options: [
@@ -68,6 +69,7 @@ class OrderFilters {
     var s = scope.toSet();
     if (status.isNotEmpty) s = s.intersection({status});
     if (payment == 'unpaid') s = s.intersection(kDebtStatuses.toSet());
+    if (payment == 'partial') s = s.intersection(kDebtStatuses.toSet());
     if (payment == 'pod') s = s.intersection(kActiveStatuses.toSet());
     return [for (final x in scope) if (s.contains(x)) x];
   }
@@ -92,7 +94,10 @@ class OrderFilters {
         ? q.where('status', isEqualTo: statuses.first)
         : q.where('status', whereIn: statuses);
     if (payment == 'paid') q = q.where('paymentStatus', isEqualTo: 'Paid');
-    if (payment == 'unpaid' || payment == 'pod') q = q.where('paymentStatus', isEqualTo: 'Unpaid');
+    if (payment == 'unpaid' || payment == 'partial' || payment == 'pod') {
+      q = q.where('paymentStatus', isEqualTo: 'Unpaid');
+    }
+    if (payment == 'partial') q = q.where('amountPaid', isGreaterThan: 0);
     if (type == 'Reward') {
       q = q.where('orderCategory', isEqualTo: 'Reward');
     } else if (type.isNotEmpty) {
@@ -105,6 +110,14 @@ class OrderFilters {
            .where('createdAt', isLessThan: Timestamp.fromDate(date!.end));
     }
     if (!includeSort) return q;
+    // Firestore range queries must order by amountPaid first. The selected
+    // list sort remains the deterministic secondary order.
+    if (payment == 'partial') {
+      q = q.orderBy('amountPaid', descending: true);
+      return effectiveSort == 'oldest'
+          ? q.orderBy('createdAt')
+          : q.orderBy('createdAt', descending: true);
+    }
     return switch (effectiveSort) {
       'oldest' => q.orderBy('createdAt'),
       'amount' => q.orderBy('amount', descending: true).orderBy('createdAt', descending: true),
@@ -117,6 +130,7 @@ class OrderFilters {
     if (status.isNotEmpty && o.status != status) return false;
     if (payment == 'paid' && o.paymentStatus != 'Paid') return false;
     if (payment == 'unpaid' && !isDebt(o)) return false;
+    if (payment == 'partial' && (!isDebt(o) || o.amountPaid <= 0)) return false;
     if (payment == 'pod' && !isPayOnDelivery(o)) return false;
     if (type == 'Reward' && !o.isReward) return false;
     if (type.isNotEmpty && type != 'Reward' && o.type != type) return false;

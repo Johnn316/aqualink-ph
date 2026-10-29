@@ -1523,83 +1523,34 @@ class FirestoreService {
           .where('status',        whereIn: _unpaidCompletedStatuses)
           .snapshots();
 
-  /// Marks the given orders as paid (collected later). Runs a transaction to
-  /// re-verify each order is still unpaid before committing. Awards loyalty
-  /// points for each order afterward.
-  static Future<void> collectPayment({
+  /// Records a confirmed staff collection through the trusted callable.
+  /// The server re-reads every order, checks the displayed balance is still
+  /// current, allocates oldest-first, and reserves [requestId] atomically so a
+  /// retry or double tap cannot credit the same payment twice.
+  static Future<Map<String, dynamic>> collectPayment({
     required List<String> orderIds,
     required String paymentMethod,
-    required String byUid,
-    required String byName,
+    required double amountReceived,
+    required double expectedOutstanding,
+    required String requestId,
     String? gcashRefNumber,
-    /// Partial payment: the amount received, applied oldest order first.
-    /// null = pay every selected order in full.
-    double? amountReceived,
+    double? cashTendered,
   }) async {
-    await _db.runTransaction((tx) async {
-      final refs  = orderIds.map((id) => orders.doc(id)).toList();
-      final snaps = await Future.wait(refs.map((r) => tx.get(r)));
-      final idx = List.generate(orderIds.length, (i) => i)
-        ..sort((a, b) {
-          final da = (snaps[a].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
-          final db = (snaps[b].data() as Map<String, dynamic>?)?['createdAt'] as Timestamp?;
-          return (da?.millisecondsSinceEpoch ?? 0).compareTo(db?.millisecondsSinceEpoch ?? 0);
-        });
-      var budget = amountReceived ?? double.infinity;
-      for (final i in idx) {
-        final data = snaps[i].data() as Map<String, dynamic>? ?? {};
-        if ((data['paymentStatus'] as String? ?? '') != 'Unpaid') {
-          throw Exception(
-              'Order ${orderIds[i]} was already paid — refresh and try again.');
-        }
-        if (budget <= 0) break;
-        final amount    = (data['amount']     as num? ?? 0).toDouble();
-        final paidSoFar = (data['amountPaid'] as num? ?? 0).toDouble();
-        final remaining = (amount - paidSoFar).clamp(0.0, double.infinity);
-        final pay       = budget >= remaining ? remaining : budget;
-        budget -= pay;
-        final full = pay >= remaining;
-        final update = <String, dynamic>{
-          'sessionId':     ?SessionService.currentId,
-          'amountPaid':    paidSoFar + pay,
-          'payments':      FieldValue.arrayUnion([{
-            'amount': pay, 'method': paymentMethod, 'kind': 'payment',
-            'at': Timestamp.now(), 'by': byUid, 'byName': byName,
-          }]),
-          'updatedAt':     FieldValue.serverTimestamp(),
-          if (full) ...{
-            'paymentStatus':  'Paid',
-            'paidBy':         byUid,
-            'paidByName':     byName,
-            'paidAt':         FieldValue.serverTimestamp(),
-            'paymentMethod':  paymentMethod,
-            'collectedLater': true,
-          },
-        };
-        if (gcashRefNumber != null && gcashRefNumber.isNotEmpty) {
-          update['gcashRefNumber'] = gcashRefNumber;
-        }
-        tx.update(refs[i], update);
-        tx.set(refs[i].collection('paymentLog').doc(), {
-          'status': full ? 'Paid' : 'Partial',
-          'amount': pay,
-          'by':     byUid,
-          'byName': byName,
-          'note':   full ? 'Collected later' : 'Partial payment',
-          'at':     FieldValue.serverTimestamp(),
-        });
-        AuditService.addToTx(tx, AuditService.entry(
-          action: 'payment_edit', targetType: 'order', targetId: orderIds[i],
-          targetLabel: _ord(orderIds[i]),
-          summary: '${full ? 'Collected' : 'Partial payment'} ₱${pay.toStringAsFixed(0)} '
-              '$paymentMethod on ${_ord(orderIds[i])}',
-          before: 'amountPaid: ${paidSoFar.toStringAsFixed(0)}',
-          after: 'amountPaid: ${(paidSoFar + pay).toStringAsFixed(0)}'
-              '${full ? ', paymentStatus: Paid' : ''}',
-        ));
-      }
+    final callable = FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+        .httpsCallable('collectPayment');
+    final result = await callable.call<Map<String, dynamic>>({
+      'orderIds': orderIds,
+      'paymentMethod': paymentMethod,
+      'amountReceived': amountReceived,
+      'expectedOutstanding': expectedOutstanding,
+      'requestId': requestId,
+      'sessionId': ?SessionService.currentId,
+      'gcashRefNumber': ?(gcashRefNumber?.isNotEmpty == true
+          ? gcashRefNumber
+          : null),
+      'cashTendered': ?cashTendered,
     });
-    // Stamps are awarded server-side once each order is Paid + delivered.
+    return Map<String, dynamic>.from(result.data);
   }
 
   // ── GCash adjustments (overpayments + refunds) ─────────────────────────

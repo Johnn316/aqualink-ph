@@ -1,8 +1,9 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
-import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
@@ -125,7 +126,9 @@ class _CollectPaymentContent extends StatefulWidget {
 }
 
 class _CollectPaymentContentState extends State<_CollectPaymentContent> {
+  late List<OrderModel> _orders;
   late List<bool> _selected;
+  late final String _requestId;
   String  _paymentMethod = 'Cash';
   final   _tenderCtrl    = TextEditingController();
   final   _gcashRefCtrl  = TextEditingController();
@@ -139,8 +142,18 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   String? _error;
 
   double get _selectedTotal => [
-    for (int i = 0; i < widget.orders.length; i++)
-      if (_selected[i]) widget.orders[i].balanceDue,
+    for (int i = 0; i < _orders.length; i++)
+      if (_selected[i]) _orders[i].balanceDue,
+  ].fold(0.0, (a, b) => a + b);
+
+  double get _selectedOriginal => [
+    for (int i = 0; i < _orders.length; i++)
+      if (_selected[i]) _orders[i].amount,
+  ].fold(0.0, (a, b) => a + b);
+
+  double get _selectedPreviouslyPaid => [
+    for (int i = 0; i < _orders.length; i++)
+      if (_selected[i]) _orders[i].amountPaid,
   ].fold(0.0, (a, b) => a + b);
 
   String? _partialErr(double total) {
@@ -164,7 +177,10 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   @override
   void initState() {
     super.initState();
-    _selected = List.filled(widget.orders.length, true);
+    _orders = List.of(widget.orders);
+    _selected = List.filled(_orders.length, true);
+    _requestId = '${DateTime.now().microsecondsSinceEpoch}_'
+        '${Random.secure().nextInt(1 << 32)}';
     _tenderCtrl.addListener(() {
       final raw = _tenderCtrl.text.replaceAll(',', '');
       setState(() => _cashTendered = double.tryParse(raw) ?? 0);
@@ -186,8 +202,8 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
   Future<void> _confirm() async {
     setState(() { _error = null; _saving = true; });
     final selectedIds = [
-      for (int i = 0; i < widget.orders.length; i++)
-        if (_selected[i]) widget.orders[i].id!,
+      for (int i = 0; i < _orders.length; i++)
+        if (_selected[i]) _orders[i].id!,
     ];
     final total = _selectedTotal;
     if (selectedIds.isEmpty) {
@@ -212,35 +228,74 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
       return;
     }
 
-    final uid  = AuthService.currentUser?.uid ?? '';
-    final name = await AuthService.getDisplayName() ?? '';
-
-    if (!mounted) return;
     final nav = Navigator.of(context);
     final msg = ScaffoldMessenger.of(context);
 
     try {
-      await FirestoreService.collectPayment(
+      final amountToRecord = _partial ? _partialAmt : total;
+      final result = await FirestoreService.collectPayment(
         orderIds:       selectedIds,
         paymentMethod:  _paymentMethod,
-        byUid:          uid,
-        byName:         name,
+        amountReceived: amountToRecord,
+        expectedOutstanding: total,
+        requestId: _requestId,
         gcashRefNumber: _isGcash ? _gcashRefCtrl.text.trim() : null,
-        amountReceived: _partial ? _partialAmt : null,
+        cashTendered: !_isGcash
+            ? (_partial ? amountToRecord : _cashTendered)
+            : null,
       );
       if (mounted) {
         nav.pop();
+        final remaining = (result['remainingAfter'] as num?)?.toDouble() ??
+            (total - amountToRecord).clamp(0, double.infinity);
         msg.showSnackBar(SnackBar(
-          content: Text(_partial
-              ? 'Partial payment ${pesoFmt(_partialAmt)} recorded. '
-                'Remaining balance ${pesoFmt(total - _partialAmt)}.'
-              : 'Payment collected for ${selectedIds.length} '
-                '${selectedIds.length == 1 ? 'order' : 'orders'}.'),
+          content: Text(remaining > 0
+              ? 'Payment ${pesoFmt(amountToRecord)} recorded. '
+                'Remaining balance ${pesoFmt(remaining)}.'
+              : 'Selected outstanding balance settled.'),
           backgroundColor: AppColors.accent2,
         ));
       }
     } catch (e) {
-      if (mounted) setState(() { _saving = false; _error = friendlyError(e); });
+      final message = friendlyError(e);
+      await _refreshOrders();
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = '$message The displayed balances have been refreshed.';
+        });
+      }
+    }
+  }
+
+  Future<void> _refreshOrders() async {
+    final selectedIds = <String>{
+      for (int i = 0; i < _orders.length; i++)
+        if (_selected[i] && _orders[i].id != null) _orders[i].id!,
+    };
+    try {
+      final snaps = await Future.wait([
+        for (final order in _orders)
+          FirestoreService.orders.doc(order.id!).get(),
+      ]);
+      if (!mounted) return;
+      final fresh = <OrderModel>[
+        for (final snap in snaps)
+          if (snap.exists)
+            OrderModel.fromMap(
+              snap.id,
+              Map<String, dynamic>.from(snap.data() as Map),
+            ),
+      ].where((order) =>
+          order.paymentStatus == 'Unpaid' && order.balanceDue > 0).toList();
+      setState(() {
+        _orders = fresh;
+        _selected = [
+          for (final order in fresh) selectedIds.contains(order.id),
+        ];
+      });
+    } catch (_) {
+      // Keep the last visible snapshot; the actionable callable error remains.
     }
   }
 
@@ -297,8 +352,8 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
           const SizedBox(height: 16),
 
           // ── Order checklist ─────────────────────────────────────────────
-          ...List.generate(widget.orders.length, (i) {
-            final o = widget.orders[i];
+          ...List.generate(_orders.length, (i) {
+            final o = _orders[i];
             return CheckboxListTile(
               value: _selected[i],
               onChanged: _saving
@@ -311,11 +366,8 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
                 style: const TextStyle(fontSize: 13),
               ),
               subtitle: Text(
-                o.amountPaid > 0
-                    ? '${pesoFmt(o.amountPaid)} of ${pesoFmt(o.amount)} paid'
-                    : o.address.length > 30
-                        ? '${o.address.substring(0, 30)}…'
-                        : o.address,
+                'Original ${pesoFmt(o.amount)} · Previously paid ${pesoFmt(o.amountPaid)}\n'
+                'Current outstanding ${pesoFmt(o.balanceDue)}',
                 style:
                     TextStyle(fontSize: 11, color: AppColors.muted),
               ),
@@ -337,19 +389,12 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Row(children: [
-              const Text('Selected total',
-                  style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              Text(
-                pesoFmt(total),
-                style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.danger,
-                    fontFeatures:
-                        const [FontFeature('tnum')]),
-              ),
+              Expanded(child: Column(children: [
+                _summaryRow('Original selected total', _selectedOriginal),
+                _summaryRow('Previously paid', _selectedPreviouslyPaid),
+                _summaryRow('Combined outstanding', total,
+                    valueColor: AppColors.danger, strong: true),
+              ])),
             ]),
           ),
 
@@ -526,6 +571,45 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
             ),
           ],
 
+          if (_selected.contains(true) && total > 0) ...[
+            const SizedBox(height: 12),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(children: [
+                _summaryRow(
+                  'Amount to record',
+                  _partial ? _partialAmt : total,
+                  strong: true,
+                ),
+                if (!_isGcash && !_partial && _cashTendered > 0)
+                  _summaryRow('Cash tendered', _cashTendered),
+                _summaryRow(
+                  'Remaining after payment',
+                  (total - (_partial ? _partialAmt : total))
+                      .clamp(0, double.infinity),
+                  valueColor: _partial ? AppColors.warn : AppColors.accent2,
+                  strong: true,
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _partial
+                        ? 'The remaining balance stays unpaid until it is settled.'
+                        : 'This settles the selected outstanding balance after server verification.',
+                    style: TextStyle(fontSize: 11, color: AppColors.muted),
+                  ),
+                ),
+              ]),
+            ),
+          ],
+
           if (_error != null) ...[
             const SizedBox(height: 8),
             Padding(
@@ -640,6 +724,26 @@ class _CollectPaymentContentState extends State<_CollectPaymentContent> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _summaryRow(String label, double amount,
+      {Color? valueColor, bool strong = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(children: [
+        Expanded(child: Text(label,
+            style: TextStyle(fontSize: 12, color: AppColors.muted))),
+        Text(
+          pesoFmt(amount),
+          style: TextStyle(
+            fontSize: strong ? 14 : 12,
+            fontWeight: strong ? FontWeight.w700 : FontWeight.w500,
+            color: valueColor ?? AppColors.text,
+            fontFeatures: const [FontFeature('tnum')],
+          ),
+        ),
+      ]),
     );
   }
 

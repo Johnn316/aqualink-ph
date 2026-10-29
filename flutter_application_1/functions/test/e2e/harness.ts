@@ -18,7 +18,7 @@ import { initializeApp as initClient, type FirebaseApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
 import {
   getFirestore, connectFirestoreEmulator, type Firestore,
-  doc, collection, query, where, limit, getDocs, runTransaction, writeBatch,
+  doc, collection, query, where, limit, getDoc, getDocs, runTransaction, writeBatch,
   updateDoc, addDoc, serverTimestamp, increment, arrayUnion, Timestamp,
 } from 'firebase/firestore';
 import { getFunctions, connectFunctionsEmulator, httpsCallable } from 'firebase/functions';
@@ -325,43 +325,33 @@ export async function appDeliverPayLater(s: Client, id: string, status: 'Deliver
   });
 }
 
-/** FirestoreService.collectPayment (staff collects later; optional partial). */
+let paymentRequestSeq = 0;
+
+/** FirestoreService.collectPayment callable (staff collects later; optional partial). */
 export async function appCollectPayment(s: Client, ids: string[], paymentMethod = 'Cash',
-    amountReceived?: number) {
-  await runTransaction(s.db, async (tx) => {
-    const refs = ids.map((id) => doc(s.db, 'orders', id));
-    const snaps = await Promise.all(refs.map((r) => tx.get(r)));
-    const idx = ids.map((_, i) => i).sort((a, b) =>
-      ((snaps[a].data()?.['createdAt'] as Timestamp | undefined)?.toMillis() ?? 0) -
-      ((snaps[b].data()?.['createdAt'] as Timestamp | undefined)?.toMillis() ?? 0));
-    let budget = amountReceived ?? Infinity;
-    for (const i of idx) {
-      const d = snaps[i].data() ?? {};
-      if (d['paymentStatus'] !== 'Unpaid') {
-        throw new Error(`Order ${ids[i]} was already paid — refresh and try again.`);
-      }
-      if (budget <= 0) break;
-      const amount = (d['amount'] as number) ?? 0;
-      const paidSoFar = (d['amountPaid'] as number | undefined) ?? 0;
-      const remaining = Math.max(0, amount - paidSoFar);
-      const pay = budget >= remaining ? remaining : budget;
-      budget -= pay;
-      const full = pay >= remaining;
-      tx.update(refs[i], {
-        amountPaid: paidSoFar + pay,
-        payments: arrayUnion({ amount: pay, method: paymentMethod, kind: 'payment',
-          at: Timestamp.now(), by: s.uid, byName: s.name }),
-        updatedAt: serverTimestamp(),
-        ...(full ? {
-          paymentStatus: 'Paid', paidBy: s.uid, paidByName: s.name, paidAt: serverTimestamp(),
-          paymentMethod, collectedLater: true,
-        } : {}),
-      });
-      tx.set(doc(collection(s.db, 'orders', ids[i], 'paymentLog')), {
-        status: full ? 'Paid' : 'Partial', amount: pay, by: s.uid, byName: s.name,
-        note: full ? 'Collected later' : 'Partial payment', at: serverTimestamp(),
-      });
-    }
+    amountReceived?: number, options: {
+      requestId?: string; expectedOutstanding?: number; cashTendered?: number;
+      gcashRefNumber?: string; sessionId?: string;
+    } = {}) {
+  const snaps = await Promise.all(ids.map((id) => getDoc(doc(s.db, 'orders', id))));
+  const outstanding = snaps.reduce((total, snap) => {
+    const d = snap.data() ?? {};
+    return total + Math.max(0,
+      ((d['amount'] as number | undefined) ?? 0) -
+      ((d['amountPaid'] as number | undefined) ?? 0));
+  }, 0);
+  const credited = amountReceived ?? outstanding;
+  return s.call('collectPayment', {
+    orderIds: ids,
+    paymentMethod,
+    amountReceived: credited,
+    expectedOutstanding: options.expectedOutstanding ?? outstanding,
+    requestId: options.requestId ?? `e2e_payment_${Date.now()}_${paymentRequestSeq++}`,
+    cashTendered: options.cashTendered ?? credited,
+    ...(paymentMethod === 'GCash'
+      ? { gcashRefNumber: options.gcashRefNumber ?? '1234567890' }
+      : {}),
+    ...(options.sessionId ? { sessionId: options.sessionId } : {}),
   });
 }
 

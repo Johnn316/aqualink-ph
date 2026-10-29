@@ -721,6 +721,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Staff payment idempotency records contain server-resolved allocations
+    // and are written/read only by the collectPayment callable.
+    match /paymentRequests/{key} {
+      allow read, write: if false;
+    }
+
     // ── Invite token lookup ────────────────────────────────────────────────────
     // Publicly readable so the /join page can verify a token before sign-in.
     // No client writes — tokens are created by the createInvite Cloud Function.

@@ -20,6 +20,7 @@ import {
   purgeArchiveCore, requireAdmin, writeAudit,
 } from './archive';
 import { requireSession } from './session';
+import { collectPaymentCore, parseCollectPaymentRequest } from './payment';
 import {
   orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
   customerListFields, gallonListFields,
@@ -168,6 +169,29 @@ export const awardStampsForOrder = onDocumentUpdated(
 );
 
 // ── Manual callable: send SMS ─────────────────────────────────────────────────
+// Staff collection: trusted, idempotent partial/full payment.
+export const collectPayment = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Authentication required.');
+    }
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    const actor = await actorFor(db, request.auth.uid);
+    const parsed = parseCollectPaymentRequest(request.data);
+    const result = await collectPaymentCore(db, actor, parsed);
+    logger.info('collectPayment: payment reconciled', {
+      actorUid: actor.uid,
+      requestId: parsed.requestId,
+      orderCount: result.allocations.length,
+      amountReceived: result.amountReceived,
+      duplicate: result.duplicate,
+    });
+    return result;
+  },
+);
+
 export const notifyCustomerSms = onCall(
   { secrets: [uniSmsKey], timeoutSeconds: 30 },
   async (request) => {

@@ -361,8 +361,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ..status = _filters.status
         ..type = _filters.type
         ..date = _filters.date
-        ..payment = 'unpaid';
-      final debt = (_filters.payment.isEmpty || _filters.payment == 'unpaid')
+        ..payment = _filters.payment == 'partial' ? 'partial' : 'unpaid';
+      final debt = (_filters.payment.isEmpty ||
+              _filters.payment == 'unpaid' ||
+              _filters.payment == 'partial')
           ? debtFilters.statusesWithin(kFinishedStatuses)
           : const <String>[];
       final results = await Future.wait([
@@ -1157,8 +1159,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
       return;
     }
     if (!mounted) return;
-    final total = debt.fold<double>(0, (s, o) => s + o.amount);
-    final outOfDate = (total - stored).abs() >= 0.005;
+    final summary = DebtSummary.fromOrders(debt);
+    final total = summary.remaining;
+    final outOfDate = (summary.remaining - stored).abs() >= 0.005;
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1182,9 +1185,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
               child: Row(children: [
                 Expanded(child: Text('${o.displayId} · ${o.status}',
                     style: TextStyle(fontSize: 12, color: AppColors.text2))),
-                Text('₱${o.amount.toStringAsFixed(0)}',
-                    style: TextStyle(fontSize: 12, color: AppColors.text,
-                        fontWeight: FontWeight.w600)),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(pesoFmt(o.balanceDue),
+                      style: TextStyle(fontSize: 12, color: AppColors.text,
+                          fontWeight: FontWeight.w600)),
+                  if (o.amountPaid > 0)
+                    Text('${pesoFmt(o.amount)} − ${pesoFmt(o.amountPaid)} paid',
+                        style: TextStyle(fontSize: 10, color: AppColors.muted)),
+                ]),
               ]),
             )),
             if (outOfDate) ...[
@@ -2010,13 +2018,21 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                           ]),
                         ),
                       ],
-                      Text(isPaid ? 'Payment received' : 'Payment pending',
+                      Text(isPaid ? 'Payment received' : paymentLabel(o),
                           style: TextStyle(fontSize: 11,
                               color: isPaid ? AppColors.accent2 : AppColors.danger)),
                     ])),
-                    Text('₱${o.amount.toStringAsFixed(0)}',
-                        style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold,
-                            color: AppColors.text, fontFeatures: const [FontFeature('tnum')])),
+                    Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                      Text(pesoFmt(o.amount),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold,
+                              color: AppColors.text,
+                              fontFeatures: const [FontFeature('tnum')])),
+                      Text('Paid ${pesoFmt(o.amountPaid)}',
+                          style: TextStyle(fontSize: 11, color: AppColors.muted)),
+                      Text('Due ${pesoFmt(o.balanceDue)}',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                              color: isPaid ? AppColors.accent2 : AppColors.danger)),
+                    ]),
                   ]),
                 ),
 
@@ -2111,6 +2127,19 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                   StreamBuilder<QuerySnapshot>(
                     stream: _paymentLogStream!,
                     builder: (_, logSnap) {
+                      if (logSnap.hasError) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text('Payment history could not be loaded.',
+                              style: TextStyle(fontSize: 12, color: AppColors.danger)),
+                        );
+                      }
+                      if (logSnap.connectionState == ConnectionState.waiting) {
+                        return const Padding(
+                          padding: EdgeInsets.only(top: 12),
+                          child: LinearProgressIndicator(minHeight: 2),
+                        );
+                      }
                       final entries = logSnap.data?.docs ?? [];
                       if (entries.isEmpty) return const SizedBox.shrink();
                       return Column(
@@ -2127,7 +2156,18 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                 ? rawName
                                 : (d['by'] as String? ?? '—');
                             final at      = (d['at'] as Timestamp?)?.toDate();
-                            final wasPaid = status == 'Paid';
+                            final method  = d['method'] as String?;
+                            final amount  = (d['amount'] as num?)?.toDouble();
+                            final remaining = (d['remainingAfter'] as num?)?.toDouble();
+                            final reference = d['referenceId'] as String?;
+                            final verification = d['verificationState'] as String?;
+                            final settlement = d['settlement'] as String? ?? status;
+                            final wasPaid = status == 'Paid' || settlement == 'Full';
+                            final title = status == 'PendingAcknowledged'
+                                ? 'Delivered with payment pending by $byName'
+                                : amount != null
+                                    ? '$settlement ${method ?? 'payment'} · ${pesoFmt(amount)}'
+                                    : 'Marked $status by $byName';
                             return Container(
                               padding: const EdgeInsets.symmetric(vertical: 6),
                               decoration: BoxDecoration(
@@ -2153,12 +2193,23 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                          status == 'PendingAcknowledged'
-                                              ? 'Delivered with payment pending by $byName'
-                                              : 'Marked $status by $byName',
+                                          title,
                                           style: TextStyle(fontSize: 12,
                                               color: AppColors.text2),
                                           overflow: TextOverflow.ellipsis),
+                                      if (amount != null)
+                                        Text(
+                                          [
+                                            'Recorded by $byName',
+                                            if (remaining != null)
+                                              'remaining ${pesoFmt(remaining)}',
+                                            if (verification != null && verification.isNotEmpty)
+                                              verification,
+                                            if (reference != null && reference.isNotEmpty)
+                                              'ref $reference',
+                                          ].join(' · '),
+                                          style: TextStyle(fontSize: 10, color: AppColors.muted),
+                                        ),
                                       if (at != null)
                                         Text(_formatDate(at),
                                             style: TextStyle(fontSize: 10,

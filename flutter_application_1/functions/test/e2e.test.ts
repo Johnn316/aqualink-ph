@@ -157,6 +157,12 @@ describe('a) New Gallon delivery qty 3', function () {
     await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'Cash');
     await appAutoRegisterGallons(staff, id, 'e2e-d', 'Dina Dela Cruz', 3);
 
+    // The Functions emulator can drop the first update event while its trigger
+    // workers are still starting. Re-fire against the already eligible state;
+    // production delivery remains the event that normally awards the stamps.
+    await updateDoc(doc(staff.db, 'orders', id), {
+      notes: 'reward trigger readiness probe', updatedAt: serverTimestamp(),
+    });
     await waitForRewardAward(id, 'e2e-d', st0 + 3);
     // Re-fire the stamp trigger with an unrelated staff write — must not award again.
     await updateDoc(doc(staff.db, 'orders', id), { notes: 'gate code 1234', updatedAt: serverTimestamp() });
@@ -850,7 +856,14 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
       const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 250;
     });
     const st0 = await stamps('e2e-m');
-    await appCollectPayment(staff, [pOrder], 'Cash', 100);
+    const first = await appCollectPayment(staff, [pOrder], 'Cash', 100,
+      { requestId: 'e2e-partial-payment-01' }) as { duplicate: boolean; remainingAfter: number };
+    const retry = await appCollectPayment(staff, [pOrder], 'Cash', 100,
+      { requestId: 'e2e-partial-payment-01', expectedOutstanding: 250 }) as
+      { duplicate: boolean; remainingAfter: number };
+    assert.strictEqual(first.duplicate, false);
+    assert.strictEqual(retry.duplicate, true, 'retry returns the original result');
+    assert.strictEqual(retry.remainingAfter, 150);
     await waitFor('M balance 150', async () => {
       const [c, b] = await balances('customers/e2e-m'); return c === 1 && b === 150;
     });
@@ -858,6 +871,16 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     assert.strictEqual(o['paymentStatus'], 'Unpaid');
     assert.strictEqual(o['amountPaid'], 100);
     assert.strictEqual(o['payments'].length, 1);
+    const log = await admin.collection(`orders/${pOrder}/paymentLog`).get();
+    const collectionRows = log.docs.filter((d) =>
+      d.data()['requestId'] === 'e2e-partial-payment-01');
+    assert.strictEqual(collectionRows.length, 1,
+      'idempotent retry creates one collection movement');
+    assert.deepStrictEqual(
+      [collectionRows[0].data()['settlement'], collectionRows[0].data()['remainingAfter'],
+        collectionRows[0].data()['verificationState']],
+      ['Partial', 150, 'Confirmed'],
+    );
     await settle(() => stamps('e2e-m'));
     assert.strictEqual(await stamps('e2e-m'), st0, 'no stamps while partly paid');
     results['l.partialOrder'] = pOrder;
@@ -1058,6 +1081,7 @@ describe('o) True pagination: cursors, count(), search keys', function () {
         type: 'Delivery', orderCategory: 'Refill', quantity: 1, amount: 35 + i,
         status: i % 5 === 0 ? 'Cancelled' : 'Delivered',
         paymentStatus: i % 2 === 0 ? 'Paid' : 'Unpaid', paymentMethod: 'Cash',
+        amountPaid: i % 4 === 1 ? 10 : 0,
         isHistorical: false, createdAt: ATs.fromMillis(t0 + i * 60_000),
       });
     }
@@ -1128,6 +1152,20 @@ describe('o) True pagination: cursors, count(), search keys', function () {
     const agg = await getAggregateFromServer(paidQ, { sales: sum('amount') });
     const want = ids.filter((_, i) => i % 2 === 0).reduce((t, _, k) => t + 35 + k * 2, 0);
     assert.strictEqual(agg.data().sales, want);
+  });
+  it('partially paid filter is server-side and excludes paid/zero-paid orders', async () => {
+    const partialQ = query(collection(staff.db, 'orders'),
+      where('isHistorical', '==', false),
+      where('status', 'in', ['Delivered', 'Picked Up', 'Completed', 'Cancelled']),
+      where('paymentStatus', '==', 'Unpaid'),
+      where('amountPaid', '>', 0),
+      orderBy('amountPaid', 'desc'), orderBy('createdAt', 'desc'));
+    const total = (await getCountFromServer(partialQ)).data().count;
+    const page = await getDocs(query(partialQ, limit(10)));
+    assert.strictEqual(total, 6);
+    assert.strictEqual(page.size, 6);
+    assert.ok(page.docs.every((d) =>
+      d.data()['paymentStatus'] === 'Unpaid' && d.data()['amountPaid'] > 0));
   });
   it('search by order code and phone last 4 digits', async () => {
     const byCode = await getDocs(query(collection(staff.db, 'orders'),

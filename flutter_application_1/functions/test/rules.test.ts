@@ -3956,6 +3956,16 @@ describe('refill orders — server-only placement (placeRefillOrder)', () => {
       { orderId: 'x' }));
   });
 
+  it('deny: clients read or write paymentRequests (server idempotency keys)', async () => {
+    const customerDb = asCust().firestore();
+    const staffDb = asStaff().firestore();
+    for (const db of [customerDb, staffDb]) {
+      const paymentRef = doc(db, 'paymentRequests', 'staff_request-001');
+      await assertFails(getDoc(paymentRef));
+      await assertFails(setDoc(paymentRef, { amountReceived: 100 }));
+    }
+  });
+
   it('deny: customer sets activeOrderId on their gallon', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'gallons', 'g-lock'), {
