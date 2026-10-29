@@ -196,7 +196,7 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
 
     if (_isRegister) {
       if (name.isEmpty) { setState(() => _authError = 'Name is required.'); return; }
-      final phoneErr = validatePHPhone(rawPhone);
+      final phoneErr = validatePHPhone(rawPhone, required: true);
       if (phoneErr != null) { setState(() => _authError = phoneErr); return; }
       if (email.isEmpty) { setState(() => _authError = 'Email is required.'); return; }
       if (pass.length < 6) { setState(() => _authError = 'Password must be at least 6 characters.'); return; }
@@ -384,7 +384,7 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
               style: AppTextStyles.bodySmall.copyWith(
                   color: AppColors.text2, fontWeight: FontWeight.w500)),
           const SizedBox(height: 4),
-          PhoneField(controller: _contactCtrl, borderRadius: 6),
+          PhoneField(controller: _contactCtrl, borderRadius: 6, required: true),
         ]),
         const SizedBox(height: 12),
       ],

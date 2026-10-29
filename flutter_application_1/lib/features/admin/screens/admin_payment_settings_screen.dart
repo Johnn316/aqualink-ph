@@ -16,6 +16,8 @@ import 'package:flutter_application_1/core/models/pricing_model.dart';
 import 'package:flutter_application_1/core/models/stamp_costs_model.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 // JS interop for the canvas resize helper defined in web/index.html.
 @JS('_resizeAndCompressQr')
@@ -930,8 +932,10 @@ class _AdminPaymentSettingsScreenState
       if (mounted) {
         setState(() {
           _nameCtrl.text           = appData?['gcashAccountName']     as String? ?? '';
-          _numberCtrl.text         = appData?['gcashAccountNumber']   as String? ?? '';
-          _stationContactCtrl.text = appData?['stationContactNumber'] as String? ?? '';
+          _numberCtrl.text = phPhoneSuffixFormatted(
+              appData?['gcashAccountNumber'] as String? ?? '');
+          _stationContactCtrl.text = phPhoneSuffixFormatted(
+              appData?['stationContactNumber'] as String? ?? '');
           _qrDataUrl       = qrData?['image']               as String?;
           _loading         = false;
         });
@@ -1010,12 +1014,10 @@ class _AdminPaymentSettingsScreenState
       _nameCtrl.text.trim().length <= 60;
 
   bool get _numberValid =>
-      RegExp(r'^09\d{9}$').hasMatch(_numberCtrl.text.trim());
+      validatePHPhone(_numberCtrl.text, required: true) == null;
 
   bool get _stationContactValid {
-    final v = _stationContactCtrl.text.trim();
-    if (v.isEmpty) return true;
-    return RegExp(r'^0\d{9,10}$').hasMatch(v);
+    return validatePHPhone(_stationContactCtrl.text) == null;
   }
 
   bool get _canSave => !_saving && _nameValid && _numberValid && _stationContactValid;
@@ -1027,9 +1029,9 @@ class _AdminPaymentSettingsScreenState
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
       await FirestoreService.saveGcashAccount(
         name:                 _nameCtrl.text.trim(),
-        number:               _numberCtrl.text.trim(),
+        number:               normalizePHPhone(_numberCtrl.text),
         updatedBy:            uid,
-        stationContactNumber: _stationContactCtrl.text.trim(),
+        stationContactNumber: normalizePHPhone(_stationContactCtrl.text),
       );
       if (_removeQr) {
         await FirestoreService.removeGcashQr();
@@ -1230,43 +1232,28 @@ class _AdminPaymentSettingsScreenState
               const SizedBox(height: 14),
               _label('GCash Number'),
               const SizedBox(height: 6),
-              TextField(
+              PhoneField(
                 controller: _numberCtrl,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(11),
-                ],
-                style: TextStyle(fontSize: 14, color: AppColors.text,
-                    fontFeatures: const [FontFeature('tnum')]),
+                required: true,
                 onChanged: (_) => setState(() {}),
-                decoration: _inputDecor('09XXXXXXXXX'),
               ),
               if (_numberCtrl.text.isNotEmpty && !_numberValid)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('Must be 09XXXXXXXXX (11 digits).',
+                  child: Text('Enter 10 digits after +63, starting with 9.',
                       style: TextStyle(fontSize: 11, color: AppColors.danger)),
                 ),
               const SizedBox(height: 14),
               _label('Station Contact Number (optional)'),
               const SizedBox(height: 6),
-              TextField(
+              PhoneField(
                 controller: _stationContactCtrl,
-                keyboardType: TextInputType.phone,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(11),
-                ],
-                style: TextStyle(fontSize: 14, color: AppColors.text,
-                    fontFeatures: const [FontFeature('tnum')]),
                 onChanged: (_) => setState(() {}),
-                decoration: _inputDecor('09XXXXXXXXX or 02XXXXXXXX'),
               ),
               if (_stationContactCtrl.text.isNotEmpty && !_stationContactValid)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text('Enter a valid PH mobile (09XX…) or landline (02X…).',
+                  child: Text('Enter 10 digits after +63, starting with 9.',
                       style: TextStyle(fontSize: 11, color: AppColors.danger)),
                 ),
               Padding(
@@ -2081,6 +2068,14 @@ class _StoreHoursCardState extends State<_StoreHoursCard> {
     }).catchError((Object _) {});
   }
 
+  bool _validTime(String value) {
+    final match = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(value.trim());
+    if (match == null) return false;
+    final hour = int.parse(match.group(1)!);
+    final minute = int.parse(match.group(2)!);
+    return hour <= 23 && minute <= 59;
+  }
+
   @override
   void dispose() {
     _openCtrl.dispose();
@@ -2089,6 +2084,11 @@ class _StoreHoursCardState extends State<_StoreHoursCard> {
   }
 
   Future<void> _save() async {
+    if (!_validTime(_openCtrl.text) || !_validTime(_closeCtrl.text) ||
+        _openCtrl.text.trim() == _closeCtrl.text.trim()) {
+      setState(() => _msg = 'Use valid 24-hour times (HH:MM); open and close must differ.');
+      return;
+    }
     setState(() { _saving = true; _msg = null; });
     try {
       await FirebaseFirestore.instance.doc('settings/storeHours').set({
@@ -2128,10 +2128,20 @@ class _StoreHoursCardState extends State<_StoreHoursCard> {
       Wrap(spacing: 12, runSpacing: 12, children: [
         SizedBox(width: 180, child: TextField(
           controller: _openCtrl,
+          keyboardType: TextInputType.datetime,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9:]')),
+            LengthLimitingTextInputFormatter(5),
+          ],
           decoration: const InputDecoration(labelText: 'Open (HH:MM)'),
         )),
         SizedBox(width: 180, child: TextField(
           controller: _closeCtrl,
+          keyboardType: TextInputType.datetime,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9:]')),
+            LengthLimitingTextInputFormatter(5),
+          ],
           decoration: const InputDecoration(labelText: 'Close (HH:MM)'),
         )),
       ]),

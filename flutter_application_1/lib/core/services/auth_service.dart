@@ -142,6 +142,9 @@ class AuthService {
   }) async {
     final fullName = '$firstName $lastName'.trim();
     final normalizedPhone = normalizePHPhone(contact.trim());
+    if (contact.trim().isNotEmpty && normalizedPhone.isEmpty) {
+      throw Exception('Enter 10 digits after +63, starting with 9.');
+    }
 
     // Block _AuthGate from reacting to the auth state change fired by
     // createUserWithEmailAndPassword until all Firestore writes are done.
@@ -212,7 +215,7 @@ class AuthService {
           'name': fullName,
           'email': email.trim(),
           'role': 'customer',
-          'contact': contact.trim(),
+          'contact': normalizedPhone,
           'createdAt': FieldValue.serverTimestamp(),
         });
       } catch (e) {
@@ -240,7 +243,7 @@ class AuthService {
             'firstName': firstName.trim(),
             'lastName': lastName.trim(),
             'email': email.trim(),
-            'contact': contact.trim(),
+            'contact': normalizedPhone,
             'address': address.trim(),
             'type': 'New',
             'points': 0,

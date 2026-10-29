@@ -28,6 +28,8 @@ import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/utils/maps_link.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
@@ -3258,7 +3260,9 @@ class _NewOrderDialogState extends State<_NewOrderDialog> {
                   Text('$_quantity', style: TextStyle(fontSize: 18,
                       fontWeight: FontWeight.bold, color: AppColors.text)),
                   const SizedBox(width: 16),
-                  _qtyBtn(Icons.add, () => setState(() => _quantity++)),
+                  _qtyBtn(Icons.add, () {
+                    if (_quantity < 99) setState(() => _quantity++);
+                  }),
                   const Spacer(),
                   Text('₱${price.toStringAsFixed(0)} × $_quantity = ',
                       style: TextStyle(fontSize: 11, color: AppColors.muted)),
@@ -3461,6 +3465,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
   String? _error;
 
   final _nameCtrl   = TextEditingController();
+  final _contactCtrl = TextEditingController();
   final _tenderCtrl = TextEditingController();
   final _tenderFocus = FocusNode();
 
@@ -3498,6 +3503,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
     FirestoreService.pricingNotifier.removeListener(_onPricing);
     _inventorySub?.cancel();
     _nameCtrl.dispose();
+    _contactCtrl.dispose();
     _tenderCtrl.dispose();
     _tenderFocus.dispose();
     super.dispose();
@@ -3552,6 +3558,11 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
 
   Future<void> _completeSale(BuildContext context) async {
     if (_isEmpty) { setState(() => _error = 'Add at least one product.'); return; }
+    final phoneError = validatePHPhone(_contactCtrl.text);
+    if (phoneError != null) {
+      setState(() => _error = phoneError);
+      return;
+    }
     if (_paymentMethod == 'Cash') {
       if (_cashTendered <= 0) {
         setState(() => _error = 'Enter the cash amount tendered by the customer.');
@@ -3594,7 +3605,7 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
       final data = <String, dynamic>{
         'customerId':      '',
         'customerName':    name.isEmpty ? 'Walk-in Customer' : name,
-        'customerContact': '',
+        'customerContact': normalizePHPhone(_contactCtrl.text),
         'address':         'Walk-in — Counter',
         'type':            'Walk-in',
         'orderCategory':   orderCategory,
@@ -3706,30 +3717,34 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    child: TextField(
-                      controller: _nameCtrl,
-                      maxLength: 50,
-                      style: TextStyle(fontSize: 12, color: AppColors.text),
-                      decoration: InputDecoration(
-                        hintText: 'Customer name (optional)',
-                        hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-                        prefixIcon: Icon(Icons.person_outline,
-                            size: 15, color: AppColors.muted),
-                        filled: true, fillColor: AppColors.surface2, isDense: true,
-                        counterText: '',
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 10),
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(color: AppColors.border)),
-                        enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(color: AppColors.border)),
-                        focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(color: AppColors.accent2)),
+                    child: Column(children: [
+                      TextField(
+                        controller: _nameCtrl,
+                        maxLength: 50,
+                        style: TextStyle(fontSize: 12, color: AppColors.text),
+                        decoration: InputDecoration(
+                          hintText: 'Customer name (optional)',
+                          hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                          prefixIcon: Icon(Icons.person_outline,
+                              size: 15, color: AppColors.muted),
+                          filled: true, fillColor: AppColors.surface2, isDense: true,
+                          counterText: '',
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                          border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.border)),
+                          enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.border)),
+                          focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(8),
+                              borderSide: BorderSide(color: AppColors.accent2)),
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      PhoneField(controller: _contactCtrl, borderRadius: 8),
+                    ]),
                   ),
                 ]),
               ),
@@ -4036,30 +4051,34 @@ class _QuickSaleDialogState extends State<_QuickSaleDialog> {
         // Customer name field
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: TextField(
-            controller: _nameCtrl,
-            maxLength: 50,
-            style: TextStyle(fontSize: 12, color: AppColors.text),
-            decoration: InputDecoration(
-              hintText: 'Customer name (optional)',
-              counterText: '',
-              hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
-              prefixIcon: Icon(Icons.person_outline,
-                  size: 15, color: AppColors.muted),
-              filled: true, fillColor: AppColors.surface2, isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 10, vertical: 10),
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.border)),
-              enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.border)),
-              focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  borderSide: BorderSide(color: AppColors.accent2)),
+          child: Column(children: [
+            TextField(
+              controller: _nameCtrl,
+              maxLength: 50,
+              style: TextStyle(fontSize: 12, color: AppColors.text),
+              decoration: InputDecoration(
+                hintText: 'Customer name (optional)',
+                counterText: '',
+                hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+                prefixIcon: Icon(Icons.person_outline,
+                    size: 15, color: AppColors.muted),
+                filled: true, fillColor: AppColors.surface2, isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10, vertical: 10),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.border)),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.border)),
+                focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: AppColors.accent2)),
+              ),
             ),
-          ),
+            const SizedBox(height: 8),
+            PhoneField(controller: _contactCtrl, borderRadius: 8),
+          ]),
         ),
 
         Divider(color: AppColors.border, height: 1),

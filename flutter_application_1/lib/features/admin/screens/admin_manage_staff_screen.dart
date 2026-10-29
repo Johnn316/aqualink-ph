@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 
 // Same project, separate Auth instance — admin stays signed in on primary app
@@ -949,6 +950,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
     final lastName  = _lastNameCtrl.text.trim();
     final email     = _emailCtrl.text.trim();
     final pass      = _passCtrl.text;
+    final rawContact = _contactCtrl.text.trim();
 
     if (firstName.isEmpty || lastName.isEmpty ||
         email.isEmpty || pass.isEmpty) {
@@ -959,6 +961,11 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
     if (pass.length < 8) {
       setState(() =>
           _createError = 'Password must be at least 8 characters.');
+      return;
+    }
+    final phoneError = validatePHPhone(rawContact);
+    if (phoneError != null) {
+      setState(() => _createError = phoneError);
       return;
     }
 
@@ -976,7 +983,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
         'firstName': firstName,
         'lastName':  lastName,
         'email':     email,
-        'contact':   _contactCtrl.text.trim(),
+        'contact':   normalizePHPhone(rawContact),
         'role':      _newRole,
         'active':    true,
         'createdAt': FieldValue.serverTimestamp(),

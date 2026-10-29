@@ -9,11 +9,15 @@ import '../utils/ph_phone.dart';
 class PhoneField extends StatefulWidget {
   final TextEditingController controller;
   final double borderRadius;
+  final bool required;
+  final ValueChanged<String>? onChanged;
 
   const PhoneField({
     super.key,
     required this.controller,
     this.borderRadius = 8,
+    this.required = false,
+    this.onChanged,
   });
 
   @override
@@ -27,23 +31,25 @@ class _PhoneFieldState extends State<PhoneField> {
     final digits = value.replaceAll(RegExp(r'[^\d]'), '');
     if (digits.isEmpty) {
       if (_error != null) setState(() => _error = null);
+      widget.onChanged?.call(value);
       return;
     }
     // Show error only when a complete invalid number is entered
-    final invalid = digits.length == 10 && !digits.startsWith('9');
+    final invalid = digits.length == 10 && validatePHPhone(value) != null;
     if (invalid && _error == null) {
-      setState(() => _error = 'Enter a valid mobile number (e.g. 917 123 4567)');
+      setState(() => _error = validatePHPhone(value));
     } else if (!invalid && _error != null) {
       setState(() => _error = null);
     }
+    widget.onChanged?.call(value);
   }
 
   void _onFocusChange(bool hasFocus) {
     if (!hasFocus) {
-      final digits = widget.controller.text.replaceAll(RegExp(r'[^\d]'), '');
-      if (digits.isNotEmpty && !(digits.length == 10 && digits.startsWith('9'))) {
-        setState(() => _error = 'Enter a valid mobile number (e.g. 917 123 4567)');
-      }
+      setState(() => _error = validatePHPhone(
+            widget.controller.text,
+            required: widget.required,
+          ));
     }
   }
 
@@ -59,7 +65,7 @@ class _PhoneFieldState extends State<PhoneField> {
         onChanged: _onChange,
         style: TextStyle(fontSize: 13, color: AppColors.text),
         decoration: InputDecoration(
-          hintText: '917 123 4567',
+          hintText: '9XX XXX XXXX',
           hintStyle: TextStyle(fontSize: 12, color: AppColors.muted),
           errorText: _error,
           errorStyle: TextStyle(fontSize: 11, color: AppColors.danger),

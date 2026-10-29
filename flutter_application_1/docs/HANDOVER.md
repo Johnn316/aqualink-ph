@@ -84,11 +84,11 @@ All staff screens plus:
 
 | Suite | Count | Command |
 |-------|-------|---------|
-| `flutter test` | **192** | `flutter test` |
+| `flutter test` | **197** | `flutter test` |
 | `test:rules` | **398** | `cd functions && npm run test:rules` |
 | `test:refill` | **13** | `cd functions && npm run test:refill` |
 | `test:e2e` | **64** | `cd functions && npm run test:e2e` |
-| **Total** | **667** | |
+| **Total** | **672** | |
 
 ---
 
@@ -167,6 +167,12 @@ Only WMA/MAPE unit tests exist. Missing features:
 - "What this shows / how calculated / date range" caption on every chart
 - "Exclude test data" toggle
 - Label for logbook data gap
+
+### BUG 8 — FIXED: inconsistent phone and numeric inputs
+
+All editable mobile/contact fields now use the shared `PhoneField`: a fixed `+63` prefix, digits-only 10-digit suffix beginning with 9, inline validation, and normalized `+639XXXXXXXXX` storage. This covers registration, profile, customer add/edit, household join, staff creation, Logbook, Quick Sale, and GCash/station contact settings; order and SMS actions use the normalized customer record rather than a separate manual phone input.
+
+The numeric audit also added or confirmed bounds and formatters for Logbook quantity/amount, staff order quantities, Quick Sale quantities/tender, inventory counts/restock/damage/unit cost, expenses, pricing, store hours, daily capacity, credit limits, stamp costs, inactivity timeouts, SMS limits, GCash references and payment amounts.
 
 ---
 

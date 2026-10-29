@@ -15,6 +15,8 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/orders/screens/orders_screen.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
+import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 class LogbookScreen extends StatefulWidget {
   const LogbookScreen({super.key});
@@ -322,7 +324,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
   void _editOrder(OrderModel o) {
     _customerCtrl.text = o.customerName;
-    _contactCtrl.text  = o.customerContact;
+    _contactCtrl.text  = phPhoneSuffixFormatted(o.customerContact);
     _addressCtrl.text  = o.address;
     _qtyCtrl.text      = '${o.quantity}';
     _amtCtrl.text      = o.amount.toStringAsFixed(2);
@@ -372,13 +374,18 @@ class _LogbookScreenState extends State<LogbookScreen> {
       return;
     }
     final qty = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
-    if (qty <= 0) {
-      setState(() => _error = 'Enter a valid quantity (must be > 0).');
+    if (qty <= 0 || qty > 99) {
+      setState(() => _error = 'Enter a quantity from 1 to 99.');
       return;
     }
     final amount = double.tryParse(_amtCtrl.text.trim()) ?? 0;
-    if (amount <= 0) {
-      setState(() => _error = 'Enter a valid amount (must be > 0).');
+    if (amount <= 0 || amount > 100000) {
+      setState(() => _error = 'Enter an amount from ₱0.01 to ₱100,000.');
+      return;
+    }
+    final phoneError = validatePHPhone(_contactCtrl.text);
+    if (phoneError != null) {
+      setState(() => _error = phoneError);
       return;
     }
 
@@ -386,7 +393,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
     try {
       final data = {
         'customerName':    customerName,
-        'customerContact': _contactCtrl.text.trim(),
+        'customerContact': normalizePHPhone(_contactCtrl.text),
         'address':         _addressCtrl.text.trim(),
         'quantity':        qty,
         'amount':          amount,
@@ -743,8 +750,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
 
         _label('Contact Number'),
         const SizedBox(height: 4),
-        _textField(_contactCtrl, 'e.g. 09XX XXX XXXX',
-            keyboard: TextInputType.phone),
+        PhoneField(controller: _contactCtrl, borderRadius: 6),
         const SizedBox(height: 10),
 
         _label('Address'),
@@ -778,7 +784,7 @@ class _LogbookScreenState extends State<LogbookScreen> {
             const SizedBox(height: 4),
             _textField(_qtyCtrl, '0',
                 keyboard: TextInputType.number,
-                formatter: FilteringTextInputFormatter.digitsOnly),
+                formatter: FilteringTextInputFormatter.allow(RegExp(r'^\d{0,2}$'))),
           ])),
           const SizedBox(width: 10),
           Expanded(child: Column(

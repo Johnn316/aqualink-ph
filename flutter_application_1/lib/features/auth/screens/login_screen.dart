@@ -320,7 +320,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (_contactCtrl.text.isNotEmpty) {
-      final phoneErr = validatePHPhone(_contactCtrl.text.trim());
+      final phoneErr = validatePHPhone(_contactCtrl.text.trim(), required: true);
       if (phoneErr != null) {
         setState(() => _error = phoneErr);
         return;
@@ -544,7 +544,11 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: TextStyle(fontSize: 11, color: AppColors.text2,
                               fontWeight: FontWeight.w500)),
                       const SizedBox(height: 4),
-                      PhoneField(controller: _contactCtrl, borderRadius: 6),
+                      PhoneField(
+                        controller: _contactCtrl,
+                        borderRadius: 6,
+                        required: true,
+                      ),
                     ]),
                     const SizedBox(height: 10),
                   ],

@@ -585,7 +585,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
             if (isAdmin) ...[
               const SizedBox(height: 12),
               _numField(costCtrl, 'Unit cost per ${item.unit} (₱) — optional',
-                  (v) => unitCost = double.tryParse(v) ?? 0),
+                  (v) => unitCost = double.tryParse(v) ?? 0,
+                  decimal: true),
               const SizedBox(height: 4),
               Text('If filled, the total cost is auto-logged as a Supplies expense.',
                   style: TextStyle(fontSize: 10, color: AppColors.muted)),
@@ -603,7 +604,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent2, foregroundColor: Colors.white),
                 onPressed: () async {
-                  if (amount <= 0) return;
+                  if (amount <= 0 || amount > 500 ||
+                      unitCost < 0 || unitCost > 100000) {
+                    return;
+                  }
                   await FirestoreService.restockItem(item.id!, amount);
                   if (!context.mounted) return;
                   Navigator.pop(context);
@@ -695,7 +699,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.warn, foregroundColor: Colors.white),
                 onPressed: () async {
-                  if (amount <= 0) return;
+                  if (amount <= 0 || amount > 500 || amount > item.available) {
+                    return;
+                  }
                   await FirestoreService.reportDamaged(item.id!, amount);
                   if (context.mounted) {
                     Navigator.pop(context);
@@ -760,10 +766,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  static Widget _numField(TextEditingController ctrl, String label, Function(String) onChanged) =>
+  static Widget _numField(
+    TextEditingController ctrl,
+    String label,
+    Function(String) onChanged, {
+    bool decimal = false,
+  }) =>
       TextField(
         controller: ctrl,
-        keyboardType: TextInputType.number,
+        keyboardType: TextInputType.numberWithOptions(decimal: decimal),
+        inputFormatters: decimal
+            ? [FilteringTextInputFormatter.allow(
+                RegExp(r'^\d{0,6}(?:\.\d{0,2})?$'))]
+            : [FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(3)],
         style: TextStyle(color: AppColors.text, fontSize: 14),
         onChanged: onChanged,
         decoration: InputDecoration(

@@ -3,6 +3,7 @@ import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/branding_service.dart';
@@ -1107,6 +1108,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
   }
 
   Future<void> _save() async {
+    if (!_limitsValid) return;
     setState(() => _saving = true);
     try {
       final templates = {
@@ -1143,6 +1145,11 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
     }
   }
 
+  bool get _limitsValid =>
+      _maxPerOrder >= 1 && _maxPerOrder <= 100 &&
+      _maxPerNumberPerDay >= 1 && _maxPerNumberPerDay <= 10000 &&
+      _maxManualPerDay >= 1 && _maxManualPerDay <= 10000;
+
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
@@ -1162,7 +1169,7 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
             Align(
               alignment: Alignment.centerRight,
               child: ElevatedButton.icon(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || !_limitsValid ? null : _save,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.accent,
                   foregroundColor: Colors.white,
@@ -1478,12 +1485,16 @@ class _SmsSettingsTabState extends State<_SmsSettingsTab> {
         child: TextField(
           controller: TextEditingController(text: value.toString()),
           keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(5),
+          ],
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: AppColors.text),
           decoration: _inputDec(hint: ''),
           onChanged: (v) {
             final n = int.tryParse(v);
-            if (n != null && n > 0) onChanged(n);
+            if (n != null && n > 0 && n <= 10000) onChanged(n);
           },
         ),
       ),

@@ -3,7 +3,9 @@ import 'package:flutter/services.dart';
 /// Normalizes any Philippine mobile format to E.164 (+639XXXXXXXXX).
 /// Returns '' if empty or unrecognisable.
 String normalizePHPhone(String raw) {
+  raw = raw.trim();
   if (raw.isEmpty) return '';
+  if (!RegExp(r'^[+()\-\s\d]+$').hasMatch(raw)) return '';
   final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
   if (digits.isEmpty) return '';
   if (digits.length == 11 && digits.startsWith('0')) return '+63${digits.substring(1)}';
@@ -31,12 +33,13 @@ String formatPHPhone(String stored) {
 
 /// Validates the suffix held by a PhoneField controller (may include spaces).
 /// Returns null (valid) for empty input — the field is optional.
-String? validatePHPhone(String raw) {
-  if (raw.isEmpty) return null;
-  final digits = raw.replaceAll(RegExp(r'[^\d]'), '');
-  if (digits.isEmpty) return null;
-  if (digits.length == 10 && digits.startsWith('9')) return null;
-  return 'Enter a valid mobile number (e.g. 917 123 4567)';
+String? validatePHPhone(String raw, {bool required = false}) {
+  final value = raw.trim();
+  if (value.isEmpty) {
+    return required ? 'Mobile number is required.' : null;
+  }
+  if (normalizePHPhone(value).isNotEmpty) return null;
+  return 'Enter 10 digits after +63, starting with 9.';
 }
 
 /// Returns the 10-digit suffix pre-formatted with spaces ("917 123 4567").
