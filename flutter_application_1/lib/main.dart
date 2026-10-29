@@ -1,5 +1,6 @@
 ﻿import 'dart:js_interop';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'core/routing/url_sync.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -48,7 +49,7 @@ const _kShowBuildLogs = bool.fromEnvironment('SHOW_BUILD');
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  debugPrint('AquaLink build: $_kBuildTime');
+  if (kDebugMode) debugPrint('AquaLink build: $_kBuildTime');
   // Restore saved theme before the first frame so AppColors._current and
   // themeNotifier.value are both correct when _AuthGate / _splashScaffold build.
   themeNotifier.value = AppColors.loadSavedTheme();
