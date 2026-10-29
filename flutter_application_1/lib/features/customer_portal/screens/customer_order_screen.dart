@@ -1159,7 +1159,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Row(
+                  child: Flex(
+                    direction:
+                        productLayout == CustomerOrderProductLayout.stacked
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
                         Icons.block_outlined,
@@ -1198,12 +1203,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Flex(
-                    direction:
-                        productLayout == CustomerOrderProductLayout.stacked
-                        ? Axis.vertical
-                        : Axis.horizontal,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
                       Icon(Icons.info_outline, size: 16, color: AppColors.warn),
                       const SizedBox(width: 10),
