@@ -1159,12 +1159,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Flex(
-                    direction:
-                        productLayout == CustomerOrderProductLayout.stacked
-                        ? Axis.vertical
-                        : Axis.horizontal,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
                       Icon(
                         Icons.block_outlined,
@@ -1203,7 +1198,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     ),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Row(
+                  child: Flex(
+                    direction:
+                        productLayout == CustomerOrderProductLayout.stacked
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(Icons.info_outline, size: 16, color: AppColors.warn),
                       const SizedBox(width: 10),
@@ -1813,7 +1813,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                     border: Border.all(color: AppColors.border),
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Row(
+                  child: Flex(
+                    direction:
+                        productLayout == CustomerOrderProductLayout.stacked
+                        ? Axis.vertical
+                        : Axis.horizontal,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Container(
                         width: 72,
@@ -1889,10 +1894,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                           ),
                           child: Text(
                             _availableStock == 0
-                                ? 'Out of\nStock'
+                                ? 'Out of stock'
                                 : _lowStock
-                                ? '$_availableStock\nleft'
-                                : '$_availableStock\navail.',
+                                ? '$_availableStock left'
+                                : '$_availableStock available',
                             textAlign: TextAlign.center,
                             style: AppTextStyles.labelMd.copyWith(
                               color: _availableStock == 0

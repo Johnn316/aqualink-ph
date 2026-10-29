@@ -255,6 +255,29 @@ void main() {
       expect([t2.collected, t2.collectedGCash, t2.unpaid], [150, 150, 0]);
       expect(o.balanceDue, 0);
     });
+
+    test('customer debt summary shows total, confirmed paid and remaining', () {
+      final summary = DebtSummary.fromOrders([partial()]);
+      expect(summary.orderCount, 1);
+      expect(summary.orderTotal, 250);
+      expect(summary.confirmedPayments, 100);
+      expect(summary.remaining, 150);
+    });
+
+    test('confirmed final payment clears the customer debt summary', () {
+      final summary = DebtSummary.fromOrders([partial(second: true)]);
+      expect(summary.orderCount, 0);
+      expect(summary.orderTotal, 0);
+      expect(summary.confirmedPayments, 0);
+      expect(summary.remaining, 0);
+    });
+
+    test('merged household orders are not double-counted', () {
+      final householdDebt = partial();
+      final summary = DebtSummary.fromOrders([householdDebt, householdDebt]);
+      expect(summary.orderCount, 1);
+      expect(summary.remaining, 150);
+    });
   });
   group('GCash overpayment and refunds', () {
     OrderModel base({required String status, required String pay,

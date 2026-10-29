@@ -9,13 +9,17 @@ import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/analytics/busy_time_helper.dart';
+import 'package:flutter_application_1/core/orders/order_debt.dart';
+import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/household/widgets/household_banners.dart';
+import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final VoidCallback? onPlaceOrder;
   final VoidCallback? onTrackOrder;
   final VoidCallback? onRewards;
   final VoidCallback? onMessage;
+  final VoidCallback? onBalanceDetails;
 
   const CustomerHomeScreen({
     super.key,
@@ -23,6 +27,7 @@ class CustomerHomeScreen extends StatefulWidget {
     this.onTrackOrder,
     this.onRewards,
     this.onMessage,
+    this.onBalanceDetails,
   });
 
   @override
@@ -452,14 +457,20 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     return StreamBuilder<List<QueryDocumentSnapshot>>(
       stream: _ordersStream,
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
+        final financialState = CustomerFinancialState.resolve(
+          hasData: snapshot.hasData,
+          hasError: snapshot.hasError,
+        );
+        if (financialState == CustomerFinancialLoadState.error) {
           return _dashboardState(
             icon: Icons.cloud_off_outlined,
             title: 'Couldn’t load your orders',
             message: friendlyError(snapshot.error!),
           );
         }
-        if (!snapshot.hasData) return _dashboardLoading();
+        if (financialState == CustomerFinancialLoadState.loading) {
+          return _dashboardLoading();
+        }
         // Already merged, deduped and sorted newest first.
         final docs = snapshot.data!;
         const doneStatuses = [
@@ -492,6 +503,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             )
             .toList();
         final activeOrders = stats.activeOrders;
+        final debtSummary = DebtSummary.fromOrders(
+          docs.map(
+            (doc) => OrderModel.fromMap(
+              doc.id,
+              Map<String, dynamic>.from(doc.data() as Map),
+            ),
+          ),
+        );
         final activeDocOrNull = activeOrderDocs.firstOrNull;
         final hasActive = activeDocOrNull != null;
 
@@ -745,6 +764,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 20),
+
+                  _balanceSummaryCard(debtSummary),
                   const SizedBox(height: 20),
 
                   // ── Active order card ──────────────────────────────────
@@ -1111,6 +1133,155 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   // ── Widgets ───────────────────────────────────────────────────────────────
+
+  Widget _balanceSummaryCard(DebtSummary summary) {
+    if (summary.remaining <= 0.005) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppColors.accent2.withValues(alpha: 0.07),
+          border: Border.all(color: AppColors.accent2.withValues(alpha: 0.22)),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.check_circle_outline,
+              size: 18,
+              color: AppColors.accent2,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                'No outstanding balance',
+                style: AppTextStyles.bodySmall.copyWith(
+                  color: AppColors.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.warn.withValues(alpha: 0.07),
+        border: Border.all(color: AppColors.warn.withValues(alpha: 0.32)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: AppColors.warn.withValues(alpha: 0.14),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.account_balance_wallet_outlined,
+                  size: 19,
+                  color: AppColors.warn,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Outstanding balance',
+                      style: AppTextStyles.bodySmall.copyWith(
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      pesoFmt(summary.remaining),
+                      style: TextStyle(
+                        color: AppColors.warn,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              TextButton(
+                onPressed: widget.onBalanceDetails,
+                child: const Text('View details'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final items = [
+                _balanceMetric('Order total', summary.orderTotal),
+                _balanceMetric('Confirmed paid', summary.confirmedPayments),
+                _balanceMetric('Remaining', summary.remaining),
+              ];
+              if (constraints.maxWidth < 390) {
+                return Column(
+                  children: [
+                    for (var i = 0; i < items.length; i++) ...[
+                      items[i],
+                      if (i < items.length - 1) const SizedBox(height: 6),
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  for (var i = 0; i < items.length; i++) ...[
+                    Expanded(child: items[i]),
+                    if (i < items.length - 1) const SizedBox(width: 8),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '${summary.orderCount} handed-over unpaid '
+            'order${summary.orderCount == 1 ? '' : 's'}'
+            '${_householdId.isNotEmpty ? ' across your household' : ''}',
+            style: AppTextStyles.labelMd.copyWith(color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _balanceMetric(String label, double amount) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    decoration: BoxDecoration(
+      color: AppColors.surface.withValues(alpha: 0.72),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Flexible(child: Text(label, style: AppTextStyles.labelMd)),
+        const SizedBox(width: 6),
+        Text(
+          pesoFmt(amount),
+          style: AppTextStyles.labelMd.copyWith(
+            color: AppColors.text,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _statCard(
     String label,

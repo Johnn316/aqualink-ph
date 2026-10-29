@@ -112,6 +112,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
         onTrackOrder: () => _navigateTo(4),
         onRewards: () => _navigateTo(5),
         onMessage: () => _navigateTo(6),
+        onBalanceDetails: () => _navigateTo(3),
       ),
       CustomerOrderScreen(
         onTrackOrder: () => _navigateTo(4),

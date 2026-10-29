@@ -61,6 +61,21 @@ class CustomerDashboardStats {
   }
 }
 
+enum CustomerFinancialLoadState { loading, error, ready }
+
+class CustomerFinancialState {
+  const CustomerFinancialState._();
+
+  static CustomerFinancialLoadState resolve({
+    required bool hasData,
+    required bool hasError,
+  }) {
+    if (hasError) return CustomerFinancialLoadState.error;
+    if (!hasData) return CustomerFinancialLoadState.loading;
+    return CustomerFinancialLoadState.ready;
+  }
+}
+
 enum CustomerOrderProductLayout { stacked, sideBySide }
 
 enum CustomerGallonPaginationLayout { stacked, inline }

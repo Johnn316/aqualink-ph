@@ -75,6 +75,21 @@ void main() {
   });
 
   group('dashboard loading and real zero values', () {
+    test('financial data distinguishes loading, error and ready states', () {
+      expect(
+        CustomerFinancialState.resolve(hasData: false, hasError: false),
+        CustomerFinancialLoadState.loading,
+      );
+      expect(
+        CustomerFinancialState.resolve(hasData: false, hasError: true),
+        CustomerFinancialLoadState.error,
+      );
+      expect(
+        CustomerFinancialState.resolve(hasData: true, hasError: false),
+        CustomerFinancialLoadState.ready,
+      );
+    });
+
     test('unresolved orders never become placeholder zeroes', () {
       expect(
         CustomerDashboardStats.resolve(
@@ -209,11 +224,14 @@ void main() {
       );
     });
 
-    test('390px stacks and 1366px uses the stable wide product layout', () {
-      expect(
-        CustomerOrderReadiness.productLayoutForViewport(390),
-        CustomerOrderProductLayout.stacked,
-      );
+    test('mobile widths stack and 1366px keeps the wide product layout', () {
+      for (final width in [320.0, 375.0, 390.0, 430.0]) {
+        expect(
+          CustomerOrderReadiness.productLayoutForViewport(width),
+          CustomerOrderProductLayout.stacked,
+          reason: '$width px should use the constrained product layout',
+        );
+      }
       expect(
         CustomerOrderReadiness.productLayoutForViewport(1366),
         CustomerOrderProductLayout.sideBySide,
