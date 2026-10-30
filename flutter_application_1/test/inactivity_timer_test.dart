@@ -1,7 +1,29 @@
 import 'package:flutter_application_1/core/session/inactivity_timer.dart';
+import 'package:flutter_application_1/core/session/session_validity.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  group('session renewal validity', () {
+    test('requires the same authenticated user and an active device session', () {
+      expect(sessionCanBeRenewed(
+        expectedUid: 'user-1', authenticatedUid: 'user-1',
+        activeSessionId: 'session-1',
+      ), isTrue);
+      expect(sessionCanBeRenewed(
+        expectedUid: 'user-1', authenticatedUid: null,
+        activeSessionId: 'session-1',
+      ), isFalse);
+      expect(sessionCanBeRenewed(
+        expectedUid: 'user-1', authenticatedUid: 'user-2',
+        activeSessionId: 'session-1',
+      ), isFalse);
+      expect(sessionCanBeRenewed(
+        expectedUid: 'user-1', authenticatedUid: 'user-1',
+        activeSessionId: null,
+      ), isFalse);
+    });
+  });
+
   late DateTime now;
   late List<String> events;
   InactivityTimer make({Duration timeout = const Duration(minutes: 15)}) => InactivityTimer(

@@ -3,6 +3,11 @@
 class UrlSyncPaths {
   UrlSyncPaths._();
 
+  /// Avoids duplicate browser history entries when the active destination is
+  /// tapped again. Back/Forward remains normal browser navigation.
+  static bool shouldPush(String currentPath, String targetPath) =>
+      currentPath != targetPath;
+
   // ── Staff path ↔ nav-item id ───────────────────────────────────────────
 
   static const Map<String, String> _staffUrlToId = {

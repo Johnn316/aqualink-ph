@@ -63,7 +63,11 @@ class UrlSync {
   }
 
   // Push a new history entry (user can Back to the previous screen).
-  static void push(String path) => _jsPush(null, ''.toJS, path.toJS);
+  static void push(String path) {
+    if (UrlSyncPaths.shouldPush(currentPath, path)) {
+      _jsPush(null, ''.toJS, path.toJS);
+    }
+  }
 
   // Replace the current history entry (no new Back step).
   static void replace(String path) => _jsReplace(null, ''.toJS, path.toJS);

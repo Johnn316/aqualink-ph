@@ -5,6 +5,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_application_1/core/routing/url_sync_paths.dart';
 
 void main() {
+  group('browser history', () {
+    test('pushes real navigation but suppresses duplicate destinations', () {
+      expect(UrlSyncPaths.shouldPush('/home', '/order'), isTrue);
+      expect(UrlSyncPaths.shouldPush('/home', '/home'), isFalse);
+      expect(
+        UrlSyncPaths.shouldPush(
+          '/admin/settings/faq',
+          '/admin/settings/quality',
+        ),
+        isTrue,
+      );
+    });
+  });
+
   // ── staffIdFromPath ─────────────────────────────────────────────────────
 
   group('staffIdFromPath (staff portal)', () {

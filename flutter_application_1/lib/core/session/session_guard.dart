@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/session/inactivity_timer.dart';
+import 'package:flutter_application_1/core/session/session_validity.dart';
 
 /// Defaults; an admin can change them in Settings (config/security).
 const kCustomerIdleMinutes = 30;
@@ -28,6 +30,7 @@ class SessionGuard extends StatefulWidget {
 class _SessionGuardState extends State<SessionGuard> {
   late final InactivityTimer _timer;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _cfgSub;
+  StreamSubscription<User?>? _authSub;
   final _warnSeconds = ValueNotifier<int>(60);
   Timer? _countdown;
   bool _dialogOpen = false;
@@ -60,6 +63,12 @@ class _SessionGuardState extends State<SessionGuard> {
       (s) => _timer.timeout = _idleFor(s.data()),
       onError: (Object _) {},
     );
+    _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user?.uid != widget.uid) {
+        _timer.stop();
+        unawaited(_dismissWarning());
+      }
+    });
     HardwareKeyboard.instance.addHandler(_onKey);
   }
 
@@ -97,11 +106,28 @@ class _SessionGuardState extends State<SessionGuard> {
         ),
         actions: [
           TextButton(
-            onPressed: () => _signOut(null),
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              _dialogOpen = false;
+              _countdown?.cancel();
+              await _signOut(null);
+            },
             child: const Text('Sign out'),
           ),
           ElevatedButton(
             onPressed: () {
+              final user = FirebaseAuth.instance.currentUser;
+              if (!sessionCanBeRenewed(
+                expectedUid: widget.uid,
+                authenticatedUid: user?.uid,
+                activeSessionId: SessionService.currentId,
+              )) {
+                Navigator.of(ctx).pop();
+                _dialogOpen = false;
+                _countdown?.cancel();
+                unawaited(_signOut('Session expired. Sign in again.'));
+                return;
+              }
               _dialogOpen = false;
               _timer.activity();
               SessionService.touch();
@@ -118,13 +144,23 @@ class _SessionGuardState extends State<SessionGuard> {
   }
 
   void _closeWarning() {
-    if (_dialogOpen && mounted) Navigator.of(context, rootNavigator: true).maybePop();
+    unawaited(_dismissWarning());
+  }
+
+  Future<void> _dismissWarning() async {
+    if (!_dialogOpen) return;
+    _dialogOpen = false;
+    _countdown?.cancel();
+    if (mounted) {
+      await Navigator.of(context, rootNavigator: true).maybePop();
+    }
   }
 
   Future<void> _signOut(String? message) async {
     if (_signingOut) return;
     _signingOut = true;
     _timer.stop();
+    await _dismissWarning();
     if (message != null) AuthService.setPendingMessage(message);
     await AuthService.signOut(forgetSession: message != SessionService.staleMessage);
   }
@@ -134,6 +170,7 @@ class _SessionGuardState extends State<SessionGuard> {
     _timer.stop();
     _countdown?.cancel();
     _cfgSub?.cancel();
+    _authSub?.cancel();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (SessionService.onStale != null) SessionService.onStale = null;
     _warnSeconds.dispose();
