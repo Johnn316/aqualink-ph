@@ -27,6 +27,7 @@ import 'package:flutter_application_1/features/messaging/screens/staff_conversat
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/app_logo.dart';
+import 'package:flutter_application_1/core/widgets/staff_header_theme_button.dart';
 
 class MainLayout extends StatefulWidget {
   final String role;
@@ -649,6 +650,12 @@ class _MainLayoutState extends State<MainLayout> {
               ),
             ),
           ),
+          StaffHeaderThemeButton(
+            mode: themeNotifier.value,
+            onPressed: _toggleTheme,
+            color: AppColors.muted,
+          ),
+          const SizedBox(width: 4),
           PopupMenuButton<String>(
             offset: const Offset(0, 36),
             color: AppColors.surface,
