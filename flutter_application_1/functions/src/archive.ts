@@ -242,7 +242,7 @@ export async function emptyArchiveCore(db: Firestore, actor: Actor, confirm: str
  * The scheduled job runs dry unless config/archive.autoPurge == true.
  */
 export async function purgeArchiveCore(db: Firestore, opts: { dryRun: boolean; now?: Date;
-    actor?: Actor }) {
+    actor?: Actor; recordDryRun?: boolean }) {
   const now = opts.now ?? new Date();
   const cutoff = Timestamp.fromMillis(now.getTime() - PURGE_AFTER_DAYS * 86_400_000);
   const snap = await db.collection('archive').where('archivedAt', '<', cutoff).get();
@@ -250,15 +250,17 @@ export async function purgeArchiveCore(db: Firestore, opts: { dryRun: boolean; n
   if (!opts.dryRun) {
     for (const d of snap.docs) await purgeOne(db, d.ref, d.data());
   }
-  const actor = opts.actor ?? { uid: 'system', name: 'Auto-purge', role: 'system' };
-  await db.doc('config/archive').set({
-    lastPurgeRun: { at: FieldValue.serverTimestamp(), dryRun: opts.dryRun, count: items.length },
-  }, { merge: true });
-  if (items.length > 0 || !opts.dryRun) {
-    await writeAudit(db, actor, opts.dryRun ? 'purge_dry_run' : 'purge',
-      { type: 'archive', id: 'older-than-30-days' },
-      `${opts.dryRun ? 'Dry run: would delete' : 'Deleted'} ${items.length} item${items.length === 1 ? '' : 's'} archived over ${PURGE_AFTER_DAYS} days ago`,
-      { items: items.slice(0, 50) });
+  if (!opts.dryRun || opts.recordDryRun === true) {
+    const actor = opts.actor ?? { uid: 'system', name: 'Auto-purge', role: 'system' };
+    await db.doc('config/archive').set({
+      lastPurgeRun: { at: FieldValue.serverTimestamp(), dryRun: opts.dryRun, count: items.length },
+    }, { merge: true });
+    if (items.length > 0 || !opts.dryRun) {
+      await writeAudit(db, actor, opts.dryRun ? 'purge_dry_run' : 'purge',
+        { type: 'archive', id: 'older-than-30-days' },
+        `${opts.dryRun ? 'Dry run: would delete' : 'Deleted'} ${items.length} item${items.length === 1 ? '' : 's'} archived over ${PURGE_AFTER_DAYS} days ago`,
+        { items: items.slice(0, 50) });
+    }
   }
   logger.info('purgeArchive', { dryRun: opts.dryRun, count: items.length });
   return { dryRun: opts.dryRun, count: items.length, items: items.slice(0, 100) };

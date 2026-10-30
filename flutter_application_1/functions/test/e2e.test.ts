@@ -985,14 +985,23 @@ describe('m) Archive (recycle bin) + audit log', function () {
     assert.strictEqual((await data('customers/e2e-x'))['fullName'], 'Xena Archive');
   });
   it('purge: dry run lists items archived > 30 days and keeps them; real run deletes them', async () => {
+    await admin.doc('expenses/m-e1').set({ amount: 50, category: 'Supplies' });
     await adminC.call('archiveItem', { type: 'expense', id: 'm-e1', reason: 'typo' });
     await admin.doc('archive/expenses__m-e1').update({
       archivedAt: ATs.fromMillis(Date.now() - 31 * 86_400_000) });
     await admin.doc('expenses/m-e2').set({ amount: 70, category: 'Fuel' });
     await adminC.call('archiveItem', { type: 'expense', id: 'm-e2' }); // recent: kept
+    const configBefore = await data('config/archive');
+    const dryAuditBefore = await admin.collection('auditLog')
+      .where('action', '==', 'purge_dry_run').get();
     const dry = await adminC.call<{ count: number; dryRun: boolean }>('purgeArchiveNow', { dryRun: true });
     assert.deepStrictEqual([dry.dryRun, dry.count], [true, 1]);
     assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, true);
+    assert.deepStrictEqual(await data('config/archive'), configBefore,
+      'manual preview must not change archive config');
+    const dryAudit = await admin.collection('auditLog').where('action', '==', 'purge_dry_run').get();
+    assert.strictEqual(dryAudit.size, dryAuditBefore.size,
+      'manual preview must not write audit records');
     await adminC.prepareSensitiveAction();
     assert.strictEqual(
       await errorCode(adminC.call('purgeArchiveNow', { dryRun: false })),
@@ -1005,7 +1014,7 @@ describe('m) Archive (recycle bin) + audit log', function () {
     assert.strictEqual((await admin.doc('archive/expenses__m-e2').get()).exists, true);
     const cfg = await data('config/archive');
     assert.strictEqual(cfg['lastPurgeRun']['dryRun'], false);
-    const audit = await admin.collection('auditLog').where('action', '==', 'purge_dry_run').get();
+    const audit = await admin.collection('auditLog').where('action', '==', 'purge').get();
     assert.ok(audit.size >= 1);
   });
   it('delete permanently removes the item and its subcollections; empty archive needs the typed phrase', async () => {

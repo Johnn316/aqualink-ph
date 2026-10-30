@@ -4,4 +4,8 @@ bool sessionCanBeRenewed({
   required String expectedUid,
   required String? authenticatedUid,
   required String? activeSessionId,
-}) => authenticatedUid == expectedUid && activeSessionId != null;
+  required String? serverActiveSessionId,
+}) =>
+    authenticatedUid == expectedUid &&
+    activeSessionId != null &&
+    serverActiveSessionId == activeSessionId;

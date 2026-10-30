@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/session/inactivity_timer.dart';
+import 'package:flutter_application_1/core/session/inactivity_warning_dialog.dart';
 import 'package:flutter_application_1/core/session/session_validity.dart';
 
 /// Defaults; an admin can change them in Settings (config/security).
@@ -18,7 +19,12 @@ const kStaffIdleMinutes = 15;
 /// wins), watches for activity and signs out after inactivity, with a
 /// "Stay signed in?" warning 60 seconds before.
 class SessionGuard extends StatefulWidget {
-  const SessionGuard({super.key, required this.uid, required this.role, required this.child});
+  const SessionGuard({
+    super.key,
+    required this.uid,
+    required this.role,
+    required this.child,
+  });
   final String uid;
   final String role;
   final Widget child;
@@ -35,6 +41,7 @@ class _SessionGuardState extends State<SessionGuard> {
   Timer? _countdown;
   bool _dialogOpen = false;
   bool _signingOut = false;
+  bool _renewing = false;
 
   bool get _isCustomer => widget.role == 'customer';
 
@@ -57,12 +64,16 @@ class _SessionGuardState extends State<SessionGuard> {
       onWarn: _warn,
       onWarnCancelled: _closeWarning,
       onTimeout: () => _signOut(
-          'You were signed out after ${_timer.timeout.inMinutes} minutes of inactivity.'),
+        'You were signed out after ${_timer.timeout.inMinutes} minutes of inactivity.',
+      ),
     )..start();
-    _cfgSub = FirebaseFirestore.instance.doc('config/security').snapshots().listen(
-      (s) => _timer.timeout = _idleFor(s.data()),
-      onError: (Object _) {},
-    );
+    _cfgSub = FirebaseFirestore.instance
+        .doc('config/security')
+        .snapshots()
+        .listen(
+          (s) => _timer.timeout = _idleFor(s.data()),
+          onError: (Object _) {},
+        );
     _authSub = FirebaseAuth.instance.authStateChanges().listen((user) {
       if (user?.uid != widget.uid) {
         _timer.stop();
@@ -94,53 +105,50 @@ class _SessionGuardState extends State<SessionGuard> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (_) => InactivityWarningDialog(
+        seconds: _warnSeconds,
         backgroundColor: AppColors.surface,
-        title: const Text('Stay signed in?',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        content: ValueListenableBuilder<int>(
-          valueListenable: _warnSeconds,
-          builder: (_, s, _) => Text(
-            'You have been inactive for a while. You will be signed out in $s seconds.',
-            style: TextStyle(fontSize: 13, color: AppColors.text2)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              _dialogOpen = false;
-              _countdown?.cancel();
-              await _signOut(null);
-            },
-            child: const Text('Sign out'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final user = FirebaseAuth.instance.currentUser;
-              if (!sessionCanBeRenewed(
-                expectedUid: widget.uid,
-                authenticatedUid: user?.uid,
-                activeSessionId: SessionService.currentId,
-              )) {
-                Navigator.of(ctx).pop();
-                _dialogOpen = false;
-                _countdown?.cancel();
-                unawaited(_signOut('Session expired. Sign in again.'));
-                return;
-              }
-              _dialogOpen = false;
-              _timer.activity();
-              SessionService.touch();
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Stay signed in'),
-          ),
-        ],
+        secondaryTextColor: AppColors.text2,
+        onSignOut: () => _signOut(null),
+        onStaySignedIn: _staySignedIn,
       ),
     ).whenComplete(() {
       _countdown?.cancel();
       _dialogOpen = false;
     });
+  }
+
+  Future<void> _staySignedIn() async {
+    if (_renewing || _signingOut || !_dialogOpen) return;
+    _renewing = true;
+    try {
+      final localSessionId = SessionService.currentId;
+      final user = FirebaseAuth.instance.currentUser;
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.uid)
+          .get(const GetOptions(source: Source.server));
+      final serverSessionId = snap.data()?['activeSessionId'] as String?;
+      if (!sessionCanBeRenewed(
+            expectedUid: widget.uid,
+            authenticatedUid: user?.uid,
+            activeSessionId: localSessionId,
+            serverActiveSessionId: serverSessionId,
+          ) ||
+          FirebaseAuth.instance.currentUser?.uid != widget.uid ||
+          SessionService.currentId != localSessionId) {
+        await _signOut('Session expired. Sign in again.');
+        return;
+      }
+      if (!mounted || !_dialogOpen || _signingOut) return;
+      _timer.activity();
+      SessionService.touch();
+    } catch (e) {
+      debugPrint('[session] renewal validation failed: $e');
+      await _signOut('Session expired. Sign in again.');
+    } finally {
+      _renewing = false;
+    }
   }
 
   void _closeWarning() {
@@ -162,7 +170,9 @@ class _SessionGuardState extends State<SessionGuard> {
     _timer.stop();
     await _dismissWarning();
     if (message != null) AuthService.setPendingMessage(message);
-    await AuthService.signOut(forgetSession: message != SessionService.staleMessage);
+    await AuthService.signOut(
+      forgetSession: message != SessionService.staleMessage,
+    );
   }
 
   @override
@@ -179,10 +189,10 @@ class _SessionGuardState extends State<SessionGuard> {
 
   @override
   Widget build(BuildContext context) => Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (_) => _activity(),
-        onPointerSignal: (_) => _activity(),
-        onPointerHover: (_) => _activity(),
-        child: widget.child,
-      );
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (_) => _activity(),
+    onPointerSignal: (_) => _activity(),
+    onPointerHover: (_) => _activity(),
+    child: widget.child,
+  );
 }

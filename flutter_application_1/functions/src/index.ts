@@ -2119,7 +2119,10 @@ export const purgeArchive = onSchedule(
   async () => {
     const db = getFirestore();
     const cfg = (await db.doc('config/archive').get()).data() ?? {};
-    await purgeArchiveCore(db, { dryRun: cfg['autoPurge'] !== true });
+    await purgeArchiveCore(db, {
+      dryRun: cfg['autoPurge'] !== true,
+      recordDryRun: true,
+    });
   },
 );
 
