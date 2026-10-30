@@ -241,10 +241,19 @@ class _CustomerTrackScreenState extends State<CustomerTrackScreen> {
   }
 
   Future<void> _doConfirm(String id) async {
+    // Close the pre-rebuild window in which two rapid tap callbacks can run.
+    if (_confirmingIds.contains(id)) return;
     setState(() => _confirmingIds.add(id));
     final messenger = ScaffoldMessenger.of(context);
     try {
       await FirestoreService.confirmOrderReceived(id);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(
+          content: const Text('Order received. It is now in History.'),
+          backgroundColor: AppColors.accent2,
+          behavior: SnackBarBehavior.floating,
+        ));
+      }
     } catch (e) {
       if (mounted) {
         messenger.showSnackBar(SnackBar(

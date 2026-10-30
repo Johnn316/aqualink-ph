@@ -555,14 +555,43 @@ class FirestoreService {
   }
 
   /// Called by the customer to confirm they received their order.
-  /// Sets [customerConfirmedAt] which removes the order from the Track
-  /// "awaiting confirmation" view.
-  static Future<void> confirmOrderReceived(String orderId) =>
-      orders.doc(orderId).update({
+  ///
+  /// The transaction makes rapid duplicate taps and an auto-confirm race
+  /// idempotent. Session freshness is checked even when another request has
+  /// already confirmed the order, so a revoked browser never reports success.
+  static Future<void> confirmOrderReceived(String orderId) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw Exception('Please sign in again to continue.');
+
+    final orderRef = orders.doc(orderId);
+    final userRef = _db.collection('users').doc(user.uid);
+    await _db.runTransaction((tx) async {
+      final userData = (await tx.get(userRef)).data() ?? {};
+      final activeSessionId = userData['activeSessionId'] as String?;
+      if (activeSessionId != null &&
+          activeSessionId != SessionService.currentId) {
+        throw Exception(SessionService.staleMessage);
+      }
+
+      final data = (await tx.get(orderRef)).data()
+          as Map<String, dynamic>? ?? {};
+      if ((data['customerId'] as String? ?? '') != user.uid) {
+        throw Exception('You can only confirm your own order.');
+      }
+      if (data['customerConfirmedAt'] != null) return;
+
+      final status = data['status'] as String? ?? '';
+      if (status != 'Delivered' && status != 'Picked Up') {
+        throw Exception('This order is not ready to confirm. Please refresh.');
+      }
+
+      tx.update(orderRef, {
         'sessionId': ?SessionService.currentId,
         'customerConfirmedAt': FieldValue.serverTimestamp(),
         'updatedAt':           FieldValue.serverTimestamp(),
       });
+    });
+  }
 
   static Future<void> updateOrderPayment(
       String id, String paymentStatus, {

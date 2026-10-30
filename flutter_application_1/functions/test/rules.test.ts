@@ -20,7 +20,7 @@ import { describe, it, before, after, afterEach, beforeEach } from 'mocha';
 import { doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
          collection, addDoc, query, where,
          serverTimestamp, Timestamp, writeBatch, arrayUnion,
-         runTransaction, deleteField } from 'firebase/firestore';
+         runTransaction, deleteField, onSnapshot } from 'firebase/firestore';
 
 // ── Test environment ──────────────────────────────────────────────────────────
 
@@ -1262,6 +1262,109 @@ describe('orders/{orderId}', () => {
         status:              'Completed',
       }),
     );
+  });
+
+  it('race: concurrent trigger metadata does not prevent a valid confirmation', async () => {
+    await seedOrder('ord-confirm-race', {
+      customerId: UID.cust, status: 'Delivered', updatedAt: new Date(),
+    });
+    const customerWrite = updateDoc(
+      doc(asCust().firestore(), 'orders', 'ord-confirm-race'),
+      { customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp() },
+    );
+    const triggerWrite = env.withSecurityRulesDisabled(async (ctx) =>
+      updateDoc(doc(ctx.firestore(), 'orders', 'ord-confirm-race'), {
+        triggerObservedAt: serverTimestamp(),
+      }));
+    await Promise.all([customerWrite, triggerWrite]);
+    const snap = await getDoc(doc(asCust().firestore(), 'orders', 'ord-confirm-race'));
+    if (snap.data()?.['customerConfirmedAt'] == null ||
+        snap.data()?.['triggerObservedAt'] == null) {
+      throw new Error('Concurrent writes were not both preserved.');
+    }
+  });
+
+  it('race: duplicate direct confirmations commit once and retain the success', async () => {
+    await seedOrder('ord-confirm-double', {
+      customerId: UID.cust, status: 'Delivered',
+    });
+    const ref = doc(asCust().firestore(), 'orders', 'ord-confirm-double');
+    const confirm = () => updateDoc(ref, {
+      customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    });
+    const results = await Promise.allSettled([confirm(), confirm()]);
+    const fulfilled = results.filter((result) => result.status === 'fulfilled');
+    const rejected = results.filter((result) => result.status === 'rejected');
+    if (fulfilled.length !== 1 || rejected.length !== 1) {
+      throw new Error(`Expected one commit and one rules rejection; got ${fulfilled.length}/${rejected.length}.`);
+    }
+    const snap = await getDoc(ref);
+    if (snap.data()?.['customerConfirmedAt'] == null) {
+      throw new Error('The successful primary confirmation was lost.');
+    }
+  });
+
+  it('race: a failed follow-up write does not roll back primary confirmation', async () => {
+    await seedOrder('ord-confirm-follow-up', {
+      customerId: UID.cust, status: 'Delivered',
+    });
+    const ref = doc(asCust().firestore(), 'orders', 'ord-confirm-follow-up');
+    await assertSucceeds(updateDoc(ref, {
+      customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await assertFails(updateDoc(ref, {
+      customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    const snap = await getDoc(ref);
+    if (snap.data()?.['customerConfirmedAt'] == null) {
+      throw new Error('Primary confirmation did not remain committed.');
+    }
+  });
+
+  it('deny: stale customer session cannot confirm receipt', async () => {
+    await seedOrder('ord-confirm-stale', {
+      customerId: UID.cust, status: 'Delivered',
+    });
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'users', UID.cust), {
+        activeSessionId: 'current-session',
+      });
+    });
+    await assertFails(updateDoc(
+      doc(asCust().firestore(), 'orders', 'ord-confirm-stale'),
+      {
+        sessionId: 'stale-session',
+        customerConfirmedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+    ));
+  });
+
+  it('realtime: listener observes confirmation while the order remains readable for History', async () => {
+    await seedOrder('ord-confirm-listener', {
+      customerId: UID.cust, status: 'Delivered',
+    });
+    const db = asCust().firestore();
+    const ref = doc(db, 'orders', 'ord-confirm-listener');
+    let unsubscribe = () => {};
+    const observed = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Listener did not observe confirmation.')), 3000);
+      unsubscribe = onSnapshot(ref, (snap) => {
+        if (snap.data()?.['customerConfirmedAt'] != null) {
+          clearTimeout(timer);
+          resolve();
+        }
+      }, reject);
+    });
+    await assertSucceeds(updateDoc(ref, {
+      customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    }));
+    await observed;
+    unsubscribe();
+    const historySnap = await getDoc(ref);
+    if (historySnap.data()?.['status'] !== 'Delivered') {
+      throw new Error('Confirmed delivered order was not available to History.');
+    }
   });
 });
 
