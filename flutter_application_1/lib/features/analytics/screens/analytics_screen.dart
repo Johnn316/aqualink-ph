@@ -16,6 +16,7 @@ import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
+import 'package:flutter_application_1/core/widgets/responsive_date_range_picker.dart';
 
 class AnalyticsScreen extends StatefulWidget {
   const AnalyticsScreen({super.key});
@@ -36,6 +37,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   int  _dayOrderPage = 0;
   int  _feedbackPage = 0;
   bool _excludeTestData = true;
+  DateTimeRange? _customRange;
   // Opens on current period — no auto-jump to historical data.
   DateTime? _earliestMonth;
 
@@ -90,7 +92,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (snap.docs.isEmpty) return;
       if (!mounted) return;
       final data = snap.docs.first.data() as Map<String, dynamic>;
-      final ts = data['createdAt'] as Timestamp;
+      final ts = data['createdAt'];
+      if (ts is! Timestamp) return;
       final d  = ts.toDate();
       setState(() => _earliestMonth = DateTime(d.year, d.month));
     } catch (_) {}
@@ -257,6 +260,20 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     if (picked != null && mounted) setState(() { _viewDay = picked; _dayOrderPage = 0; });
   }
 
+  Future<void> _showCustomRangePicker(BuildContext ctx) async {
+    final now = _todayOnly();
+    final picked = await showResponsiveDateRangePicker(
+      context: ctx,
+      firstDate: DateTime(2020),
+      lastDate: now,
+      initialDateRange: _customRange ?? DateTimeRange(
+        start: now.subtract(const Duration(days: 6)), end: now),
+      helpText: 'Select analytics date range',
+    );
+    if (picked == null || !mounted) return;
+    setState(() { _customRange = picked; _selectedPeriod = 'custom'; });
+  }
+
   String _fmtViewDay() {
     const months = ['Jan','Feb','Mar','Apr','May','Jun',
                     'Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -360,6 +377,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         'day'  => LedgerCalc.dayRange(_viewDay),
         'week' => LedgerCalc.weekRange(_viewWeekStart),
         'year' => LedgerCalc.yearRange(_viewYear),
+        'custom' => (_customRange!.start, DateTime(
+            _customRange!.end.year, _customRange!.end.month,
+            _customRange!.end.day + 1)),
         _      => LedgerCalc.monthRange(_viewMonth),
       };
 
@@ -368,6 +388,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         'week' => LedgerCalc.weekRange(
             _viewWeekStart.subtract(const Duration(days: 7))),
         'year' => LedgerCalc.yearRange(_viewYear - 1),
+        'custom' => () {
+          final (start, end) = _periodRange();
+          final duration = end.difference(start);
+          return (start.subtract(duration), start);
+        }(),
         _ => LedgerCalc.monthRange(
             DateTime(_viewMonth.year, _viewMonth.month - 1)),
       };
@@ -383,6 +408,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         return !dt.isBefore(_viewWeekStart) && dt.isBefore(end);
       case 'year':
         return dt.year == _viewYear;
+      case 'custom':
+        final (start, end) = _periodRange();
+        return !dt.isBefore(start) && dt.isBefore(end);
       default:
         return dt.year == _viewMonth.year && dt.month == _viewMonth.month;
     }
@@ -394,7 +422,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     for (final o in orders) {
       if (o.createdAt == null) continue;
       if (o.createdAt!.year != _viewYear) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       totals[o.createdAt!.month - 1] += o.amount;
     }
     return totals;
@@ -405,7 +433,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final map = <String, double>{};
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       final key =
           '${o.createdAt!.year}-${o.createdAt!.month.toString().padLeft(2, '0')}';
       map[key] = (map[key] ?? 0) + o.amount;
@@ -418,7 +446,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final map = <String, int>{};
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       final key =
           '${o.createdAt!.year}-${o.createdAt!.month.toString().padLeft(2, '0')}';
       map[key] = (map[key] ?? 0) + 1;
@@ -434,7 +462,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       if (o.createdAt == null) continue;
       if (o.createdAt!.year != _viewMonth.year ||
           o.createdAt!.month != _viewMonth.month) { continue; }
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       totals[o.createdAt!.day - 1] += o.amount;
     }
     return totals;
@@ -445,11 +473,50 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final totals  = List<double>.filled(7, 0);
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       final d = DateTime(
           o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
       final diff = weekEnd.difference(d).inDays;
       if (diff >= 0 && diff < 7) totals[6 - diff] += o.amount;
+    }
+    return totals;
+  }
+
+  List<double> _customRevenue(List<OrderModel> orders) {
+    final (start, end) = _periodRange();
+    final totals = List<double>.filled(end.difference(start).inDays, 0);
+    for (final o in orders) {
+      if (o.createdAt == null || !LedgerCalc.isSale(o)) continue;
+      final day = DateTime(o.createdAt!.year, o.createdAt!.month, o.createdAt!.day);
+      final index = day.difference(start).inDays;
+      if (index >= 0 && index < totals.length) totals[index] += o.amount;
+    }
+    return totals;
+  }
+
+  List<double> _collectionTrend(List<OrderModel> orders) {
+    final (start, end) = _periodRange();
+    final length = switch (_selectedPeriod) {
+      'day' => 24,
+      'week' => 7,
+      'month' => DateTime(_viewMonth.year, _viewMonth.month + 1, 0).day,
+      'custom' => end.difference(start).inDays,
+      _ => 12,
+    };
+    final totals = List<double>.filled(length, 0);
+    for (final order in orders) {
+      for (final movement in LedgerCalc.movementsOf(order)) {
+        final at = movement.at;
+        if (at == null || at.isBefore(start) || !at.isBefore(end)) continue;
+        final index = switch (_selectedPeriod) {
+          'day' => at.hour,
+          'week' || 'custom' =>
+            DateTime(at.year, at.month, at.day).difference(start).inDays,
+          'month' => at.day - 1,
+          _ => at.month - 1,
+        };
+        if (index >= 0 && index < totals.length) totals[index] += movement.amount;
+      }
     }
     return totals;
   }
@@ -459,7 +526,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final counts = List<double>.filled(24, 0);
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       counts[o.createdAt!.hour] += 1;
     }
     return counts;
@@ -470,7 +537,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     final totals = List<double>.filled(24, 0);
     for (final o in orders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       totals[o.createdAt!.hour] += o.amount;
     }
     return totals;
@@ -506,6 +573,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               day == 29 || day == daysInMonth) { return '$day'; }
           return '';
         });
+      case 'custom':
+        final (start, end) = _periodRange();
+        final length = end.difference(start).inDays;
+        final step = max(1, (length / 6).ceil());
+        return List.generate(length, (i) {
+          if (i % step != 0 && i != length - 1) return '';
+          final day = start.add(Duration(days: i));
+          return '${day.month}/${day.day}';
+        });
       default:
         return ['J','F','M','A','M','J','J','A','S','O','N','D'];
     }
@@ -522,6 +598,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       case 'month':
         if (!_atCurrentMonth) return -1;
         return now.day - 1;
+      case 'custom':
+        final (start, end) = _periodRange();
+        if (now.isBefore(start) || !now.isBefore(end)) return -1;
+        return DateTime(now.year, now.month, now.day).difference(start).inDays;
       default:
         return _viewYear == now.year ? now.month - 1 : -1;
     }
@@ -544,6 +624,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         return 'Daily Revenue — $s – $e';
       case 'month':
         return 'Daily Revenue — ${months[_viewMonth.month - 1]} ${_viewMonth.year}';
+      case 'custom':
+        return 'Daily Sales — $_dateRangeCaption';
       default:
         return 'Monthly Revenue — $_viewYear';
     }
@@ -583,6 +665,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       onPrev       = _prevYear;
       onNext       = _atCurrentYear ? null : _nextYear;
       canPick      = true;
+    } else if (_selectedPeriod == 'custom') {
+      label        = _dateRangeCaption;
+      prevDisabled = true;
+      onPrev       = () {};
+      onNext       = null;
+      canPick      = true;
     } else {
       label        = '${months[_viewMonth.month - 1]} ${_viewMonth.year}';
       prevDisabled = _atOldestMonth;
@@ -602,7 +690,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         cursor: canPick ? SystemMouseCursors.click : MouseCursor.defer,
         child: GestureDetector(
           onTap: canPick
-              ? () => _selectedPeriod == 'year'
+              ? () => _selectedPeriod == 'custom'
+                  ? _showCustomRangePicker(ctx)
+                  : _selectedPeriod == 'year'
                   ? _showYearPicker(ctx)
                   : _selectedPeriod == 'day'
                       ? _showDayPicker(ctx)
@@ -657,14 +747,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             .map((d) =>
                 OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
             .toList();
-        final orders = _excludeTestData
-            ? allOrders.where((order) => !order.isTestData).toList()
-            : allOrders;
+        final orders = filterAnalyticsOrders(
+            allOrders, excludeTestOrders: _excludeTestData);
 
         // Shared ledger rules (LedgerCalc). Analytics includes logbook
         // history; the label says so.
-        final expenseModels =
-            _expenseDocs.map((d) => ExpenseModel.fromMap('', d)).toList();
+        final expenseModels = _expenseDocs
+            .where((d) => d['date'] is Timestamp || d['createdAt'] is Timestamp)
+            .map((d) => ExpenseModel.fromMap('', d)).toList();
         final (periodStart, periodEnd) = _periodRange();
         final totals = LedgerCalc.compute(
             orders: orders, expenses: expenseModels,
@@ -692,6 +782,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               }()
             : _selectedPeriod == 'year'
                 ? 'this year'
+                : _selectedPeriod == 'custom'
+                    ? _dateRangeCaption
                 : '${monthNames[_viewMonth.month - 1]} ${_viewMonth.year}';
 
         final thisPeriod =
@@ -718,37 +810,29 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         final transactions   = totals.orderCount;
         final netProfit      = totals.net;
 
-        // Revenue Breakdown uses original all-time active orders (unchanged).
-        final active = orders.where((o) => o.status != 'Cancelled').toList();
-        final walkinCount   = active.where((o) => o.type == 'Walk-in').length;
-        final deliveryCount = active.where((o) => o.type == 'Delivery').length;
-        final bdTotal       = walkinCount + deliveryCount;
-        final walkinPct   =
-            bdTotal > 0 ? (walkinCount   / bdTotal * 100).round() : 0;
-        final deliveryPct =
-            bdTotal > 0 ? (deliveryCount / bdTotal * 100).round() : 0;
+        final typeBreakdown = orderTypeBreakdown(thisPeriod);
+        final walkinPct = typeBreakdown.percent(typeBreakdown.walkIn).round();
+        final deliveryPct = typeBreakdown.percent(typeBreakdown.delivery).round();
+        final pickupPct = typeBreakdown.percent(typeBreakdown.pickup).round();
 
         final monthly     = _monthlyRevenue(orders);
-        final revenueMap  = filterSparseMonths(
-            _buildRevenueMap(orders), _buildOrderCountMap(orders));
         final chartValues = _selectedPeriod == 'day'
             ? _hourlyOrderCounts(thisPeriod)
             : _selectedPeriod == 'week'
             ? _weeklyRevenue(orders)
+            : _selectedPeriod == 'custom'
+                ? _customRevenue(orders)
             : _selectedPeriod == 'month'
                 ? _dailyRevenue(orders)
                 : monthly;
+        final collectionValues = _collectionTrend(orders);
         final chartMax =
-            chartValues.isEmpty ? 0.0 : chartValues.reduce(max);
+            [...chartValues, ...collectionValues].isEmpty
+                ? 0.0
+                : [...chartValues, ...collectionValues].reduce(max);
         final hourlyRevenue = _selectedPeriod == 'day'
             ? _hourlyRevenue(thisPeriod)
             : List<double>.filled(24, 0);
-
-        final forecastResult  = ForecastEngine.forecast(revenueMap);
-        final projectedGallons = salesTotal > 0 && transactions > 0
-            ? ((forecastResult.value / (salesTotal / transactions)) * 1.0)
-                .round()
-            : 0;
 
         final isLoading =
             snapshot.connectionState == ConnectionState.waiting;
@@ -763,8 +847,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           // ── Header ────────────────────────────────────────────────────────
           final periodExpenseDocs = _expenseDocs.where((d) {
-            final ts = d['date'] as Timestamp?;
-            return ts != null && _isInPeriod(ts.toDate());
+            if (d['date'] is! Timestamp && d['createdAt'] is! Timestamp) {
+              return false;
+            }
+            return _isInPeriod(ExpenseModel.fromMap('', d).date);
           }).toList();
           final exportFilename = _selectedPeriod == 'day'
               ? 'aqualink-sales-${_viewDay.year}-${_csvPad(_viewDay.month)}-${_csvPad(_viewDay.day)}.csv'
@@ -774,7 +860,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ? 'aqualink-sales-week-${_viewWeekStart.year}-'
                       '${_csvPad(_viewWeekStart.month)}-'
                       '${_csvPad(_viewWeekStart.day)}.csv'
-                  : 'aqualink-sales-$_viewYear.csv';
+                  : _selectedPeriod == 'custom'
+                      ? 'aqualink-sales-custom-${_csvPad(_customRange!.start.month)}-'
+                          '${_csvPad(_customRange!.start.day)}-to-'
+                          '${_csvPad(_customRange!.end.month)}-'
+                          '${_csvPad(_customRange!.end.day)}.csv'
+                      : 'aqualink-sales-$_viewYear.csv';
           final exportBtn = OutlinedButton.icon(
             onPressed: isLoading
                 ? null
@@ -782,6 +873,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     periodOrders: thisPeriod,
                     monthly: monthly,
                     totals: totals,
+                    metrics: metrics,
                     periodLabel: periodLabel,
                     periodExpenseDocs: periodExpenseDocs,
                     filename: exportFilename,
@@ -798,7 +890,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           final testToggle = FilterChip(
             selected: _excludeTestData,
             onSelected: (value) => setState(() => _excludeTestData = value),
-            label: const Text('Exclude test data'),
+            label: const Text('Exclude test orders'),
             avatar: const Icon(Icons.science_outlined, size: 16),
             selectedColor: AppColors.accent.withValues(alpha: 0.12),
             checkmarkColor: AppColors.accent,
@@ -811,7 +903,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     Text('Sales Analytics & Profit Reports',
                         style: AppTextStyles.pageTitle),
                     Text(
-                        'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
+                        'Sales, collections, expenses, and operational performance',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.muted)),
                     const SizedBox(height: 10),
@@ -832,7 +924,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                       Text('Sales Analytics & Profit Reports',
                           style: AppTextStyles.pageTitle),
                       Text(
-                          'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
+                          'Sales, collections, expenses, and operational performance',
                           style: TextStyle(
                               fontSize: 12, color: AppColors.muted)),
                     ]),
@@ -848,7 +940,11 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           // ── KPI row ───────────────────────────────────────────────────────
           String compare(num current, num previous) {
-            if (previous == 0) return current == 0 ? '— vs previous period' : '▲ new vs previous period';
+            if (previous == 0) {
+              return current == 0
+                  ? 'No change from previous period'
+                  : 'No comparable previous-period baseline';
+            }
             final pct = ((current - previous) / previous * 100).round();
             return pct >= 0
                 ? '▲$pct% vs previous period'
@@ -856,23 +952,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           }
 
           final kpiCards = [
-            _kpi('Sales', '₱${_fmt(salesTotal)}',
+            _kpi('Collected', '₱${_fmt(totals.collected)}',
                 AppColors.accent2,
-                '${compare(salesTotal, previousTotals.sales)} · Collected ₱${_fmt(totals.collected)}'),
+                compare(totals.collected, previousTotals.collected)),
             _kpi(
-                'Net',
+                'Net cash result',
                 netProfit >= 0
                     ? '₱${_fmt(netProfit)}'
                     : '−₱${_fmt(netProfit.abs())}',
                 netProfit >= 0 ? AppColors.accent : AppColors.danger,
                 '${compare(netProfit, previousTotals.net)} · Collected minus expenses'),
-            _kpi('Orders', '$transactions', AppColors.text,
-                '${compare(transactions, previousTotals.orderCount)} · ${totals.gallonsSold} gallons sold'),
             _kpi(
-                'Total Orders (all time)',
-                '${active.length}',
-                AppColors.warn,
-                '${compare(thisPeriod.where((o) => o.status == "Cancelled").length, previousPeriod.where((o) => o.status == "Cancelled").length)} · ${thisPeriod.where((o) => o.status == "Cancelled").length} cancelled'),
+                'Outstanding', '₱${_fmt(totals.unpaid)}',
+                totals.unpaid > 0 ? AppColors.warn : AppColors.muted,
+                'Debt on orders created in the selected period'),
+            _kpi('Orders', '$transactions', AppColors.text,
+                '${compare(transactions, previousTotals.orderCount)} · ${totals.gallonsSold} gallons'),
           ];
 
           final kpiWide = IntrinsicHeight(
@@ -909,27 +1004,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           ]);
 
           // ── Day-specific KPIs (same LedgerCalc totals) ───────────────────
-          final dayOrders  = totals.orderCount;
-          final dayGallons = totals.gallonsSold;
-          final daySales   = totals.sales;
           final dayUnpaid  = totals.unpaid;
-          final dayDeliveries = thisPeriod.where((o) =>
-              o.type == 'Delivery' &&
-              (o.status == 'Delivered' || o.status == 'Completed')).length;
-
-          // vs. same day last week
-          final (lwStart, lwEnd) =
-              LedgerCalc.dayRange(_viewDay.subtract(const Duration(days: 7)));
-          final lwTotals = LedgerCalc.compute(
-              orders: orders, start: lwStart, end: lwEnd, includeHistorical: true);
-          final lwOrders = lwTotals.orderCount;
-          final lwSales  = lwTotals.sales;
-
-          String dayPct(num cur, num last) {
-            if (last == 0) return cur > 0 ? 'new today' : 'vs last week';
-            final pct = ((cur - last) / last * 100).round();
-            return pct >= 0 ? '▲$pct% vs last week' : '▼${pct.abs()}% vs last week';
-          }
 
           // Payment method breakdown — money collected that day.
           final dayCash  = totals.collectedCash;
@@ -937,30 +1012,18 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
           // Order-type mix
           final dayDelivOrders = thisPeriod
-              .where((o) => o.type == 'Delivery' && o.status != 'Cancelled').length;
+              .where((o) => o.type == 'Delivery' && LedgerCalc.isSale(o)).length;
           final dayPickupOrders = thisPeriod
-              .where((o) => o.type == 'Pick-up' && o.status != 'Cancelled').length;
+              .where((o) => o.type == 'Pick-up' && LedgerCalc.isSale(o)).length;
           final dayWalkinOrders = thisPeriod
-              .where((o) => o.type == 'Walk-in' && o.status != 'Cancelled').length;
+              .where((o) => o.type == 'Walk-in' && LedgerCalc.isSale(o)).length;
           final dayRefill = thisPeriod
-              .where((o) => o.orderCategory == 'Refill' && o.status != 'Cancelled').length;
+              .where((o) => o.orderCategory == 'Refill' && LedgerCalc.isSale(o)).length;
           final dayNewGallon = thisPeriod
               .where((o) => o.orderCategory == 'New Gallon' && !o.isReward && o.status != 'Cancelled').length;
           final dayNetProfit = totals.net;
 
-          final dayKpiCards = [
-            _kpi('Sales', '₱${_fmt(daySales)}', AppColors.accent2,
-                dayPct(daySales, lwSales)),
-            _kpi('Unpaid', '₱${_fmt(dayUnpaid)}',
-                dayUnpaid > 0 ? AppColors.warn : AppColors.muted,
-                'Delivered, not yet paid'),
-            _kpi('Orders', '$dayOrders', AppColors.text,
-                dayPct(dayOrders, lwOrders)),
-            _kpi('Gallons Sold', '$dayGallons gal', AppColors.accent,
-                'Non-cancelled · ${totals.rewardsRedeemed} rewards redeemed'),
-            _kpi('Deliveries Done', '$dayDeliveries', AppColors.text2,
-                'Completed today'),
-          ];
+          final dayKpiCards = kpiCards;
 
           final loadingSpinner = Padding(
             padding: const EdgeInsets.symmetric(vertical: 60),
@@ -984,15 +1047,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const SizedBox(height: 12),
                   _navStrip(context),
                   const SizedBox(height: 16),
-                  if (!isLoading) ...[
-                    _analyticsSummary(metrics, previousMetrics, periodLabel,
-                        narrow: true),
-                    const SizedBox(height: 16),
-                  ],
                   if (isLoading)
                     loadingSpinner
                   else if (_selectedPeriod == 'day') ...[
                     _dayKpiNarrow(dayKpiCards),
+                    const SizedBox(height: 16),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: true),
                     const SizedBox(height: 16),
                     _hourlyOrderChart(chartValues, _highlightIdx(), hourlyRevenue, chartH: 200),
                     const SizedBox(height: 12),
@@ -1007,20 +1068,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
-                    _revenueChart(chartValues, chartMax, _highlightIdx(),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: true),
+                    const SizedBox(height: 16),
+                    _revenueChart(chartValues, collectionValues, chartMax, _highlightIdx(),
                         _chartLabels(), chartH: 200),
                     const SizedBox(height: 12),
-                    _breakdownCard(walkinPct, deliveryPct, grossRevenue,
-                        transactions, periodExpenses),
-                    if (_selectedPeriod == 'year') ...[
-                      const SizedBox(height: 12),
-                      _forecastSection(
-                          forecastResult, projectedGallons, grossRevenue),
-                    ],
-                    const SizedBox(height: 12),
-                    _insightRowStacked(orders, thisPeriod),
-                    const SizedBox(height: 12),
-                    _feedbackCard(orders),
+                    _breakdownCard(walkinPct, deliveryPct, pickupPct,
+                        salesTotal, grossRevenue, transactions, periodExpenses,
+                        periodExpenseDocs.length),
                   ],
                 ]),
               ),
@@ -1040,15 +1096,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   const SizedBox(height: 12),
                   _navStrip(context),
                   const SizedBox(height: 16),
-                  if (!isLoading) ...[
-                    _analyticsSummary(metrics, previousMetrics, periodLabel,
-                        narrow: true),
-                    const SizedBox(height: 16),
-                  ],
                   if (isLoading)
                     loadingSpinner
                   else if (_selectedPeriod == 'day') ...[
                     _dayKpiNarrow(dayKpiCards),
+                    const SizedBox(height: 16),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: true),
                     const SizedBox(height: 16),
                     _hourlyOrderChart(chartValues, _highlightIdx(), hourlyRevenue, chartH: 240),
                     const SizedBox(height: 12),
@@ -1063,20 +1117,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ] else ...[
                     kpiNarrow,
                     const SizedBox(height: 16),
-                    _revenueChart(chartValues, chartMax, _highlightIdx(),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: true),
+                    const SizedBox(height: 16),
+                    _revenueChart(chartValues, collectionValues, chartMax, _highlightIdx(),
                         _chartLabels(), chartH: 240),
                     const SizedBox(height: 12),
-                    _breakdownCard(walkinPct, deliveryPct, grossRevenue,
-                        transactions, periodExpenses),
-                    if (_selectedPeriod == 'year') ...[
-                      const SizedBox(height: 12),
-                      _forecastSection(
-                          forecastResult, projectedGallons, grossRevenue),
-                    ],
-                    const SizedBox(height: 12),
-                    _insightRowTablet(orders, thisPeriod),
-                    const SizedBox(height: 12),
-                    _feedbackCard(orders),
+                    _breakdownCard(walkinPct, deliveryPct, pickupPct,
+                        salesTotal, grossRevenue, transactions, periodExpenses,
+                        periodExpenseDocs.length),
                   ],
                 ]),
               ),
@@ -1119,6 +1168,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             dhOnPrev  = _prevYear;
             dhOnNext  = _atCurrentYear ? null : _nextYear;
             dhCanPick = true;
+          } else if (_selectedPeriod == 'custom') {
+            dhLabel   = _dateRangeCaption;
+            dhPrevDis = true;
+            dhOnPrev  = () {};
+            dhOnNext  = null;
+            dhCanPick = true;
           } else {
             dhLabel   = '${dhMonths[_viewMonth.month - 1]} ${_viewMonth.year}';
             dhPrevDis = _atOldestMonth;
@@ -1130,7 +1185,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             cursor: dhCanPick ? SystemMouseCursors.click : MouseCursor.defer,
             child: GestureDetector(
               onTap: dhCanPick
-                  ? () => _selectedPeriod == 'year'
+                  ? () => _selectedPeriod == 'custom'
+                      ? _showCustomRangePicker(context)
+                      : _selectedPeriod == 'year'
                       ? _showYearPicker(context)
                       : _selectedPeriod == 'day'
                           ? _showDayPicker(context)
@@ -1178,7 +1235,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     Text('Sales Analytics & Profit Reports',
                         style: AppTextStyles.pageTitle),
                     Text(
-                        'Sales, collections, forecasts · ${LedgerCalc.withHistoryLabel}',
+                        'Sales, collections, expenses, and operational performance',
                         style: TextStyle(
                             fontSize: 12, color: AppColors.muted)),
                   ],
@@ -1216,15 +1273,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                     children: [
                   desktopHeader,
                   const SizedBox(height: 16),
-                  if (!isLoading) ...[
-                    _analyticsSummary(metrics, previousMetrics, periodLabel,
-                        narrow: !isWide),
-                    const SizedBox(height: 16),
-                  ],
                   if (isLoading)
                     loadingSpinner
                   else if (_selectedPeriod == 'day') ...[
                     _kpiRows(dayKpiCards, isWide ? 5 : 3),
+                    const SizedBox(height: 16),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: !isWide),
                     const SizedBox(height: 16),
                     if (isWide)
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1252,43 +1307,30 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   ] else ...[
                     kpiWide,
                     const SizedBox(height: 16),
+                    _analyticsSummary(metrics, previousMetrics, periodLabel,
+                        thisPeriod, orders, narrow: !isWide),
+                    const SizedBox(height: 16),
                     if (isWide)
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Expanded(flex: 8, child: _revenueChart(
-                          chartValues, chartMax, _highlightIdx(), _chartLabels(),
+                          chartValues, collectionValues, chartMax, _highlightIdx(), _chartLabels(),
                           chartH: mainChartH)),
                         const SizedBox(width: 16),
-                        Expanded(flex: 4, child: _rightPanel(
-                          walkinPct, deliveryPct, grossRevenue, transactions,
-                          periodExpenses, forecastResult, projectedGallons)),
+                        Expanded(flex: 4, child: _breakdownCard(
+                          walkinPct, deliveryPct, pickupPct, salesTotal,
+                          grossRevenue, transactions, periodExpenses,
+                          periodExpenseDocs.length)),
                       ])
                     else ...[
-                      _revenueChart(chartValues, chartMax, _highlightIdx(),
+                      _revenueChart(chartValues, collectionValues, chartMax, _highlightIdx(),
                           _chartLabels(), chartH: mainChartH),
                       const SizedBox(height: 16),
                       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Expanded(child: _breakdownCard(walkinPct, deliveryPct,
-                            grossRevenue, transactions, periodExpenses)),
-                        if (_selectedPeriod == 'year') ...[
-                          const SizedBox(width: 16),
-                          Expanded(child: _forecastSection(
-                              forecastResult, projectedGallons, grossRevenue)),
-                        ],
+                            pickupPct, salesTotal, grossRevenue, transactions,
+                            periodExpenses, periodExpenseDocs.length)),
                       ]),
                     ],
-                    const SizedBox(height: 16),
-                    if (isWide)
-                      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Expanded(child: _forecastVsActualCard(orders)),
-                        const SizedBox(width: 16),
-                        Expanded(child: _busiestDaysCard(thisPeriod)),
-                        const SizedBox(width: 16),
-                        Expanded(child: _orderMixCard(thisPeriod)),
-                      ])
-                    else
-                      _insightRowTablet(orders, thisPeriod),
-                    const SizedBox(height: 16),
-                    _feedbackCard(orders),
                   ],
                 ]),
               ),
@@ -1302,7 +1344,9 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _analyticsSummary(
     AnalyticsMetrics metrics,
     AnalyticsMetrics previous,
-    String periodLabel, {
+    String periodLabel,
+    List<OrderModel> periodOrders,
+    List<OrderModel> allOrders, {
     required bool narrow,
   }) {
     String trend(num current, num old) {
@@ -1313,11 +1357,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     final insights = AnalyticsInsights.generate(metrics);
     final recommendations = AnalyticsInsights.recommendations(metrics);
-    final busy = FirestoreService.busyTimesNotifier.value;
-    final busiest = peakHours({
-      for (final entry in busy.entries)
-        (int.tryParse(entry.key.substring(1)) ?? 0): entry.value,
-    });
+    final busiest = peakHours(hourlyOrdersInManila(periodOrders));
     final reasonText = metrics.topCancellationReasons.isEmpty
         ? 'No cancellations'
         : metrics.topCancellationReasons.entries
@@ -1332,17 +1372,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           '${trend(metrics.repeatRate, previous.repeatRate)} vs previous'),
       _metricTile('Cancellation rate',
           '${metrics.cancellationRate.toStringAsFixed(1)}%', reasonText),
-      _metricTile('Average delivery time',
-          metrics.averageDeliveryMinutes == 0
-              ? 'N/A'
-              : formatMinutes(metrics.averageDeliveryMinutes),
-          '${trend(metrics.averageDeliveryMinutes, previous.averageDeliveryMinutes)} vs previous'),
-      _metricTile('Gallons per customer',
-          metrics.gallonsPerCustomer.toStringAsFixed(1),
-          '${trend(metrics.gallonsPerCustomer, previous.gallonsPerCustomer)} vs previous'),
-      _metricTile('Collection rate',
-          '${metrics.collectionRate.toStringAsFixed(0)}%',
-          '${trend(metrics.collectionRate, previous.collectionRate)} vs previous'),
+      _metricTile('Median delivery time',
+          metrics.medianDeliveryMinutes == null
+              ? 'Insufficient data'
+              : formatMinutes(metrics.medianDeliveryMinutes!),
+          'n=${metrics.deliverySampleSize} · ${metrics.deliveryOmittedCount} omitted'
+          '${metrics.deliveryExtremeCount == 0 ? '' : ' · ${metrics.deliveryExtremeCount} over 24 hr'}'),
+      _metricTile('Gallons per identified customer',
+          metrics.identifiedCustomerCount == 0
+              ? 'Insufficient data'
+              : metrics.gallonsPerIdentifiedCustomer.toStringAsFixed(1),
+          '${metrics.identifiedCustomerCount} identified customers · walk-ins excluded'),
+      _metricTile('Order collection rate',
+          metrics.orderCollectionRate == null
+              ? 'Insufficient data'
+              : '${metrics.orderCollectionRate!.toStringAsFixed(0)}%',
+          'As of now · ${metrics.collectionInconsistentCount} inconsistent omitted'),
       _metricTile('Outstanding', '₱${_fmt(metrics.outstanding)}',
           metrics.outstandingChange == 0
               ? '— no change vs previous'
@@ -1363,11 +1408,25 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           _chip(periodLabel, AppColors.accent),
         ]),
         const SizedBox(height: 10),
-        Text(insights.join(' '),
-            style: AppTextStyles.bodySmall.copyWith(height: 1.55)),
-        const SizedBox(height: 12),
-        Text('Recommendations', style: AppTextStyles.labelMd),
+        Text('Insights', style: AppTextStyles.labelMd),
         const SizedBox(height: 6),
+        if (insights.isEmpty)
+          Text('Insufficient evidence for a period insight.',
+              style: AppTextStyles.bodySmall)
+        else
+          ...insights.map((text) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.circle, size: 6, color: AppColors.accent),
+                  const SizedBox(width: 9),
+                  Expanded(child: Text(text, style: AppTextStyles.bodySmall)),
+                ]),
+              )),
+        if (recommendations.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('Recommendations', style: AppTextStyles.labelMd),
+          const SizedBox(height: 6),
+        ],
         ...recommendations.map((text) => Padding(
               padding: const EdgeInsets.only(bottom: 5),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1425,7 +1484,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         _cardHeader('Peak Hours'),
         const SizedBox(height: 10),
         if (busiest.isEmpty)
-          _insightEmpty('No busy-time data yet')
+          _insightEmpty('No eligible orders with creation times in this period')
         else
           ...busiest.map((entry) => Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -1443,59 +1502,72 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 ]),
               )),
         const SizedBox(height: 6),
-        _chartCaption('What this shows: busiest order hours in Asia/Manila time. '
-            'Calculated from the all-time stats/busyTimes counter.'),
+        _chartCaption('What this shows: selected-period order creation hours in '
+            'Asia/Manila time, calculated from loaded eligible orders.'),
       ]),
     );
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       insightCard,
       const SizedBox(height: 12),
-      LayoutBuilder(builder: (context, constraints) {
-        final perRow = narrow ? 2 : 4;
-        final width = (constraints.maxWidth - (perRow - 1) * 10) / perRow;
-        return Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: metricTiles
-              .map((tile) => SizedBox(width: width, child: tile))
-              .toList(),
-        );
-      }),
-      const SizedBox(height: 12),
-      if (narrow) ...[
-        topCustomersCard,
-        const SizedBox(height: 12),
-        peakCard,
-      ] else
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(child: topCustomersCard),
-          const SizedBox(width: 12),
-          Expanded(child: peakCard),
-        ]),
-      const SizedBox(height: 12),
       Container(
         decoration: _cardDecor,
         child: ExpansionTile(
-          leading: Icon(Icons.help_outline_rounded, color: AppColors.accent),
-          title: Text('How the forecast works',
-              style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w600)),
-          subtitle: Text('Weighted moving average with MAPE backtesting',
+          initiallyExpanded: false,
+          leading: Icon(Icons.analytics_outlined, color: AppColors.accent),
+          title: Text('More metrics', style: TextStyle(
+              color: AppColors.text, fontWeight: FontWeight.w700)),
+          subtitle: Text('Operations, customers, forecasting, and feedback',
               style: AppTextStyles.micro),
-          childrenPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-          children: [Text(
-            'The next-month forecast weights the three most recent qualifying months '
-            'at 50%, 30%, and 20%. Forecasts are backtested against actual sales; '
-            'MAPE measures the average percentage error and accuracy is 100% minus MAPE.',
-            style: AppTextStyles.bodySmall.copyWith(height: 1.5),
-          )],
+          childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          children: [
+            LayoutBuilder(builder: (context, constraints) {
+              final perRow = narrow ? 2 : 4;
+              final width = (constraints.maxWidth - (perRow - 1) * 10) / perRow;
+              return Wrap(spacing: 10, runSpacing: 10, children: metricTiles
+                  .map((tile) => SizedBox(width: width, child: tile)).toList());
+            }),
+            const SizedBox(height: 12),
+            if (narrow) ...[
+              topCustomersCard,
+              const SizedBox(height: 12),
+              peakCard,
+            ] else
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: topCustomersCard),
+                const SizedBox(width: 12),
+                Expanded(child: peakCard),
+              ]),
+            const SizedBox(height: 12),
+            _forecastVsActualCard(allOrders),
+            const SizedBox(height: 12),
+            if (narrow) ...[
+              _busiestDaysCard(periodOrders),
+              const SizedBox(height: 12),
+              _orderMixCard(periodOrders),
+            ] else
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: _busiestDaysCard(periodOrders)),
+                const SizedBox(width: 12),
+                Expanded(child: _orderMixCard(periodOrders)),
+              ]),
+            const SizedBox(height: 12),
+            _feedbackCard(allOrders),
+            const SizedBox(height: 12),
+            Text('Forecast accuracy is 100% minus backtest MAPE across qualifying '
+                'completed months. It describes historical model fit and does not '
+                'guarantee future performance.',
+                style: AppTextStyles.bodySmall.copyWith(height: 1.5)),
+          ],
         ),
       ),
       if (_earliestMonth != null) ...[
         const SizedBox(height: 8),
         Text(
-          'Logbook data gap: historical records begin ${_earliestMonth!.year}-'
-          '${_earliestMonth!.month.toString().padLeft(2, '0')}; earlier periods may be incomplete.',
+          'Historical logbook records available in this system begin '
+          '${_earliestMonth!.year}-'
+          '${_earliestMonth!.month.toString().padLeft(2, '0')}. Earlier records '
+          'are not represented here; later coverage is not guaranteed complete.',
           style: AppTextStyles.micro.copyWith(color: AppColors.warn),
         ),
       ],
@@ -1562,89 +1634,22 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                 fontWeight: FontWeight.w600)),
       );
 
-  // ── Layout helpers ────────────────────────────────────────────────────────
-
-  Widget _rightPanel(int walkinPct, int deliveryPct, double revenue,
-      int transactions, double expenses,
-      ForecastResult forecastResult, int projectedGallons) {
-    // Cards size to their content (no fixed row heights — nothing clips).
-    if (_selectedPeriod == 'year') {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses),
-          const SizedBox(height: 12),
-          _forecastSection(forecastResult, projectedGallons, revenue),
-        ],
-      );
-    }
-    return _breakdownCard(walkinPct, deliveryPct, revenue, transactions, expenses);
-  }
-
-  Widget _forecastSection(
-      ForecastResult result, int projectedGallons, double grossRevenue) {
-    final accLabel = result.hasData && result.backtestMonths > 0
-        ? '${result.accuracyPct.toStringAsFixed(0)}%'
-        : '—';
-    final accColor =
-        result.accuracyPct >= 70 ? AppColors.accent2 : AppColors.warn;
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: _cardDecor,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _cardHeader('Sales Forecast',
-              badge: _chip('WMA', AppColors.accent)),
-          const SizedBox(height: 8),
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Expanded(
-                child: _forecastKpi(
-                    'Next Month',
-                    result.hasData ? '₱${_fmt(result.value)}' : 'N/A',
-                    AppColors.accent2,
-                    sub: result.hasData && result.avgAbsError > 0
-                        ? '± ₱${_fmt(result.avgAbsError)}'
-                        : null)),
-            const SizedBox(width: 6),
-            Expanded(
-                child: _forecastKpi(
-                    'Proj. Gallons',
-                    projectedGallons > 0 ? '$projectedGallons' : '—',
-                    AppColors.accent)),
-            const SizedBox(width: 6),
-            Expanded(child: _forecastKpi('Accuracy', accLabel, accColor)),
-          ]),
-          if (result.hasData) ...[
-            const SizedBox(height: 6),
-            Text(
-              result.caption,
-              style: AppTextStyles.micro.copyWith(color: AppColors.muted),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   // ── Sub-widgets ────────────────────────────────────────────────────────────
 
   /// Revenue bar chart. [chartH] is the pixel height of the bar area.
-  Widget _revenueChart(List<double> values, double maxVal,
+  Widget _revenueChart(List<double> values, List<double> collections, double maxVal,
       int highlightIdx, List<String> labels, {required double chartH}) {
     final safeMax  = maxVal <= 0 ? 100.0 : maxVal;
     final yMax     = _computeYMax(safeMax);
+    final minCollection = collections.isEmpty ? 0.0 : collections.reduce(min);
+    final yMin = minCollection < 0 ? -_computeYMax(minCollection.abs()) : 0.0;
     final interval = _yInterval(yMax);
 
     Widget barArea = LayoutBuilder(builder: (_, c) {
       final avail       = c.maxWidth;
       final minSlot     = 8.0;
-      final needsScroll = _selectedPeriod == 'month' &&
+      final needsScroll =
+          (_selectedPeriod == 'month' || _selectedPeriod == 'custom') &&
           values.isNotEmpty &&
           avail / values.length < minSlot;
       final scrollW     =
@@ -1654,12 +1659,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         width: needsScroll ? scrollW : double.infinity,
         child: BarChart(
           BarChartData(
+            minY: yMin,
             maxY: yMax,
             barGroups: List.generate(values.length, (i) {
               final v           = values[i];
+              final collected   = i < collections.length ? collections[i] : 0.0;
               final isHighlight = i == highlightIdx;
               return BarChartGroupData(
                 x: i,
+                barsSpace: 2,
                 barRods: [
                   BarChartRodData(
                     toY: v <= 0 ? 0.5 : v,
@@ -1668,7 +1676,17 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                         : isHighlight
                             ? AppColors.accent
                             : AppColors.accent.withValues(alpha: 0.55),
-                    width: _barWidth(values.length, avail),
+                    width: _barWidth(values.length, avail) * 0.45,
+                    borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(4)),
+                  ),
+                  BarChartRodData(
+                    toY: collected == 0 ? 0.5 : collected,
+                    color: collected == 0
+                        ? AppColors.border
+                        : AppColors.accent2.withValues(
+                            alpha: isHighlight ? 1 : 0.7),
+                    width: _barWidth(values.length, avail) * 0.45,
                     borderRadius: const BorderRadius.vertical(
                         top: Radius.circular(4)),
                   ),
@@ -1731,7 +1749,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               touchTooltipData: BarTouchTooltipData(
                 getTooltipColor: (_) => AppColors.surface2,
                 getTooltipItem: (group, _, rod, rodIdx) => BarTooltipItem(
-                  '₱${_fmt(rod.toY)}',
+                  '${rodIdx == 0 ? 'Sales' : 'Collected'}: ₱${_fmt(rod.toY)}',
                   TextStyle(
                       color: AppColors.text,
                       fontSize: 12,
@@ -1760,8 +1778,15 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           const SizedBox(height: 16),
           SizedBox(height: chartH, child: barArea),
           const SizedBox(height: 8),
-          _chartCaption('What this shows: sales trend. Calculated from '
-              'non-cancelled order amounts for $_dateRangeCaption.'),
+          Wrap(spacing: 14, runSpacing: 6, children: [
+            _miniLegend('Sales', AppColors.accent),
+            _miniLegend('Collected', AppColors.accent2),
+          ]),
+          const SizedBox(height: 6),
+          _chartCaption('What this shows: order sales created in the period '
+              'versus payment movements received in the period. Older debt '
+              'collections can therefore appear only in Collected. Range: '
+              '$_dateRangeCaption.'),
         ],
       ),
     );
@@ -1808,6 +1833,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           _periodBtn('Month'),
           Container(width: 1, color: AppColors.border),
           _periodBtn('Year'),
+          Container(width: 1, color: AppColors.border),
+          _periodBtn('Custom'),
         ]),
       ),
     );
@@ -1816,7 +1843,13 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   Widget _periodBtn(String label) {
     final active = _selectedPeriod == label.toLowerCase();
     return GestureDetector(
-      onTap: () => setState(() => _selectedPeriod = label.toLowerCase()),
+      onTap: () {
+        if (label == 'Custom') {
+          _showCustomRangePicker(context);
+        } else {
+          setState(() => _selectedPeriod = label.toLowerCase());
+        }
+      },
       child: Container(
         padding:
             const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
@@ -1848,8 +1881,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         const SizedBox(width: 12),
         Expanded(child: cards[3]),
       ])),
-      const SizedBox(height: 12),
-      SizedBox(width: double.infinity, child: cards[4]),
     ]);
   }
 
@@ -2424,9 +2455,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
   }
 
-  Widget _breakdownCard(int walkinPct, int deliveryPct, double revenue,
-      int transactions, double expenses, {bool fillHeight = false}) {
-    final netP = revenue - expenses; // Collected − Expenses (LedgerTotals.net)
+  Widget _breakdownCard(int walkinPct, int deliveryPct, int pickupPct,
+      double sales, double collected, int transactions, double expenses,
+      int expenseCount, {bool fillHeight = false}) {
+    final netP = collected - expenses;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -2453,29 +2485,35 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
                   Flexible(
                       flex: walkinPct,
                       child: Container(color: AppColors.accent)),
-                if (deliveryPct == 0 && walkinPct == 0)
+                if (pickupPct > 0)
+                  Flexible(
+                      flex: pickupPct,
+                      child: Container(color: AppColors.warn)),
+                if (deliveryPct == 0 && walkinPct == 0 && pickupPct == 0)
                   Expanded(child: Container(color: AppColors.border)),
               ]),
             ),
           ),
           const SizedBox(height: 8),
-          Row(children: [
+          Wrap(spacing: 16, runSpacing: 6, children: [
             _legend('Delivery', '$deliveryPct%', AppColors.accent2),
-            const SizedBox(width: 16),
             _legend('Walk-in', '$walkinPct%', AppColors.accent),
+            _legend('Pickup', '$pickupPct%', AppColors.warn),
           ]),
           const SizedBox(height: 10),
           Divider(color: AppColors.border, height: 1),
           const SizedBox(height: 8),
+          _profitRow('Sales',
+              sales > 0 ? '₱${_fmt(sales)}' : '—', AppColors.text),
           _profitRow('Collected',
-              revenue > 0 ? '₱${_fmt(revenue)}' : '—', AppColors.text),
+              collected > 0 ? '₱${_fmt(collected)}' : '—', AppColors.text),
           _profitRow(
-              'Expenses',
+              'Expenses ($expenseCount docs)',
               expenses > 0 ? '−₱${_fmt(expenses)}' : '₱0.00',
               expenses > 0 ? AppColors.danger : AppColors.text2),
           _profitRow(
               'Net',
-              (revenue > 0 || expenses > 0)
+              (collected > 0 || expenses > 0)
                   ? (netP >= 0
                       ? '₱${_fmt(netP)}'
                       : '−₱${_fmt(netP.abs())}')
@@ -2483,8 +2521,10 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
               netP >= 0 ? AppColors.accent : AppColors.danger),
           _profitRow('Orders', '$transactions', AppColors.text),
           const SizedBox(height: 6),
-          _chartCaption('What this shows: delivery and walk-in share plus '
-              'cash-basis profit. Calculated for $_dateRangeCaption.'),
+          _chartCaption('What this shows: selected-period order-type share and '
+              'finances. Sales are order value; Collected is payment movement; '
+              'Net is Collected minus Expenses. Expenses are not filtered by '
+              'the test-order toggle. Calculated for $_dateRangeCaption.'),
         ],
       ),
     );
@@ -2521,37 +2561,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         ]),
       );
 
-  Widget _forecastKpi(String label, String value, Color color,
-          {String? sub}) =>
-      Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-            color: AppColors.surface2,
-            border: Border.all(color: AppColors.border),
-            borderRadius: BorderRadius.circular(8)),
-        child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-          Text(value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.heading2.copyWith(color: color)),
-          if (sub != null) ...[
-            const SizedBox(height: 1),
-            Text(sub,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyles.micro.copyWith(color: AppColors.text2)),
-          ],
-          const SizedBox(height: 2),
-          Text(label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.labelMd),
-        ]),
-      );
-
   Widget _kpi(String label, String value, Color color, String sub) =>
       Container(
         padding: const EdgeInsets.all(12),
@@ -2580,6 +2589,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     required List<OrderModel> periodOrders,
     required List<double> monthly,
     required LedgerTotals totals,
+    required AnalyticsMetrics metrics,
     required String periodLabel,
     required List<Map<String, dynamic>> periodExpenseDocs,
     required String filename,
@@ -2610,12 +2620,12 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     buf.writeln(csvSection('Expenses ($periodLabel)'));
     buf.writeln('Date,Category,Description,Amount (PHP)');
     for (final d in periodExpenseDocs) {
-      final ts = d['date'] as Timestamp?;
+      final expense = ExpenseModel.fromMap('', d);
       buf.writeln([
-        csvDate(ts?.toDate()),
-        csvCell((d['category'] as String?) ?? ''),
-        csvCell((d['description'] as String?) ?? ''),
-        ((d['amount'] as num?) ?? 0).toStringAsFixed(2),
+        csvDate(expense.date),
+        csvCell(expense.category),
+        csvCell(expense.description),
+        expense.amount.toStringAsFixed(2),
       ].join(','));
     }
     buf.writeln();
@@ -2639,6 +2649,38 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
         '${totals.net.toStringAsFixed(2)},'
         '${totals.orderCount},${totals.gallonsSold}');
     buf.writeln(totals.historyLabel);
+    buf.writeln();
+
+    buf.writeln(csvSection('Analytics definitions ($periodLabel)'));
+    buf.writeln('Metric,Value,Definition');
+    buf.writeln([
+      csvCell('Median delivery time'),
+      csvCell(metrics.medianDeliveryMinutes == null
+          ? 'Insufficient data'
+          : formatMinutes(metrics.medianDeliveryMinutes!)),
+      csvCell('Non-historical Delivery orders with createdAt and Delivered '
+          'status-history timestamps; n=${metrics.deliverySampleSize}, '
+          '${metrics.deliveryOmittedCount} omitted, '
+          '${metrics.deliveryExtremeCount} over 24 hours retained.'),
+    ].join(','));
+    buf.writeln([
+      csvCell('Gallons per identified customer'),
+      metrics.identifiedCustomerCount == 0
+          ? csvCell('Insufficient data')
+          : metrics.gallonsPerIdentifiedCustomer.toStringAsFixed(2),
+      csvCell('Eligible gallons for identified customer IDs divided by '
+          '${metrics.identifiedCustomerCount} distinct identified customers; '
+          'unidentified walk-ins excluded.'),
+    ].join(','));
+    buf.writeln([
+      csvCell('Order collection rate'),
+      metrics.orderCollectionRate == null
+          ? csvCell('Insufficient data')
+          : '${metrics.orderCollectionRate!.toStringAsFixed(2)}%',
+      csvCell('Net eligible payments as of now for orders created in the '
+          'selected period divided by their eligible charges; '
+          '${metrics.collectionInconsistentCount} inconsistent records omitted.'),
+    ].join(','));
 
     final csv = '\u{FEFF}${buf.toString()}';
     final blob = web.Blob(
@@ -2719,7 +2761,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
       }
       if (cnt > 0) {
         final acc = (100 - mapeSum / cnt).clamp(0.0, 100.0);
-        accLabel  = 'Accuracy: ${acc.toStringAsFixed(0)}%';
+        accLabel  = '${acc.toStringAsFixed(0)}% backtest · n=$cnt';
         accColor  = acc >= 70 ? AppColors.accent2 : AppColors.warn;
       }
     }
@@ -2848,7 +2890,8 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
           SizedBox(height: _insightChartH, child: chartContent),
           const SizedBox(height: 6),
           _chartCaption('What this shows: WMA backtests against actual monthly '
-              'sales. MAPE is calculated across qualifying completed months.'),
+              'sales. Accuracy is 100% minus MAPE across ${btPoints.length} '
+              'qualifying completed months; it does not guarantee future results.'),
         ],
       ),
     );
@@ -2861,7 +2904,7 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
 
     for (final o in periodOrders) {
       if (o.createdAt == null) continue;
-      if (o.status == 'Cancelled') continue;
+      if (!LedgerCalc.isSale(o)) continue;
       final dow = (o.createdAt!.weekday - 1) % 7;
       revByDow[dow] += o.amount;
     }
@@ -3270,33 +3313,6 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
     );
   }
 
-  // ── Insight row layout ────────────────────────────────────────────────────
-
-  // Phone: all cards stacked
-  Widget _insightRowStacked(
-      List<OrderModel> allOrders, List<OrderModel> periodOrders) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _forecastVsActualCard(allOrders),
-      const SizedBox(height: 12),
-      _busiestDaysCard(periodOrders),
-      const SizedBox(height: 12),
-      _orderMixCard(periodOrders),
-    ]);
-  }
-
-  // Tablet: 2 + 1
-  Widget _insightRowTablet(
-      List<OrderModel> allOrders, List<OrderModel> periodOrders) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: _forecastVsActualCard(allOrders)),
-        const SizedBox(width: 12),
-        Expanded(child: _busiestDaysCard(periodOrders)),
-      ]),
-      const SizedBox(height: 12),
-      _orderMixCard(periodOrders),
-    ]);
-  }
 }
 
 // ── Nav arrow button ──────────────────────────────────────────────────────────
