@@ -15,7 +15,10 @@ import { initializeApp as initAdmin, getApps as adminApps } from 'firebase-admin
 import { getFirestore as getAdminDb, FieldValue as AdminFieldValue, Timestamp as AdminTimestamp } from 'firebase-admin/firestore';
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import { initializeApp as initClient, type FirebaseApp } from 'firebase/app';
-import { getAuth, connectAuthEmulator, signInWithEmailAndPassword } from 'firebase/auth';
+import {
+  getAuth, connectAuthEmulator, signInWithEmailAndPassword,
+  reauthenticateWithCredential, EmailAuthProvider, getIdToken,
+} from 'firebase/auth';
 import {
   getFirestore, connectFirestoreEmulator, type Firestore,
   doc, collection, query, where, limit, getDoc, getDocs, runTransaction, writeBatch,
@@ -90,9 +93,11 @@ export interface Client {
   app:  FirebaseApp;
   db:   Firestore;
   call: <T = any>(fn: string, payload?: unknown) => Promise<T>;
+  prepareSensitiveAction: () => Promise<string>;
 }
 
 let appSeq = 0;
+let sessionSeq = 0;
 
 export async function createUser(
   uid: string, role: 'admin' | 'staff' | 'customer', name: string,
@@ -125,9 +130,31 @@ export async function clientFor(uid: string, name = uid): Promise<Client> {
   const fns = getFunctions(app, 'asia-southeast1');
   connectFunctionsEmulator(fns, '127.0.0.1', 5001);
   await signInWithEmailAndPassword(auth, `${uid}@e2e.test`, 'password123');
+  let activeSessionId = '';
   return {
     uid, name, app, db,
-    call: async (fn, payload = {}) => (await httpsCallable(fns, fn)(payload)).data as any,
+    call: async (fn, payload = {}) => {
+      const stamped = activeSessionId && payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? { ...(payload as Record<string, unknown>), sessionId: activeSessionId }
+        : payload;
+      return (await httpsCallable(fns, fn)(stamped)).data as any;
+    },
+    prepareSensitiveAction: async () => {
+      const user = auth.currentUser;
+      if (!user) throw new Error(`No signed-in emulator user for ${uid}.`);
+      await reauthenticateWithCredential(
+        user,
+        EmailAuthProvider.credential(`${uid}@e2e.test`, 'password123'),
+      );
+      await getIdToken(user, true);
+      activeSessionId = `e2e-sensitive-${uid}-${++sessionSeq}`;
+      await updateDoc(doc(db, 'users', uid), {
+        activeSessionId,
+        sessionDevice: 'E2E emulator',
+        lastActiveAt: serverTimestamp(),
+      });
+      return activeSessionId;
+    },
   };
 }
 

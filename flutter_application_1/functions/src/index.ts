@@ -2171,17 +2171,26 @@ export const assignQueueNumber = onDocumentCreated(
     const today = new Date(Date.now() + 8 * 3_600_000)
       .toISOString().split('T')[0]!;
     const counterRef = db.doc('stats/queueCounter');
-    let queueNumber  = 0;
+    const orderRef = db.collection('orders').doc(orderId);
+    let queueNumber: number | null = null;
 
     await db.runTransaction(async (tx) => {
+      // A test cleanup, cancellation archive, or other legitimate removal can
+      // win the race after onCreate was queued. Do not fail or consume a queue
+      // number when the source order no longer exists.
+      if (!(await tx.get(orderRef)).exists) return;
       const snap    = await tx.get(counterRef);
       const data    = snap.data() ?? {};
       const prev    = data['date'] === today ? ((data['current'] as number) ?? 0) : 0;
       queueNumber   = prev + 1;
       tx.set(counterRef, { current: queueNumber, date: today });
-      tx.update(db.collection('orders').doc(orderId), { queueNumber });
+      tx.update(orderRef, { queueNumber });
     });
 
+    if (queueNumber === null) {
+      logger.info('assignQueueNumber: skipped removed order', { orderId });
+      return;
+    }
     logger.info('assignQueueNumber', { orderId, queueNumber });
   },
 );

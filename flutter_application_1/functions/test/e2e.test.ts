@@ -993,7 +993,13 @@ describe('m) Archive (recycle bin) + audit log', function () {
     const dry = await adminC.call<{ count: number; dryRun: boolean }>('purgeArchiveNow', { dryRun: true });
     assert.deepStrictEqual([dry.dryRun, dry.count], [true, 1]);
     assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, true);
-    const run = await adminC.call<{ count: number }>('purgeArchiveNow', { dryRun: false });
+    await adminC.prepareSensitiveAction();
+    assert.strictEqual(
+      await errorCode(adminC.call('purgeArchiveNow', { dryRun: false })),
+      'permission-denied',
+    );
+    await superAdminC.prepareSensitiveAction();
+    const run = await superAdminC.call<{ count: number }>('purgeArchiveNow', { dryRun: false });
     assert.strictEqual(run.count, 1);
     assert.strictEqual((await admin.doc('archive/expenses__m-e1').get()).exists, false);
     assert.strictEqual((await admin.doc('archive/expenses__m-e2').get()).exists, true);
@@ -1008,10 +1014,23 @@ describe('m) Archive (recycle bin) + audit log', function () {
     await admin.doc('orders/m-o2/paymentLog/p1').set({ status: 'Paid' });
     await adminC.call('archiveItem', { type: 'order', id: 'm-o2' });
     assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, true);
+    await adminC.prepareSensitiveAction();
     await adminC.call('deleteArchivedItem', { archiveId: 'orders__m-o2' });
     assert.strictEqual((await admin.doc('orders/m-o2/paymentLog/p1').get()).exists, false);
-    assert.strictEqual(await errorCode(adminC.call('emptyArchive', { confirm: 'yes' })), 'invalid-argument');
-    const r = await adminC.call<{ deleted: number }>('emptyArchive', { confirm: 'EMPTY ARCHIVE' });
+    assert.strictEqual(
+      await errorCode(adminC.call('emptyArchive', { confirm: 'EMPTY ARCHIVE' })),
+      'permission-denied',
+    );
+    await superAdminC.prepareSensitiveAction();
+    assert.strictEqual(
+      await errorCode(superAdminC.call('emptyArchive', { confirm: 'yes' })),
+      'invalid-argument',
+    );
+    assert.strictEqual(
+      await errorCode(superAdminC.call('emptyArchive', {})),
+      'invalid-argument',
+    );
+    const r = await superAdminC.call<{ deleted: number }>('emptyArchive', { confirm: 'EMPTY ARCHIVE' });
     assert.ok(r.deleted >= 1);
     assert.strictEqual((await admin.collection('archive').get()).size, 0);
   });
@@ -1057,10 +1076,21 @@ describe('n) Sessions: newest login wins', function () {
       cancelReason: 'x', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp(),
       sessionId: 'phone-1' });
   });
-  it('admin "Sign out everywhere" makes every device stale', async () => {
-    await updateDoc(doc(adminC.db, 'users', 'e2e-sess'), { activeSessionId: 'revoked-xyz' });
-    assert.strictEqual(await errorCode(appPlaceNewGallon(phone, { qty: 1, sessionId: 'phone-1' })),
-      'permission-denied');
+  it('admin "Sign out everywhere" callable revokes a staff session and audits it', async () => {
+    const staffSession = await staff2.prepareSensitiveAction();
+    assert.strictEqual((await data('users/e2e-staff2'))['activeSessionId'], staffSession);
+    await adminC.prepareSensitiveAction();
+    await adminC.call('manageStaffAccount', {
+      uid: 'e2e-staff2', action: 'revokeSessions',
+    });
+    assert.match((await data('users/e2e-staff2'))['activeSessionId'], /^revoked-/);
+    const stale = await errorOf(staff2.call('archiveItem', { type: 'order', id: 'missing' }));
+    assert.strictEqual(stale?.code, 'unauthenticated');
+    assert.match(stale!.message, /signed in on another device/);
+    const audit = await admin.collection('auditLog')
+      .where('action', '==', 'sign_out_everywhere')
+      .where('targetId', '==', 'e2e-staff2').get();
+    assert.ok(audit.size >= 1);
   });
 });
 
@@ -1394,10 +1424,21 @@ describe('o2) Prompt 5 feature verification', function () {
     assert.strictEqual(await errorCode(setDoc(doc(adminC.db, 'config', 'branding'), {
       stationName: 'Not allowed',
     })), 'permission-denied');
-    await setDoc(doc(superAdminC.db, 'config', 'branding'), {
+    assert.strictEqual(await errorCode(setDoc(doc(superAdminC.db, 'config', 'branding'), {
+      stationName: 'Direct Super Admin write is also denied',
+    })), 'permission-denied');
+    await adminC.prepareSensitiveAction();
+    assert.strictEqual(await errorCode(adminC.call('updateBranding', {
+      stationName: 'Not allowed', stationTagline: 'Ordinary Admin',
+    })), 'permission-denied');
+    await superAdminC.prepareSensitiveAction();
+    await superAdminC.call('updateBranding', {
       stationName: 'AquaLink Test', stationTagline: 'Verified branding',
     });
     assert.strictEqual((await data('config/branding'))['stationName'], 'AquaLink Test');
+    const audit = await admin.collection('auditLog')
+      .where('action', '==', 'branding_change').get();
+    assert.ok(audit.docs.some((entry) => entry.data()['actorUid'] === 'e2e-super'));
   });
 
   it('marks a gallon damaged, issues one server-owned replacement, and audits both actions', async () => {
