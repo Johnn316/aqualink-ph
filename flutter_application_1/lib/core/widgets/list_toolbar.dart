@@ -203,14 +203,13 @@ class _ListToolbarState extends State<ListToolbar> {
     if (p == DatePreset.custom) {
       if (!mounted) return;
       final now = DateTime.now();
-      final range = await showDateRangePicker(
+      final range = await showResponsiveDateRangePicker(
         context: context,
         firstDate: DateTime(2020),
         lastDate: DateTime(now.year + 1),
         initialDateRange: widget.date == null ? null
             : DateTimeRange(start: widget.date!.start,
                 end: widget.date!.end.subtract(const Duration(days: 1))),
-        builder: (context, child) => ResponsiveDateRangePicker(child: child!),
       );
       if (range == null) return;
       widget.onDate?.call(DateFilterValue.of(DatePreset.custom, custom: range));

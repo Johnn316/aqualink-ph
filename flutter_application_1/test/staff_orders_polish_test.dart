@@ -90,13 +90,24 @@ void main() {
     test('1366px constrains the dialog to 560 by 640', () {
       final layout = DateRangePickerLayout.forViewport(const Size(1366, 768));
       expect(layout.fullScreen, isFalse);
+      expect(layout.dialogSize, const Size(560, 640));
       expect(layout.insetPadding.horizontal, 806);
       expect(layout.insetPadding.vertical, 128);
       expect(1366 - layout.insetPadding.horizontal, 560);
       expect(768 - layout.insetPadding.vertical, 640);
     });
 
-    for (final viewport in [const Size(390, 844), const Size(1366, 768)]) {
+    test('768px tablet uses the same bounded desktop dialog', () {
+      final layout = DateRangePickerLayout.forViewport(const Size(768, 900));
+      expect(layout.fullScreen, isFalse);
+      expect(layout.dialogSize, const Size(560, 640));
+    });
+
+    for (final viewport in [
+      const Size(390, 844),
+      const Size(768, 900),
+      const Size(1366, 768),
+    ]) {
       testWidgets(
         'applies visible dialog bounds at ${viewport.width.toInt()}px',
         (tester) async {
