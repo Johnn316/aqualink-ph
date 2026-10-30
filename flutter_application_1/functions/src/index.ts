@@ -1330,6 +1330,18 @@ function gallonLocationForStatus(status: string): string {
   return 'With customer';
 }
 
+function gallonStatusForOrderStatus(status: string): string {
+  if (['Gallons Collected', 'Refilling', 'Ready for Pickup'].includes(status)) {
+    return 'At Station';
+  }
+  if (status === 'In Transit') return 'In Transit';
+  return 'In Use';
+}
+
+function gallonStatusPatch(currentStatus: string, nextStatus: string): Record<string, string> {
+  return ['Damaged', 'Voided'].includes(currentStatus) ? {} : { status: nextStatus };
+}
+
 // ── syncGallonLocations ────────────────────────────────────────────────────
 // Keeps activeOrderId + location in sync with the parent Refill order's status.
 // Detects conflicts when a new order claims gallons already held by another
@@ -1383,7 +1395,12 @@ export const syncGallonLocations = onDocumentWritten(
         if (!g.exists) continue;
         const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
         if (holder && holder !== orderId) continue;
-        batch.update(g.ref, { activeOrderId: FieldValue.delete(), location: 'With customer' });
+        const currentStatus = (g.data()?.['status'] as string | undefined) ?? '';
+        batch.update(g.ref, {
+          activeOrderId: FieldValue.delete(),
+          location: 'With customer',
+          ...gallonStatusPatch(currentStatus, 'In Use'),
+        });
         n++;
       }
       if (n > 0) await batch.commit();
@@ -1391,6 +1408,7 @@ export const syncGallonLocations = onDocumentWritten(
     }
 
     const location = gallonLocationForStatus(status);
+    const gallonStatus = gallonStatusForOrderStatus(status);
 
     // Conflict detection: only relevant on create (no prior gallonIds).
     const prevIds  = (before?.['gallonIds'] as string[] | undefined) ?? [];
@@ -1399,9 +1417,11 @@ export const syncGallonLocations = onDocumentWritten(
     if (isCreate) {
       const conflictGallons: string[] = [];
       const conflictWith:    string[] = [];
+      const currentStatuses = new Map<string, string>();
       for (const gid of gallonIds) {
         const gSnap   = await db.collection('gallons').doc(gid).get();
         const current = (gSnap.data()?.['activeOrderId'] as string | undefined) ?? '';
+        currentStatuses.set(gid, (gSnap.data()?.['status'] as string | undefined) ?? '');
         if (current && current !== orderId) {
           conflictGallons.push(gid);
           if (!conflictWith.includes(current)) conflictWith.push(current);
@@ -1418,7 +1438,11 @@ export const syncGallonLocations = onDocumentWritten(
         if (safe.length > 0) {
           const batch = db.batch();
           for (const gid of safe) {
-            batch.update(db.collection('gallons').doc(gid), { activeOrderId: orderId, location });
+            batch.update(db.collection('gallons').doc(gid), {
+              activeOrderId: orderId,
+              location,
+              ...gallonStatusPatch(currentStatuses.get(gid) ?? '', gallonStatus),
+            });
           }
           await batch.commit();
         }
@@ -1436,7 +1460,12 @@ export const syncGallonLocations = onDocumentWritten(
       if (!g.exists) continue;
       const holder = (g.data()?.['activeOrderId'] as string | undefined) ?? '';
       if (holder && holder !== orderId) continue;
-      batch.update(g.ref, { activeOrderId: orderId, location });
+      const currentStatus = (g.data()?.['status'] as string | undefined) ?? '';
+      batch.update(g.ref, {
+        activeOrderId: orderId,
+        location,
+        ...gallonStatusPatch(currentStatus, gallonStatus),
+      });
       n++;
     }
     if (n > 0) await batch.commit();

@@ -2,6 +2,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
+import 'package:flutter_application_1/core/orders/gallon_state.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/compact_pagination_bar.dart';
@@ -219,13 +220,18 @@ class _CustomerMyGallonsScreenState extends State<CustomerMyGallonsScreen> {
   );
 
   Widget _gallonCard(Map<String, dynamic> data, String id) {
-    final status        = data['status']        as String? ?? 'Available';
+    final storedStatus  = data['status']        as String? ?? 'Available';
     final qrCode        = data['qrCode']        as String? ?? '';
     final galCode       = data['gallonCode']    as String? ?? '';
     final fillCount     = data['fillCount']     as int?    ?? 0;
     final condition     = data['condition']     as String? ?? 'Good';
     final activeOrderId = data['activeOrderId'] as String? ?? '';
     final location      = data['location']      as String? ?? 'With customer';
+    final status        = effectiveGallonStatus(
+      status: storedStatus,
+      location: location,
+      activeOrderId: activeOrderId,
+    );
     final color         = _statusColor(status);
     final showLocation  = activeOrderId.isNotEmpty;
     final locColor      = _locationColor(location);

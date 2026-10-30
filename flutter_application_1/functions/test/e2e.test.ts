@@ -197,17 +197,24 @@ describe('b) Refill via placeRefillOrder with 2 gallons', function () {
       return g1['activeOrderId'] === id && g2['activeOrderId'] === id &&
         g1['location'] === want && g2['location'] === want;
     });
+    const gallonStatus = async (want: string) => waitFor(`gallon status ${want}`, async () => {
+      const [g1, g2] = await Promise.all([gallon('g-a1'), gallon('g-a2')]);
+      return g1['status'] === want && g2['status'] === want;
+    });
     await loc('With customer');
+    await gallonStatus('In Use');
     await appStatusTx(staff, id, 'Confirmed', 'Pending');
     await appStatusTx(staff, id, 'On the Way to Pick Up', 'Confirmed');
     await loc('With customer');
     await appStatusTx(staff, id, 'Gallons Collected', 'On the Way to Pick Up');
     await appGallonsAtStation(staff, ['g-a1', 'g-a2']);
     await loc('At station · Refilling');
+    await gallonStatus('At Station');
     await appStatusTx(staff, id, 'Refilling', 'Gallons Collected');
     await loc('At station · Refilling');
     await appStatusTx(staff, id, 'In Transit', 'Refilling');
     await loc('Out for delivery');
+    await gallonStatus('In Transit');
     await appDeliverAndPay(staff, id, 'Delivered', 'In Transit');
     await appRefillGallons(staff, ['g-a1', 'g-a2']);
     await waitFor('released', async () => {
@@ -215,6 +222,7 @@ describe('b) Refill via placeRefillOrder with 2 gallons', function () {
       return !g1['activeOrderId'] && !g2['activeOrderId'] &&
         g1['location'] === 'With customer' && g2['location'] === 'With customer';
     });
+    await gallonStatus('In Use');
     assert.strictEqual((await gallon('g-a1'))['fillCount'], 2);
   });
 });
