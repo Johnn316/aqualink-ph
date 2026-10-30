@@ -68,6 +68,28 @@ class AnalyticsExplanations {
             'sample${sampleCount == 1 ? '' : 's'}; accuracy is not a guarantee.'
       : 'The WMA sample requirement was not met. More qualifying completed '
             'months are needed before management should use an estimate.';
+
+  static String forecastMonthLabel(DateTime now) {
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    final target = DateTime(now.year, now.month + 1);
+    return '${months[target.month - 1]} ${target.year}';
+  }
+
+  static const forecastRangeCaveat =
+      'This range is an uncertainty estimate, not a guaranteed minimum or maximum.';
 }
 
 class AnalyticsSectionIntro extends StatelessWidget {

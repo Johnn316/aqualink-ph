@@ -58,6 +58,21 @@ void main() {
     );
   });
 
+  test('forecast labels the next calendar month and disclaims its range', () {
+    expect(
+      AnalyticsExplanations.forecastMonthLabel(DateTime(2026, 10, 31)),
+      'November 2026',
+    );
+    expect(
+      AnalyticsExplanations.forecastMonthLabel(DateTime(2026, 12, 15)),
+      'January 2027',
+    );
+    expect(
+      AnalyticsExplanations.forecastRangeCaveat,
+      contains('not a guaranteed'),
+    );
+  });
+
   for (final width in [320.0, 375.0, 768.0, 1024.0, 1366.0]) {
     testWidgets('section explanation fits at ${width.toInt()} px', (
       tester,
