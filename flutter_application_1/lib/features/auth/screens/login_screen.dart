@@ -6,7 +6,6 @@ import '../../../core/services/auth_service.dart';
 import '../../../core/utils/errors.dart';
 import '../../../core/utils/ph_phone.dart';
 import '../../../core/utils/password_policy.dart';
-import '../../../core/utils/delivery_address.dart';
 import '../../../core/widgets/phone_field.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/edelycalie_wordmark.dart';
@@ -41,8 +40,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _firstNameCtrl  = TextEditingController();
   final _lastNameCtrl   = TextEditingController();
   final _contactCtrl    = TextEditingController();
-  final _addressCtrl    = TextEditingController();
-  final _landmarkCtrl   = TextEditingController();
   bool _termsAccepted   = false;
 
   /// The role is locked to the portal — user cannot change it.
@@ -108,8 +105,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _firstNameCtrl.dispose();
     _lastNameCtrl.dispose();
     _contactCtrl.dispose();
-    _addressCtrl.dispose();
-    _landmarkCtrl.dispose();
     super.dispose();
   }
 
@@ -322,8 +317,6 @@ class _LoginScreenState extends State<LoginScreen> {
     final email     = _emailCtrl.text.trim();
     final pass      = _passCtrl.text;
     final conf      = _confirmCtrl.text;
-    final address   = _addressCtrl.text.trim();
-    final landmark  = _landmarkCtrl.text.trim();
 
     if (firstName.isEmpty || lastName.isEmpty || email.isEmpty || pass.isEmpty) {
       setState(() => _error = 'Please fill in all required fields.');
@@ -342,17 +335,6 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'You must agree to the Terms and Privacy Notice.');
       return;
     }
-    final addressError = DeliveryAddress.validateAddress(address);
-    if (addressError != null) {
-      setState(() => _error = addressError);
-      return;
-    }
-    final landmarkError = DeliveryAddress.validateLandmark(landmark);
-    if (landmarkError != null) {
-      setState(() => _error = landmarkError);
-      return;
-    }
-
     if (_contactCtrl.text.isNotEmpty) {
       final phoneErr = validatePHPhone(_contactCtrl.text.trim(), required: true);
       if (phoneErr != null) {
@@ -369,8 +351,6 @@ class _LoginScreenState extends State<LoginScreen> {
         password:      pass,
         role:          'customer',
         contact:       normalizePHPhone(_contactCtrl.text.trim()),
-        address:       address,
-        landmark:      landmark,
         termsAccepted: true,
       );
       // No reload — _AuthGate's currentUser fallback routes straight to CustomerLayout.
@@ -586,32 +566,6 @@ class _LoginScreenState extends State<LoginScreen> {
                         required: true,
                       ),
                     ]),
-                    const SizedBox(height: 10),
-                    _inputField(
-                      controller: _addressCtrl,
-                      label: 'Complete Delivery Address',
-                      hint: 'House or unit number, street, barangay, and city',
-                      icon: Icons.home_outlined,
-                      maxLength: DeliveryAddress.maxAddressLength,
-                      maxLines: 2,
-                    ),
-                    Text(
-                      'Enter your house or unit number, street, barangay, and city.',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted),
-                    ),
-                    const SizedBox(height: 10),
-                    _inputField(
-                      controller: _landmarkCtrl,
-                      label: 'Landmark / Directions (optional)',
-                      hint: 'Example: Katabi ng green na gate, tapat ng sari-sari store.',
-                      icon: Icons.place_outlined,
-                      maxLength: DeliveryAddress.maxLandmarkLength,
-                      maxLines: 2,
-                    ),
-                    Text(
-                      'Add a nearby landmark or instructions to help our delivery staff find your house.',
-                      style: TextStyle(fontSize: 11, color: AppColors.muted),
-                    ),
                     const SizedBox(height: 10),
                   ],
 

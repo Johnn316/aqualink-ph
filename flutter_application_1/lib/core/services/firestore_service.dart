@@ -1239,9 +1239,51 @@ class FirestoreService {
 
   // ── FAQ ────────────────────────────────────────────────────────────────────
 
-  /// Live stream of the config/faq document.
-  static Stream<DocumentSnapshot> streamFaq() =>
-      _db.doc('config/faq').snapshots();
+  static StreamController<DocumentSnapshot>? _faqCtrl;
+  static StreamSubscription<DocumentSnapshot>? _faqSub;
+  static DocumentSnapshot? _lastFaqSnap;
+  static bool _faqAuthListenerSetup = false;
+
+  static void _ensureFaqStream() {
+    if (!_faqAuthListenerSetup) {
+      _faqAuthListenerSetup = true;
+      FirebaseAuth.instance.authStateChanges().listen((user) {
+        if (user != null) return;
+        _faqSub?.cancel();
+        _faqSub = null;
+        _faqCtrl?.close();
+        _faqCtrl = null;
+        _lastFaqSnap = null;
+      });
+    }
+    if (_faqCtrl != null && !_faqCtrl!.isClosed) return;
+    _faqCtrl = StreamController<DocumentSnapshot>.broadcast();
+    _faqSub?.cancel();
+    _faqSub = _db.doc('config/faq').snapshots().listen(
+      (snap) {
+        _lastFaqSnap = snap;
+        if (!(_faqCtrl?.isClosed ?? true)) _faqCtrl!.add(snap);
+      },
+      onError: (Object error) {
+        if (!(_faqCtrl?.isClosed ?? true)) _faqCtrl!.addError(error);
+      },
+    );
+  }
+
+  /// One app-wide config/faq listener, replayed to Home, Messages and Admin.
+  static Stream<DocumentSnapshot> streamFaq() {
+    _ensureFaqStream();
+    return Stream<DocumentSnapshot>.multi((controller) {
+      final cached = _lastFaqSnap;
+      if (cached != null) controller.add(cached);
+      final sub = _faqCtrl!.stream.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: controller.close,
+      );
+      controller.onCancel = sub.cancel;
+    });
+  }
 
   /// Saves FAQ items (admin only). Each item: {q: string, a: string}.
   static Future<void> saveFaq(List<Map<String, String>> items) =>

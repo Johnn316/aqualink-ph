@@ -549,16 +549,46 @@ describe('customers/{customerId}', () => {
     );
   });
 
-  it('deny: self-registration without a complete address', async () => {
+  it('allow: new self-registration defers address to onboarding', async () => {
     const newUid = 'new-reg-no-address';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+    });
+    await assertSucceeds(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567', onboardingComplete: false,
+        termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
+      }),
+    );
+  });
+
+  it('deny: completed self-registration without a complete address', async () => {
+    const newUid = 'new-reg-complete-no-address';
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
     });
     await assertFails(
       setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
-        fullName: 'New User', contact: '+639181234567', address: '',
+        fullName: 'New User', contact: '+639181234567', onboardingComplete: true,
         termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
       }),
+    );
+  });
+
+  it('deny: customer completes onboarding before saving an address', async () => {
+    const newUid = 'new-reg-bypass-onboarding';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+      await setDoc(doc(ctx.firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567', onboardingComplete: false,
+        termsAcceptedAt: Timestamp.now(), termsVersion: '1.0',
+      });
+    });
+    await assertFails(
+      updateDoc(
+        doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid),
+        { onboardingComplete: true },
+      ),
     );
   });
 

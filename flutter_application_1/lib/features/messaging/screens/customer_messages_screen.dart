@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/features/customer_portal/widgets/customer_faq_sheet.dart';
 
 class CustomerMessagesScreen extends StatefulWidget {
   static String _pendingDraft = '';
@@ -26,11 +27,15 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
   bool    _sending      = false;
   int     _prevCount    = 0;
   Stream<QuerySnapshot>? _messagesStream;
+  late final Stream<Map<String, dynamic>> _faqStream;
 
   @override
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _faqStream = FirestoreService.streamFaq().map(
+      (snapshot) => snapshot.data() as Map<String, dynamic>? ?? const {},
+    );
     _init();
   }
 
@@ -156,26 +161,38 @@ class _CustomerMessagesScreenState extends State<CustomerMessagesScreen> {
                   color: Colors.white, size: 20),
             ),
             const SizedBox(width: 12),
-            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('AquaLink Support',
-                  style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold)),
-              Row(children: [
-                Container(
-                  width: 7, height: 7,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent2,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 5),
-                Text('We usually reply within a few minutes',
-                    style:
-                        TextStyle(color: AppColors.muted, fontSize: 11)),
-              ]),
-            ]),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('AquaLink Support',
+                      style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold)),
+                  Row(children: [
+                    Container(
+                      width: 7, height: 7,
+                      decoration: BoxDecoration(
+                        color: AppColors.accent2,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'We usually reply within a few minutes',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: AppColors.muted, fontSize: 11),
+                      ),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            CustomerFaqButton(faqStream: _faqStream),
           ]),
         ),
 

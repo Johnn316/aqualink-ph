@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../customer/customer_registration.dart';
 import '../utils/ph_phone.dart';
-import '../utils/delivery_address.dart';
 import 'current_user.dart';
 import 'session_service.dart';
 
@@ -138,8 +138,6 @@ class AuthService {
     required String password,
     required String role,
     String contact = '',
-    required String address,
-    String landmark = '',
     bool termsAccepted = false,
   }) async {
     final fullName = '$firstName $lastName'.trim();
@@ -147,11 +145,6 @@ class AuthService {
     if (contact.trim().isNotEmpty && normalizedPhone.isEmpty) {
       throw Exception('Enter 10 digits after +63, starting with 9.');
     }
-    final addressError = DeliveryAddress.validateAddress(address);
-    if (addressError != null) throw Exception(addressError);
-    final landmarkError = DeliveryAddress.validateLandmark(landmark);
-    if (landmarkError != null) throw Exception(landmarkError);
-
     // Block _AuthGate from reacting to the auth state change fired by
     // createUserWithEmailAndPassword until all Firestore writes are done.
     registering.value = true;
@@ -235,7 +228,7 @@ class AuthService {
       //               && request.resource.data.termsAcceptedAt == request.time
       //               && request.resource.data.termsVersion is string))
       // Write : customers/{uid}  (customerId == uid)
-      //         { uid, fullName, firstName, lastName, email, contact, address,
+      //         { uid, fullName, firstName, lastName, email, contact,
       //           type: 'New', points: 0, createdAt: serverTimestamp(),
       //           termsAcceptedAt: serverTimestamp(), termsVersion: '1.0' }
       // Match : request.auth.uid == customerId  → uid == uid  ✓
@@ -243,24 +236,20 @@ class AuthService {
       //         termsVersion is string          → '1.0'  ✓
       if (role.toLowerCase() == 'customer') {
         try {
-          await _db.collection('customers').doc(uid).set({
-            'uid': uid,
-            'fullName': fullName,
-            'firstName': firstName.trim(),
-            'lastName': lastName.trim(),
-            'email': email.trim(),
-            'contact': normalizedPhone,
-            'address': address.trim(),
-            if (landmark.trim().isNotEmpty) 'landmark': landmark.trim(),
-            'type': 'New',
-            'points': 0,
-            'onboardingComplete': false,
-            'createdAt': FieldValue.serverTimestamp(),
-            if (termsAccepted) ...{
-              'termsAcceptedAt': FieldValue.serverTimestamp(),
-              'termsVersion': '1.0',
-            },
-          });
+          await _db.collection('customers').doc(uid).set(
+            initialCustomerRecord(
+              uid: uid,
+              fullName: fullName,
+              firstName: firstName.trim(),
+              lastName: lastName.trim(),
+              email: email.trim(),
+              contact: normalizedPhone,
+              createdAt: FieldValue.serverTimestamp(),
+              termsAcceptedAt: termsAccepted
+                  ? FieldValue.serverTimestamp()
+                  : null,
+            ),
+          );
         } catch (e) {
           throw Exception(
             await _cleanup(cred, email, password, 'customers doc', e),

@@ -4,7 +4,6 @@ import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/utils/ph_phone.dart';
 import '../../../core/utils/password_policy.dart';
-import '../../../core/utils/delivery_address.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/edelycalie_wordmark.dart';
 import '../../../core/widgets/phone_field.dart';
@@ -41,8 +40,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final _passwordCtrl  = TextEditingController();
   final _confirmCtrl   = TextEditingController();
   final _contactCtrl   = TextEditingController();
-  final _addressCtrl   = TextEditingController();
-  final _landmarkCtrl  = TextEditingController();
 
   bool _obscurePass    = true;
   bool _obscureConfirm = true;
@@ -95,8 +92,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
         password:      _passwordCtrl.text,
         role:          'customer',
         contact:       normalizePHPhone(_contactCtrl.text.trim()),
-        address:       _addressCtrl.text,
-        landmark:      _landmarkCtrl.text,
         termsAccepted: true,
       );
       _firstNameCtrl.clear();
@@ -105,8 +100,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
       _passwordCtrl.clear();
       _confirmCtrl.clear();
       _contactCtrl.clear();
-      _addressCtrl.clear();
-      _landmarkCtrl.clear();
       setState(() {
         _termsAccepted = false;
         _successMsg    = 'Customer account created! They can now log in at the customer portal.';
@@ -131,8 +124,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     _passwordCtrl.dispose();
     _confirmCtrl.dispose();
     _contactCtrl.dispose();
-    _addressCtrl.dispose();
-    _landmarkCtrl.dispose();
     super.dispose();
   }
 
@@ -349,31 +340,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
               const SizedBox(height: 6),
               PhoneField(controller: _contactCtrl, borderRadius: 8),
             ]),
-            const SizedBox(height: 14),
-
-            _field(
-              _addressCtrl,
-              'Complete Delivery Address',
-              Icons.location_on_outlined,
-              maxLength: DeliveryAddress.maxAddressLength,
-              maxLines: 2,
-              helperText:
-                  'Enter your house or unit number, street, barangay, and city.',
-              validator: DeliveryAddress.validateAddress,
-            ),
-            const SizedBox(height: 14),
-            _field(
-              _landmarkCtrl,
-              'Landmark / Directions (optional)',
-              Icons.place_outlined,
-              hintText:
-                  'Example: Katabi ng green na gate, tapat ng sari-sari store.',
-              helperText:
-                  'Add a nearby landmark or instructions to help our delivery staff find your house.',
-              maxLength: DeliveryAddress.maxLandmarkLength,
-              maxLines: 2,
-              validator: DeliveryAddress.validateLandmark,
-            ),
             const SizedBox(height: 14),
 
             _passwordField(_passwordCtrl, 'Password', _obscurePass,

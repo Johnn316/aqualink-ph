@@ -280,9 +280,11 @@ service cloud.firestore {
                        (request.auth.uid == customerId &&
                         !request.resource.data.keys()
                           .hasAny(['householdId', 'householdRole', 'joinRequest']) &&
-                        request.resource.data.address is string &&
-                        request.resource.data.address.size() > 0 &&
-                        request.resource.data.address.size() <= 200 &&
+                        ((request.resource.data.get('address', '') is string &&
+                          request.resource.data.get('address', '').size() > 0 &&
+                          request.resource.data.get('address', '').size() <= 200) ||
+                         (!('address' in request.resource.data) &&
+                          request.resource.data.get('onboardingComplete', true) == false)) &&
                         (!('landmark' in request.resource.data) ||
                          (request.resource.data.landmark is string &&
                           request.resource.data.landmark.size() <= 100)) &&
@@ -342,7 +344,14 @@ service cloud.firestore {
            request.resource.data.address.size() <= 200)) &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['landmark']) ||
           (request.resource.data.landmark is string &&
-           request.resource.data.landmark.size() <= 100)))
+           request.resource.data.landmark.size() <= 100)) &&
+         // Completing onboarding always requires the saved delivery address.
+         (!request.resource.data.diff(resource.data)
+             .affectedKeys().hasAny(['onboardingComplete']) ||
+          request.resource.data.get('onboardingComplete', false) != true ||
+          (request.resource.data.get('address', '') is string &&
+           request.resource.data.get('address', '').size() > 0 &&
+           request.resource.data.get('address', '').size() <= 200)))
       );
       // Archived via the archiveItem Cloud Function — no client hard delete.
       allow delete: if false;
