@@ -152,10 +152,6 @@ class _LoginScreenState extends State<LoginScreen> {
       barrierDismissible: !loading,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          final media = MediaQuery.of(ctx);
-          final availableHeight =
-              (media.size.height - media.viewInsets.bottom - 32)
-                  .clamp(200.0, media.size.height);
           Future<void> send() async {
             final email = emailCtrl.text.trim();
             if (email.isEmpty) {
@@ -186,18 +182,22 @@ class _LoginScreenState extends State<LoginScreen> {
               });
             }
           }
-          return SafeArea(
-            child: AlertDialog(
+          return AlertDialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          scrollable: true,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          constraints: BoxConstraints(maxWidth: 420, maxHeight: availableHeight),
+          // Dialog already combines viewInsets with insetPadding. The previous
+          // maxHeight subtracted the keyboard a second time on mobile browsers.
+          scrollable: false,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          constraints: const BoxConstraints(maxWidth: 420),
           title: Text('Reset Password',
               style: TextStyle(color: AppColors.text, fontSize: 15,
                   fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: double.maxFinite,
+          content: SingleChildScrollView(
+            key: const ValueKey('forgot-password-scroll'),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: SizedBox(
+            width: 340,
             child: sent
                 ? Column(mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -228,7 +228,6 @@ class _LoginScreenState extends State<LoginScreen> {
                       keyboardType: TextInputType.emailAddress,
                       textInputAction: TextInputAction.done,
                       onSubmitted: loading ? null : (_) => send(),
-                      autofocus: true,
                       style: TextStyle(fontSize: 13, color: AppColors.text),
                       decoration: InputDecoration(
                         hintText: 'you@example.com',
@@ -264,6 +263,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: TextStyle(fontSize: 11, color: AppColors.muted),
                     ),
                   ]),
+            ),
           ),
           actions: sent
               ? [
@@ -298,8 +298,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         : const Text('Send Link'),
                   ),
                 ],
-            ),
-          );
+            );
         },
       ),
     );
