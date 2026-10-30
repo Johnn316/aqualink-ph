@@ -371,6 +371,9 @@ class _MainLayoutState extends State<MainLayout> {
     NewInboxService.instance.unseenCount.removeListener(_onCountChanged);
     _newOrderSub?.cancel();
     _newInboxSub?.cancel();
+    NewOrderService.instance.dispose();
+    NewCustomerService.instance.dispose();
+    NewInboxService.instance.dispose();
     _markSeenTimer?.cancel();
     _popSub?.cancel();
     for (final t in _toasts) {

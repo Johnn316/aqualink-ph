@@ -44,6 +44,8 @@ class NewCustomerService {
     unseenCount.value = 0;
   }
 
+  void dispose() => _cancel();
+
   void markSeen() {
     _lastSeenAt = DateTime.now();
     try {

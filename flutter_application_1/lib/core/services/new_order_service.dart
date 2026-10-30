@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:js_interop';
 import 'package:flutter/foundation.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:web/web.dart' as web;
 import '../../features/orders/models/order_model.dart';
+import 'new_order_alert_logic.dart';
 
 @JS('playNewOrderBeep')
 external void _jsPlayBeep();
@@ -21,29 +23,33 @@ class NewOrderService {
   NewOrderService._();
   static final NewOrderService instance = NewOrderService._();
 
-  final unseenCount  = ValueNotifier<int>(0);
+  final unseenCount = ValueNotifier<int>(0);
   final soundEnabled = ValueNotifier<bool>(true);
 
   final _ctrl = StreamController<OrderModel>.broadcast();
   Stream<OrderModel> get onNewOrder => _ctrl.stream;
 
   StreamSubscription<QuerySnapshot>? _sub;
+  Timer? _retryTimer;
   String? _uid;
   DateTime? _lastSeenAt;
-  final Set<String> _knownIds = {};
-  bool _firstSnap = true;
+  final _tracker = NewOrderSnapshotTracker();
+  int _retryCount = 0;
 
   static final _db = FirebaseFirestore.instance;
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   void init(String uid) {
-    if (_uid == uid && _sub != null) return;
+    if (_uid == uid && (_sub != null || _retryTimer != null)) return;
     dispose();
     _uid = uid;
-    _firstSnap = true;
-    _knownIds.clear();
+    _tracker.reset();
     _loadPrefs();
+    _listen();
+  }
+
+  void _listen() {
     _sub = _db
         .collection('orders')
         .where('isHistorical', isEqualTo: false)
@@ -51,15 +57,17 @@ class NewOrderService {
         .orderBy('createdAt', descending: true)
         .limit(50)
         .snapshots()
-        .listen(_onSnap);
+        .listen(_onSnap, onError: _onError, cancelOnError: true);
   }
 
   void dispose() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
     _sub?.cancel();
     _sub = null;
     _uid = null;
-    _firstSnap = true;
-    _knownIds.clear();
+    _retryCount = 0;
+    _tracker.reset();
     unseenCount.value = 0;
   }
 
@@ -69,7 +77,9 @@ class NewOrderService {
     _lastSeenAt = DateTime.now();
     try {
       web.window.localStorage.setItem(
-          'aq_lseen_$_uid', _lastSeenAt!.toIso8601String());
+        'aq_lseen_$_uid',
+        _lastSeenAt!.toIso8601String(),
+      );
     } catch (_) {}
     unseenCount.value = 0;
   }
@@ -84,6 +94,13 @@ class NewOrderService {
     try {
       web.window.localStorage.setItem('aq_sound', v ? '1' : '0');
     } catch (_) {}
+    if (v) {
+      // Runs from the explicit menu tap, satisfying browser audio activation
+      // policies and providing immediate confirmation.
+      try {
+        _jsPlayBeep();
+      } catch (_) {}
+    }
   }
 
   // ── Internals ─────────────────────────────────────────────────────────────
@@ -102,26 +119,37 @@ class NewOrderService {
   }
 
   void _onSnap(QuerySnapshot snap) {
+    _retryCount = 0;
+    _retryTimer?.cancel();
+    _retryTimer = null;
     // Query guarantees isHistorical==false and status=='Pending' — no client filter needed.
     final actives = snap.docs
         .map((d) => OrderModel.fromMap(d.id, d.data() as Map<String, dynamic>))
         .toList();
 
-    if (_firstSnap) {
-      for (final o in actives) {
-        if (o.id != null) _knownIds.add(o.id!);
-      }
-      _firstSnap = false;
-    } else {
-      for (final o in actives) {
-        final id = o.id;
-        if (id != null && !_knownIds.contains(id)) {
-          _knownIds.add(id);
-          _ctrl.add(o);
-          if (soundEnabled.value) {
-            try { _jsPlayBeep(); } catch (_) {}
-          }
-        }
+    final byId = <String, OrderModel>{
+      for (final order in actives)
+        if (order.id != null) order.id!: order,
+    };
+    final addedIds = _tracker.process(
+      actives.map(
+        (order) => NewOrderAlertCandidate(
+          id: order.id ?? '',
+          status: order.status,
+          orderCategory: order.orderCategory,
+          isHistorical: order.isHistorical,
+        ),
+      ),
+    );
+    for (final id in addedIds) {
+      final order = byId[id];
+      if (order == null) continue;
+      final decision = newOrderAlertDecision(soundEnabled: soundEnabled.value);
+      if (decision.showVisibleAlert) _ctrl.add(order);
+      if (decision.playSound) {
+        try {
+          _jsPlayBeep();
+        } catch (_) {}
       }
     }
 
@@ -131,5 +159,22 @@ class NewOrderService {
           .where((o) => o.createdAt != null && o.createdAt!.isAfter(lsa))
           .length;
     }
+  }
+
+  void _onError(Object error, StackTrace stackTrace) {
+    debugPrint('[NewOrderService] listener interrupted; retrying: $error');
+    _sub = null;
+    final uid = _uid;
+    if (uid == null || FirebaseAuth.instance.currentUser?.uid != uid) return;
+    if (_retryCount >= 5) return;
+    final delay = Duration(seconds: 1 << _retryCount);
+    _retryCount++;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      if (_uid == uid && FirebaseAuth.instance.currentUser?.uid == uid) {
+        _listen();
+      }
+    });
   }
 }
