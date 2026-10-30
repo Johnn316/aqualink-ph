@@ -5,6 +5,7 @@ import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/utils/errors.dart';
 import '../../../core/utils/ph_phone.dart';
+import '../../../core/utils/password_policy.dart';
 import '../../../core/widgets/phone_field.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/edelycalie_wordmark.dart';
@@ -150,15 +151,53 @@ class _LoginScreenState extends State<LoginScreen> {
       context: context,
       barrierDismissible: !loading,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+        builder: (ctx, setDialogState) {
+          final media = MediaQuery.of(ctx);
+          final availableHeight =
+              (media.size.height - media.viewInsets.bottom - 32)
+                  .clamp(200.0, media.size.height);
+          Future<void> send() async {
+            final email = emailCtrl.text.trim();
+            if (email.isEmpty) {
+              setDialogState(() => errMsg = 'Please enter your email.');
+              return;
+            }
+            setDialogState(() { loading = true; errMsg = null; });
+            try {
+              await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+              if (!ctx.mounted) return;
+              setDialogState(() { sent = true; loading = false; });
+            } on FirebaseAuthException catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                loading = false;
+                // Never reveal whether the account exists.
+                if (e.code == 'user-not-found') {
+                  sent = true;
+                } else {
+                  errMsg = _authError(e.code);
+                }
+              });
+            } catch (e) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                loading = false;
+                errMsg = friendlyError(e);
+              });
+            }
+          }
+          return SafeArea(
+            child: AlertDialog(
           backgroundColor: AppColors.surface,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          constraints: const BoxConstraints(maxWidth: 420),
+          scrollable: true,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          constraints: BoxConstraints(maxWidth: 420, maxHeight: availableHeight),
           title: Text('Reset Password',
               style: TextStyle(color: AppColors.text, fontSize: 15,
                   fontWeight: FontWeight.bold)),
           content: SizedBox(
-            width: 340,
+            width: double.maxFinite,
             child: sent
                 ? Column(mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -187,6 +226,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextField(
                       controller: emailCtrl,
                       keyboardType: TextInputType.emailAddress,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: loading ? null : (_) => send(),
                       autofocus: true,
                       style: TextStyle(fontSize: 13, color: AppColors.text),
                       decoration: InputDecoration(
@@ -247,35 +288,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         elevation: 0),
                     onPressed: loading
                         ? null
-                        : () async {
-                            final email = emailCtrl.text.trim();
-                            if (email.isEmpty) {
-                              setDialogState(() =>
-                                  errMsg = 'Please enter your email.');
-                              return;
-                            }
-                            setDialogState(() { loading = true; errMsg = null; });
-                            try {
-                              await FirebaseAuth.instance
-                                  .sendPasswordResetEmail(email: email);
-                              setDialogState(() { sent = true; loading = false; });
-                            } on FirebaseAuthException catch (e) {
-                              setDialogState(() {
-                                loading = false;
-                                // Never reveal whether the account exists
-                                if (e.code == 'user-not-found') {
-                                  sent = true;
-                                } else {
-                                  errMsg = _authError(e.code);
-                                }
-                              });
-                            } catch (e) {
-                              setDialogState(() {
-                                loading = false;
-                                errMsg = friendlyError(e);
-                              });
-                            }
-                          },
+                        : send,
                     child: loading
                         ? const SizedBox(
                             width: 16, height: 16,
@@ -285,9 +298,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         : const Text('Send Link'),
                   ),
                 ],
-        ),
+            ),
+          );
+        },
       ),
     );
+    emailCtrl.dispose();
   }
 
   // ── Register (customer only) ──────────────────────────────────────────────
@@ -310,8 +326,9 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'Passwords do not match.');
       return;
     }
-    if (pass.length < 8) {
-      setState(() => _error = 'Password must be at least 8 characters.');
+    final passwordError = validateNewPassword(pass);
+    if (passwordError != null) {
+      setState(() => _error = passwordError);
       return;
     }
     if (!_termsAccepted) {
@@ -422,7 +439,7 @@ class _LoginScreenState extends State<LoginScreen> {
       case 'invalid-email':
         return 'Invalid email address.';
       case 'weak-password':
-        return 'Password must be at least 6 characters.';
+        return newPasswordLengthError;
       case 'operation-not-allowed':
         return 'Email/Password sign-in is not enabled.';
       case 'network-request-failed':

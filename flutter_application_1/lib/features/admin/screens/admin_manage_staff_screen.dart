@@ -13,6 +13,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/password_policy.dart';
 import 'package:flutter_application_1/core/widgets/admin_reauthentication_dialog.dart';
 
 // Same project, separate Auth instance — admin stays signed in on primary app
@@ -942,9 +943,9 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
           'First name, last name, email, and password are required.');
       return;
     }
-    if (pass.length < 8) {
-      setState(() =>
-          _createError = 'Password must be at least 8 characters.');
+    final passwordError = validateNewPassword(pass);
+    if (passwordError != null) {
+      setState(() => _createError = passwordError);
       return;
     }
     final phoneError = validatePHPhone(rawContact);

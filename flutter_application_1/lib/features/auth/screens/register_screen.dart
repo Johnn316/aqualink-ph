@@ -3,6 +3,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/legal/legal_text.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/utils/ph_phone.dart';
+import '../../../core/utils/password_policy.dart';
 import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/edelycalie_wordmark.dart';
 import '../../../core/widgets/phone_field.dart';
@@ -353,8 +354,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 () => setState(() => _obscurePass = !_obscurePass),
                 validator: (v) {
                   if (v!.isEmpty) return 'Required';
-                  if (v.length < 8) return 'Minimum 8 characters';
-                  return null;
+                  return validateNewPassword(v);
                 }),
             const SizedBox(height: 14),
 

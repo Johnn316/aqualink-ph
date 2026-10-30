@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/utils/password_policy.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 class JoinHouseholdScreen extends StatefulWidget {
@@ -199,7 +200,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
       final phoneErr = validatePHPhone(rawPhone, required: true);
       if (phoneErr != null) { setState(() => _authError = phoneErr); return; }
       if (email.isEmpty) { setState(() => _authError = 'Email is required.'); return; }
-      if (pass.length < 6) { setState(() => _authError = 'Password must be at least 6 characters.'); return; }
+      final passwordError = validateNewPassword(pass);
+      if (passwordError != null) { setState(() => _authError = passwordError); return; }
     } else {
       if (email.isEmpty) { setState(() => _authError = 'Email is required.'); return; }
       if (pass.isEmpty)  { setState(() => _authError = 'Password is required.'); return; }

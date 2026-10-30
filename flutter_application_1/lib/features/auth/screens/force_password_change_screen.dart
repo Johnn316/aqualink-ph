@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/errors.dart';
+import '../../../core/utils/password_policy.dart';
 
 class ForcePasswordChangeScreen extends StatefulWidget {
   const ForcePasswordChangeScreen({super.key});
@@ -49,8 +50,9 @@ class _ForcePasswordChangeScreenState extends State<ForcePasswordChangeScreen> {
       setState(() => _error = 'Please enter a new password.');
       return;
     }
-    if (newPass.length < 8) {
-      setState(() => _error = 'Password must be at least 8 characters.');
+    final passwordError = validateNewPassword(newPass);
+    if (passwordError != null) {
+      setState(() => _error = passwordError);
       return;
     }
     if (newPass != confirm) {
