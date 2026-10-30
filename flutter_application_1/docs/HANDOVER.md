@@ -229,6 +229,20 @@ The numeric audit also added or confirmed bounds and formatters for Logbook quan
 - Focused verification: Admin/Inbox Flutter unit tests 6 passed; Admin Functions-core emulator tests 12 passed; focused rules tests 8 passed; TypeScript build passed; Flutter analysis reported 0 issues. Complete project regression suites remain owner-run per this batch's focused-test instruction.
 - Deployment is owner-only and must coordinate **Functions + Firestore rules + web**. Until all three are deployed together, the callable-backed UI and direct-write denials must not be released independently.
 
+## Admin Analytics credibility and responsive date range — COMPLETE LOCALLY
+
+- `Median delivery time` now uses the median of non-historical, non-cancelled, non-reward Delivery orders that have both `createdAt` and a real `statusHistory.Delivered` timestamp. Missing, inverted, confirmation-only, and historical records are omitted and counted. Durations over 24 hours remain in the robust median sample and are disclosed rather than silently deleted.
+- `Gallons per identified customer` uses only eligible period sales with a non-empty customer ID in both numerator and denominator. Unidentified walk-ins, cancellations, and rewards are excluded; identified walk-ins remain part of the identified-customer population.
+- `Order collection rate` is an as-of-now cohort metric: net payment/refund/change evidence associated with eligible orders created in the selected period divided by those orders' eligible charges. Older debt collected in the period does not enter this rate. Invalid negative or over-charge evidence is omitted from both sides and disclosed instead of clamped.
+- The order-type composition uses the same selected-period, test-order, cancellation, reward, and historical policies as the period card. Sales, Collected, Expenses, and Net cash result retain the shared `LedgerCalc` definitions; the trend explicitly plots period-created sales against payment movements received in the period.
+- The test toggle is now labelled `Exclude test orders`. Expenses remain included because existing expense documents have no reliable test marker. Analytics counts the included expense documents and accepts `date`, then `createdAt`, only when either is a stored timestamp; no expense data was rewritten or backfilled.
+- Peak Hours is derived from eligible loaded orders in the selected period using order-creation time converted to Asia/Manila. It no longer depends on the all-time `stats/busyTimes` aggregate and makes no claim that unavailable historical orders are complete.
+- The visible hierarchy is now Header/Filters → four primary period KPIs (Collected, Net cash result, Outstanding, Orders) → at most three insights/recommendations → sales-versus-collections trend and period composition → collapsed `More metrics` for customer, operational, forecast, and feedback details.
+- Forecast presentation retains the existing WMA/MAPE math, displays the qualifying backtest sample, and states that historical accuracy is not a guarantee. Historical coverage wording now reports only the earliest stored logbook month and does not imply later completeness.
+- Custom analytics ranges use the shared responsive picker and preserve inclusive selected dates for calculation and CSV export. Material's internal date-range dialog had been allowed to size against the full route; the shared wrapper now applies an actual centered 560×640 outer constraint at 768/1366 widths while retaining the safe full-screen mobile layout.
+- Focused verification: analytics/ledger/forecast tests 85 passed; responsive-picker/staff-polish tests 15 passed; `flutter analyze` 0 issues. Manual browser acceptance is still required at 390, 768, and 1366 px with representative emulator data.
+- Deployment is web-only for this batch. No Functions, rules, indexes, migration, backfill, or production-data change is required.
+
 ## Known limitations / things changed outside the app
 
 - **Favicon / app icon:** set in `web/favicon.png` and `web/icons/`; not managed by Flutter build.

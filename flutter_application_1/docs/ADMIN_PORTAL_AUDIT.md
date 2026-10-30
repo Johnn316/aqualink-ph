@@ -171,3 +171,21 @@ Targeted tests: profile edit/new registration/manual Refresh; partial/full payme
 1. Harden sensitive Admin operations, especially temporary-password reset and permanent account/archive deletion.
 2. Fix Admin Inbox sender role and visible failure handling.
 3. Correct the four defense-risk analytics formulas (delivery time, gallons/customer, collection rate, and period breakdown), then simplify the analytics hierarchy.
+
+## 8. Batch B implementation verification (2026-10-30)
+
+This section supersedes the unresolved Analytics findings and Batch C recommendation above. Commits `4ad4eec` and `a7b406b` implement the verified corrections without changing Firestore rules, backend transaction behavior, or production data.
+
+| Area | Implemented definition / behavior | Remaining limitation |
+|---|---|---|
+| Median delivery time | Median of valid non-historical Delivery sales with `createdAt` and `statusHistory.Delivered`; negative, inverted, missing, confirmation-only, and historical evidence is omitted and counted. Values over 24 hours remain in the median sample and are separately disclosed. | Legacy records without comparable timestamps cannot contribute. The 24-hour flag is a review signal, not an automatic exclusion. |
+| Gallons per identified customer | Eligible gallons for orders with non-empty customer IDs divided by distinct eligible IDs from the same period cohort. Cancelled/reward orders and unidentified walk-ins are excluded from both sides. | Historical identified sales remain included when the selected period includes logbook history. |
+| Order collection rate | As-of-now net payment movements for eligible orders created in the selected period divided by their charges. Partial payments and signed change/refund adjustments are included; older-order collections are excluded. Invalid negative/over-charge records are omitted from numerator and denominator and counted. | It is not a period-end snapshot because the schema does not preserve historical balance snapshots. |
+| Period composition | Delivery, Walk-in, and Pickup shares come from the same eligible period orders used for the card, after test-order, cancellation, and reward filtering. | Percentages are rounded for display. |
+| Financial labels | Sales = eligible order value created in period; Collected = dated payment movements received in period; Expenses = reliably dated expense documents in period; Net cash result = Collected minus Expenses. | Expense documents have no reliable test marker, so `Exclude test orders` does not filter expenses. The reported ₱131,715/₱51,715 discrepancy remains unverified and no source document was changed. |
+| Peak Hours | Derived from selected-period eligible loaded orders by creation hour in Asia/Manila. | Results cover only stored orders loaded by the existing stream; no backfill or completeness claim is made. |
+| Forecast | Existing sparse-month WMA and MAPE backtesting retained; UI shows qualifying sample count and non-guarantee wording. | Sparse history can still make the forecast unavailable or weak. |
+| Layout | Exactly four primary period KPIs, short evidence-based insights/recommendations, two primary period visuals, and a collapsed `More metrics` section. | Final visual acceptance with representative data remains manual. |
+| Date range | One shared helper now constrains the actual Material dialog to 560×640 on laptop/desktop/tablet and keeps a safe adaptive full-screen phone picker. Analytics Custom range uses inclusive dates and the same range for calculations and CSV. | Browser focus/keyboard behavior should be smoke-tested in Chrome before deployment. |
+
+Focused verification completed: 85 analytics/ledger/forecast tests passed, 15 responsive-picker/staff-polish tests passed, and Flutter analysis reported zero issues. No backend TypeScript changed, so Functions tests were not required for this batch.
