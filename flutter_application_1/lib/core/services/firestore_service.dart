@@ -1246,7 +1246,7 @@ class FirestoreService {
   /// Saves FAQ items (admin only). Each item: {q: string, a: string}.
   static Future<void> saveFaq(List<Map<String, String>> items) =>
       setConfigAudited('config/faq', {'items': items},
-          action: 'update', what: 'FAQ');
+          action: 'settings_change', what: 'FAQ');
 
   // ── Trust / Water Quality & Permits ────────────────────────────────────────
 
@@ -1277,7 +1277,7 @@ class FirestoreService {
   /// Saves water quality / permit fields (admin only).
   static Future<void> saveTrust(Map<String, String> fields) =>
       setConfigAudited('config/trust', fields,
-          action: 'update', what: 'Water Quality & Permits');
+          action: 'settings_change', what: 'Water Quality & Permits');
 
   // ── SMS ────────────────────────────────────────────────────────────────────
 

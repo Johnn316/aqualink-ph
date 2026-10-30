@@ -1540,6 +1540,32 @@ describe('config/{doc}', () => {
     );
   });
 
+  for (const configId of ['faq', 'trust']) {
+    it(`allow: admin atomically saves config/${configId} with a valid settings audit`, async () => {
+      const db = asAdmin().firestore();
+      const batch = writeBatch(db);
+      batch.set(doc(db, 'config', configId), configId === 'faq'
+        ? { items: [{ q: 'When are you open?', a: 'Daily.' }] }
+        : { permitNumber: 'PERMIT-001' });
+      batch.set(doc(collection(db, 'auditLog')), {
+        at: serverTimestamp(), actorUid: UID.admin, actorName: 'Admin',
+        actorRole: 'admin', action: 'settings_change', targetType: 'config',
+        targetId: configId, targetLabel: '', summary: `Changed ${configId}`,
+        before: '', after: '', source: 'client',
+      });
+      await assertSucceeds(batch.commit());
+    });
+
+    it(`allow: customer reads config/${configId}; deny unauthorized writes`, async () => {
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await setDoc(doc(ctx.firestore(), 'config', configId), { visible: true });
+      });
+      await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', configId)));
+      await assertFails(setDoc(doc(asCust().firestore(), 'config', configId), { visible: false }));
+      await assertFails(setDoc(doc(asStaff().firestore(), 'config', configId), { visible: false }));
+    });
+  }
+
   // ── GCash config: config/gcashQr and config/app gcash fields ─────────────
 
   it('allow: signed-in customer reads config/gcashQr', async () => {
