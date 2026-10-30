@@ -150,12 +150,15 @@ describe('placeRefillOrderCore', () => {
     await expectError(placeRefillOrderCore(db, UID, req()), 'failed-precondition', /unpaid/);
   });
 
-  it('rejects bad payloads (count, duplicates, GCash ref)', () => {
+  it('rejects bad payloads (count, duplicates, address, directions, GCash ref)', () => {
     assert.throws(() => req({ gallonIds: [] }));
     assert.throws(() => req({ gallonIds: ['a', 'a'] }));
     assert.throws(() => req({ gallonIds: Array.from({ length: 11 }, (_, i) => `g${i}`) }));
     assert.throws(() => req({ paymentMethod: 'GCash', gcashRefNumber: '12' }));
     assert.throws(() => req({ clientRequestId: 'x' }));
+    assert.throws(() => req({ address: '' }), /delivery address/);
+    assert.throws(() => req({ landmark: 'x'.repeat(101) }), /100 characters/);
+    assert.doesNotThrow(() => req({ landmark: 'x'.repeat(100) }));
   });
 
   it('price comes from config/pricing × gallon count', async () => {

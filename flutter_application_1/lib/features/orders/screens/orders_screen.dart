@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
 import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -28,7 +29,6 @@ import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
-import 'package:flutter_application_1/core/utils/maps_link.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
@@ -2761,20 +2761,24 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     if (o.address.isNotEmpty) ...[
       const SizedBox(height: 10),
       _infoTile('Delivery Address', o.address, icon: Icons.location_on_outlined),
-      if (hasMappableAddress(o.type, o.address))
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: () => openBestMapsLink(address: o.address, lat: o.lat, lng: o.lng),
-            icon: const Icon(Icons.map_outlined, size: 16),
-            label: const Text('Open in Google Maps',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            style: TextButton.styleFrom(
-              foregroundColor: AppColors.accent,
-              minimumSize: const Size(0, 44),
-            ),
-          ),
+      if (o.landmark.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        _infoTile('Landmark / Directions', o.landmark,
+            icon: Icons.place_outlined),
+      ],
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: o.address));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Address copied.')),
+            );
+          },
+          icon: const Icon(Icons.copy_outlined, size: 16),
+          label: const Text('Copy Address'),
         ),
+      ),
     ],
     if (customerNoteOf(o).isNotEmpty) ...[
       const SizedBox(height: 10),

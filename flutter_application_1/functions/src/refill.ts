@@ -76,6 +76,9 @@ export function parseRefillRequest(data: unknown): RefillRequest {
     throw new HttpsError('invalid-argument', 'Please enter the amount you sent via GCash.');
   }
   const landmark = typeof d['landmark'] === 'string' ? d['landmark'].trim() : '';
+  if (landmark.length > 100) {
+    throw new HttpsError('invalid-argument', 'Landmark or directions must be 100 characters or fewer.');
+  }
   const latRaw = d['lat'];
   const lngRaw = d['lng'];
   const accRaw = d['locationAccuracy'];

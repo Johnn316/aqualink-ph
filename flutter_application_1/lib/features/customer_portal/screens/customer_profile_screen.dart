@@ -6,14 +6,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
-import 'package:flutter_application_1/core/customer/customer_location_flow.dart';
 import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/legal/legal_text.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
-import 'package:flutter_application_1/core/utils/geolocation_web.dart';
+import 'package:flutter_application_1/core/utils/delivery_address.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
@@ -47,7 +46,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
   bool _loading = true;
   bool _saving = false;
-  bool _geoLoading = false;
   bool _verified = false;
   bool _emailVerified = false;
   double _unpaidBalance = 0.0;
@@ -57,9 +55,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
   String? _success;
   String? _resendMsg;
   String _email = '';
-  double? _savedLat;
-  double? _savedLng;
-  double? _savedAccuracy;
 
   DateTime? _lastResendAt;
   Timer? _resendTimer;
@@ -148,8 +143,7 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
             });
           }
           // Keep realtime account metadata fresh, but never replace an
-          // unsaved local form draft (for example when saving a GPS pin emits
-          // a customer-document snapshot).
+          // unsaved local form draft when a customer document snapshot emits.
           if (_draftGuard.shouldAcceptRemoteText) {
             final fn = (data['firstName'] ?? '') as String;
             final ln = (data['lastName'] ?? '') as String;
@@ -166,16 +160,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
               _contactCtrl.text = incomingContact;
               _addressCtrl.text = incomingAddress;
               _landmarkCtrl.text = incomingLandmark;
-            });
-          }
-          final lat = (data['lat'] as num?)?.toDouble();
-          final lng = (data['lng'] as num?)?.toDouble();
-          final acc = (data['locationAccuracy'] as num?)?.toDouble();
-          if (lat != _savedLat || lng != _savedLng || acc != _savedAccuracy) {
-            setState(() {
-              _savedLat = lat;
-              _savedLng = lng;
-              _savedAccuracy = acc;
             });
           }
         });
@@ -265,9 +249,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           _addressCtrl.text = (data['address'] ?? '') as String;
           _landmarkCtrl.text = (data['landmark'] ?? '') as String;
         });
-        _savedLat = (data['lat'] as num?)?.toDouble();
-        _savedLng = (data['lng'] as num?)?.toDouble();
-        _savedAccuracy = (data['locationAccuracy'] as num?)?.toDouble();
         _verified = data['verified'] as bool? ?? false;
       }
     } catch (_) {}
@@ -283,6 +264,16 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
 
     if (firstName.isEmpty) {
       setState(() => _error = 'First name cannot be empty.');
+      return;
+    }
+    final addressError = DeliveryAddress.validateAddress(address);
+    if (addressError != null) {
+      setState(() => _error = addressError);
+      return;
+    }
+    final landmarkError = DeliveryAddress.validateLandmark(landmark);
+    if (landmarkError != null) {
+      setState(() => _error = landmarkError);
       return;
     }
 
@@ -370,11 +361,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
           'landmark': landmark,
           'updatedAt': FieldValue.serverTimestamp(),
         };
-        if (_savedLat != null) {
-          customerFields['lat'] = _savedLat;
-          customerFields['lng'] = _savedLng;
-          customerFields['locationAccuracy'] = _savedAccuracy;
-        }
         if (contactChanged) customerFields['contact'] = newNorm;
         tx.update(db.collection('customers').doc(user.uid), customerFields);
 
@@ -444,87 +430,6 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
       }
     } finally {
       if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _useCurrentLocation() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        constraints: const BoxConstraints(maxWidth: 420),
-        title: Text(
-          'Use Current Location?',
-          style: TextStyle(
-            color: AppColors.text,
-            fontSize: 15,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: Text(
-          'AquaLink will read your device location once to help fill in your '
-          'delivery details. Your coordinates are stored only in your account '
-          'and used only for delivery.',
-          style: TextStyle(color: AppColors.muted, fontSize: 13),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancel', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Allow'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-    setState(() {
-      _geoLoading = true;
-      _error = null;
-    });
-    try {
-      final user = AuthService.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      final ref = FirebaseFirestore.instance
-          .collection('customers')
-          .doc(user.uid);
-      final result = await CustomerLocationFlow.capturePersistAndVerify(
-        locate: getCurrentLocation,
-        persist: (location) => ref.update({
-          ...CustomerLocationFlow.profileFields(location),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }),
-        readBack: () async {
-          final data = (await ref.get()).data() ?? {};
-          final lat = (data['lat'] as num?)?.toDouble();
-          final lng = (data['lng'] as num?)?.toDouble();
-          final accuracy = (data['locationAccuracy'] as num?)?.toDouble();
-          if (lat == null || lng == null || accuracy == null) return null;
-          return (lat: lat, lng: lng, accuracy: accuracy);
-        },
-      );
-      if (!mounted) return;
-      setState(() {
-        _savedLat = result.lat;
-        _savedLng = result.lng;
-        _savedAccuracy = result.accuracy;
-        _geoLoading = false;
-        _success =
-            'Location saved. Your written delivery address was not changed.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _geoLoading = false;
-        _error = friendlyError(e);
-      });
     }
   }
 
@@ -935,74 +840,28 @@ class _CustomerProfileScreenState extends State<CustomerProfileScreen> {
                       _field(
                         controller: _addressCtrl,
                         focusNode: _addressFocus,
-                        label: 'Default Delivery Address',
-                        hint: 'House No., Street, Barangay, City',
+                        label: 'Complete Delivery Address',
+                        hint: 'House or unit number, street, barangay, and city',
                         icon: Icons.location_on_outlined,
                         maxLines: 2,
-                        maxLength: 200,
+                        maxLength: DeliveryAddress.maxAddressLength,
                       ),
                       Text(
-                        'Enter the address a rider can read. The GPS pin below is an optional map reference and does not replace it.',
+                        'Enter your house or unit number, street, barangay, and city.',
                         style: TextStyle(fontSize: 11, color: AppColors.muted),
                       ),
-                      const SizedBox(height: 10),
-                      // Geolocation button
-                      SizedBox(
-                        height: 44,
-                        child: OutlinedButton.icon(
-                          onPressed: _geoLoading ? null : _useCurrentLocation,
-                          icon: _geoLoading
-                              ? SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: AppColors.accent,
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.my_location,
-                                  size: 16,
-                                  color: AppColors.accent,
-                                ),
-                          label: Text(
-                            _savedLat != null
-                                ? 'Location saved ✓ (update)'
-                                : 'Use my current location',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: AppColors.accent,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(
-                              color: AppColors.accent.withValues(alpha: 0.5),
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_savedLat != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Saved: ${_savedLat!.toStringAsFixed(5)}, '
-                          '${_savedLng!.toStringAsFixed(5)} '
-                          '(±${_savedAccuracy!.toStringAsFixed(0)} m)',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: AppColors.muted,
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 14),
                       _field(
                         controller: _landmarkCtrl,
-                        label: 'Landmark (optional)',
-                        hint: 'e.g. Near the blue gate, beside sari-sari store',
+                        label: 'Landmark / Directions (optional)',
+                        hint: 'Example: Katabi ng green na gate, tapat ng sari-sari store.',
                         icon: Icons.place_outlined,
-                        maxLength: 100,
+                        maxLines: 2,
+                        maxLength: DeliveryAddress.maxLandmarkLength,
+                      ),
+                      Text(
+                        'Add a nearby landmark or instructions to help our delivery staff find your house.',
+                        style: TextStyle(fontSize: 11, color: AppColors.muted),
                       ),
                     ],
                   ),

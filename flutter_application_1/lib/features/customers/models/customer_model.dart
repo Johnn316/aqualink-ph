@@ -21,7 +21,7 @@ class CustomerModel {
   final String householdId;    // '' when not in a household
   final String householdRole;  // 'owner' | 'member' | ''
   final String householdName;  // denormalized for display; '' when not in a household
-  // Optional location saved by "Use my current location".
+  // Legacy coordinates remain readable for historical records only.
   final double? lat;
   final double? lng;
   final double? locationAccuracy;  // metres
@@ -93,6 +93,7 @@ class CustomerModel {
     'lastName':  lastName,
     'contact':   contact,
     'address':   address,
+    'landmark':  landmark,
     'type':      type,
     'verified':  verified,
     'blocked':   blocked,

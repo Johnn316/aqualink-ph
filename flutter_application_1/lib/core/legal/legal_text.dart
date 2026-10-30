@@ -4,7 +4,8 @@ class LegalText {
   static const String _ownerContact = '[OWNER CONTACT]';
   static const String _effectiveDate = '[EFFECTIVE DATE]';
 
-  static const String terms = '''
+  static const String terms =
+      '''
 TERMS AND CONDITIONS
 Edelycalie Water Refilling Station
 Effective: $_effectiveDate
@@ -37,7 +38,8 @@ We may update these Terms and Conditions at any time. Continued use of the app a
 For questions about these terms, contact us at $_ownerContact.
 ''';
 
-  static const String privacy = '''
+  static const String privacy =
+      '''
 PRIVACY NOTICE
 Edelycalie Water Refilling Station
 Effective: $_effectiveDate
@@ -50,7 +52,6 @@ We collect the following personal information:
 • Email address
 • Delivery address and optional landmark
 • Order history and transaction records
-• Device location (latitude, longitude, accuracy in metres) when you tap "Use my current location". This is stored in your account and shared only with delivery staff.
 
 2. WHY WE COLLECT IT
 Your information is used for:

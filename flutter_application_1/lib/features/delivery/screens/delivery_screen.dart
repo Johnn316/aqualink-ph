@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/orders/order_filters.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
@@ -27,7 +28,6 @@ import 'package:flutter_application_1/features/customers/models/customer_model.d
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
-import 'package:flutter_application_1/core/utils/maps_link.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 
@@ -772,21 +772,28 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       fontWeight: FontWeight.w500),
                   maxLines: 2, overflow: TextOverflow.ellipsis)),
             ]),
-            if (hasMappableAddress(o.type, o.address))
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: () => openBestMapsLink(address: o.address, lat: o.lat, lng: o.lng),
-                  icon: const Icon(Icons.map_outlined, size: 16),
-                  label: const Text('Open in Google Maps',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.accent,
-                    minimumSize: const Size(0, 44),
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                ),
+            if (o.landmark.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(Icons.place_outlined, size: 16, color: AppColors.muted),
+                const SizedBox(width: 6),
+                Expanded(child: Text(o.landmark,
+                    style: TextStyle(fontSize: 12, color: AppColors.text2))),
+              ]),
+            ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: o.address));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Address copied.')),
+                  );
+                },
+                icon: const Icon(Icons.copy_outlined, size: 16),
+                label: const Text('Copy Address'),
               ),
+            ),
             OrderNoteLine(order: o),
             GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             const SizedBox(height: 8),

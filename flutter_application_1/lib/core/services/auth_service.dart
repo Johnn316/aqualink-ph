@@ -3,6 +3,7 @@ import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../utils/ph_phone.dart';
+import '../utils/delivery_address.dart';
 import 'current_user.dart';
 import 'session_service.dart';
 
@@ -137,7 +138,8 @@ class AuthService {
     required String password,
     required String role,
     String contact = '',
-    String address = '',
+    required String address,
+    String landmark = '',
     bool termsAccepted = false,
   }) async {
     final fullName = '$firstName $lastName'.trim();
@@ -145,6 +147,10 @@ class AuthService {
     if (contact.trim().isNotEmpty && normalizedPhone.isEmpty) {
       throw Exception('Enter 10 digits after +63, starting with 9.');
     }
+    final addressError = DeliveryAddress.validateAddress(address);
+    if (addressError != null) throw Exception(addressError);
+    final landmarkError = DeliveryAddress.validateLandmark(landmark);
+    if (landmarkError != null) throw Exception(landmarkError);
 
     // Block _AuthGate from reacting to the auth state change fired by
     // createUserWithEmailAndPassword until all Firestore writes are done.
@@ -245,6 +251,7 @@ class AuthService {
             'email': email.trim(),
             'contact': normalizedPhone,
             'address': address.trim(),
+            if (landmark.trim().isNotEmpty) 'landmark': landmark.trim(),
             'type': 'New',
             'points': 0,
             'onboardingComplete': false,

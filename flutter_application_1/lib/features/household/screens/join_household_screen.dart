@@ -9,6 +9,7 @@ import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/password_policy.dart';
+import 'package:flutter_application_1/core/utils/delivery_address.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 
 class JoinHouseholdScreen extends StatefulWidget {
@@ -32,6 +33,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
   final _contactCtrl   = TextEditingController();
   final _emailCtrl     = TextEditingController();
   final _passCtrl      = TextEditingController();
+  final _addressCtrl   = TextEditingController();
+  final _landmarkCtrl  = TextEditingController();
   bool  _authBusy      = false;
   String? _authError;
 
@@ -49,6 +52,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
     _contactCtrl.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
+    _addressCtrl.dispose();
+    _landmarkCtrl.dispose();
     super.dispose();
   }
 
@@ -194,6 +199,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
     final rawPhone = _contactCtrl.text.trim();
     final email   = _emailCtrl.text.trim();
     final pass    = _passCtrl.text;
+    final address = _addressCtrl.text.trim();
+    final landmark = _landmarkCtrl.text.trim();
 
     if (_isRegister) {
       if (name.isEmpty) { setState(() => _authError = 'Name is required.'); return; }
@@ -202,6 +209,10 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
       if (email.isEmpty) { setState(() => _authError = 'Email is required.'); return; }
       final passwordError = validateNewPassword(pass);
       if (passwordError != null) { setState(() => _authError = passwordError); return; }
+      final addressError = DeliveryAddress.validateAddress(address);
+      if (addressError != null) { setState(() => _authError = addressError); return; }
+      final landmarkError = DeliveryAddress.validateLandmark(landmark);
+      if (landmarkError != null) { setState(() => _authError = landmarkError); return; }
     } else {
       if (email.isEmpty) { setState(() => _authError = 'Email is required.'); return; }
       if (pass.isEmpty)  { setState(() => _authError = 'Password is required.'); return; }
@@ -223,7 +234,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
           password:      pass,
           role:          'customer',
           contact:       norm,
-          address:       '',
+          address:       address,
+          landmark:      landmark,
           termsAccepted: true,
         );
       } else {
@@ -389,6 +401,32 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
           PhoneField(controller: _contactCtrl, borderRadius: 6, required: true),
         ]),
         const SizedBox(height: 12),
+        _field(
+          _addressCtrl,
+          'Complete Delivery Address',
+          'House or unit number, street, barangay, and city',
+          Icons.home_outlined,
+          maxLength: DeliveryAddress.maxAddressLength,
+          maxLines: 2,
+        ),
+        Text(
+          'Enter your house or unit number, street, barangay, and city.',
+          style: TextStyle(fontSize: 11, color: AppColors.muted),
+        ),
+        const SizedBox(height: 12),
+        _field(
+          _landmarkCtrl,
+          'Landmark / Directions (optional)',
+          'Example: Katabi ng green na gate, tapat ng sari-sari store.',
+          Icons.place_outlined,
+          maxLength: DeliveryAddress.maxLandmarkLength,
+          maxLines: 2,
+        ),
+        Text(
+          'Add a nearby landmark or instructions to help our delivery staff find your house.',
+          style: TextStyle(fontSize: 11, color: AppColors.muted),
+        ),
+        const SizedBox(height: 12),
       ],
       _field(_emailCtrl, 'Email',    'you@example.com', Icons.email_outlined,
           type: TextInputType.emailAddress),
@@ -456,6 +494,8 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
     IconData icon, {
     TextInputType type = TextInputType.text,
     bool obscure = false,
+    int? maxLength,
+    int maxLines = 1,
   }) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label, style: AppTextStyles.bodySmall.copyWith(
@@ -465,11 +505,14 @@ class _JoinHouseholdScreenState extends State<JoinHouseholdScreen> {
         controller:  ctrl,
         keyboardType: type,
         obscureText: obscure,
+        maxLength: maxLength,
+        maxLines: obscure ? 1 : maxLines,
         style: TextStyle(fontSize: 14, color: AppColors.text),
         decoration: InputDecoration(
           hintText: hint,
           hintStyle: TextStyle(color: AppColors.muted, fontSize: 13),
           prefixIcon: Icon(icon, size: 16, color: AppColors.muted),
+          counterText: '',
           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(6),

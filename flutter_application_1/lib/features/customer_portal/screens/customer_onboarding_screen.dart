@@ -2,10 +2,9 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
-import 'package:flutter_application_1/core/customer/customer_location_flow.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/utils/delivery_address.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
-import 'package:flutter_application_1/core/utils/geolocation_web.dart';
 
 /// Registration-only onboarding. The customer document is the source of truth
 /// so an interrupted flow resumes after a refresh or on another device.
@@ -22,12 +21,13 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
   final _landmarkController = TextEditingController();
   int _step = 0;
   bool _saving = false;
-  bool _locating = false;
   String? _error;
-  double? _lat;
-  double? _lng;
-  double? _accuracy;
-  String? _locationMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedDeliveryDetails();
+  }
 
   @override
   void dispose() {
@@ -36,51 +36,36 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
     super.dispose();
   }
 
-  Future<void> _useCurrentLocation() async {
-    setState(() {
-      _locating = true;
-      _error = null;
-    });
+  Future<void> _loadSavedDeliveryDetails() async {
+    final user = AuthService.currentUser;
+    if (user == null) return;
     try {
-      final user = AuthService.currentUser;
-      if (user == null) throw StateError('Please sign in again.');
-      final ref = FirebaseFirestore.instance
-          .collection('customers')
-          .doc(user.uid);
-      final result = await CustomerLocationFlow.capturePersistAndVerify(
-        locate: getCurrentLocation,
-        persist: (location) => ref.update({
-          ...CustomerLocationFlow.profileFields(location),
-          'updatedAt': FieldValue.serverTimestamp(),
-        }),
-        readBack: () async {
-          final data = (await ref.get()).data() ?? {};
-          final lat = (data['lat'] as num?)?.toDouble();
-          final lng = (data['lng'] as num?)?.toDouble();
-          final accuracy = (data['locationAccuracy'] as num?)?.toDouble();
-          if (lat == null || lng == null || accuracy == null) return null;
-          return (lat: lat, lng: lng, accuracy: accuracy);
-        },
-      );
+      final data =
+          (await FirebaseFirestore.instance
+                  .collection('customers')
+                  .doc(user.uid)
+                  .get())
+              .data() ??
+          {};
       if (!mounted) return;
-      setState(() {
-        _lat = result.lat;
-        _lng = result.lng;
-        _accuracy = result.accuracy;
-        _locationMessage =
-            'Location saved. Your written address is still required.';
-      });
-    } catch (error) {
-      if (mounted) setState(() => _error = friendlyError(error));
-    } finally {
-      if (mounted) setState(() => _locating = false);
+      _addressController.text = (data['address'] as String?) ?? '';
+      _landmarkController.text = (data['landmark'] as String?) ?? '';
+    } catch (_) {
+      // The form remains usable if the optional prefill cannot be loaded.
     }
   }
 
   Future<void> _saveAddress() async {
     final address = _addressController.text.trim();
-    if (address.isEmpty) {
-      setState(() => _error = 'Please add your delivery address.');
+    final addressError = DeliveryAddress.validateAddress(address);
+    if (addressError != null) {
+      setState(() => _error = addressError);
+      return;
+    }
+    final landmark = _landmarkController.text.trim();
+    final landmarkError = DeliveryAddress.validateLandmark(landmark);
+    if (landmarkError != null) {
+      setState(() => _error = landmarkError);
       return;
     }
     final user = AuthService.currentUser;
@@ -95,12 +80,7 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
           .doc(user.uid)
           .update({
             'address': address,
-            'landmark': _landmarkController.text.trim(),
-            if (_lat != null) ...{
-              'lat': _lat,
-              'lng': _lng,
-              'locationAccuracy': _accuracy,
-            },
+            'landmark': landmark,
             'updatedAt': FieldValue.serverTimestamp(),
           });
       if (mounted) setState(() => _step = 2);
@@ -225,55 +205,38 @@ class _CustomerOnboardingScreenState extends State<CustomerOnboardingScreen> {
       ),
       const SizedBox(height: 8),
       Text(
-        'Enter the address a rider can read. The optional GPS pin adds a map reference and does not replace this written address.',
+        'Enter your house or unit number, street, barangay, and city.',
         textAlign: TextAlign.center,
         style: AppTextStyles.bodySmall,
       ),
       const SizedBox(height: 22),
       TextField(
         controller: _addressController,
-        maxLength: 200,
+        maxLength: DeliveryAddress.maxAddressLength,
         maxLines: 2,
         decoration: const InputDecoration(
-          labelText: 'Delivery address',
-          hintText: 'House No., Street, Barangay, City',
+          labelText: 'Complete Delivery Address',
+          hintText: 'House or unit number, street, barangay, and city',
           prefixIcon: Icon(Icons.home_outlined),
         ),
       ),
       const SizedBox(height: 10),
       TextField(
         controller: _landmarkController,
-        maxLength: 100,
+        maxLength: DeliveryAddress.maxLandmarkLength,
+        maxLines: 2,
         decoration: const InputDecoration(
-          labelText: 'Landmark (optional)',
-          hintText: 'Near the blue gate',
+          labelText: 'Landmark / Directions (optional)',
+          hintText:
+              'Example: Katabi ng green na gate, tapat ng sari-sari store.',
           prefixIcon: Icon(Icons.place_outlined),
         ),
       ),
       const SizedBox(height: 4),
-      OutlinedButton.icon(
-        onPressed: _locating ? null : _useCurrentLocation,
-        icon: _locating
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : Icon(
-                _lat == null ? Icons.my_location : Icons.check_circle_outline,
-              ),
-        label: Text(
-          _lat == null ? 'Use my current location' : 'Location saved ✓',
-        ),
+      Text(
+        'Add a nearby landmark or instructions to help our delivery staff find your house.',
+        style: AppTextStyles.bodySmall,
       ),
-      if (_locationMessage != null) ...[
-        const SizedBox(height: 6),
-        Text(
-          _locationMessage!,
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: AppColors.accent2),
-        ),
-      ],
       const SizedBox(height: 18),
       ElevatedButton(
         onPressed: _saving ? null : _saveAddress,

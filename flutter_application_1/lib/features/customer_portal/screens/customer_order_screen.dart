@@ -11,6 +11,7 @@ import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/delivery_address.dart';
 import 'package:flutter_application_1/core/widgets/gcash_qr_dialog.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
@@ -83,13 +84,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   bool _reviewing = false;
   String? _error;
   String? _success;
-  double? _orderLat;
-  double? _orderLng;
-  double? _orderAccuracy;
-  String _savedAddress = '';
-  double? _savedLat;
-  double? _savedLng;
-  double? _savedAccuracy;
   bool _saveAddressAsDefault = false;
   bool _profileLoading = true;
   Object? _profileLoadError;
@@ -303,9 +297,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           final data = doc.data() as Map<String, dynamic>?;
           final savedAddress = data?['address'] as String? ?? '';
           final savedLandmark = data?['landmark'] as String? ?? '';
-          final savedLat = (data?['lat'] as num?)?.toDouble();
-          final savedLng = (data?['lng'] as num?)?.toDouble();
-          final savedAccuracy = (data?['locationAccuracy'] as num?)?.toDouble();
           final unpaidCount = (data?['unpaidCount'] as num?)?.toInt() ?? 0;
           final unpaidBalance =
               (data?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
@@ -362,12 +353,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           } catch (_) {}
           if (!mounted) return;
           setState(() {
-            _savedAddress = savedAddress.isNotEmpty
-                ? savedAddress
-                : householdAddress;
-            _savedLat = savedLat;
-            _savedLng = savedLng;
-            _savedAccuracy = savedAccuracy;
             if (savedAddress.isNotEmpty) {
               _addressCtrl.text = savedAddress;
             } else if (householdAddress.isNotEmpty) {
@@ -377,9 +362,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
             _unpaidBalance = effectiveUnpaidBalance;
             _householdId = householdId;
             _landmarkCtrl.text = savedLandmark;
-            _orderLat = savedLat;
-            _orderLng = savedLng;
-            _orderAccuracy = savedAccuracy;
           });
         }
       } catch (error) {
@@ -717,7 +699,7 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               Text('Change Delivery Address', style: AppTextStyles.heading2),
               const SizedBox(height: 6),
               Text(
-                'Use a different address for this order. Changing the text removes the saved map pin so staff never receives mismatched coordinates.',
+                'Use a different address for this order without changing your saved profile unless you choose to save it.',
                 style: AppTextStyles.bodySmall,
               ),
               const SizedBox(height: 14),
@@ -725,19 +707,33 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                 controller: address,
                 autofocus: true,
                 maxLines: 2,
-                maxLength: 200,
+                maxLength: DeliveryAddress.maxAddressLength,
                 onChanged: (_) => setEditorState(() {}),
                 decoration: _inputDeco(
-                  'Complete delivery address',
-                ).copyWith(counterText: ''),
+                  'Complete Delivery Address',
+                ).copyWith(
+                  counterText: '',
+                  hintText: 'House or unit number, street, barangay, and city',
+                  helperText: 'Enter your house or unit number, street, barangay, and city.',
+                  helperMaxLines: 2,
+                  errorText: DeliveryAddress.validateAddress(address.text),
+                ),
               ),
               const SizedBox(height: 8),
               TextField(
                 controller: landmark,
-                maxLength: 100,
+                maxLength: DeliveryAddress.maxLandmarkLength,
+                maxLines: 2,
+                onChanged: (_) => setEditorState(() {}),
                 decoration: _inputDeco(
-                  'Landmark (optional)',
-                ).copyWith(counterText: ''),
+                  'Landmark / Directions (optional)',
+                ).copyWith(
+                  counterText: '',
+                  hintText: 'Example: Katabi ng green na gate, tapat ng sari-sari store.',
+                  helperText: 'Add a nearby landmark or instructions to help our delivery staff find your house.',
+                  helperMaxLines: 2,
+                  errorText: DeliveryAddress.validateLandmark(landmark.text),
+                ),
               ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
@@ -762,7 +758,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton(
-                      onPressed: address.text.trim().isEmpty
+                      onPressed: DeliveryAddress.validateAddress(address.text) != null ||
+                              DeliveryAddress.validateLandmark(landmark.text) != null
                           ? null
                           : () => Navigator.pop(
                               sheetContext,
@@ -804,19 +801,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
     address.dispose();
     landmark.dispose();
     if (result == null || !mounted) return;
-    final reusesSavedPin = CustomerCheckoutAddress.canReuseSavedCoordinates(
-      savedAddress: _savedAddress,
-      orderAddress: result.address,
-      savedLat: _savedLat,
-      savedLng: _savedLng,
-    );
     setState(() {
       _addressCtrl.text = result.address;
       _landmarkCtrl.text = result.landmark;
       _saveAddressAsDefault = result.saveAsDefault;
-      _orderLat = reusesSavedPin ? _savedLat : null;
-      _orderLng = reusesSavedPin ? _savedLng : null;
-      _orderAccuracy = reusesSavedPin ? _savedAccuracy : null;
       _error = null;
     });
   }
@@ -828,21 +816,10 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _addressCtrl.text.trim().isEmpty) {
       return;
     }
-    final keepsSavedPin = CustomerCheckoutAddress.canReuseSavedCoordinates(
-      savedAddress: _savedAddress,
-      orderAddress: _addressCtrl.text,
-      savedLat: _savedLat,
-      savedLng: _savedLng,
-    );
     try {
       await FirebaseFirestore.instance.collection('customers').doc(uid).set({
         'address': _addressCtrl.text.trim(),
         'landmark': _landmarkCtrl.text.trim(),
-        if (!keepsSavedPin) ...{
-          'lat': FieldValue.delete(),
-          'lng': FieldValue.delete(),
-          'locationAccuracy': FieldValue.delete(),
-        },
       }, SetOptions(merge: true));
     } catch (_) {}
   }
@@ -907,8 +884,11 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         _selectedGallonIds.length > CustomerGallonPagination.maxSelection) {
       return 'You can select up to ${CustomerGallonPagination.maxSelection} gallons per online refill order.';
     }
-    if (_orderType == 'Delivery' && _addressCtrl.text.trim().isEmpty) {
-      return 'Please enter your delivery address.';
+    if (_orderType == 'Delivery') {
+      final addressError = DeliveryAddress.validateAddress(_addressCtrl.text);
+      if (addressError != null) return addressError;
+      final landmarkError = DeliveryAddress.validateLandmark(_landmarkCtrl.text);
+      if (landmarkError != null) return landmarkError;
     }
     if (_outOfStock) {
       return 'Not enough gallons in stock. Please try a smaller quantity or check back later.';
@@ -1121,9 +1101,13 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
       );
       return;
     }
-    if (_orderType == 'Delivery' && _addressCtrl.text.trim().isEmpty) {
-      setState(() => _error = 'Please enter your delivery address.');
-      return;
+    if (_orderType == 'Delivery') {
+      final addressError = DeliveryAddress.validateAddress(_addressCtrl.text);
+      final landmarkError = DeliveryAddress.validateLandmark(_landmarkCtrl.text);
+      if (addressError != null || landmarkError != null) {
+        setState(() => _error = addressError ?? landmarkError);
+        return;
+      }
     }
     if (_outOfStock) {
       setState(
@@ -1248,12 +1232,16 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
           ? _cashTendered - total
           : null;
 
+      final deliverySnapshot = DeliveryAddress.orderSnapshot(
+        address: _addressCtrl.text,
+        landmark: _landmarkCtrl.text,
+      );
       final orderData = <String, dynamic>{
         'customerId': user.uid,
         'customerName': _customerName.isNotEmpty ? _customerName : 'Customer',
         'customerContact': _customerContact,
         'address': _orderType == 'Delivery'
-            ? _addressCtrl.text.trim()
+            ? deliverySnapshot['address']
             : 'Pick-up — Station',
         'quantity': qty,
         'amount': total,
@@ -1268,13 +1256,8 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
         if (_orderCategory == 'New Gallon')
           'inventoryItemName': '5-Gallon Container',
         if (_householdId.isNotEmpty) 'householdId': _householdId,
-        if (_orderType == 'Delivery' && _orderLat != null) ...{
-          'lat': _orderLat,
-          'lng': _orderLng,
-          'locationAccuracy': _orderAccuracy,
-        },
-        if (_orderType == 'Delivery' && _landmarkCtrl.text.trim().isNotEmpty)
-          'landmark': _landmarkCtrl.text.trim(),
+        if (_orderType == 'Delivery' && deliverySnapshot.containsKey('landmark'))
+          'landmark': deliverySnapshot['landmark'],
       };
 
       if (_paymentMethod == 'Cash' && _cashTendered >= total) {
@@ -1306,9 +1289,6 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
               : null,
           amountSent: _paymentMethod == 'GCash' ? _gcashSent.toInt() : null,
           landmark: _landmarkCtrl.text.trim(),
-          lat: _orderType == 'Delivery' ? _orderLat : null,
-          lng: _orderType == 'Delivery' ? _orderLng : null,
-          locationAccuracy: _orderType == 'Delivery' ? _orderAccuracy : null,
         );
         await _saveAddress(user.uid);
         if (!mounted) return;
@@ -2144,17 +2124,12 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
                             ),
                             if (_landmarkCtrl.text.trim().isNotEmpty)
                               Text(
-                                'Landmark: ${_landmarkCtrl.text.trim()}',
+                                'Landmark / Directions: ${_landmarkCtrl.text.trim()}',
                                 style: AppTextStyles.labelMd,
                               ),
                             const SizedBox(height: 3),
                             Text(
-                              _orderLat != null
-                                  ? 'Saved map pin included for staff.'
-                                  : _addressCtrl.text.trim() ==
-                                        _savedAddress.trim()
-                                  ? 'No saved map pin. You can add one from Profile.'
-                                  : 'Order-specific address · no mismatched map pin.',
+                              'This address and directions will be saved with this order.',
                               style: AppTextStyles.labelMd.copyWith(
                                 color: AppColors.muted,
                               ),

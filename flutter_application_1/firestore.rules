@@ -280,6 +280,12 @@ service cloud.firestore {
                        (request.auth.uid == customerId &&
                         !request.resource.data.keys()
                           .hasAny(['householdId', 'householdRole', 'joinRequest']) &&
+                        request.resource.data.address is string &&
+                        request.resource.data.address.size() > 0 &&
+                        request.resource.data.address.size() <= 200 &&
+                        (!('landmark' in request.resource.data) ||
+                         (request.resource.data.landmark is string &&
+                          request.resource.data.landmark.size() <= 100)) &&
                         request.resource.data.termsAcceptedAt is timestamp &&
                         request.resource.data.termsAcceptedAt > request.time - duration.value(5, 'm') &&
                         request.resource.data.termsAcceptedAt < request.time + duration.value(5, 'm') &&
@@ -332,7 +338,11 @@ service cloud.firestore {
            request.resource.data.lastName.size() <= 50)) &&
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['address']) ||
           (request.resource.data.address is string &&
-           request.resource.data.address.size() <= 200)))
+           request.resource.data.address.size() > 0 &&
+           request.resource.data.address.size() <= 200)) &&
+         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['landmark']) ||
+          (request.resource.data.landmark is string &&
+           request.resource.data.landmark.size() <= 100)))
       );
       // Archived via the archiveItem Cloud Function — no client hard delete.
       allow delete: if false;
@@ -404,6 +414,11 @@ service cloud.firestore {
                             request.resource.data.orderCategory) &&
          request.resource.data.address is string &&
          request.resource.data.address.size() <= 200 &&
+         (request.resource.data.type != 'Delivery' ||
+          request.resource.data.address.size() > 0) &&
+         (!('landmark' in request.resource.data) ||
+          (request.resource.data.landmark is string &&
+           request.resource.data.landmark.size() <= 100)) &&
          request.resource.data.customerName is string &&
          request.resource.data.customerName.size() <= 50 &&
          // GCash orders must carry a reference number

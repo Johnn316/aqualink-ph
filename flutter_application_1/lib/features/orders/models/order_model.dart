@@ -103,7 +103,7 @@ class OrderModel {
   final String? refundRef;
   final String? refundedByName;
   final DateTime? refundedAt;
-  // Optional delivery location saved by "Use my current location".
+  // Legacy delivery coordinates remain readable for historical orders only.
   final double? lat;
   final double? lng;
   final double? locationAccuracy;

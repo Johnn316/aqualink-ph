@@ -17,6 +17,7 @@ import 'package:flutter_application_1/core/services/new_customer_service.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
+import 'package:flutter_application_1/core/utils/delivery_address.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
@@ -788,8 +789,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final lastNameCtrl  = TextEditingController();
     final contactCtrl   = TextEditingController();
     final addressCtrl   = TextEditingController();
+    final landmarkCtrl  = TextEditingController();
     String type = 'Regular';
     String phoneErr = '';
+    String deliveryErr = '';
     CustomerModel? duplicateCustomer;
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
@@ -850,7 +853,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
               ),
             ],
             const SizedBox(height: 12),
-            _field(addressCtrl, 'Address', Icons.location_on, maxLength: 200),
+            _field(addressCtrl, 'Complete Delivery Address', Icons.location_on,
+                maxLength: DeliveryAddress.maxAddressLength),
+            const SizedBox(height: 4),
+            Text('Enter your house or unit number, street, barangay, and city.',
+                style: TextStyle(fontSize: 11, color: AppColors.muted)),
+            const SizedBox(height: 12),
+            _field(landmarkCtrl, 'Landmark / Directions (optional)',
+                Icons.place_outlined,
+                maxLength: DeliveryAddress.maxLandmarkLength),
+            if (deliveryErr.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(deliveryErr,
+                  style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: type,
@@ -878,6 +894,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   final ln     = _capName(lastNameCtrl.text);
                   final suffix = contactCtrl.text.trim();
                   if (fn.isEmpty) return;
+                  final addressError = DeliveryAddress.validateAddress(addressCtrl.text);
+                  final landmarkError = DeliveryAddress.validateLandmark(landmarkCtrl.text);
+                  if (addressError != null || landmarkError != null) {
+                    setS(() => deliveryErr = addressError ?? landmarkError!);
+                    return;
+                  }
                   if (suffix.isNotEmpty) {
                     final ve = validatePHPhone(suffix);
                     if (ve != null) { setS(() => phoneErr = ve); return; }
@@ -902,6 +924,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     'lastName':  ln,
                     'contact':   contact,
                     'address':   addressCtrl.text.trim(),
+                    'landmark':  landmarkCtrl.text.trim(),
                     'type':      type,
                     'createdAt': FieldValue.serverTimestamp(),
                   });
@@ -928,8 +951,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final lastNameCtrl  = TextEditingController(text: c.lastName);
     final contactCtrl   = TextEditingController(text: phPhoneSuffixFormatted(c.contact));
     final addressCtrl   = TextEditingController(text: c.address);
+    final landmarkCtrl  = TextEditingController(text: c.landmark);
     String type = c.type;
     String phoneErr = '';
+    String deliveryErr = '';
     showDialog(context: context, builder: (_) => StatefulBuilder(
       builder: (ctx, setS) => Dialog(
         backgroundColor: AppColors.surface,
@@ -954,7 +979,17 @@ class _CustomersScreenState extends State<CustomersScreen> {
               Text(phoneErr, style: TextStyle(fontSize: 11, color: AppColors.danger)),
             ],
             const SizedBox(height: 12),
-            _field(addressCtrl, 'Address', Icons.location_on, maxLength: 200),
+            _field(addressCtrl, 'Complete Delivery Address', Icons.location_on,
+                maxLength: DeliveryAddress.maxAddressLength),
+            const SizedBox(height: 12),
+            _field(landmarkCtrl, 'Landmark / Directions (optional)',
+                Icons.place_outlined,
+                maxLength: DeliveryAddress.maxLandmarkLength),
+            if (deliveryErr.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(deliveryErr,
+                  style: TextStyle(fontSize: 11, color: AppColors.danger)),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: type,
@@ -983,6 +1018,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   final suffix = contactCtrl.text.trim();
                   final address = addressCtrl.text.trim();
                   final full    = '$fn $ln'.trim();
+                  final addressError = DeliveryAddress.validateAddress(address);
+                  final landmarkError = DeliveryAddress.validateLandmark(landmarkCtrl.text);
+                  if (addressError != null || landmarkError != null) {
+                    setS(() => deliveryErr = addressError ?? landmarkError!);
+                    return;
+                  }
                   if (suffix.isNotEmpty) {
                     final ve = validatePHPhone(suffix);
                     if (ve != null) { setS(() => phoneErr = ve); return; }
@@ -995,6 +1036,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     'lastName':  ln,
                     'contact':   contact,
                     'address':   address,
+                    'landmark':  landmarkCtrl.text.trim(),
                     'type':      type,
                     'updatedAt': FieldValue.serverTimestamp(),
                   });
@@ -2116,6 +2158,10 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
         const SizedBox(height: 8),
         _infoRow(Icons.location_on_outlined, 'Address',
             c.address.isNotEmpty ? c.address : '—'),
+        if (c.landmark.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _infoRow(Icons.place_outlined, 'Landmark / Directions', c.landmark),
+        ],
         if (c.createdAt != null) ...[
           const SizedBox(height: 8),
           _infoRow(Icons.calendar_today_outlined, 'Registered',

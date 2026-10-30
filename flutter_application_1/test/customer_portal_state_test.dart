@@ -1,4 +1,3 @@
-import 'package:flutter_application_1/core/customer/customer_location_flow.dart';
 import 'package:flutter_application_1/core/customer/customer_portal_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -144,64 +143,6 @@ void main() {
         );
       },
     );
-  });
-
-  group('location capture and persistence', () {
-    const point = (lat: 14.5995, lng: 120.9842, accuracy: 8.0);
-
-    test(
-      'successful location is returned only after matching read-back',
-      () async {
-        CustomerLocation? stored;
-        final result = await CustomerLocationFlow.capturePersistAndVerify(
-          locate: () async => point,
-          persist: (value) async => stored = value,
-          readBack: () async => stored,
-        );
-        expect(result, point);
-      },
-    );
-
-    test('permission denied or unavailable location is propagated', () async {
-      expect(
-        CustomerLocationFlow.capturePersistAndVerify(
-          locate: () => Future.error('Location access denied.'),
-          persist: (_) async {},
-          readBack: () async => null,
-        ),
-        throwsA('Location access denied.'),
-      );
-    });
-
-    test('failed save is propagated and never reports success', () async {
-      expect(
-        CustomerLocationFlow.capturePersistAndVerify(
-          locate: () async => point,
-          persist: (_) => Future.error('save failed'),
-          readBack: () async => point,
-        ),
-        throwsA('save failed'),
-      );
-    });
-
-    test('mismatched or missing read-back fails verification', () async {
-      expect(
-        CustomerLocationFlow.capturePersistAndVerify(
-          locate: () async => point,
-          persist: (_) async {},
-          readBack: () async => null,
-        ),
-        throwsStateError,
-      );
-    });
-
-    test('profile patch contains only location fields', () {
-      expect(CustomerLocationFlow.profileFields(point), {
-        'lat': point.lat,
-        'lng': point.lng,
-        'locationAccuracy': point.accuracy,
-      });
-    });
   });
 
   group('order initialization and responsive layout', () {
@@ -389,36 +330,6 @@ void main() {
   });
 
   group('compact checkout state', () {
-    test('changed address cannot inherit a mismatched saved map pin', () {
-      expect(
-        CustomerCheckoutAddress.canReuseSavedCoordinates(
-          savedAddress: ' 12 Rizal Street ',
-          orderAddress: '12 rizal street',
-          savedLat: 14.5,
-          savedLng: 121.0,
-        ),
-        isTrue,
-      );
-      expect(
-        CustomerCheckoutAddress.canReuseSavedCoordinates(
-          savedAddress: '12 Rizal Street',
-          orderAddress: '99 Mabini Street',
-          savedLat: 14.5,
-          savedLng: 121.0,
-        ),
-        isFalse,
-      );
-      expect(
-        CustomerCheckoutAddress.canReuseSavedCoordinates(
-          savedAddress: '12 Rizal Street',
-          orderAddress: '12 Rizal Street',
-          savedLat: null,
-          savedLng: 121.0,
-        ),
-        isFalse,
-      );
-    });
-
     test('submission gate rejects a duplicate until the request finishes', () {
       final gate = CustomerCheckoutSubmissionGate();
       expect(gate.tryStart(), isTrue);

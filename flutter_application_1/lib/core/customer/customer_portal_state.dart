@@ -192,20 +192,6 @@ class CustomerCheckoutSubmissionGate {
   void finish() => _inFlight = false;
 }
 
-class CustomerCheckoutAddress {
-  const CustomerCheckoutAddress._();
-
-  static bool canReuseSavedCoordinates({
-    required String savedAddress,
-    required String orderAddress,
-    required double? savedLat,
-    required double? savedLng,
-  }) =>
-      savedLat != null &&
-      savedLng != null &&
-      savedAddress.trim().toLowerCase() == orderAddress.trim().toLowerCase();
-}
-
 class CustomerCheckoutReview {
   const CustomerCheckoutReview({
     required this.category,

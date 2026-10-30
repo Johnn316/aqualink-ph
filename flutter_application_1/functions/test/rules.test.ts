@@ -42,7 +42,7 @@ before(async () => {
 describe('Prompts 3-4 feature coverage', () => {
   beforeEach(seed);
 
-  it('location: customer saves own coordinates but cannot edit another profile', async () => {
+  it('legacy location: old coordinates remain writable/readable for compatibility', async () => {
     await assertSucceeds(updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
       address: '5 Map St, Makati', landmark: 'Blue gate',
       lat: 14.5547, lng: 121.0244, locationAccuracy: 12,
@@ -52,11 +52,37 @@ describe('Prompts 3-4 feature coverage', () => {
     }));
   });
 
-  it('location: customer order accepts delivery coordinates and landmark', async () => {
+  it('legacy location: old order coordinates remain accepted', async () => {
     await assertSucceeds(addDoc(collection(asCust().firestore(), 'orders'), {
       ...validNewGallonOrder(UID.cust),
       lat: 14.5547, lng: 121.0244, locationAccuracy: 12,
       landmark: 'Across the barangay hall',
+    }));
+  });
+
+  it('delivery details: require address and cap optional directions', async () => {
+    await assertFails(updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+      address: '',
+    }));
+    await assertFails(updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+      landmark: 'x'.repeat(101),
+    }));
+    await assertSucceeds(updateDoc(doc(asCust().firestore(), 'customers', UID.cust), {
+      address: '22 Mabini St, Brgy. Uno, Manila',
+      landmark: 'Green gate',
+    }));
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust),
+      address: '',
+    }));
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust),
+      landmark: 'x'.repeat(101),
+    }));
+    await assertSucceeds(addDoc(collection(asCust().firestore(), 'orders'), {
+      ...validNewGallonOrder(UID.cust),
+      address: '22 Mabini St, Brgy. Uno, Manila',
+      landmark: 'Green gate',
     }));
   });
 
@@ -516,7 +542,21 @@ describe('customers/{customerId}', () => {
     });
     await assertSucceeds(
       setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
-        fullName: 'New User', contact: '+639181234567',
+        fullName: 'New User', contact: '+639181234567', address: '1 Test St',
+        landmark: 'Beside the green gate',
+        termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
+      }),
+    );
+  });
+
+  it('deny: self-registration without a complete address', async () => {
+    const newUid = 'new-reg-no-address';
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', newUid), { role: 'customer' });
+    });
+    await assertFails(
+      setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
+        fullName: 'New User', contact: '+639181234567', address: '',
         termsAcceptedAt: serverTimestamp(), termsVersion: '1.0',
       }),
     );
@@ -529,7 +569,7 @@ describe('customers/{customerId}', () => {
     });
     await assertFails(
       setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
-        fullName: 'New User', contact: '+639181234567', termsVersion: '1.0',
+        fullName: 'New User', contact: '+639181234567', address: '1 Test St', termsVersion: '1.0',
         // termsAcceptedAt absent — must fail
       }),
     );
@@ -543,7 +583,7 @@ describe('customers/{customerId}', () => {
     const stale = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000); // 10 min ago
     await assertFails(
       setDoc(doc(env.authenticatedContext(newUid, {}).firestore(), 'customers', newUid), {
-        fullName: 'New User', contact: '+639181234567',
+        fullName: 'New User', contact: '+639181234567', address: '1 Test St',
         termsAcceptedAt: stale, termsVersion: '1.0',
       }),
     );
