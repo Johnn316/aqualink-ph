@@ -241,9 +241,12 @@ service cloud.firestore {
                        (isSignedIn() && request.auth.uid == uid &&
                         request.resource.data.role == 'customer' &&
                         request.resource.data.get('isSuperAdmin', false) != true);
+      // Privilege, account-status and session-revocation changes are performed
+      // only by manageStaffAccount so recent auth and a server audit are mandatory.
       allow update: if (isAdmin() &&
-                        (!request.resource.data.diff(resource.data)
-                          .affectedKeys().hasAny(['isSuperAdmin']) || isSuperAdmin())) ||
+                        !request.resource.data.diff(resource.data).affectedKeys()
+                          .hasAny(['role', 'active', 'staffRole', 'isSuperAdmin',
+                                   'activeSessionId', 'sessionRevokedAt'])) ||
         // H-1: self-update blocked if deactivated; active/role/verified are immutable.
         // L-3: email must look like an address; contact capped at 15 chars.
         (isSignedIn() && isActive() &&
@@ -644,11 +647,12 @@ service cloud.firestore {
 
     // ── Config ────────────────────────────────────────────────────────────────
     // Signed-in users can read config docs (Flutter streams config/sms for gating).
-    // Only admin can write — includes config/sms (SMS feature toggle and templates).
+    // Branding writes go through updateBranding so Super Admin, recent-auth and
+    // server-audit requirements cannot be bypassed by a modified client.
+    // Other config remains Admin-writable.
     match /config/{doc} {
       allow read:  if isSignedIn();
-      allow write: if (doc == 'branding' && isSuperAdmin()) ||
-                      (doc != 'branding' && isAdmin());
+      allow write: if !(doc in ['branding', 'archive']) && isAdmin();
     }
 
     // ── SMS log ───────────────────────────────────────────────────────────────

@@ -29,7 +29,13 @@ const STAFF_MAY_ARCHIVE: ArchiveType[] = ['order', 'logbook', 'customer', 'gallo
 
 export const PURGE_AFTER_DAYS = 30;
 
-export interface Actor { uid: string; name: string; role: string; staffRole?: string }
+export interface Actor {
+  uid: string;
+  name: string;
+  role: string;
+  staffRole?: string;
+  isSuperAdmin?: boolean;
+}
 
 // Staff roles that may archive (see lib/core/models/staff_role.dart).
 const STAFF_ROLES_MAY_ARCHIVE = ['Staff (all)', 'Cashier'];
@@ -45,11 +51,19 @@ export async function actorFor(db: Firestore, uid: string): Promise<Actor> {
     uid, role,
     name: (u['name'] as string | undefined) ?? (u['email'] as string | undefined) ?? 'Staff',
     staffRole: (u['staffRole'] as string | undefined) ?? 'Staff (all)',
+    isSuperAdmin: u['isSuperAdmin'] === true,
   };
 }
 
 export function requireAdmin(a: Actor) {
   if (a.role !== 'admin') throw new HttpsError('permission-denied', 'Admin access required.');
+}
+
+export function requireSuperAdmin(a: Actor) {
+  requireAdmin(a);
+  if (a.isSuperAdmin !== true) {
+    throw new HttpsError('permission-denied', 'Super Admin access required.');
+  }
 }
 
 /** Append one audit entry (server-side). */
@@ -127,6 +141,22 @@ export async function archiveItemCore(db: Firestore, actor: Actor,
     if (type === 'staff' && d['role'] === 'customer') {
       throw new HttpsError('invalid-argument', 'That account is a customer.');
     }
+    if (type === 'staff' && d['isSuperAdmin'] === true && actor.isSuperAdmin !== true) {
+      throw new HttpsError('permission-denied', 'Only a Super Admin can archive another Super Admin.');
+    }
+    if (type === 'staff' && d['role'] === 'admin' && d['active'] !== false) {
+      const adminDocs = await tx.get(db.collection('users').where('role', '==', 'admin'));
+      const activeAdmins = adminDocs.docs.filter((doc) => doc.data()['active'] !== false);
+      if (activeAdmins.length <= 1) {
+        throw new HttpsError('failed-precondition', 'At least one active Admin must remain.');
+      }
+      if (d['isSuperAdmin'] === true) {
+        const activeSupers = activeAdmins.filter((doc) => doc.data()['isSuperAdmin'] === true);
+        if (activeSupers.length <= 1) {
+          throw new HttpsError('failed-precondition', 'At least one active Super Admin must remain.');
+        }
+      }
+    }
     const realType: ArchiveType = coll === 'orders' ? (d['isHistorical'] === true ? 'logbook' : 'order') : type;
     label = labelFor(realType, req.id, d);
     tx.set(archRef, {
@@ -181,20 +211,29 @@ export async function deleteArchivedCore(db: Firestore, actor: Actor, archiveId:
   const a = await archRef.get();
   if (!a.exists) throw new HttpsError('not-found', 'This archived item no longer exists.');
   const ad = a.data()!;
+  if ((ad['type'] === 'customer' || ad['type'] === 'staff') && ad['originalId'] === actor.uid) {
+    throw new HttpsError('failed-precondition', 'You cannot purge your own archived account.');
+  }
+  const archivedData = (ad['data'] as DocumentData | undefined) ?? {};
+  if (ad['type'] === 'staff' &&
+      (archivedData['role'] === 'admin' || archivedData['isSuperAdmin'] === true)) {
+    requireSuperAdmin(actor);
+  }
   await purgeOne(db, archRef, ad);
   await writeAudit(db, actor, 'delete', { type: ad['type'], id: ad['originalId'], label: ad['label'] },
-    `Permanently deleted ${ad['label'] ?? ''}`);
+    `Purged archived Firestore record ${ad['label'] ?? ''}`,
+    { authAccountRetained: ad['type'] === 'customer' || ad['type'] === 'staff' });
 }
 
 export async function emptyArchiveCore(db: Firestore, actor: Actor, confirm: string) {
-  requireAdmin(actor);
+  requireSuperAdmin(actor);
   if (confirm !== 'EMPTY ARCHIVE') {
     throw new HttpsError('invalid-argument', 'Type EMPTY ARCHIVE to confirm.');
   }
   const snap = await db.collection('archive').get();
   for (const d of snap.docs) await purgeOne(db, d.ref, d.data());
   await writeAudit(db, actor, 'empty_archive', { type: 'archive', id: 'all' },
-    `Emptied the archive (${snap.size} item${snap.size === 1 ? '' : 's'} deleted permanently)`);
+    `Purged ${snap.size} archived Firestore record${snap.size === 1 ? '' : 's'}; disabled Auth accounts were retained`);
   return { deleted: snap.size };
 }
 

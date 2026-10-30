@@ -70,15 +70,24 @@ describe('Prompts 3-4 feature coverage', () => {
     });
   }
 
-  it('branding: only a super admin can write; all signed-in roles can read', async () => {
+  it('[admin-security] branding direct client writes are denied; all signed-in roles can read', async () => {
     const payload = { stationName: 'AquaLink', stationTagline: 'Fresh water' };
     await assertFails(setDoc(doc(asAdmin().firestore(), 'config', 'branding'), payload));
     await assertFails(setDoc(doc(asStaff().firestore(), 'config', 'branding'), payload));
-    await assertSucceeds(setDoc(doc(asSuperAdmin().firestore(), 'config', 'branding'), payload));
+    await assertFails(setDoc(doc(asSuperAdmin().firestore(), 'config', 'branding'), payload));
     await assertSucceeds(getDoc(doc(asCust().firestore(), 'config', 'branding')));
   });
 
-  it('super admin: self-registration and regular admin cannot grant the flag', async () => {
+  it('[admin-security] archive auto-purge settings require the trusted callable', async () => {
+    await assertFails(setDoc(doc(asAdmin().firestore(), 'config', 'archive'), {
+      autoPurge: true,
+    }));
+    await assertFails(setDoc(doc(asSuperAdmin().firestore(), 'config', 'archive'), {
+      autoPurge: true,
+    }));
+  });
+
+  it('[admin-security] self-registration and regular admin cannot grant Super Admin', async () => {
     const selfUid = 'self-super-attempt';
     const self = env.authenticatedContext(selfUid, {}).firestore();
     await assertFails(setDoc(doc(self, 'users', selfUid), {
@@ -93,7 +102,7 @@ describe('Prompts 3-4 feature coverage', () => {
     await assertSucceeds(setDoc(doc(asSuperAdmin().firestore(), 'users', 'created-super'), {
       role: 'admin', active: true, isSuperAdmin: true,
     }));
-    await assertSucceeds(updateDoc(doc(asSuperAdmin().firestore(), 'users', UID.admin), {
+    await assertFails(updateDoc(doc(asSuperAdmin().firestore(), 'users', UID.admin), {
       isSuperAdmin: true,
     }));
   });
@@ -344,10 +353,18 @@ describe('users/{uid}', () => {
     );
   });
 
-  it('allow: admin updates any user doc', async () => {
+  it('allow: admin updates non-privileged user fields', async () => {
     await assertSucceeds(
-      updateDoc(doc(asAdmin().firestore(), 'users', UID.cust), { active: false }),
+      updateDoc(doc(asAdmin().firestore(), 'users', UID.cust), { name: 'Updated Customer' }),
     );
+  });
+
+  it('[admin-security] deny direct role, active, staff-role and session changes', async () => {
+    const ref = doc(asAdmin().firestore(), 'users', UID.staff);
+    await assertFails(updateDoc(ref, { role: 'admin' }));
+    await assertFails(updateDoc(ref, { active: false }));
+    await assertFails(updateDoc(ref, { staffRole: 'Staff (all)' }));
+    await assertFails(updateDoc(ref, { activeSessionId: 'revoked-direct' }));
   });
 
   it('deny: staff cannot delete user', async () => {
@@ -1779,7 +1796,7 @@ describe('conversations/{customerId}', () => {
     );
   });
 
-  it('deny: staff sends message with senderRole=admin', async () => {
+  it('[admin-security] deny staff message with senderRole=admin', async () => {
     await seedConv();
     await assertFails(
       addDoc(collection(asStaff().firestore(), 'conversations', UID.cust, 'messages'), {
@@ -1788,11 +1805,20 @@ describe('conversations/{customerId}', () => {
     );
   });
 
-  it('allow: staff sends message with senderRole=staff', async () => {
+  it('[admin-security] allow staff message with senderRole=staff', async () => {
     await seedConv();
     await assertSucceeds(
       addDoc(collection(asStaff().firestore(), 'conversations', UID.cust, 'messages'), {
         senderId: UID.staff, senderRole: 'staff', text: 'Your order is ready.',
+      }),
+    );
+  });
+
+  it('[admin-security] allow admin message with senderRole=admin', async () => {
+    await seedConv();
+    await assertSucceeds(
+      addDoc(collection(asAdmin().firestore(), 'conversations', UID.cust, 'messages'), {
+        senderId: UID.admin, senderRole: 'admin', text: 'Administrator reply.',
       }),
     );
   });
@@ -4392,12 +4418,12 @@ describe('sessions — stale device writes are rejected', () => {
     await assertSucceeds(addDoc(collection(asCust(UID.cust2).firestore(), 'orders'),
       validNewGallonOrder(UID.cust2)));
   });
-  it('a user may set their own activeSessionId but not their staffRole', async () => {
+  it('[admin-security] own activeSessionId remains allowed but privileged edits are denied', async () => {
     await assertSucceeds(updateDoc(doc(asCust().firestore(), 'users', UID.cust),
       { activeSessionId: 'sess-C', sessionDevice: 'Chrome on Windows', lastActiveAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(asStaff().firestore(), 'users', UID.staff), { staffRole: 'Staff (all)' }));
     await assertFails(updateDoc(doc(asCust().firestore(), 'users', UID.staff), { activeSessionId: 'x' }));
-    await assertSucceeds(updateDoc(doc(asAdmin().firestore(), 'users', UID.staff),
+    await assertFails(updateDoc(doc(asAdmin().firestore(), 'users', UID.staff),
       { activeSessionId: 'revoked-123' }));
   });
 });

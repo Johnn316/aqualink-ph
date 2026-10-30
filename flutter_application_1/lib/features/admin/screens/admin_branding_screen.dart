@@ -3,6 +3,7 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/widgets/admin_reauthentication_dialog.dart';
 
 class AdminBrandingScreen extends StatefulWidget {
   const AdminBrandingScreen({super.key});
@@ -45,6 +46,7 @@ class _AdminBrandingScreenState extends State<AdminBrandingScreen> {
       setState(() => _error = 'Station name cannot be empty.');
       return;
     }
+    if (!await confirmAdministratorIdentity(context) || !mounted) return;
     setState(() { _saving = true; _error = null; });
     final messenger = ScaffoldMessenger.of(context);
     try {

@@ -21,6 +21,7 @@ import 'package:flutter_application_1/core/utils/money_input.dart';
 import 'package:flutter_application_1/core/widgets/collect_payment_dialog.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
+import 'package:flutter_application_1/core/widgets/admin_reauthentication_dialog.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
@@ -1693,6 +1694,7 @@ class _CustomerDetailContent extends StatefulWidget {
 class _CustomerDetailContentState extends State<_CustomerDetailContent> {
   late Future<List<OrderModel>> _ordersFuture;
   late Future<List<OrderModel>> _debtFuture;
+  bool _resettingPassword = false;
 
   @override
   void initState() {
@@ -1756,6 +1758,7 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
   }
 
   Future<void> _handleSetTempPassword() async {
+    if (_resettingPassword) return;
     final c   = widget.customer;
     final uid = c.id;
     if (uid == null) return;
@@ -1864,6 +1867,10 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
       ),
     );
     if (confirmed != true || !mounted) return;
+
+    setState(() => _resettingPassword = true);
+    try {
+      if (!await confirmAdministratorIdentity(context) || !mounted) return;
 
     // Call Cloud Function
     String? tempPassword;
@@ -1977,6 +1984,9 @@ class _CustomerDetailContentState extends State<_CustomerDetailContent> {
         );
       },
     );
+    } finally {
+      if (mounted) setState(() => _resettingPassword = false);
+    }
   }
 
   String _formatDate(DateTime dt) {

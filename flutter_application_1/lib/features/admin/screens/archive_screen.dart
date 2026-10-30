@@ -4,11 +4,12 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/services/archive_service.dart';
-import 'package:flutter_application_1/core/services/audit_service.dart';
+import 'package:flutter_application_1/core/services/current_user.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
 import 'package:flutter_application_1/core/widgets/page_nav.dart';
+import 'package:flutter_application_1/core/widgets/admin_reauthentication_dialog.dart';
 
 class ArchivedItem {
   ArchivedItem(this.id, Map<String, dynamic> d)
@@ -117,7 +118,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('Every archived item is deleted for good. This cannot be undone.',
+            Text('Every archived Firestore record is purged. Disabled customer and staff '
+                'Auth accounts remain disabled and are not deleted. This cannot be undone.',
                 style: TextStyle(fontSize: 13, color: AppColors.text2)),
             const SizedBox(height: 12),
             Text('Type EMPTY ARCHIVE to confirm.', style: AppTextStyles.labelMd),
@@ -138,6 +140,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
     final typed = ctrl.text.trim();
     ctrl.dispose();
     if (ok != true) return;
+    if (!mounted || !await confirmAdministratorIdentity(context)) return;
     await _act('*', () async {
       await ArchiveService.emptyArchive(typed);
     }, 'Archive emptied.');
@@ -202,18 +205,12 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
           ),
           // Wraps under the text on narrow screens.
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Switch(
+            if (CurrentUser.isSuperAdmin) Switch(
               value: auto,
               onChanged: (v) async {
-                final ref = FirebaseFirestore.instance.doc('config/archive');
-                final batch = FirebaseFirestore.instance.batch();
-                batch.set(ref, {'autoPurge': v}, SetOptions(merge: true));
-                AuditService.addTo(batch, AuditService.entry(
-                    action: 'archive_settings', targetType: 'config', targetId: 'archive',
-                    summary: 'Turned auto-purge ${v ? 'on' : 'off'}',
-                    before: 'autoPurge: ${!v}', after: 'autoPurge: $v'));
+                if (!await confirmAdministratorIdentity(context) || !context.mounted) return;
                 try {
-                  await batch.commit();
+                  await ArchiveService.setAutoPurge(v);
                 } catch (e) {
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -224,7 +221,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
             ),
             OutlinedButton.icon(onPressed: _previewPurge,
                 icon: const Icon(Icons.visibility_outlined, size: 16), label: const Text('Preview purge')),
-            OutlinedButton.icon(
+            if (CurrentUser.isSuperAdmin) OutlinedButton.icon(
               onPressed: _busy.contains('*') ? null : _emptyArchive,
               style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger,
                   side: BorderSide(color: AppColors.danger.withValues(alpha: 0.5))),
@@ -239,6 +236,9 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
 
   Widget _row(ArchivedItem a) {
     final busy = _busy.contains(a.id);
+    final adminAccount = a.type == 'staff' &&
+        (a.data['role'] == 'admin' || a.data['isSuperAdmin'] == true);
+    final canPurge = !adminAccount || CurrentUser.isSuperAdmin;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(color: AppColors.surface,
@@ -266,13 +266,19 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
           SizedBox(height: 44, child: OutlinedButton.icon(
             style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger,
                 side: BorderSide(color: AppColors.danger.withValues(alpha: 0.5))),
-            onPressed: busy ? null : () async {
-              if (await _confirm('Delete permanently?',
-                  '${a.label}\n\nThis cannot be undone.', 'Delete permanently')) {
-                await _act(a.id, () => ArchiveService.deletePermanently(a.id), 'Deleted permanently.');
+            onPressed: busy || !canPurge ? null : () async {
+              final accountRecord = a.type == 'customer' || a.type == 'staff';
+              final detail = accountRecord
+                  ? '${a.label}\n\nThis purges the archived Firestore record. The disabled Firebase Auth account remains. This cannot be undone.'
+                  : '${a.label}\n\nThis purges the archived Firestore record and cannot be undone.';
+              if (await _confirm('Purge archived record?', detail, 'Purge record') &&
+                  mounted && await confirmAdministratorIdentity(context)) {
+                await _act(a.id, () => ArchiveService.deletePermanently(a.id),
+                    'Archived Firestore record purged.');
               }
             },
-            icon: const Icon(Icons.delete_forever_outlined, size: 16), label: const Text('Delete'))),
+            icon: const Icon(Icons.delete_forever_outlined, size: 16),
+            label: Text(canPurge ? 'Purge' : 'Super Admin only'))),
         ]),
       ]),
     );
@@ -286,7 +292,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
         Expanded(child: ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 12), children: [
           Text('Archive', style: AppTextStyles.pageTitle),
           const SizedBox(height: 2),
-          Text('Archived records are hidden from every screen and total. Restore them or delete them for good.',
+          Text('Archived records are hidden from every screen and total. Restore them or purge their Firestore records.',
               style: AppTextStyles.pageSub),
           const SizedBox(height: 12),
           _purgeCard(),

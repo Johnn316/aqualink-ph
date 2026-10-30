@@ -17,9 +17,12 @@ import { sendSms }                from './sms';
 import { parseRefillRequest, placeRefillOrderCore, orderCode } from './refill';
 import {
   actorFor, archiveItemCore, restoreItemCore, deleteArchivedCore, emptyArchiveCore,
-  purgeArchiveCore, requireAdmin, writeAudit,
+  purgeArchiveCore, requireAdmin, requireSuperAdmin, writeAudit,
 } from './archive';
 import { requireSession } from './session';
+import {
+  manageStaffAccountCore, requireRecentAuth, setTemporaryPasswordCore, updateBrandingCore,
+} from './admin_security';
 import { collectPaymentCore, parseCollectPaymentRequest } from './payment';
 import {
   orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
@@ -277,93 +280,45 @@ export const setTemporaryPassword = onCall(
     if (!request.auth) {
       throw new HttpsError('unauthenticated', 'Authentication required.');
     }
-    // Newest login wins: refuse calls from a device that was signed out.
-    await requireSession(getFirestore(), request.auth.uid, request.data);
-
-    const db         = getFirestore();
-    const callerSnap = await db.collection('users').doc(request.auth.uid).get();
-    const callerData = callerSnap.data();
-    if (!callerData || callerData['role'] !== 'admin' || callerData['active'] === false) {
-      throw new HttpsError('permission-denied', 'Only active admins can set temporary passwords.');
-    }
-
-    const targetUid = request.data?.['uid'] as string | undefined;
-    if (!targetUid) {
-      throw new HttpsError('invalid-argument', 'uid is required.');
-    }
-
-    const targetUserSnap = await db.collection('users').doc(targetUid).get();
-    if (!targetUserSnap.exists) {
-      throw new HttpsError('not-found', 'User not found.');
-    }
-    const targetData = targetUserSnap.data();
-    if (targetData?.['role'] !== 'customer') {
-      throw new HttpsError('invalid-argument', 'Temporary password can only be set for customer accounts.');
-    }
-
-    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
-
-    const customerResetSnap = await db.collection('passwordResetLog')
-      .where('targetUid', '==', targetUid)
-      .where('createdAt', '>=', since24h)
-      .get();
-    if (customerResetSnap.size >= 3) {
-      throw new HttpsError(
-        'resource-exhausted',
-        'This customer has already had 3 password resets in the last 24 hours. Try again later.',
-      );
-    }
-
-    const adminResetSnap = await db.collection('passwordResetLog')
-      .where('resetBy', '==', request.auth.uid)
-      .where('createdAt', '>=', since24h)
-      .get();
-    if (adminResetSnap.size >= 10) {
-      throw new HttpsError(
-        'resource-exhausted',
-        'You have reached the daily limit of 10 password resets. Try again tomorrow.',
-      );
-    }
-
-    const rawChecks = request.data?.['verificationChecks'] as Record<string, unknown> | undefined;
-    const verificationChecks = {
-      phone:   rawChecks?.['phone']   === true,
-      address: rawChecks?.['address'] === true,
-      order:   rawChecks?.['order']   === true,
-    };
-
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
-    let tempPassword = '';
-    for (let i = 0; i < 8; i++) {
-      tempPassword += chars[Math.floor(Math.random() * chars.length)];
-    }
-
-    await getAuth().updateUser(targetUid, { password: tempPassword });
-
-    await db.collection('customers').doc(targetUid).update({
-      mustChangePassword: true,
-      updatedAt: FieldValue.serverTimestamp(),
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    requireRecentAuth(request.auth.token.auth_time);
+    const payload = request.data && typeof request.data === 'object'
+      ? request.data as Record<string, unknown> : {};
+    const result = await setTemporaryPasswordCore(db, getAuth(), request.auth.uid, payload);
+    logger.info('setTemporaryPassword: temporary credential issued', {
+      resetBy: request.auth.uid,
+      targetUid: request.data?.['uid'],
     });
-
-    await db.collection('passwordResetLog').add({
-      resetBy:           request.auth.uid,
-      resetByName:       callerData['name'] ?? '',
-      resetByRole:       callerData['role'] ?? 'admin',
-      targetUid,
-      targetName:        targetData?.['name'] ?? '',
-      type:              'admin_temp_password',
-      verificationChecks,
-      createdAt:         FieldValue.serverTimestamp(),
-    });
-
-    logger.info('setTemporaryPassword: temp password set', {
-      resetBy:   request.auth.uid,
-      targetUid,
-    });
-
-    return { tempPassword };
+    return result;
   },
 );
+
+export const manageStaffAccount = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  requireRecentAuth(request.auth.token.auth_time);
+  return manageStaffAccountCore(
+    db,
+    await actorFor(db, request.auth.uid),
+    request.data && typeof request.data === 'object'
+      ? request.data as Record<string, unknown> : {},
+  );
+});
+
+export const updateBranding = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  requireRecentAuth(request.auth.token.auth_time);
+  return updateBrandingCore(
+    db,
+    await actorFor(db, request.auth.uid),
+    request.data && typeof request.data === 'object'
+      ? request.data as Record<string, unknown> : {},
+  );
+});
 
 // ── Reward redemption (stamp-based) ───────────────────────────────────────────
 // Reads stamp cost SERVER-SIDE from config/rewards — ignores any client-sent cost.
@@ -2107,6 +2062,7 @@ export const deleteArchivedItem = onCall({ timeoutSeconds: 60 }, async (request)
   if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
   const db = getFirestore();
   await requireSession(db, request.auth.uid, request.data);
+  requireRecentAuth(request.auth.token.auth_time);
   await deleteArchivedCore(db, await actorFor(db, request.auth.uid), String(request.data?.['archiveId'] ?? ''));
   return { ok: true };
 });
@@ -2115,7 +2071,30 @@ export const emptyArchive = onCall({ maxInstances: 1, timeoutSeconds: 300 }, asy
   if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
   const db = getFirestore();
   await requireSession(db, request.auth.uid, request.data);
+  requireRecentAuth(request.auth.token.auth_time);
   return emptyArchiveCore(db, await actorFor(db, request.auth.uid), String(request.data?.['confirm'] ?? ''));
+});
+
+export const setArchiveAutoPurge = onCall({ timeoutSeconds: 30 }, async (request) => {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+  const db = getFirestore();
+  await requireSession(db, request.auth.uid, request.data);
+  requireRecentAuth(request.auth.token.auth_time);
+  const actor = await actorFor(db, request.auth.uid);
+  requireSuperAdmin(actor);
+  const enabled = request.data?.['enabled'];
+  if (typeof enabled !== 'boolean') {
+    throw new HttpsError('invalid-argument', 'enabled must be true or false.');
+  }
+  await db.doc('config/archive').set({ autoPurge: enabled }, { merge: true });
+  await writeAudit(
+    db,
+    actor,
+    'archive_settings',
+    { type: 'config', id: 'archive' },
+    `Turned automatic archive purge ${enabled ? 'on' : 'off'}`,
+  );
+  return { ok: true };
 });
 
 /** Admin preview (dryRun, default) or run of the 30-day purge. */
@@ -2126,6 +2105,10 @@ export const purgeArchiveNow = onCall({ maxInstances: 1, timeoutSeconds: 300 }, 
   const actor = await actorFor(db, request.auth.uid);
   requireAdmin(actor);
   const dryRun = (request.data?.['dryRun'] as boolean | undefined) ?? true;
+  if (!dryRun) {
+    requireSuperAdmin(actor);
+    requireRecentAuth(request.auth.token.auth_time);
+  }
   return purgeArchiveCore(db, { dryRun, actor });
 });
 

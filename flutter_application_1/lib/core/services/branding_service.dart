@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_application_1/core/services/admin_security_service.dart';
 
 /// Streams config/branding and exposes the station name / tagline.
 /// Used throughout the app instead of hardcoded "Edelycalie" strings.
@@ -44,10 +45,8 @@ class BrandingService {
   static Future<void> save({
     required String stationName,
     required String stationTagline,
-  }) =>
-      FirebaseFirestore.instance.doc('config/branding').set({
-        'stationName':    stationName.trim(),
-        'stationTagline': stationTagline.trim(),
-        'updatedAt':      FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+  }) => AdminSecurityService.updateBranding(
+        stationName: stationName.trim(),
+        stationTagline: stationTagline.trim(),
+      );
 }

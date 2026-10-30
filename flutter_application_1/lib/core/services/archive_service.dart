@@ -29,6 +29,9 @@ class ArchiveService {
   static Future<int> emptyArchive(String confirm) async =>
       ((await _call('emptyArchive', {'confirm': confirm}))['deleted'] as num? ?? 0).toInt();
 
+  static Future<void> setAutoPurge(bool enabled) =>
+      _call('setArchiveAutoPurge', {'enabled': enabled});
+
   /// Items archived over 30 days ago; dryRun only lists them.
   static Future<Map<String, dynamic>> purge({required bool dryRun}) =>
       _call('purgeArchiveNow', {'dryRun': dryRun});

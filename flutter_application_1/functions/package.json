@@ -12,6 +12,8 @@
     "test:rules": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 15000 test/rules.test.ts\"",
     "test:refill": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/refill.test.ts\"",
     "test:payment": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/payment.test.ts\"",
+    "test:admin": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/admin_security.test.ts\"",
+    "test:admin-rules": "firebase emulators:exec --only firestore --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 30000 test/rules.test.ts --grep admin-security\"",
     "test:e2e": "npm run build && node -e \"require('fs').existsSync('.secret.local')||require('fs').writeFileSync('.secret.local','UNISMS_SECRET_KEY=emulator-dry-run\\n')\" && firebase emulators:exec --only auth,firestore,functions --project demo-aqualink \"node --import tsx node_modules/mocha/bin/mocha.js --timeout 120000 --exit test/e2e.test.ts\""
   },
   "engines": {

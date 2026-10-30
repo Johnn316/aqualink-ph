@@ -1,10 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter_application_1/core/services/audit_service.dart';
 import 'package:flutter_application_1/core/widgets/archive_dialog.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
-import 'package:flutter_application_1/core/services/session_service.dart';
+import 'package:flutter_application_1/core/services/admin_security_service.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/widgets/page_nav.dart';
@@ -14,6 +13,7 @@ import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/utils/ph_phone.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/widgets/admin_reauthentication_dialog.dart';
 
 // Same project, separate Auth instance — admin stays signed in on primary app
 // while we create the new user's Auth account here.
@@ -81,15 +81,11 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       color:  AppColors.warn,
     );
     if (!ok) return;
+    if (!mounted || !await confirmAdministratorIdentity(context)) return;
     setState(() => _busyUids.add(uid));
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'role': next});
-      AuditService.addTo(batch, AuditService.entry(
-          action: 'role_change', targetType: 'staff', targetId: uid,
-          summary: 'Changed role from ${_cap(currentRole)} to ${_cap(next)}',
-          before: 'role: $currentRole', after: 'role: $next'));
-      await batch.commit();
+      await AdminSecurityService.manageStaffAccount(
+        uid: uid, action: 'role', value: next);
     } catch (e) {
       _snack('Failed to change role: ${friendlyError(e)}', AppColors.danger);
     } finally {
@@ -129,15 +125,11 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       )),
     );
     if (ok != true || picked == current) return;
+    if (!mounted || !await confirmAdministratorIdentity(context)) return;
     setState(() => _busyUids.add(uid));
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'staffRole': picked});
-      AuditService.addTo(batch, AuditService.entry(
-          action: 'role_change', targetType: 'staff', targetId: uid, targetLabel: name,
-          summary: 'Changed $name\'s staff role from $current to $picked',
-          before: 'staffRole: $current', after: 'staffRole: $picked'));
-      await batch.commit();
+      await AdminSecurityService.manageStaffAccount(
+        uid: uid, action: 'staffRole', value: picked);
       _snack('$name is now $picked. They see the change at their next sign-in.', AppColors.accent2);
     } catch (e) {
       _snack('Failed to change staff role: ${friendlyError(e)}', AppColors.danger);
@@ -167,15 +159,11 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
       color: AppColors.warn,
     );
     if (!ok) return;
+    if (!mounted || !await confirmAdministratorIdentity(context)) return;
     setState(() => _busyUids.add(uid));
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      batch.update(FirebaseFirestore.instance.collection('users').doc(uid),
-          SessionService.revokeFields());
-      AuditService.addTo(batch, AuditService.entry(
-          action: 'sign_out_everywhere', targetType: 'staff', targetId: uid, targetLabel: name,
-          summary: 'Signed $name out on every device'));
-      await batch.commit();
+      await AdminSecurityService.manageStaffAccount(
+        uid: uid, action: 'revokeSessions');
       _snack('$name was signed out everywhere.', AppColors.accent2);
     } catch (e) {
       _snack('Failed: ${friendlyError(e)}', AppColors.danger);
@@ -200,15 +188,11 @@ class _AdminManageStaffScreenState extends State<AdminManageStaffScreen> {
     );
     if (!ok) return;
     if (_busyUids.contains(uid)) return;
+    if (!mounted || !await confirmAdministratorIdentity(context)) return;
     setState(() => _busyUids.add(uid));
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      batch.update(FirebaseFirestore.instance.collection('users').doc(uid), {'active': makeActive});
-      AuditService.addTo(batch, AuditService.entry(
-          action: 'staff_status', targetType: 'staff', targetId: uid, targetLabel: name,
-          summary: '${makeActive ? 'Reactivated' : 'Deactivated'} $name',
-          before: 'active: ${!makeActive}', after: 'active: $makeActive'));
-      await batch.commit();
+      await AdminSecurityService.manageStaffAccount(
+        uid: uid, action: 'active', value: makeActive);
     } catch (e) {
       _snack('Failed to update account: ${friendlyError(e)}', AppColors.danger);
     } finally {
