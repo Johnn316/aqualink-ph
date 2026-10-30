@@ -4,9 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('financial wording states the existing ledger definitions', () {
-    expect(AnalyticsExplanations.financial, contains('eligible order value'));
-    expect(AnalyticsExplanations.financial,
-        contains('Collected minus Expenses'));
+    final text = AnalyticsExplanations.financial(
+      sales: 100,
+      collected: 80,
+      expenses: 20,
+      net: 60,
+    );
+    expect(text, contains('eligible order value'));
+    expect(text, contains('Collected minus Expenses'));
+    expect(text, contains('outstanding orders'));
   });
 
   test('performance wording reacts to the selected period', () {
@@ -23,39 +29,60 @@ void main() {
   test('product wording handles empty, tie, and either leader', () {
     expect(AnalyticsExplanations.product(0, 0), contains('No eligible'));
     expect(AnalyticsExplanations.product(100, 100), contains('same sales'));
-    expect(AnalyticsExplanations.product(120, 80), startsWith('Refill'));
+    expect(AnalyticsExplanations.product(100, 100), contains('50%'));
+    expect(AnalyticsExplanations.product(120, 80), contains('60%'));
     expect(AnalyticsExplanations.product(80, 120), startsWith('New Gallon'));
-    expect(AnalyticsExplanations.product(80, 120), contains('not profitability'));
+    expect(
+      AnalyticsExplanations.product(80, 120),
+      contains('not profitability'),
+    );
   });
 
   test('outstanding and forecast wording disclose their scope', () {
-    expect(AnalyticsExplanations.outstanding,
-        contains('selected period'));
-    expect(AnalyticsExplanations.outstanding,
-        contains('all-time customer balances'));
-    expect(AnalyticsExplanations.forecast, contains('qualifying historical'));
-    expect(AnalyticsExplanations.forecast, contains('not a guarantee'));
+    expect(AnalyticsExplanations.outstanding(100), contains('selected period'));
+    expect(
+      AnalyticsExplanations.outstanding(100),
+      contains('all-time customer or household balances'),
+    );
+    expect(
+      AnalyticsExplanations.forecast(hasData: true, sampleCount: 3),
+      contains('qualifying historical'),
+    );
+    expect(
+      AnalyticsExplanations.forecast(hasData: true, sampleCount: 3),
+      contains('not a guarantee'),
+    );
+    expect(
+      AnalyticsExplanations.forecast(hasData: false, sampleCount: 0),
+      contains('sample requirement was not met'),
+    );
   });
 
-  for (final width in [320.0, 768.0, 1366.0]) {
-    testWidgets('section explanation fits at ${width.toInt()} px',
-        (tester) async {
+  for (final width in [320.0, 375.0, 768.0, 1024.0, 1366.0]) {
+    testWidgets('section explanation fits at ${width.toInt()} px', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width, 500);
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(const MaterialApp(
-        home: Scaffold(
-          body: Padding(
-            padding: EdgeInsets.all(16),
-            child: AnalyticsSectionIntro(
-              title: 'Financial Overview',
-              explanation: AnalyticsExplanations.financial,
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: Padding(
+              padding: EdgeInsets.all(16),
+              child: AnalyticsSectionIntro(
+                title: 'Financial Overview',
+                explanation: 'Sales, Collected, Expenses, and Net cash result.',
+              ),
             ),
           ),
         ),
-      ));
+      );
       expect(find.text('Financial Overview'), findsOneWidget);
-      expect(find.text(AnalyticsExplanations.financial), findsOneWidget);
+      expect(
+        find.text('Sales, Collected, Expenses, and Net cash result.'),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     });
   }
