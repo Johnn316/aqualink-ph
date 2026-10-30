@@ -8,6 +8,8 @@ import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/services/new_inbox_service.dart';
+import 'package:flutter_application_1/core/utils/errors.dart';
+import 'package:flutter_application_1/core/utils/staff_message.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 
 // Quick-reply templates — tap fills the input (staff can edit before sending).
@@ -481,6 +483,7 @@ class _StaffChatPanel extends StatefulWidget {
 class _StaffChatPanelState extends State<_StaffChatPanel> {
   final _ctrl       = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _composerFocus = FocusNode();
 
   String _staffName = '';
   bool   _sending   = false;
@@ -513,6 +516,7 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
     themeNotifier.removeListener(_onTheme);
     _ctrl.dispose();
     _scrollCtrl.dispose();
+    _composerFocus.dispose();
     super.dispose();
   }
 
@@ -534,28 +538,41 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
 
   Future<void> _send() async {
     final text = _ctrl.text.trim();
-    if (text.isEmpty || _sending) return;
+    if (!canSubmitStaffMessage(text, sending: _sending)) return;
     setState(() => _sending = true);
-    _ctrl.clear();
     try {
+      final senderRole = staffMessageSenderRole(widget.role);
       await FirestoreService.sendMessage(
         customerId:   widget.customerId,
         customerName: widget.customerName,
         text:         text,
-        senderRole:   'staff',
+        senderRole:   senderRole,
         senderName:   _staffName.isNotEmpty ? _staffName : widget.role,
       );
+      _ctrl.text = staffDraftAfterSend(
+        currentDraft: _ctrl.text,
+        sentText: text,
+        succeeded: true,
+      );
       _scrollToBottom();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(friendlyError(error)),
+          backgroundColor: AppColors.danger,
+        ));
+        _composerFocus.requestFocus();
+      }
     } finally {
       if (mounted) setState(() => _sending = false);
     }
   }
 
   void _fillQuickReply(String template) {
-    final firstName = widget.customerName.trim().split(' ').first;
-    _ctrl.text = template.replaceAll('{firstName}', firstName);
+    _ctrl.text = fillStaffQuickReply(template, widget.customerName);
     _ctrl.selection = TextSelection.fromPosition(
         TextPosition(offset: _ctrl.text.length));
+    _composerFocus.requestFocus();
   }
 
   void _scrollToBottom() {
@@ -714,7 +731,7 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-            Text('QUICK REPLY',
+            Text('INSERT QUICK REPLY',
                 style: TextStyle(
                     fontSize: 9,
                     color: AppColors.muted,
@@ -764,6 +781,8 @@ class _StaffChatPanelState extends State<_StaffChatPanel> {
             Expanded(
               child: TextField(
                 controller: _ctrl,
+                focusNode: _composerFocus,
+                readOnly: _sending,
                 maxLines: 5,
                 minLines: 1,
                 maxLength: 500,

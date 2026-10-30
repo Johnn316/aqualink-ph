@@ -1305,7 +1305,8 @@ class FirestoreService {
           .snapshots();
 
   /// Sends a message and upserts the conversation header.
-  /// [senderRole] is 'customer' or 'staff'.
+  /// [senderRole] is 'customer', 'staff', or 'admin' and must match the
+  /// authenticated user's Firestore role.
   static Future<void> sendMessage({
     required String customerId,
     required String customerName,

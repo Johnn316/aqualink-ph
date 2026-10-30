@@ -218,6 +218,17 @@ The numeric audit also added or confirmed bounds and formatters for Logbook quan
 - Successful Orders collection refreshes history, totals and KPIs. Successful Customers collection refreshes its cursor page, KPIs, detail debt and recent-order data.
 - Focused verification: Flutter payment/filter/layout/authorization tests 52 passed; `test:payment` 10 passed; `flutter analyze` 0 issues. The Chrome-only Collect Payment presentation suite again stalled while loading on this workstation, so its 390 px/1366 px browser acceptance remains manual. Full regression suites remain owner-run per the final-polish instructions.
 
+## Admin security hardening and Inbox reliability — COMPLETE LOCALLY
+
+- Sensitive Admin actions now use a reusable email/password reauthentication dialog, force-refresh the Firebase ID token, and are independently protected by a five-minute `auth_time`, active-role and active-session check in trusted callables.
+- Customer temporary-password resets require all three identity checks on the server, retain the existing customer-only and rate-limit policies, generate 12-character credentials with Node cryptographic randomness, set `mustChangePassword`, and create server-side reset and audit records without persisting the credential.
+- Staff role, staff-role, active-status and session-revocation changes use the audited `manageStaffAccount` callable. Direct Firestore privilege changes are denied. Self-mutation, ordinary-Admin changes to Super Admin, and last-active Admin/Super Admin removal are blocked.
+- Branding changes use a recent-auth, Super Admin-only callable; direct branding writes are denied.
+- Archive record purge requires recent auth. Empty Archive and auto-purge configuration require Super Admin. Archived Admin/Super Admin records have self/last-admin protections. Purge labels accurately state that account Auth records remain disabled rather than being deleted.
+- Admin Inbox now writes `senderRole: admin`; Staff continues to write `senderRole: staff`. The composer clears only after commit, retains drafts on failure, displays `friendlyError`, prevents duplicate submission, and labels templates as editable quick-reply insertion.
+- Focused verification: Admin/Inbox Flutter unit tests 6 passed; Admin Functions-core emulator tests 12 passed; focused rules tests 8 passed; TypeScript build passed; Flutter analysis reported 0 issues. Complete project regression suites remain owner-run per this batch's focused-test instruction.
+- Deployment is owner-only and must coordinate **Functions + Firestore rules + web**. Until all three are deployed together, the callable-backed UI and direct-write denials must not be released independently.
+
 ## Known limitations / things changed outside the app
 
 - **Favicon / app icon:** set in `web/favicon.png` and `web/icons/`; not managed by Flutter build.
