@@ -82,16 +82,45 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _historyEmpty = st.isEmpty;
     if (!_historyEmpty) _history.setQuery(_filters.query(st));
     _activePager.page = 0;
-    _batchSelection.clear();
     setState(() {});
   }
 
   List<DeliveryBatchAction> get _batchActions =>
       DeliveryBatchPolicy.actionsFor(CurrentUser.role, CurrentUser.staffRole);
 
-  bool _isBatchEligible(OrderModel order) => DeliveryBatchPolicy.isEligible(
+  DeliveryBatchAction get _effectiveBatchAction {
+    final actions = _batchActions;
+    return actions.contains(_batchAction) ? _batchAction : actions.first;
+  }
+
+  List<OrderModel> get _selectedBatchOrders => [
+        for (final id in _batchSelection.ids)
+          if (_activeOrders.containsKey(id)) _activeOrders[id]!,
+      ];
+
+  String? _batchIneligibilityReason(
+    OrderModel order,
+    DeliveryBatchAction action,
+  ) {
+    if (_optimistic[order.id] == action.targetStatus) {
+      return 'Already processed; waiting for the live status update';
+    }
+    return DeliveryBatchPolicy.ineligibilityReason(
+      order,
+      action,
+      role: CurrentUser.role,
+      staffRole: CurrentUser.staffRole,
+    );
+  }
+
+  bool _isBatchEligible(OrderModel order) => _batchIneligibilityReason(
         order,
-        _batchAction,
+        _effectiveBatchAction,
+      ) == null;
+
+  bool _canJoinBatch(OrderModel order) =>
+      DeliveryBatchPolicy.canJoinWorkingBatch(
+        order,
         role: CurrentUser.role,
         staffRole: CurrentUser.staffRole,
       );
@@ -174,13 +203,19 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         }
       }
       if (!mounted) return;
-      _batchSelection.reconcile(
-        _activeOrders.values,
-        _batchAction,
-        role: CurrentUser.role,
-        staffRole: CurrentUser.staffRole,
-      );
+      final removed = _batchSelection.reconcileActive(_activeOrders.values);
       setState(() => _ordersLoaded = true);
+      if (removed.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(
+              '${removed.length} order${removed.length == 1 ? '' : 's'} '
+              'left active delivery and was removed from the working batch.',
+            ),
+          ));
+        });
+      }
     }
     _orderSubs
       ..add(FirestoreService.streamActiveOrders().listen(
@@ -527,7 +562,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   Widget _batchToolbar(List<OrderModel> visibleOrders) {
     final actions = _batchActions;
-    final eligibleCount = visibleOrders.where(_isBatchEligible).length;
+    final action = _effectiveBatchAction;
+    final selected = _selectedBatchOrders;
+    final eligibleSelected = selected.where(_isBatchEligible).length;
+    final ineligibleSelected = selected.length - eligibleSelected;
+    final visibleEligible = visibleOrders.where(_isBatchEligible).length;
+    final gallons = selected.fold<int>(0, (total, order) => total + order.quantity);
+    final refills = selected.where((order) => order.isRefill).length;
+    final newGallons = selected
+        .where((order) => order.orderCategory == 'New Gallon')
+        .length;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -542,7 +586,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Icon(Icons.route_outlined, size: 20, color: AppColors.accent),
-          Text('Delivery batch', style: AppTextStyles.labelMd),
+          Text('Working batch', style: AppTextStyles.labelMd),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
@@ -552,9 +596,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<DeliveryBatchAction>(
-                value: actions.contains(_batchAction)
-                    ? _batchAction
-                    : actions.first,
+                value: action,
                 dropdownColor: AppColors.surface,
                 style: TextStyle(color: AppColors.text, fontSize: 12),
                 items: [
@@ -568,39 +610,46 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     ? null
                     : (action) {
                         if (action == null) return;
-                        setState(() {
-                          _batchAction = action;
-                          _batchSelection.clear();
-                        });
+                        setState(() => _batchAction = action);
                       },
               ),
             ),
           ),
           Text(
-            '${_batchSelection.count} selected · $eligibleCount eligible',
+            '${selected.length} selected · $gallons gallon${gallons == 1 ? '' : 's'} '
+            '· $refills refill · $newGallons new',
             style: AppTextStyles.bodySmall,
           ),
+          Text(
+            '$eligibleSelected eligible for ${action.label.toLowerCase()} '
+            '· $ineligibleSelected skipped',
+            style: AppTextStyles.micro.copyWith(
+              color: ineligibleSelected == 0 ? AppColors.muted : AppColors.warn,
+            ),
+          ),
           TextButton(
-            onPressed: _batchRunning || eligibleCount == 0
+            onPressed: _batchRunning ||
+                    visibleEligible == 0 ||
+                    _batchSelection.count >= DeliveryBatchPolicy.maxOrders
                 ? null
                 : () => setState(() => _batchSelection.selectAll(
                       visibleOrders,
-                      _batchAction,
+                      action,
                       role: CurrentUser.role,
                       staffRole: CurrentUser.staffRole,
                     )),
-            child: const Text('Select All Eligible'),
+            child: Text('Add All Eligible ($visibleEligible)'),
           ),
           TextButton(
             onPressed: _batchRunning || _batchSelection.count == 0
                 ? null
                 : () => setState(_batchSelection.clear),
-            child: const Text('Clear Selection'),
+            child: const Text('Clear Batch'),
           ),
           ElevatedButton.icon(
-            onPressed: _batchRunning || _batchSelection.count == 0
+            onPressed: _batchRunning || eligibleSelected == 0
                 ? null
-                : () => _confirmAndRunBatch(visibleOrders),
+                : _confirmAndRunBatch,
             icon: _batchRunning
                 ? const SizedBox(
                     width: 14,
@@ -613,10 +662,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 : const Icon(Icons.playlist_add_check_rounded, size: 18),
             label: Text(_batchRunning
                 ? 'Processing $_batchProcessed/$_batchTotal'
-                : _batchAction.label),
+                : action.label),
           ),
           Text(
-            'Up to ${DeliveryBatchPolicy.maxOrders} orders · final delivery stays individual',
+            'Up to ${DeliveryBatchPolicy.maxOrders} orders · temporary until refresh · '
+            'collection, payment and final delivery stay individual',
             style: AppTextStyles.micro.copyWith(color: AppColors.muted),
           ),
         ],
@@ -624,13 +674,20 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
   }
 
-  Future<void> _confirmAndRunBatch(List<OrderModel> visibleOrders) async {
+  Future<void> _confirmAndRunBatch() async {
     if (_batchRunning || _batchExecutor.running) return;
-    final selected = visibleOrders
-        .where((order) =>
-            order.id != null && _batchSelection.contains(order.id!))
-        .toList(growable: false);
+    final action = _effectiveBatchAction;
+    final selected = _selectedBatchOrders;
     if (selected.isEmpty) return;
+    final eligible = selected
+        .where((order) => _batchIneligibilityReason(order, action) == null)
+        .toList(growable: false);
+    final skipped = <OrderModel, String>{};
+    for (final order in selected) {
+      final reason = _batchIneligibilityReason(order, action);
+      if (reason != null) skipped[order] = reason;
+    }
+    if (eligible.isEmpty) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -638,13 +695,33 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         constraints: const BoxConstraints(maxWidth: 460),
         title: Text(
-          '${_batchAction.label} (${selected.length})?',
+          '${action.label} (${eligible.length})?',
           style: TextStyle(color: AppColors.text, fontSize: 17),
         ),
-        content: Text(
-          '${_batchAction.confirmation}\n\n'
-          'Orders: ${selected.map((order) => order.displayId).join(', ')}',
-          style: TextStyle(color: AppColors.text2, fontSize: 13),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(action.confirmation,
+                  style: TextStyle(color: AppColors.text2, fontSize: 13)),
+              const SizedBox(height: 12),
+              Text('Will process (${eligible.length})',
+                  style: TextStyle(color: AppColors.accent2,
+                      fontWeight: FontWeight.w700)),
+              Text(eligible.map((order) => order.displayId).join(', '),
+                  style: TextStyle(color: AppColors.text2, fontSize: 13)),
+              if (skipped.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text('Will skip (${skipped.length})',
+                    style: TextStyle(color: AppColors.warn,
+                        fontWeight: FontWeight.w700)),
+                for (final entry in skipped.entries)
+                  Text('${entry.key.displayId}: ${entry.value}',
+                      style: TextStyle(color: AppColors.text2, fontSize: 12)),
+              ],
+            ],
+          ),
         ),
         actions: [
           OutlinedButton(
@@ -653,7 +730,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(_batchAction.label),
+            child: Text(action.label),
           ),
         ],
       ),
@@ -663,13 +740,14 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     setState(() {
       _batchRunning = true;
       _batchProcessed = 0;
-      _batchTotal = selected.length;
+      _batchTotal = eligible.length;
     });
     final result = await _batchExecutor.run(
-      action: _batchAction,
+      action: action,
       orders: selected,
       role: CurrentUser.role,
       staffRole: CurrentUser.staffRole,
+      eligibilityOverride: _batchIneligibilityReason,
       transition: (order, targetStatus) async {
         if (!mounted) throw StateError('Delivery screen closed');
         setState(() {
@@ -701,13 +779,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       },
     );
     if (!mounted) return;
-    setState(() {
-      _batchRunning = false;
-      if (result != null) {
-        _batchSelection.removeAll(result.successes);
-        _batchSelection.removeAll(result.skipped.keys);
-      }
-    });
+    setState(() => _batchRunning = false);
     if (result != null) await _showBatchResult(result, selected);
   }
 
@@ -897,7 +969,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final unpaidCount    = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
     final unpaidBalance  = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
     final hasOtherUnpaid = unpaidCount > 0;
-    final batchEligible   = _isBatchEligible(o);
+    final batchSelected = _batchSelection.contains(o.id!);
+    final canJoinBatch = _canJoinBatch(o);
 
     return Container(
       decoration: BoxDecoration(
@@ -922,17 +995,30 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
           ),
           child: Row(children: [
-            if (batchEligible) ...[
+            if (canJoinBatch || batchSelected) ...[
               Tooltip(
-                message: 'Select ${o.displayId} for ${_batchAction.label}',
+                message: batchSelected && !canJoinBatch
+                    ? '${o.displayId} remains in the working batch; '
+                        'remove it or choose a compatible action'
+                    : 'Add ${o.displayId} to the working batch',
                 child: Checkbox(
-                  value: _batchSelection.contains(o.id!),
-                  onChanged: _batchRunning
+                  value: batchSelected,
+                  onChanged: _batchRunning || (!canJoinBatch && !batchSelected)
                       ? null
-                      : (selected) => setState(() => _batchSelection.toggle(
-                            o.id!,
-                            selected ?? false,
-                          )),
+                      : (selected) {
+                          final changed = _batchSelection.toggle(
+                            o.id!, selected ?? false,
+                          );
+                          if (changed) {
+                            setState(() {});
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text(
+                                'A working batch can contain up to 10 orders.',
+                              )),
+                            );
+                          }
+                        },
                   visualDensity: VisualDensity.compact,
                 ),
               ),

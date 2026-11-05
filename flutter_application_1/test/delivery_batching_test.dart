@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter_application_1/core/models/staff_role.dart';
-import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,41 +10,193 @@ OrderModel order(
   String status, {
   String type = 'Delivery',
   String category = 'New Gallon',
+  int quantity = 1,
+  List<String>? gallonIds,
+  bool gallonConflict = false,
 }) => OrderModel(
   id: id,
   customerId: 'customer-$id',
   customerName: 'Customer $id',
   customerContact: '+639123456789',
   address: 'Address $id',
-  quantity: 1,
+  quantity: quantity,
   amount: 35,
   orderCategory: category,
   type: type,
   paymentMethod: 'Cash',
   paymentStatus: 'Unpaid',
   status: status,
+  gallonIds:
+      gallonIds ??
+      (category == 'Refill'
+          ? [for (var i = 0; i < quantity; i++) '$id-gallon-$i']
+          : const []),
+  gallonConflict: gallonConflict,
 );
 
 void main() {
-  group('delivery batch availability and eligibility', () {
+  group('delivery batch actions and authorization', () {
+    test('exposes only intermediate actions allowed for each role', () {
+      expect(DeliveryBatchPolicy.actionsFor('customer', ''), isEmpty);
+      expect(DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider), [
+        DeliveryBatchAction.headOutForPickup,
+        DeliveryBatchAction.dispatch,
+      ]);
+      expect(DeliveryBatchPolicy.actionsFor('staff', StaffRole.cashier), [
+        DeliveryBatchAction.confirm,
+      ]);
+      expect(
+        DeliveryBatchPolicy.actionsFor('staff', StaffRole.all),
+        DeliveryBatchAction.values,
+      );
+    });
+
     test(
-      'is unavailable to customers and respects staff status permissions',
+      'contains no collection, delivery, cancellation or payment action',
       () {
-        expect(DeliveryBatchPolicy.actionsFor('customer', ''), isEmpty);
-        expect(DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider), [
-          DeliveryBatchAction.dispatch,
-        ]);
         expect(
-          DeliveryBatchPolicy.actionsFor('staff', StaffRole.all),
-          DeliveryBatchAction.values,
+          DeliveryBatchAction.values
+              .map((action) => action.targetStatus)
+              .toSet(),
+          {'Confirmed', 'On the Way to Pick Up', 'Refilling', 'In Transit'},
+        );
+        expect(
+          DeliveryBatchAction.values.map((action) => action.targetStatus),
+          isNot(contains('Gallons Collected')),
+        );
+        expect(
+          DeliveryBatchAction.values.map((action) => action.targetStatus),
+          isNot(contains('Delivered')),
         );
       },
     );
 
-    test('filters by delivery type, exact source status and role', () {
+    test('excludes pickup orders and enforces exact source status', () {
       expect(
         DeliveryBatchPolicy.isEligible(
-          order('ready', 'Refilling'),
+          order('pickup', 'Refilling', type: 'Pick-up'),
+          DeliveryBatchAction.dispatch,
+          role: 'admin',
+          staffRole: '',
+        ),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.ineligibilityReason(
+          order('stale', 'In Transit'),
+          DeliveryBatchAction.dispatch,
+          role: 'admin',
+          staffRole: '',
+        ),
+        contains('Requires Refilling'),
+      );
+    });
+  });
+
+  group('mixed Refill and New Gallon eligibility', () {
+    test('Confirm accepts both supported categories', () {
+      for (final item in [
+        order('new', 'Pending'),
+        order('refill', 'Pending', category: 'Refill'),
+      ]) {
+        expect(
+          DeliveryBatchPolicy.isEligible(
+            item,
+            DeliveryBatchAction.confirm,
+            role: 'admin',
+            staffRole: '',
+          ),
+          isTrue,
+        );
+      }
+    });
+
+    test('Head Out for Pickup accepts confirmed linked Refills only', () {
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('refill', 'Confirmed', category: 'Refill'),
+          DeliveryBatchAction.headOutForPickup,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+        ),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('new', 'Confirmed'),
+          DeliveryBatchAction.headOutForPickup,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+        ),
+        isFalse,
+      );
+    });
+
+    test('Start Preparing accepts only confirmed New Gallon orders', () {
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('new', 'Confirmed'),
+          DeliveryBatchAction.startPreparing,
+          role: 'staff',
+          staffRole: StaffRole.all,
+        ),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('refill', 'Confirmed', category: 'Refill'),
+          DeliveryBatchAction.startPreparing,
+          role: 'staff',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+    });
+
+    test('Start Refilling requires collected, valid linked gallons', () {
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('linked', 'Gallons Collected', category: 'Refill', quantity: 2),
+          DeliveryBatchAction.startRefilling,
+          role: 'staff',
+          staffRole: StaffRole.refiller,
+        ),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.ineligibilityReason(
+          order(
+            'missing',
+            'Gallons Collected',
+            category: 'Refill',
+            gallonIds: const [],
+          ),
+          DeliveryBatchAction.startRefilling,
+          role: 'staff',
+          staffRole: StaffRole.refiller,
+        ),
+        contains('missing or do not match'),
+      );
+      expect(
+        DeliveryBatchPolicy.ineligibilityReason(
+          order(
+            'conflict',
+            'Gallons Collected',
+            category: 'Refill',
+            gallonConflict: true,
+          ),
+          DeliveryBatchAction.startRefilling,
+          role: 'admin',
+          staffRole: '',
+        ),
+        contains('lock conflict'),
+      );
+    });
+
+    test('Dispatch accepts prepared New Gallons and linked Refills', () {
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('new', 'Refilling'),
           DeliveryBatchAction.dispatch,
           role: 'staff',
           staffRole: StaffRole.rider,
@@ -54,125 +205,170 @@ void main() {
       );
       expect(
         DeliveryBatchPolicy.isEligible(
-          order('pickup', 'Refilling', type: 'Pick-up'),
+          order('refill', 'Refilling', category: 'Refill'),
           DeliveryBatchAction.dispatch,
           role: 'staff',
           staffRole: StaffRole.rider,
         ),
-        isFalse,
+        isTrue,
       );
+    });
+  });
+
+  group('temporary working membership', () {
+    test('persists through Confirm, preparation and dispatch statuses', () {
+      final selection = DeliveryBatchSelection()
+        ..toggle('refill', true)
+        ..toggle('new', true);
+
       expect(
-        DeliveryBatchPolicy.isEligible(
-          order('pending', 'Pending'),
+        selection.reconcileActive([
+          order('refill', 'Confirmed', category: 'Refill'),
+          order('new', 'Refilling'),
+        ]),
+        isEmpty,
+      );
+      expect(selection.ids, {'refill', 'new'});
+
+      selection.reconcileActive([
+        order('refill', 'Refilling', category: 'Refill'),
+        order('new', 'In Transit'),
+      ]);
+      expect(selection.ids, {'refill', 'new'});
+    });
+
+    test('removes only orders leaving active delivery', () {
+      final selection = DeliveryBatchSelection()
+        ..toggle('active', true)
+        ..toggle('delivered', true)
+        ..toggle('cancelled', true);
+
+      final removed = selection.reconcileActive([
+        order('active', 'In Transit'),
+        order('delivered', 'Delivered'),
+        order('cancelled', 'Cancelled'),
+      ]);
+
+      expect(removed, {'delivered', 'cancelled'});
+      expect(selection.ids, {'active'});
+    });
+
+    test('filter/page subsets do not remove or silently add membership', () {
+      final selection = DeliveryBatchSelection()
+        ..toggle('page-one', true)
+        ..toggle('page-two', true);
+
+      selection.reconcileActive([
+        order('page-one', 'Confirmed'),
+        order('page-two', 'Confirmed'),
+        order('new-arrival', 'Pending'),
+      ]);
+
+      expect(selection.ids, {'page-one', 'page-two'});
+    });
+
+    test(
+      'Add All Eligible preserves prior members and enforces ten orders',
+      () {
+        final selection = DeliveryBatchSelection()..toggle('prior', true);
+        selection.selectAll(
+          [for (var i = 0; i < 12; i++) order('pending-$i', 'Pending')],
           DeliveryBatchAction.confirm,
           role: 'staff',
-          staffRole: StaffRole.rider,
-        ),
-        isFalse,
-      );
-      expect(
-        DeliveryBatchPolicy.isEligible(
-          order('transit', 'In Transit'),
-          DeliveryBatchAction.dispatch,
-          role: 'admin',
-          staffRole: '',
-        ),
-        isFalse,
-      );
-    });
+          staffRole: StaffRole.all,
+        );
+
+        expect(selection.count, DeliveryBatchPolicy.maxOrders);
+        expect(selection.contains('prior'), isTrue);
+        expect(selection.toggle('overflow', true), isFalse);
+      },
+    );
   });
 
-  group('delivery batch selection', () {
-    test('Select All chooses only eligible orders and enforces the bound', () {
-      final selection = DeliveryBatchSelection();
-      final orders = [
-        for (var i = 0; i < 12; i++) order('ready-$i', 'Refilling'),
-        order('wrong-status', 'Pending'),
-        order('pickup', 'Refilling', type: 'Pick-up'),
-      ];
-
-      selection.selectAll(
-        orders,
-        DeliveryBatchAction.dispatch,
-        role: 'staff',
-        staffRole: StaffRole.rider,
-      );
-
-      expect(selection.count, DeliveryBatchPolicy.maxOrders);
-      expect(selection.contains('wrong-status'), isFalse);
-      expect(selection.contains('pickup'), isFalse);
-      selection.clear();
-      expect(selection.count, 0);
-    });
-
-    test('reconcile removes orders made stale by realtime updates', () {
-      final selection = DeliveryBatchSelection();
-      selection.toggle('a', true);
-      selection.toggle('b', true);
-
-      selection.reconcile(
-        [order('a', 'In Transit'), order('b', 'Refilling')],
-        DeliveryBatchAction.dispatch,
-        role: 'staff',
-        staffRole: StaffRole.rider,
-      );
-
-      expect(selection.ids, {'b'});
-    });
-  });
-
-  group('delivery batch execution', () {
+  group('sequential execution, stale data and retries', () {
     test(
-      'runs valid transitions sequentially and skips mixed selections',
+      'processes only the compatible subset of a mixed working group',
       () async {
         final calls = <String>[];
-        var concurrent = 0;
-        var maxConcurrent = 0;
         final result = await DeliveryBatchExecutor().run(
-          action: DeliveryBatchAction.dispatch,
+          action: DeliveryBatchAction.startPreparing,
           orders: [
-            order('a', 'Refilling'),
-            order('ineligible', 'Pending'),
-            order('pickup', 'Refilling', type: 'Pick-up'),
-            order('b', 'Refilling'),
+            order('new-one', 'Confirmed'),
+            order('new-two', 'Confirmed'),
+            order('refill', 'Gallons Collected', category: 'Refill'),
+            order(
+              'awaiting-pickup',
+              'On the Way to Pick Up',
+              category: 'Refill',
+            ),
           ],
           role: 'staff',
-          staffRole: StaffRole.rider,
-          transition: (item, target) async {
-            concurrent++;
-            if (concurrent > maxConcurrent) maxConcurrent = concurrent;
-            calls.add('${item.id}:$target');
-            await Future<void>.delayed(Duration.zero);
-            concurrent--;
-          },
+          staffRole: StaffRole.all,
+          transition: (item, target) async => calls.add('${item.id}:$target'),
         );
 
-        expect(result!.successes, ['a', 'b']);
-        expect(result.skipped.keys, {'ineligible', 'pickup'});
-        expect(result.failures, isEmpty);
-        expect(calls, ['a:In Transit', 'b:In Transit']);
-        expect(maxConcurrent, 1);
+        expect(calls, ['new-one:Refilling', 'new-two:Refilling']);
+        expect(result!.successes, ['new-one', 'new-two']);
+        expect(result.skipped.keys, {'refill', 'awaiting-pickup'});
       },
     );
 
-    test(
-      'reports partial success without claiming the whole batch succeeded',
-      () async {
-        final result = await DeliveryBatchExecutor().run(
-          action: DeliveryBatchAction.confirm,
-          orders: [order('ok', 'Pending'), order('failed', 'Pending')],
-          role: 'admin',
-          staffRole: '',
-          transition: (item, _) async {
-            if (item.id == 'failed') throw StateError('stale');
-          },
-        );
+    test('runs writes sequentially', () async {
+      var concurrent = 0;
+      var maxConcurrent = 0;
+      await DeliveryBatchExecutor().run(
+        action: DeliveryBatchAction.confirm,
+        orders: [order('a', 'Pending'), order('b', 'Pending')],
+        role: 'admin',
+        staffRole: '',
+        transition: (_, _) async {
+          concurrent++;
+          if (concurrent > maxConcurrent) maxConcurrent = concurrent;
+          await Future<void>.delayed(Duration.zero);
+          concurrent--;
+        },
+      );
+      expect(maxConcurrent, 1);
+    });
 
-        expect(result!.successes, ['ok']);
-        expect(result.failures.keys, ['failed']);
-        expect(result.fullySuccessful, isFalse);
-      },
-    );
+    test('reports partial failure and retry does not repeat success', () async {
+      final first = await DeliveryBatchExecutor().run(
+        action: DeliveryBatchAction.confirm,
+        orders: [order('ok', 'Pending'), order('failed', 'Pending')],
+        role: 'admin',
+        staffRole: '',
+        transition: (item, _) async {
+          if (item.id == 'failed') throw StateError('network');
+        },
+      );
+      expect(first!.successes, ['ok']);
+      expect(first.failures.keys, ['failed']);
+      expect(first.fullySuccessful, isFalse);
+
+      final retried = <String>[];
+      final retry = await DeliveryBatchExecutor().run(
+        action: DeliveryBatchAction.confirm,
+        orders: [order('ok', 'Confirmed'), order('failed', 'Pending')],
+        role: 'admin',
+        staffRole: '',
+        transition: (item, _) async => retried.add(item.id!),
+      );
+      expect(retried, ['failed']);
+      expect(retry!.successes, ['failed']);
+      expect(retry.skipped.keys, {'ok'});
+    });
+
+    test('a realtime stale status is skipped with its current state', () async {
+      final result = await DeliveryBatchExecutor().run(
+        action: DeliveryBatchAction.dispatch,
+        orders: [order('stale', 'In Transit'), order('ready', 'Refilling')],
+        role: 'staff',
+        staffRole: StaffRole.rider,
+        transition: (_, _) async {},
+      );
+      expect(result!.successes, ['ready']);
+      expect(result.skipped['stale'], contains('currently In Transit'));
+    });
 
     test('blocks a repeated click while the first batch is running', () async {
       final gate = Completer<void>();
@@ -197,25 +393,6 @@ void main() {
       expect(repeated, isNull);
       gate.complete();
       expect((await first)!.successes, ['a']);
-    });
-
-    test('does not batch final handoff or payment/inventory transitions', () {
-      final inTransit = order('delivery', 'In Transit');
-
-      expect(OrderFlow.nextStatus(inTransit), 'Delivered');
-      expect(
-        DeliveryBatchPolicy.isEligible(
-          inTransit,
-          DeliveryBatchAction.dispatch,
-          role: 'admin',
-          staffRole: '',
-        ),
-        isFalse,
-      );
-      expect(DeliveryBatchAction.values.map((action) => action.targetStatus), {
-        'Confirmed',
-        'In Transit',
-      });
     });
   });
 }
