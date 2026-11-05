@@ -8,6 +8,7 @@ import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
 import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter_application_1/core/services/permissions.dart';
+import 'package:flutter_application_1/core/services/current_user.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
@@ -30,6 +31,7 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
+import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
 
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key});
@@ -55,6 +57,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyMarkPaid = {};
   final Set<String> _busySmsSend  = {};
   final Set<String> _busyStatus   = {};
+  final DeliveryBatchSelection _batchSelection = DeliveryBatchSelection();
+  final DeliveryBatchExecutor _batchExecutor = DeliveryBatchExecutor();
+  DeliveryBatchAction _batchAction = DeliveryBatchAction.dispatch;
+  bool _batchRunning = false;
+  int _batchProcessed = 0;
+  int _batchTotal = 0;
 
   // Toolbar filters (type is always Delivery here) and paging: 5 cards per
   // page on every screen size — the screen is used on tablets.
@@ -74,8 +82,19 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _historyEmpty = st.isEmpty;
     if (!_historyEmpty) _history.setQuery(_filters.query(st));
     _activePager.page = 0;
+    _batchSelection.clear();
     setState(() {});
   }
+
+  List<DeliveryBatchAction> get _batchActions =>
+      DeliveryBatchPolicy.actionsFor(CurrentUser.role, CurrentUser.staffRole);
+
+  bool _isBatchEligible(OrderModel order) => DeliveryBatchPolicy.isEligible(
+        order,
+        _batchAction,
+        role: CurrentUser.role,
+        staffRole: CurrentUser.staffRole,
+      );
 
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
@@ -155,6 +174,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         }
       }
       if (!mounted) return;
+      _batchSelection.reconcile(
+        _activeOrders.values,
+        _batchAction,
+        role: CurrentUser.role,
+        staffRole: CurrentUser.staffRole,
+      );
       setState(() => _ordersLoaded = true);
     }
     _orderSubs
@@ -413,6 +438,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                         _applyFilters();
                       },
                     ),
+                    if (_batchActions.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      _batchToolbar(active),
+                    ],
                     const SizedBox(height: 14),
                     Row(children: [
                       Text('To deliver', style: AppTextStyles.cardTitle.copyWith(fontSize: 15)),
@@ -491,6 +520,268 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
   }
 
+  Widget _batchToolbar(List<OrderModel> visibleOrders) {
+    final actions = _batchActions;
+    final eligibleCount = visibleOrders.where(_isBatchEligible).length;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(Icons.route_outlined, size: 20, color: AppColors.accent),
+          Text('Delivery batch', style: AppTextStyles.labelMd),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<DeliveryBatchAction>(
+                value: actions.contains(_batchAction)
+                    ? _batchAction
+                    : actions.first,
+                dropdownColor: AppColors.surface,
+                style: TextStyle(color: AppColors.text, fontSize: 12),
+                items: [
+                  for (final action in actions)
+                    DropdownMenuItem(
+                      value: action,
+                      child: Text(action.label),
+                    ),
+                ],
+                onChanged: _batchRunning
+                    ? null
+                    : (action) {
+                        if (action == null) return;
+                        setState(() {
+                          _batchAction = action;
+                          _batchSelection.clear();
+                        });
+                      },
+              ),
+            ),
+          ),
+          Text(
+            '${_batchSelection.count} selected · $eligibleCount eligible',
+            style: AppTextStyles.bodySmall,
+          ),
+          TextButton(
+            onPressed: _batchRunning || eligibleCount == 0
+                ? null
+                : () => setState(() => _batchSelection.selectAll(
+                      visibleOrders,
+                      _batchAction,
+                      role: CurrentUser.role,
+                      staffRole: CurrentUser.staffRole,
+                    )),
+            child: const Text('Select All Eligible'),
+          ),
+          TextButton(
+            onPressed: _batchRunning || _batchSelection.count == 0
+                ? null
+                : () => setState(_batchSelection.clear),
+            child: const Text('Clear Selection'),
+          ),
+          ElevatedButton.icon(
+            onPressed: _batchRunning || _batchSelection.count == 0
+                ? null
+                : () => _confirmAndRunBatch(visibleOrders),
+            icon: _batchRunning
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.playlist_add_check_rounded, size: 18),
+            label: Text(_batchRunning
+                ? 'Processing $_batchProcessed/$_batchTotal'
+                : _batchAction.label),
+          ),
+          Text(
+            'Up to ${DeliveryBatchPolicy.maxOrders} orders · final delivery stays individual',
+            style: AppTextStyles.micro.copyWith(color: AppColors.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmAndRunBatch(List<OrderModel> visibleOrders) async {
+    if (_batchRunning || _batchExecutor.running) return;
+    final selected = visibleOrders
+        .where((order) =>
+            order.id != null && _batchSelection.contains(order.id!))
+        .toList(growable: false);
+    if (selected.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 460),
+        title: Text(
+          '${_batchAction.label} (${selected.length})?',
+          style: TextStyle(color: AppColors.text, fontSize: 17),
+        ),
+        content: Text(
+          '${_batchAction.confirmation}\n\n'
+          'Orders: ${selected.map((order) => order.displayId).join(', ')}',
+          style: TextStyle(color: AppColors.text2, fontSize: 13),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_batchAction.label),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _batchRunning = true;
+      _batchProcessed = 0;
+      _batchTotal = selected.length;
+    });
+    final result = await _batchExecutor.run(
+      action: _batchAction,
+      orders: selected,
+      role: CurrentUser.role,
+      staffRole: CurrentUser.staffRole,
+      transition: (order, targetStatus) async {
+        if (!mounted) throw StateError('Delivery screen closed');
+        setState(() {
+          _busyStatus.add(order.id!);
+          _optimistic[order.id!] = targetStatus;
+        });
+        try {
+          await FirestoreService.updateOrderStatusTx(
+            order.id!,
+            targetStatus,
+            expectedStatus: order.status,
+            byUid: _currentUid ?? '',
+            byName: _currentUserName ?? 'Staff',
+          );
+        } catch (_) {
+          _optimistic.remove(order.id);
+          rethrow;
+        } finally {
+          if (mounted) setState(() => _busyStatus.remove(order.id!));
+        }
+      },
+      onProgress: (processed, total) {
+        if (mounted) {
+          setState(() {
+            _batchProcessed = processed;
+            _batchTotal = total;
+          });
+        }
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _batchRunning = false;
+      if (result != null) {
+        _batchSelection.removeAll(result.successes);
+        _batchSelection.removeAll(result.skipped.keys);
+      }
+    });
+    if (result != null) await _showBatchResult(result, selected);
+  }
+
+  Future<void> _showBatchResult(
+    DeliveryBatchResult result,
+    List<OrderModel> selected,
+  ) async {
+    final displayIds = {
+      for (final order in selected) order.id!: order.displayId,
+    };
+    Widget group(String title, Iterable<String> lines, Color color) {
+      final items = lines.toList(growable: false);
+      if (items.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 4),
+            for (final item in items)
+              Text('• $item', style: TextStyle(color: AppColors.text2)),
+          ],
+        ),
+      );
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        constraints: const BoxConstraints(maxWidth: 500),
+        title: Text(
+          result.fullySuccessful ? 'Batch completed' : 'Batch completed with issues',
+          style: TextStyle(color: AppColors.text, fontSize: 17),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${result.successes.length} succeeded · '
+                '${result.failures.length} failed · '
+                '${result.skipped.length} skipped',
+                style: AppTextStyles.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              group(
+                'Succeeded',
+                result.successes.map((id) => displayIds[id] ?? id),
+                AppColors.accent2,
+              ),
+              group(
+                'Failed',
+                result.failures.entries.map((entry) =>
+                    '${displayIds[entry.key] ?? entry.key}: ${friendlyError(entry.value)}'),
+                AppColors.danger,
+              ),
+              group(
+                'Skipped',
+                result.skipped.entries.map((entry) =>
+                    '${displayIds[entry.key] ?? entry.key}: ${entry.value}'),
+                AppColors.warn,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _historySection() {
     Widget box(String t) => Container(
       width: double.infinity,
@@ -564,6 +855,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       _busyStatus.contains(id), _busyMarkPaid.contains(id), _busySmsSend.contains(id),
       _optimistic[id], identityHashCode(_customerMap[o.customerId]),
       _smsEnabled, _currentUid, NewOrderService.instance.isNew(o),
+      _batchAction, _batchSelection.contains(id), _batchRunning,
       DateTime.now().minute ~/ 5, // relative times ("5m ago")
     );
     final hit = _cardCache[id];
@@ -600,6 +892,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final unpaidCount    = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
     final unpaidBalance  = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
     final hasOtherUnpaid = unpaidCount > 0;
+    final batchEligible   = _isBatchEligible(o);
 
     return Container(
       decoration: BoxDecoration(
@@ -624,6 +917,22 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
           ),
           child: Row(children: [
+            if (batchEligible) ...[
+              Tooltip(
+                message: 'Select ${o.displayId} for ${_batchAction.label}',
+                child: Checkbox(
+                  value: _batchSelection.contains(o.id!),
+                  onChanged: _batchRunning
+                      ? null
+                      : (selected) => setState(() => _batchSelection.toggle(
+                            o.id!,
+                            selected ?? false,
+                          )),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
             // Stop number badge
             Container(
               width: 30, height: 30,
