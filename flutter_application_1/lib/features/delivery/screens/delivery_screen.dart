@@ -458,29 +458,34 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     if (active.isEmpty)
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.symmetric(vertical: 48),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
                           border: Border.all(color: AppColors.border),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: Column(children: [
+                        child: Row(children: [
                           Icon(Icons.local_shipping_outlined,
-                              size: 48,
+                              size: 24,
                               color: AppColors.muted.withValues(alpha: 0.4)),
-                          const SizedBox(height: 12),
-                          Text(_filters.search.isEmpty && _filters.status.isEmpty &&
-                                  _filters.payment.isEmpty && _filters.date == null
-                                  ? 'No active deliveries'
-                                  : 'No active deliveries match these filters',
-                              style: TextStyle(
-                                  fontSize: 15,
-                                  color: AppColors.muted,
-                                  fontWeight: FontWeight.w500)),
-                          const SizedBox(height: 4),
-                          Text('All caught up for today!',
-                              style: TextStyle(
-                                  fontSize: 12, color: AppColors.muted)),
+                          const SizedBox(width: 12),
+                          Expanded(child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(_filters.search.isEmpty && _filters.status.isEmpty &&
+                                      _filters.payment.isEmpty && _filters.date == null
+                                      ? 'No active deliveries'
+                                      : 'No active deliveries match these filters',
+                                  style: TextStyle(
+                                      fontSize: 14,
+                                      color: AppColors.muted,
+                                      fontWeight: FontWeight.w500)),
+                              const SizedBox(height: 2),
+                              Text('All caught up for today!',
+                                  style: TextStyle(
+                                      fontSize: 12, color: AppColors.muted)),
+                            ],
+                          )),
                         ]),
                       ),
                   ]),
