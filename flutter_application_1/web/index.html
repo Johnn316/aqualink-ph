@@ -225,7 +225,7 @@
 
     // Builds an 800×1200 receipt PNG on a canvas and resolves with a base64
     // PNG data URL (without the data:image/png;base64, prefix).
-    // dataJson: JSON string with fields {orderId, date, type, customerName,
+    // dataJson: JSON string with fields {stationName, stationTagline, orderId, date, type, customerName,
     //   contact, address, items:[{desc,qty,unitPrice,total}], total, paymentMethod,
     //   isPaid, gcashRef, paidByName, paidAt}.
     function buildThermalReceiptPng(dataJson) {
@@ -247,6 +247,15 @@
             ctx.textAlign = align || 'center';
             ctx.fillText(text, align === 'left' ? M : (align === 'right' ? W - M : W / 2), y);
             y += fontSize * 1.35;
+          }
+          function fittedCtext(text, fontSize, minSize, bold) {
+            var size = fontSize;
+            do {
+              ctx.font = (bold ? 'bold ' : '') + size + 'px "Courier New", monospace';
+              if (ctx.measureText(text).width <= W - 2 * M || size <= minSize) break;
+              size -= 2;
+            } while (size > minSize);
+            ctext(text, size, bold);
           }
           function ltext(text, fontSize, bold) { ctext(text, fontSize, bold, 'left'); }
           function rtext(text, fontSize, bold) { ctext(text, fontSize, bold, 'right'); }
@@ -286,9 +295,11 @@
           }
 
           // Header
-          ctext('EDELYCALIE', 48, true);
+          var stationName = d.stationName || 'Edelycalie';
+          var stationTagline = d.stationTagline || 'Water Refilling Station';
+          fittedCtext(stationName.toUpperCase(), 48, 24, true);
           ctx.fillStyle = '#555555';
-          ctext('Water Refilling Station', 22, false);
+          fittedCtext(stationTagline, 22, 14, false);
           ctext('Powered by AquaLink PH', 20, false);
           ctext('Esguerra St., Caloocan City', 20, false);
           ctx.fillStyle = '#000000';
@@ -350,7 +361,7 @@
 
           // Footer
           ctx.fillStyle = '#777777';
-          ctext('Thank you for choosing Edelycalie!', 20, false);
+          fittedCtext('Thank you for choosing ' + stationName + '!', 20, 14, false);
           ctext('Mon–Fri  8:00 AM – 5:00 PM', 19, false);
           ctext('This receipt serves as proof of purchase.', 18, false);
 

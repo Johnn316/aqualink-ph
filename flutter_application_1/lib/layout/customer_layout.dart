@@ -11,6 +11,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:web/web.dart' as web;
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
+import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/services/customer_order_notification_service.dart';
 import 'package:flutter_application_1/features/auth/screens/force_password_change_screen.dart';
 import 'package:flutter_application_1/features/customer_portal/screens/customer_home_screen.dart';
@@ -23,6 +24,7 @@ import 'package:flutter_application_1/features/customer_portal/screens/customer_
 import 'package:flutter_application_1/features/customer_portal/screens/customer_onboarding_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/customer_messages_screen.dart';
 import 'package:flutter_application_1/core/widgets/app_logo.dart';
+import 'package:flutter_application_1/core/widgets/edelycalie_wordmark.dart';
 
 class CustomerLayout extends StatefulWidget {
   const CustomerLayout({super.key});
@@ -86,6 +88,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    BrandingService.notifier.addListener(_syncDocumentTitle);
     if (kUseEmulators) TestHooks.screenRequest.addListener(_onTestScreen);
     // Order screen follows the optional credit limit (config/credit).
     FirestoreService.initCredit();
@@ -136,6 +139,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
       final i = UrlSync.customerIndexFromPath(path);
       if (i != null) setState(() => _selectedIndex = i);
     });
+    _syncDocumentTitle();
   }
 
   void _navigateTo(int index) {
@@ -156,6 +160,7 @@ class _CustomerLayoutState extends State<CustomerLayout> {
   void dispose() {
     TestHooks.screenRequest.removeListener(_onTestScreen);
     themeNotifier.removeListener(_onTheme);
+    BrandingService.notifier.removeListener(_syncDocumentTitle);
     _statusSub?.cancel();
     CustomerOrderNotificationService.instance.unconfirmedCount.removeListener(
       _onUnconfirmedChanged,
@@ -174,11 +179,17 @@ class _CustomerLayoutState extends State<CustomerLayout> {
 
   void _onUnconfirmedChanged() {
     if (!mounted) return;
-    final n = CustomerOrderNotificationService.instance.unconfirmedCount.value;
-    try {
-      web.document.title = n > 0 ? '($n) AquaLink PH' : 'AquaLink PH';
-    } catch (_) {}
+    _syncDocumentTitle();
     setState(() {});
+  }
+
+  void _syncDocumentTitle() {
+    if (!mounted) return;
+    final n = CustomerOrderNotificationService.instance.unconfirmedCount.value;
+    final title = '${BrandingService.stationName} · AquaLink PH';
+    try {
+      web.document.title = n > 0 ? '($n) $title' : title;
+    } catch (_) {}
   }
 
   void _onStatusChange(OrderStatusChange change) {
@@ -416,23 +427,12 @@ class _CustomerLayoutState extends State<CustomerLayout> {
             children: [
               AppLogo(size: 30, iconSize: 15),
               const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    'AquaLink PH',
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  Text(
-                    'Water Station',
-                    style: TextStyle(color: AppColors.muted, fontSize: 10),
-                  ),
-                ],
+              const SizedBox(
+                width: 190,
+                child: EdelycalieWordmark(
+                  titleSize: 13,
+                  alignment: CrossAxisAlignment.start,
+                ),
               ),
             ],
           ),
@@ -548,16 +548,12 @@ class _CustomerLayoutState extends State<CustomerLayout> {
           // Logo
           AppLogo(size: 26, iconSize: 13),
           const SizedBox(width: 6),
-          Text(
-            'AquaLink PH',
-            style: TextStyle(
-              color: AppColors.text,
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
+          const Expanded(
+            child: EdelycalieWordmark(
+              titleSize: 12,
+              alignment: CrossAxisAlignment.start,
             ),
           ),
-
-          const Spacer(),
 
           // Theme toggle
           IconButton(
@@ -595,23 +591,11 @@ class _CustomerLayoutState extends State<CustomerLayout> {
                 children: [
                   AppLogo(size: 28, iconSize: 14),
                   const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        'AquaLink PH',
-                        style: TextStyle(
-                          color: AppColors.text,
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      Text(
-                        'Water Station',
-                        style: TextStyle(color: AppColors.muted, fontSize: 10),
-                      ),
-                    ],
+                  const Expanded(
+                    child: EdelycalieWordmark(
+                      titleSize: 13,
+                      alignment: CrossAxisAlignment.start,
+                    ),
                   ),
                 ],
               ),

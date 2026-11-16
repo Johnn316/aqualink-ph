@@ -153,7 +153,7 @@ class _ThermalReceiptDialogState extends State<_ThermalReceiptDialog> {
         _jsThermalPrintHtml(buildThermalReceiptHtml(widget.order));
         if (mounted) Navigator.pop(context);
       } else {
-        final dataJson = _orderToJson(widget.order);
+        final dataJson = buildThermalReceiptDataJson(widget.order);
         final result   = await _jsBuildReceiptPng(dataJson).toDart;
         final base64   = result.toDart;
         final filename = 'receipt-${widget.order.displayId}.png';
@@ -197,11 +197,13 @@ class _ThermalReceiptPreview extends StatelessWidget {
           style: const TextStyle(fontFamily: 'monospace', color: Colors.black),
           child: Column(crossAxisAlignment: CrossAxisAlignment.center, mainAxisSize: MainAxisSize.min,
             children: [
-            Text('EDELYCALIE',
+            Text(BrandingService.stationName.toUpperCase(),
+                maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false,
                 style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w900,
                     letterSpacing: 1.0),
                 textAlign: TextAlign.center),
-            Text('Water Refilling Station',
+            Text(BrandingService.stationTagline,
+                maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false,
                 style: const TextStyle(fontSize: 5.0, color: Colors.black54),
                 textAlign: TextAlign.center),
             _dash(),
@@ -333,10 +335,18 @@ class _FormatTile extends StatelessWidget {
 
 // ─── HTML builder (browser print 100×150 mm) ─────────────────────────────────
 
-String buildThermalReceiptHtml(OrderModel o) {
+String buildThermalReceiptHtml(OrderModel o, {
+  String? stationName,
+  String? stationTagline,
+}) {
   final isPaid    = o.paymentStatus == 'Paid';
   final paidColor = isPaid ? '#388e3c' : '#b71c1c';
   final dateStr   = o.createdAt != null ? _fmtDate(o.createdAt!) : '—';
+  final resolvedStationName = stationName ?? BrandingService.stationName;
+  final resolvedStationTagline = stationTagline ?? BrandingService.stationTagline;
+  final safeStationName = _esc(resolvedStationName);
+  final safeStationNameUpper = _esc(resolvedStationName.toUpperCase());
+  final safeStationTaglineUpper = _esc(resolvedStationTagline.toUpperCase());
 
   // Items
   final ib = StringBuffer();
@@ -395,7 +405,7 @@ String buildThermalReceiptHtml(OrderModel o) {
 body{font-family:"Courier New",Courier,monospace;background:#fff;color:#000;
   width:100mm;padding:3mm;font-size:8pt;line-height:1.3}
 .c{text-align:center}.bold{font-weight:700}
-.big{font-size:12.5pt;font-weight:700}.med{font-size:9pt;font-weight:700}
+.big{font-size:12.5pt;font-weight:700;overflow-wrap:anywhere}.med{font-size:9pt;font-weight:700}
 .dash{border:none;border-top:1px dashed #000;margin:2mm 0}
 .sbox{border:2px solid $paidColor;padding:1mm 3mm;text-align:center;font-size:9pt;
   font-weight:700;color:$paidColor;margin:1.5mm auto;display:table;letter-spacing:1pt}
@@ -413,8 +423,8 @@ td{padding:.8mm 0;font-size:7.5pt;vertical-align:top}
 @media print{body{background:#fff!important}}
 </style></head><body>
 <div class="c" style="margin-bottom:1.5mm;"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="12mm" height="14.4mm"><path d="M100 8 C 92 22,32 98,32 146 A 68 68 0 0 0 168 146 C 168 98,108 22,100 8 Z" fill="#FFF" stroke="#000" stroke-width="11" stroke-linejoin="round"/><path d="M100 58 C 70 88,58 122,62 150 C 66 176,84 192,100 198 C 116 192,134 176,138 150 C 142 122,130 88,100 58 Z" fill="none" stroke="#000" stroke-width="8" stroke-linejoin="round"/><g fill="none" stroke="#000" stroke-width="5" stroke-linecap="round"><path d="M100 104 L100 196"/><path d="M100 150 C 92 140,86 132,82 120"/><path d="M100 150 C 108 140,114 132,118 120"/><path d="M100 176 C 92 170,86 164,82 156"/><path d="M100 176 C 108 170,114 164,118 156"/></g></svg></div>
-<div class="c big">EDELYCALIE</div>
-<div class="c" style="font-size:6pt;letter-spacing:1.5pt;">WATER REFILLING STATION</div>
+<div class="c big">$safeStationNameUpper</div>
+<div class="c" style="font-size:6pt;letter-spacing:1.5pt;overflow-wrap:anywhere;">$safeStationTaglineUpper</div>
 <div class="c" style="font-size:6pt;">Esguerra St., Caloocan City</div>
 <hr class="dash">
 <div class="c med">OFFICIAL RECEIPT</div>
@@ -439,7 +449,7 @@ ${customerNoteOf(o).isNotEmpty ? '<div class="row"><span>Note: ${_esc(printableN
 $tendered$gcash$verified
 <hr class="dash">
 <div class="foot">
-<div>Thank you for choosing ${BrandingService.stationName}!</div>
+<div>Thank you for choosing $safeStationName!</div>
 <div>Mon–Fri  8:00 AM – 5:00 PM</div>
 <div>This receipt serves as proof of purchase.</div>
 <div style="margin-top:1mm;">Powered by <b>AquaLink PH</b></div>
@@ -449,7 +459,10 @@ $tendered$gcash$verified
 
 // ─── JSON data for canvas PNG builder ─────────────────────────────────────────
 
-String _orderToJson(OrderModel o) {
+String buildThermalReceiptDataJson(OrderModel o, {
+  String? stationName,
+  String? stationTagline,
+}) {
   final items = <Map<String, dynamic>>[];
   if (o.type == 'Walk-in' && (o.notes?.isNotEmpty ?? false)) {
     for (final s in o.notes!.split(' | ').where((x) => x.trim().isNotEmpty)) {
@@ -478,6 +491,8 @@ String _orderToJson(OrderModel o) {
     });
   }
   return jsonEncode({
+    'stationName': stationName ?? BrandingService.stationName,
+    'stationTagline': stationTagline ?? BrandingService.stationTagline,
     'orderId':      o.displayId,
     'date':         o.createdAt != null ? _fmtDate(o.createdAt!) : '—',
     'type':         o.type,
