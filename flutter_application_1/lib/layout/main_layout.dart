@@ -27,6 +27,7 @@ import 'package:flutter_application_1/features/messaging/screens/staff_conversat
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
 import 'package:flutter_application_1/core/widgets/app_logo.dart';
+import 'package:flutter_application_1/core/widgets/navigation_station_identity.dart';
 import 'package:flutter_application_1/core/widgets/staff_header_theme_button.dart';
 
 class MainLayout extends StatefulWidget {
@@ -768,40 +769,17 @@ class _MainLayoutState extends State<MainLayout> {
                       children: [
                         AppLogo(size: 28, iconSize: 14),
                         const SizedBox(width: 8),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ListenableBuilder(
-                              listenable: BrandingService.notifier,
-                              builder: (_, x) => Text(
-                                BrandingService.stationName,
-                                style: TextStyle(
-                                  color: AppColors.text,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                        Expanded(
+                          child: ListenableBuilder(
+                            listenable: BrandingService.notifier,
+                            builder: (_, x) => NavigationStationIdentity(
+                              stationName: BrandingService.stationName,
+                              stationTagline: BrandingService.stationTagline,
+                              textColor: AppColors.text,
+                              mutedColor: AppColors.muted,
+                              accentColor: AppColors.accent,
                             ),
-                            RichText(
-                              text: TextSpan(
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  color: AppColors.muted,
-                                ),
-                                children: [
-                                  const TextSpan(text: 'by '),
-                                  TextSpan(
-                                    text: 'AquaLink PH',
-                                    style: TextStyle(
-                                      color: AppColors.accent,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
@@ -1130,37 +1108,17 @@ class _MainLayoutState extends State<MainLayout> {
                 children: [
                   AppLogo(size: 28, iconSize: 14),
                   const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ListenableBuilder(
-                        listenable: BrandingService.notifier,
-                        builder: (_, x) => Text(
-                          BrandingService.stationName,
-                          style: TextStyle(
-                            color: AppColors.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                  Expanded(
+                    child: ListenableBuilder(
+                      listenable: BrandingService.notifier,
+                      builder: (_, x) => NavigationStationIdentity(
+                        stationName: BrandingService.stationName,
+                        stationTagline: BrandingService.stationTagline,
+                        textColor: AppColors.text,
+                        mutedColor: AppColors.muted,
+                        accentColor: AppColors.accent,
                       ),
-                      RichText(
-                        text: TextSpan(
-                          style: TextStyle(fontSize: 9, color: AppColors.muted),
-                          children: [
-                            const TextSpan(text: 'by '),
-                            TextSpan(
-                              text: 'AquaLink PH',
-                              style: TextStyle(
-                                color: AppColors.accent,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),

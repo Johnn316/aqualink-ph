@@ -14,6 +14,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/features/expenses/models/expense_model.dart';
 import 'package:flutter_application_1/features/analytics/widgets/analytics_explanations.dart';
+import 'package:flutter_application_1/features/analytics/widgets/analytics_responsive_header.dart';
 import 'package:flutter_application_1/features/analytics/widgets/monthly_financial_comparison.dart';
 import 'package:flutter_application_1/core/utils/csv.dart';
 import 'package:flutter_application_1/core/widgets/kpi_card.dart';
@@ -896,47 +897,14 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
             checkmarkColor: AppColors.accent,
           );
 
-          final headerRow = isPhone
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Sales Analytics & Profit Reports',
-                        style: AppTextStyles.pageTitle),
-                    Text(
-                        'Sales, collections, expenses, and operational performance',
-                        style: TextStyle(
-                            fontSize: 12, color: AppColors.muted)),
-                    const SizedBox(height: 10),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      _periodToggle(),
-                      testToggle,
-                      exportBtn,
-                    ]),
-                  ],
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text('Sales Analytics & Profit Reports',
-                          style: AppTextStyles.pageTitle),
-                      Text(
-                          'Sales, collections, expenses, and operational performance',
-                          style: TextStyle(
-                              fontSize: 12, color: AppColors.muted)),
-                    ]),
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      _periodToggle(),
-                      const SizedBox(width: 10),
-                      testToggle,
-                      const SizedBox(width: 10),
-                      exportBtn,
-                    ]),
-                  ],
-                );
+          final headerRow = AnalyticsResponsiveHeader(
+            title: 'Sales Analytics & Profit Reports',
+            subtitle:
+                'Sales, collections, expenses, and operational performance',
+            titleStyle: AppTextStyles.pageTitle,
+            subtitleStyle: TextStyle(fontSize: 12, color: AppColors.muted),
+            controls: [_periodToggle(), testToggle, exportBtn],
+          );
 
           // ── KPI row ───────────────────────────────────────────────────────
           String compare(num current, num previous) {
@@ -1720,49 +1688,20 @@ class _AnalyticsScreenState extends State<AnalyticsScreen> {
   }
 
   Widget _periodToggle() {
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: AppColors.border),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(5),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _periodBtn('Day'),
-          Container(width: 1, color: AppColors.border),
-          _periodBtn('Week'),
-          Container(width: 1, color: AppColors.border),
-          _periodBtn('Month'),
-          Container(width: 1, color: AppColors.border),
-          _periodBtn('Year'),
-          Container(width: 1, color: AppColors.border),
-          _periodBtn('Custom'),
-        ]),
-      ),
-    );
-  }
-
-  Widget _periodBtn(String label) {
-    final active = _selectedPeriod == label.toLowerCase();
-    return GestureDetector(
-      onTap: () {
-        if (label == 'Custom') {
+    return AnalyticsPeriodSelector(
+      selectedPeriod: _selectedPeriod,
+      onSelected: (period) {
+        if (period == 'custom') {
           _showCustomRangePicker(context);
         } else {
-          setState(() => _selectedPeriod = label.toLowerCase());
+          setState(() => _selectedPeriod = period);
         }
       },
-      child: Container(
-        padding:
-            const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
-        color: active ? AppColors.accent : AppColors.surface2,
-        child: Text(label,
-            style: TextStyle(
-                fontSize: 11,
-                color: active ? Colors.white : AppColors.muted,
-                fontWeight:
-                    active ? FontWeight.w600 : FontWeight.normal)),
-      ),
+      borderColor: AppColors.border,
+      selectedColor: AppColors.accent,
+      unselectedColor: AppColors.surface2,
+      selectedTextColor: Colors.white,
+      unselectedTextColor: AppColors.muted,
     );
   }
 
