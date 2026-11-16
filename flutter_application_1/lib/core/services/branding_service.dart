@@ -1,52 +1,43 @@
-import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_application_1/core/services/admin_security_service.dart';
+import 'package:flutter_application_1/core/services/branding_lifecycle.dart';
 
-/// Streams config/branding and exposes the station name / tagline.
-/// Used throughout the app instead of hardcoded "Edelycalie" strings.
-/// Falls back to the default name if Firestore is unavailable.
+export 'branding_lifecycle.dart';
+
+/// Exposes authenticated, shared station branding throughout the app.
 class BrandingService {
-  static const _defaultName    = 'Edelycalie';
-  static const _defaultTagline = 'Water Refilling Station';
+  static final BrandingLifecycleController _controller =
+      BrandingLifecycleController(
+        authChanges: FirebaseAuth.instance.authStateChanges().map(
+          (user) => user?.uid,
+        ),
+        brandingSnapshots: () => FirebaseFirestore.instance
+            .doc('config/branding')
+            .snapshots()
+            .map((snapshot) => snapshot.data() ?? <String, dynamic>{}),
+        isPermissionDenied: (error) =>
+            error is FirebaseException && error.code == 'permission-denied',
+      );
 
-  static String _name    = _defaultName;
-  static String _tagline = _defaultTagline;
+  static String get stationName => _controller.stationName;
+  static String get stationTagline => _controller.stationTagline;
+  static String get fullName => _controller.fullName;
+  static BrandingLoadState get loadState => _controller.state;
+  static Object? get loadError => _controller.loadError;
+  static bool get hasRemoteBranding => _controller.hasRemoteBranding;
+  static ChangeNotifier get notifier => _controller;
 
-  static String get stationName    => _name.isNotEmpty    ? _name    : _defaultName;
-  static String get stationTagline => _tagline.isNotEmpty ? _tagline : _defaultTagline;
-  static String get fullName       => '$stationName $stationTagline';
-
-  static StreamSubscription<DocumentSnapshot>? _sub;
-  static final notifier = ChangeNotifier();
-
-  static void start() {
-    _sub ??= FirebaseFirestore.instance
-        .doc('config/branding')
-        .snapshots()
-        .listen((snap) {
-      final data   = snap.data() ?? <String, dynamic>{};
-      final name   = (data['stationName']    as String? ?? '').trim();
-      final tagline = (data['stationTagline'] as String? ?? '').trim();
-      if (name != _name || tagline != _tagline) {
-        _name    = name;
-        _tagline = tagline;
-        // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
-        notifier.notifyListeners();
-      }
-    });
-  }
-
-  static void stop() {
-    _sub?.cancel();
-    _sub = null;
-  }
+  static void start() => _controller.start();
+  static void retry() => _controller.retry();
+  static void stop() => _controller.stop();
 
   static Future<void> save({
     required String stationName,
     required String stationTagline,
   }) => AdminSecurityService.updateBranding(
-        stationName: stationName.trim(),
-        stationTagline: stationTagline.trim(),
-      );
+    stationName: stationName.trim(),
+    stationTagline: stationTagline.trim(),
+  );
 }

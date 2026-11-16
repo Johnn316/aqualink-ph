@@ -150,6 +150,7 @@ class _AquaLinkAppState extends State<AquaLinkApp> {
   @override
   void dispose() {
     themeNotifier.removeListener(_onThemeChange);
+    BrandingService.stop();
     super.dispose();
   }
 
