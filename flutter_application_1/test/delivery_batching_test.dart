@@ -13,6 +13,7 @@ OrderModel order(
   int quantity = 1,
   List<String>? gallonIds,
   bool gallonConflict = false,
+  bool isHistorical = false,
 }) => OrderModel(
   id: id,
   customerId: 'customer-$id',
@@ -32,6 +33,7 @@ OrderModel order(
           ? [for (var i = 0; i < quantity; i++) '$id-gallon-$i']
           : const []),
   gallonConflict: gallonConflict,
+  isHistorical: isHistorical,
 );
 
 void main() {
@@ -216,6 +218,66 @@ void main() {
   });
 
   group('temporary working membership', () {
+    test('freshly selects an In Transit order after screen refresh', () {
+      final refreshedSelection = DeliveryBatchSelection();
+      final inTransit = order('in-transit', 'In Transit');
+
+      expect(refreshedSelection.ids, isEmpty);
+      expect(
+        DeliveryBatchPolicy.canJoinWorkingBatch(
+          inTransit,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+        ),
+        isTrue,
+      );
+      expect(refreshedSelection.toggle(inTransit.id!, true), isTrue);
+      expect(refreshedSelection.ids, {'in-transit'});
+    });
+
+    test('all supported active statuses are selectable independent of action', () {
+      for (final status in DeliveryBatchPolicy.selectableStatuses) {
+        expect(
+          DeliveryBatchPolicy.canJoinWorkingBatch(
+            order('order-$status', status, category: 'Refill'),
+            role: 'staff',
+            staffRole: StaffRole.rider,
+          ),
+          isTrue,
+          reason: '$status should be selectable',
+        );
+      }
+    });
+
+    test('excludes terminal, historical, non-delivery and unsupported orders', () {
+      bool selectable(OrderModel item) =>
+          DeliveryBatchPolicy.canJoinWorkingBatch(
+            item,
+            role: 'admin',
+            staffRole: StaffRole.all,
+          );
+
+      expect(selectable(order('delivered', 'Delivered')), isFalse);
+      expect(selectable(order('cancelled', 'Cancelled')), isFalse);
+      expect(
+        selectable(order('historical', 'Pending', isHistorical: true)),
+        isFalse,
+      );
+      expect(selectable(order('pickup', 'Pending', type: 'Pick-up')), isFalse);
+      expect(
+        selectable(order('reward', 'Pending', category: 'Reward')),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.canJoinWorkingBatch(
+          order('customer', 'Pending'),
+          role: 'customer',
+          staffRole: '',
+        ),
+        isFalse,
+      );
+    });
+
     test('persists through Confirm, preparation and dispatch statuses', () {
       final selection = DeliveryBatchSelection()
         ..toggle('refill', true)
@@ -235,6 +297,43 @@ void main() {
         order('new', 'In Transit'),
       ]);
       expect(selection.ids, {'refill', 'new'});
+    });
+
+    test('changing actions does not change membership', () {
+      final selection = DeliveryBatchSelection()
+        ..toggle('pending', true)
+        ..toggle('in-transit', true);
+
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('pending', 'Pending'),
+          DeliveryBatchAction.confirm,
+          role: 'staff',
+          staffRole: StaffRole.all,
+        ),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('in-transit', 'In Transit'),
+          DeliveryBatchAction.confirm,
+          role: 'staff',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+      expect(selection.ids, {'pending', 'in-transit'});
+
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('pending', 'Pending'),
+          DeliveryBatchAction.dispatch,
+          role: 'staff',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+      expect(selection.ids, {'pending', 'in-transit'});
     });
 
     test('removes only orders leaving active delivery', () {

@@ -67,6 +67,14 @@ class DeliveryBatchPolicy {
   const DeliveryBatchPolicy._();
 
   static const maxOrders = 10;
+  static const selectableStatuses = {
+    'Pending',
+    'Confirmed',
+    'On the Way to Pick Up',
+    'Gallons Collected',
+    'Refilling',
+    'In Transit',
+  };
 
   static List<DeliveryBatchAction> actionsFor(String role, String staffRole) =>
       role != 'admin' && role != 'staff'
@@ -131,22 +139,21 @@ class DeliveryBatchPolicy {
       ineligibilityReason(order, action, role: role, staffRole: staffRole) ==
       null;
 
-  /// Whether an order may be intentionally added to the local working group.
-  /// Detailed validation still runs for every action immediately before use.
+  /// Whether an order may be intentionally added to the temporary working
+  /// batch. Membership is independent of the currently selected action;
+  /// detailed action validation still runs immediately before execution.
   static bool canJoinWorkingBatch(
     OrderModel order, {
     required String role,
     required String staffRole,
   }) {
-    if (order.id == null ||
-        order.id!.isEmpty ||
-        order.type != 'Delivery' ||
-        (!order.isRefill && order.orderCategory != 'New Gallon')) {
-      return false;
-    }
-    return actionsFor(role, staffRole).any(
-      (action) => action.supports(order) && order.status == action.sourceStatus,
-    );
+    return (role == 'admin' || role == 'staff') &&
+        order.id != null &&
+        order.id!.isNotEmpty &&
+        !order.isHistorical &&
+        order.type == 'Delivery' &&
+        (order.isRefill || order.orderCategory == 'New Gallon') &&
+        selectableStatuses.contains(order.status);
   }
 }
 
@@ -188,16 +195,19 @@ class DeliveryBatchSelection {
     }
   }
 
-  /// Removes only orders that left the active Delivery workflow. Status or
-  /// action changes do not alter intentional working-group membership.
+  /// Removes only orders that left the supported active Delivery workflow.
+  /// Filters, pages, actions and compatible status changes do not alter
+  /// intentional working-batch membership.
   Set<String> reconcileActive(Iterable<OrderModel> orders) {
     final active = orders
         .where(
           (order) =>
               order.id != null &&
+              order.id!.isNotEmpty &&
+              !order.isHistorical &&
               order.type == 'Delivery' &&
-              order.status != 'Delivered' &&
-              order.status != 'Cancelled',
+              (order.isRefill || order.orderCategory == 'New Gallon') &&
+              DeliveryBatchPolicy.selectableStatuses.contains(order.status),
         )
         .map((order) => order.id!)
         .toSet();

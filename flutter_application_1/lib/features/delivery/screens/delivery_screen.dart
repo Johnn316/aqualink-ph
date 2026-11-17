@@ -125,6 +125,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         staffRole: CurrentUser.staffRole,
       );
 
+  Map<OrderModel, String> _blockedBatchOrders(
+      Iterable<OrderModel> orders, DeliveryBatchAction action) {
+    final blocked = <OrderModel, String>{};
+    for (final order in orders) {
+      final reason = _batchIneligibilityReason(order, action);
+      if (reason != null) blocked[order] = reason;
+    }
+    return blocked;
+  }
+
   bool _smsEnabled = false;
   Map<String, dynamic> _smsConfig = {};
   StreamSubscription<DocumentSnapshot>? _smsConfigSub;
@@ -565,7 +575,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final action = _effectiveBatchAction;
     final selected = _selectedBatchOrders;
     final eligibleSelected = selected.where(_isBatchEligible).length;
-    final ineligibleSelected = selected.length - eligibleSelected;
+    final blocked = _blockedBatchOrders(selected, action);
+    final ineligibleSelected = blocked.length;
     final visibleEligible = visibleOrders.where(_isBatchEligible).length;
     final gallons = selected.fold<int>(0, (total, order) => total + order.quantity);
     final refills = selected.where((order) => order.isRefill).length;
@@ -627,6 +638,14 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               color: ineligibleSelected == 0 ? AppColors.muted : AppColors.warn,
             ),
           ),
+          if (blocked.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: _batchRunning
+                  ? null
+                  : () => _showBlockedBatchReasons(action, blocked),
+              icon: const Icon(Icons.info_outline, size: 16),
+              label: Text('Why blocked ($ineligibleSelected)'),
+            ),
           TextButton(
             onPressed: _batchRunning ||
                     visibleEligible == 0 ||
@@ -665,7 +684,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 : action.label),
           ),
           Text(
-            'Up to ${DeliveryBatchPolicy.maxOrders} orders · temporary until refresh · '
+            'Up to ${DeliveryBatchPolicy.maxOrders} orders · selection is temporary '
+            'and clears on refresh · '
             'collection, payment and final delivery stay individual',
             style: AppTextStyles.micro.copyWith(color: AppColors.muted),
           ),
@@ -673,6 +693,43 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       ),
     );
   }
+
+  Future<void> _showBlockedBatchReasons(
+      DeliveryBatchAction action, Map<OrderModel, String> blocked) =>
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          constraints: const BoxConstraints(maxWidth: 500),
+          title: Text(
+            'Blocked for ${action.label.toLowerCase()}',
+            style: TextStyle(color: AppColors.text, fontSize: 17),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final entry in blocked.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '${entry.key.displayId}: ${entry.value}',
+                      style: TextStyle(color: AppColors.text2, fontSize: 13),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
 
   Future<void> _confirmAndRunBatch() async {
     if (_batchRunning || _batchExecutor.running) return;
@@ -758,7 +815,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           await FirestoreService.updateOrderStatusTx(
             order.id!,
             targetStatus,
-            expectedStatus: order.status,
+            expectedStatus: action.sourceStatus,
             byUid: _currentUid ?? '',
             byName: _currentUserName ?? 'Staff',
           );
@@ -971,6 +1028,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final hasOtherUnpaid = unpaidCount > 0;
     final batchSelected = _batchSelection.contains(o.id!);
     final canJoinBatch = _canJoinBatch(o);
+    final blockedReason = batchSelected
+        ? _batchIneligibilityReason(o, _effectiveBatchAction)
+        : null;
 
     return Container(
       decoration: BoxDecoration(
@@ -997,9 +1057,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           child: Row(children: [
             if (canJoinBatch || batchSelected) ...[
               Tooltip(
-                message: batchSelected && !canJoinBatch
-                    ? '${o.displayId} remains in the working batch; '
-                        'remove it or choose a compatible action'
+                message: batchSelected && blockedReason != null
+                    ? '${o.displayId} is selected but blocked: $blockedReason'
                     : 'Add ${o.displayId} to the working batch',
                 child: Checkbox(
                   value: batchSelected,
