@@ -11,6 +11,7 @@ import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
@@ -23,7 +24,6 @@ import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
-import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/utils/peso_input_formatter.dart';
 import 'package:flutter_application_1/core/utils/money_input.dart';
@@ -35,6 +35,7 @@ import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
+import 'package:flutter_application_1/features/orders/widgets/compact_order_summary.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
 
 // '' when there is no next step or the staff role may not make it.
@@ -245,8 +246,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
   Timer? _kpiDebounce;
 
   // ── Optimistic save indicator ─────────────────────────────────────────────
-  final Set<String> _collectingPaymentIds = {};
-
   @override
   void initState() {
     super.initState();
@@ -629,200 +628,39 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   // ── Two-line order row (all screen sizes) ──────────────────────────────
 
-  Color _statusColor(String s) => switch (s) {
-    'Pending'           => AppColors.warn,
-    'Ready for Pickup' || 'Delivered' || 'Picked Up' || 'Completed' => AppColors.accent2,
-    'Cancelled'         => AppColors.danger,
-    _                   => AppColors.accent,
-  };
-
-  Widget _chip(String text, Color color, {IconData? icon}) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.10),
-      borderRadius: BorderRadius.circular(5),
-      border: Border.all(color: color.withValues(alpha: 0.30)),
-    ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: [
-      if (icon != null) ...[Icon(icon, size: 12, color: color), const SizedBox(width: 4)],
-      Text(text, style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600)),
-    ]),
-  );
-
   Widget _orderRow(BuildContext context, OrderModel o) {
-    final nextStatus = _orderNextStatus(o);
-    final nextLabel  = _orderNextLabel(o, nextStatus);
-    final isComplete = kFinishedStatuses.contains(o.status);
-    final canAdvance = nextStatus.isNotEmpty && !isComplete;
-    final isPaid     = o.paymentStatus == 'Paid';
-    final isNew      = NewOrderService.instance.isNew(o);
-    final note       = customerNoteOf(o);
-    final sc         = _statusColor(o.status);
-    final payColor = isPaid ? AppColors.accent2
-        : o.status == 'Cancelled' ? AppColors.muted
-        : isPayOnDelivery(o) ? AppColors.warn : AppColors.danger;
-    final codes = o.gallonCodes;
-
-    final line1 = Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-      Text(o.displayId, style: TextStyle(fontSize: 13, color: AppColors.accent,
-          fontWeight: FontWeight.w700, fontFeatures: const [FontFeature('tnum')])),
-      const SizedBox(width: 10),
-      Expanded(child: Text(o.customerName,
-          style: TextStyle(fontSize: 15, color: AppColors.text, fontWeight: FontWeight.w700),
-          overflow: TextOverflow.ellipsis)),
-      if (isNew) ...[_newPill(), const SizedBox(width: 6)],
-      _statusBadge(o.status),
-      const SizedBox(width: 12),
-      Text(pesoFmt(o.amount), style: TextStyle(fontSize: 15, color: AppColors.text,
-          fontWeight: FontWeight.w700, fontFeatures: const [FontFeature('tnum')])),
-    ]);
-
-    final line2 = Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-      _chip('${o.type} · ${o.categoryLabel} ×${o.quantity}',
-          o.type == 'Delivery' ? AppColors.accent : AppColors.accent2,
-          icon: o.type == 'Delivery' ? Icons.delivery_dining
-              : o.type == 'Pick-up' ? Icons.shopping_bag_outlined : Icons.storefront_outlined),
-      for (final c in codes.take(3)) _chip(c, AppColors.text2, icon: Icons.water_drop_outlined),
-      if (codes.length > 3) _chip('+${codes.length - 3}', AppColors.text2),
-      _chip(isPaid ? 'Paid · ${o.paymentMethod}' : '${paymentLabel(o)} · ${o.paymentMethod}',
-          payColor, icon: isPaid ? Icons.check_circle_outline : Icons.pending_outlined),
-      if (o.amountPaid > 0 && !isPaid)
-        _chip('Paid ${pesoFmt(o.amountPaid)} of ${pesoFmt(o.amount)}', AppColors.warn),
-      if (_hasGallonConflict(o)) _gallonConflictChip(),
-      if (o.householdId.isNotEmpty) _householdChip(),
-      _customerStatusChip(o.customerId),
-      _balanceChip(o.customerId),
-      if (_isWaiting(o)) _waitingTag(),
-      if (note.isNotEmpty)
-        InkWell(
-          onTap: () => showOrderNoteDialog(context, o),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.sticky_note_2_outlined, size: 14, color: AppColors.warn),
-              const SizedBox(width: 4),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 260),
-                child: Text('“${printableNote(note, max: 40)}”',
-                    style: TextStyle(fontSize: 12, color: AppColors.text2,
-                        fontStyle: FontStyle.italic),
-                    overflow: TextOverflow.ellipsis),
-              ),
-            ]),
-          ),
-        ),
-      Text(_relTime(o.createdAt), style: TextStyle(fontSize: 12, color: AppColors.muted)),
-    ]);
-
-    final actions = Row(mainAxisSize: MainAxisSize.min, children: [
-      if (canAdvance)
-        SizedBox(
-          height: 44,
-          child: ElevatedButton(
-            onPressed: () => _advanceWithScanCheck(context, o, nextStatus, nextLabel),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _orderNextColor(o.status),
-              foregroundColor: Colors.white,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            child: Text(nextLabel, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-          ),
-        ),
-      _rowMenu(context, o),
-    ]);
+    final customer = _customerMap[o.customerId] as Map<String, dynamic>?;
+    final blocked = customer?['blocked'] as bool? ?? false;
+    final verified = customer?['verified'] as bool? ?? true;
+    final balance = (customer?['unpaidBalance'] as num?)?.toDouble() ?? 0;
+    String? attention;
+    Color? attentionColor;
+    if (isAdjustmentPending(o) || isDebt(o) || (o.amountPaid > 0 && o.paymentStatus != 'Paid') ||
+        balance > 0) {
+      attention = 'Payment attention needed';
+      attentionColor = AppColors.danger;
+    } else if (_hasGallonConflict(o)) {
+      attention = 'Gallon conflict';
+      attentionColor = AppColors.danger;
+    } else if (blocked) {
+      attention = 'Customer blocked';
+      attentionColor = AppColors.danger;
+    } else if (!verified) {
+      attention = 'Verification needed';
+      attentionColor = AppColors.warn;
+    } else if (_isWaiting(o)) {
+      attention = 'Waiting 15+ min';
+      attentionColor = AppColors.warn;
+    }
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: isNew ? AppColors.accent.withValues(alpha: 0.03) : AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: sc.withValues(alpha: 0.35), width: 1.2),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _showOrderDetail(context, o),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-            child: LayoutBuilder(builder: (context, c) {
-              final wide = c.maxWidth >= 860;
-              final body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                line1,
-                const SizedBox(height: 8),
-                line2,
-                GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
-              ]);
-              if (wide) {
-                return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-                  Expanded(child: body),
-                  const SizedBox(width: 12),
-                  actions,
-                ]);
-              }
-              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                body,
-                const SizedBox(height: 8),
-                Align(alignment: Alignment.centerRight, child: actions),
-              ]);
-            }),
-          ),
-        ),
-      ),
+      child: CompactOrderSummary(
+        order: o,
+        attentionLabel: attention,
+        attentionColor: attentionColor,
+        onViewDetails: () => _showOrderDetail(context, o))
     );
-  }
-
-  Widget _rowMenu(BuildContext context, OrderModel o) {
-    final isComplete  = kFinishedStatuses.contains(o.status);
-    final canCollect = canCollectPayment(o, authorized: Can.takePayment);
-    final canCancel   = !isComplete && Can.setStatus('Cancelled');
-    final showReceipt = o.status == 'Delivered' || o.status == 'Picked Up' ||
-        o.status == 'Completed' || o.paymentStatus == 'Paid';
-    PopupMenuItem<String> item(String v, IconData i, String t, [Color? c]) => PopupMenuItem(
-      value: v,
-      height: 44,
-      child: Row(children: [
-        Icon(i, size: 16, color: c ?? AppColors.text2),
-        const SizedBox(width: 10),
-        Text(t, style: TextStyle(fontSize: 13, color: c ?? AppColors.text)),
-      ]),
-    );
-    return PopupMenuButton<String>(
-      tooltip: 'More actions',
-      icon: Icon(Icons.more_vert, color: AppColors.muted),
-      color: AppColors.surface,
-      onSelected: (v) {
-        switch (v) {
-          case 'details': _showOrderDetail(context, o);
-          case 'collect': _collectOrderPayment(context, o);
-          case 'notify':  _notifyCustomer(context, o);
-          case 'receipt': showDialog(context: context, builder: (_) => ReceiptDialog(order: o));
-          case 'cancel':  _confirmCancel(context, o);
-          case 'archive': _confirmDelete(context, o);
-        }
-      },
-      itemBuilder: (_) => [
-        item('details', Icons.open_in_new, 'Details'),
-        if (canCollect && !_collectingPaymentIds.contains(o.id))
-          item('collect', Icons.payments_outlined, 'Collect Payment', AppColors.accent2),
-        if (_smsEnabled && _hasNotifyableStatus(o))
-          item('notify', Icons.sms_outlined, 'Notify customer'),
-        if (showReceipt) item('receipt', Icons.receipt_outlined, 'Receipt'),
-        if (canCancel) item('cancel', Icons.close, 'Cancel order', AppColors.danger),
-        if (Can.archive) item('archive', Icons.archive_outlined, 'Archive', AppColors.danger),
-      ],
-    );
-  }
-
-  Future<void> _collectOrderPayment(BuildContext context, OrderModel o) async {
-    if (o.id == null || !canCollectPayment(o, authorized: Can.takePayment)) return;
-    setState(() => _collectingPaymentIds.add(o.id!));
-    try {
-      await _collectOrders(context, o.customerName, [o]);
-    } finally {
-      if (mounted) setState(() => _collectingPaymentIds.remove(o.id!));
-    }
   }
 
   Future<void> _collectOrders(
@@ -905,21 +743,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   bool _exportLoading = false;
 
-  // Relative for ≤24 h ("5m ago", "2h ago"), absolute for older via shared formatter.
-  String _relTime(DateTime? dt) {
-    if (dt == null) return '—';
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1)  return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours   < 24) return '${diff.inHours}h ago';
-    return fmtDateTime(dt);
-  }
-
   void _listenSmsConfig() {
     _smsConfigSub = FirestoreService.streamSmsConfig().listen((snap) {
       final config  = snap.data() as Map<String, dynamic>? ?? {};
       final enabled = config['enabled'] as bool? ?? false;
-      if (mounted) setState(() { _smsEnabled = enabled; _smsConfig = config; });
+      if (mounted) {
+        setState(() { _smsEnabled = enabled; _smsConfig = config; });
+    }
     });
   }
 
@@ -936,86 +766,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
     });
   }
 
-  Widget _customerStatusChip(String customerId) {
-    final data = _customerMap[customerId];
-    if (data == null) return const SizedBox.shrink();
-    final blocked  = data['blocked']  as bool? ?? false;
-    final verified = data['verified'] as bool? ?? false;
-    if (blocked)   return _miniChip(Icons.block_rounded,        'Blocked',     AppColors.danger);
-    if (!verified) return _miniChip(Icons.new_releases_outlined, 'Unverified', AppColors.warn);
-    return const SizedBox.shrink();
-  }
-
-  Widget _miniChip(IconData icon, String label, Color color) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-    decoration: BoxDecoration(
-      color: color.withValues(alpha: 0.1),
-      border: Border.all(color: color.withValues(alpha: 0.4)),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 9, color: color),
-      const SizedBox(width: 3),
-      Text(label, style: TextStyle(fontSize: 9, color: color,
-          fontWeight: FontWeight.w700, letterSpacing: 0.2)),
-    ]),
-  );
-
-  Widget _newPill() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-    decoration: BoxDecoration(
-      color: AppColors.accent,
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: const Text('NEW',
-        style: TextStyle(fontSize: 9, color: Colors.white,
-            fontWeight: FontWeight.w800, letterSpacing: 0.5)),
-  );
-
-  Widget _waitingTag() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-    decoration: BoxDecoration(
-      color: AppColors.warn.withValues(alpha: 0.12),
-      border: Border.all(color: AppColors.warn.withValues(alpha: 0.4)),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: Text('Waiting 15+ min',
-        style: TextStyle(fontSize: 9, color: AppColors.warn,
-            fontWeight: FontWeight.w700)),
-  );
-
   bool _isWaiting(OrderModel o) =>
       o.status == 'Pending' &&
       o.createdAt != null &&
       DateTime.now().difference(o.createdAt!).inMinutes >= 15;
-
-  // Returns true for statuses that have an SMS template.
-  bool _hasNotifyableStatus(OrderModel o) =>
-      const {'In Transit', 'Ready for Pickup', 'Delivered', 'Picked Up'}
-          .contains(o.status);
-
-  Future<void> _notifyCustomer(BuildContext context, OrderModel o) async {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.showSnackBar(const SnackBar(
-      content: Text('Sending SMS notification…'),
-      duration: Duration(seconds: 2),
-    ));
-    try {
-      final result = await FirestoreService.notifyCustomerSms(o.id!);
-      final sent   = result['smsSent'] as bool? ?? false;
-      final reason = result['reason']  as String?;
-      if (sent) {
-        messenger.showSnackBar(const SnackBar(content: Text('SMS sent successfully.')));
-      } else {
-        messenger.showSnackBar(SnackBar(
-          content: Text(smsBlockReason(reason)),
-          backgroundColor: AppColors.warn,
-        ));
-      }
-    } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
-    }
-  }
 
   Widget _streamError() => Container(
     color: AppColors.bg,
@@ -1096,12 +850,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
         ),
       );
 
-  void _advanceWithScanCheck(BuildContext context, OrderModel o,
-      String nextStatus, String nextLabel) {
-    _confirmAdvance(context, o, nextStatus, nextLabel,
-        gallonsToAtStation: _orderGallonsToStation(o, nextStatus));
-  }
-
   Widget _kpi(String label, String value, Color color, IconData icon) => Container(
     padding: const EdgeInsets.all(12),
     decoration: BoxDecoration(color: AppColors.surface,
@@ -1126,29 +874,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   /// Stored customers.unpaidBalance (maintained server-side with the debt
   /// definition). Tap for the live breakdown, e.g. "₱35 · 1 order".
-  Widget _balanceChip(String customerId) {
-    final data    = _customerMap[customerId];
-    final balance = (data?['unpaidBalance'] as num?)?.toDouble() ?? 0;
-    if (balance <= 0) return const SizedBox.shrink();
-    return GestureDetector(
-      onTap: () => _showBalanceBreakdown(customerId, balance),
-      child: Container(
-        margin: const EdgeInsets.only(top: 2),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-        decoration: BoxDecoration(
-          color: AppColors.danger.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(
-          'Balance ₱${balance.toStringAsFixed(0)}',
-          style: TextStyle(
-              fontSize: 9, color: AppColors.danger,
-              fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
-
   Future<void> _showBalanceBreakdown(String customerId, double stored) async {
     final name = (_customerMap[customerId]?['fullName'] as String?) ?? 'Customer';
     List<OrderModel> debt;
@@ -1233,246 +958,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
 
-  Widget _householdChip() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(
-      color: AppColors.accent.withValues(alpha: 0.10),
-      borderRadius: BorderRadius.circular(4),
-      border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
-    ),
-    child: Text('👥 Household',
-        style: TextStyle(fontSize: 10, color: AppColors.accent,
-            fontWeight: FontWeight.w600)),
-  );
-
-  Widget _gallonConflictChip() => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(
-      color: AppColors.danger.withValues(alpha: 0.10),
-      borderRadius: BorderRadius.circular(4),
-      border: Border.all(color: AppColors.danger.withValues(alpha: 0.3)),
-    ),
-    child: Text('⚠ Gallon conflict',
-        style: TextStyle(fontSize: 10, color: AppColors.danger,
-            fontWeight: FontWeight.w600)),
-  );
-
-  Widget _statusBadge(String status) {
-    final color = switch (status) {
-      'Delivered'             => AppColors.accent2,
-      'Picked Up'             => AppColors.accent2,
-      'Completed'             => AppColors.accent2,
-      'In Transit'            => AppColors.accent,
-      'On the Way to Pick Up' => AppColors.accent,
-      'Gallons Collected'     => AppColors.accent,
-      'Refilling'             => AppColors.accent,
-      'Confirmed'             => AppColors.warn,
-      'Ready for Pickup'      => AppColors.warn,
-      'Cancelled'             => AppColors.danger,
-      _                       => AppColors.muted,
-    };
-    final icon = switch (status) {
-      'Delivered'             => Icons.check_circle_outline,
-      'Picked Up'             => Icons.shopping_bag_outlined,
-      'Completed'             => Icons.point_of_sale_outlined,
-      'In Transit'            => Icons.local_shipping_outlined,
-      'On the Way to Pick Up' => Icons.directions_outlined,
-      'Gallons Collected'     => Icons.inventory_2_outlined,
-      'Refilling'             => Icons.water_drop_outlined,
-      'Confirmed'             => Icons.thumb_up_outlined,
-      'Ready for Pickup'      => Icons.store_outlined,
-      'Cancelled'             => Icons.cancel_outlined,
-      _                       => Icons.schedule,
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        border: Border.all(color: color.withValues(alpha: 0.4)),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(icon, size: 10, color: color),
-        const SizedBox(width: 4),
-        Text(status, style: TextStyle(fontSize: 10, color: color, fontWeight: FontWeight.w600)),
-      ]),
-    );
-  }
-
-
-
   // ── Dialogs ───────────────────────────────────────────────────────────────
-
-  void _confirmAdvance(
-    BuildContext context,
-    OrderModel o,
-    String nextStatus,
-    String nextLabel, {
-    bool gallonsToAtStation = false,
-  }) {
-    final showPayOption = (nextStatus == 'Delivered' || nextStatus == 'Picked Up') && o.paymentStatus == 'Unpaid';
-
-    // Unpaid delivery/pickup → redesigned shared payment-choice dialog.
-    if (showPayOption) {
-      showDeliveryPaymentDialog(
-        context: context,
-        customerName: o.customerName,
-        amount: o.amount,
-        paidStatus: nextStatus,
-        onPaid: () async {
-          try {
-            await FirestoreService.completeDeliveryAndPay(
-              o.id!, nextStatus,
-              byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-              expectedStatus: o.status);
-          } on StaleOrderException catch (e) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(friendlyError(e)),
-                backgroundColor: AppColors.warn,
-              ));
-            }
-            return;
-          }
-          if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
-            await FirestoreService.updateGallonsAtStation(o.gallonIds);
-          }
-          if (o.isRefill) {
-            await FirestoreService.refillGallons(o.gallonIds);
-          } else {
-            await FirestoreService.autoRegisterGallons(
-              orderId: o.id!, customerId: o.customerId,
-              customerName: o.customerName, quantity: o.quantity,
-            );
-          }
-        },
-        onPending: () async {
-          try {
-            await FirestoreService.completeDeliveryPaymentPending(
-              o.id!, nextStatus,
-              byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-              expectedStatus: o.status);
-          } on StaleOrderException catch (e) {
-            if (context.mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                content: Text(friendlyError(e)),
-                backgroundColor: AppColors.warn,
-              ));
-            }
-            return;
-          }
-          if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
-            await FirestoreService.updateGallonsAtStation(o.gallonIds);
-          }
-          if (o.isRefill) {
-            await FirestoreService.refillGallons(o.gallonIds);
-          } else {
-            await FirestoreService.autoRegisterGallons(
-              orderId: o.id!, customerId: o.customerId,
-              customerName: o.customerName, quantity: o.quantity,
-            );
-          }
-        },
-      );
-      return;
-    }
-
-    // Paid or non-terminal status → generic advance confirmation.
-    showDialog(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => StatefulBuilder(
-        builder: (ctx, setS) => Dialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Icon(
-                (nextStatus == 'Delivered' || nextStatus == 'Picked Up')
-                    ? Icons.check_circle_outline
-                    : Icons.arrow_circle_right_outlined,
-                color: (nextStatus == 'Delivered' || nextStatus == 'Picked Up')
-                    ? AppColors.accent2
-                    : AppColors.accent,
-                size: 40,
-              ),
-              const SizedBox(height: 12),
-              Text('Advance Order Status?', style: TextStyle(
-                  color: AppColors.text, fontSize: 16,
-                  fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Text('Mark ${o.displayId} as "$nextStatus"?',
-                  style: TextStyle(color: AppColors.muted, fontSize: 13),
-                  textAlign: TextAlign.center),
-              const SizedBox(height: 20),
-              Row(children: [
-                Expanded(child: OutlinedButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.muted,
-                      side: BorderSide(color: AppColors.border)),
-                  child: const Text('Back'),
-                )),
-                const SizedBox(width: 12),
-                Expanded(child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.accent,
-                      foregroundColor: Colors.white),
-                  onPressed: () async {
-                    final nav       = Navigator.of(ctx);
-                    final messenger = ScaffoldMessenger.of(ctx);
-                    try {
-                      await FirestoreService.updateOrderStatusTx(
-                          o.id!, nextStatus,
-                          expectedStatus: o.status,
-                          byUid: _currentUid ?? '',
-                          byName: _currentUserName ?? 'Staff');
-                      if (gallonsToAtStation && o.gallonIds.isNotEmpty) {
-                        await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                      }
-                      if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                        if (o.isRefill) {
-                          await FirestoreService.refillGallons(o.gallonIds);
-                        } else {
-                          await FirestoreService.autoRegisterGallons(
-                            orderId:      o.id!,
-                            customerId:   o.customerId,
-                            customerName: o.customerName,
-                            quantity:     o.quantity,
-                          );
-                        }
-                      }
-                      if (ctx.mounted) nav.pop();
-                    } on StaleOrderException catch (e) {
-                      if (ctx.mounted) {
-                        nav.pop();
-                        messenger.showSnackBar(SnackBar(
-                          content: Text(friendlyError(e)),
-                          backgroundColor: AppColors.warn,
-                        ));
-                      }
-                    } catch (e) {
-                      if (ctx.mounted) {
-                        nav.pop();
-                        messenger.showSnackBar(SnackBar(
-                          content: Text(friendlyError(e)),
-                          backgroundColor: AppColors.danger,
-                        ));
-                      }
-                    }
-                  },
-                  child: Text(nextLabel),
-                )),
-              ]),
-            ]),
-          )),
-        ),
-      ),
-    );
-  }
 
   void _confirmDelete(BuildContext context, OrderModel o) {
     if (!Can.archive) {
@@ -1491,114 +977,33 @@ class _OrdersScreenState extends State<OrdersScreen> {
     });
   }
 
-  void _confirmCancel(BuildContext context, OrderModel o) async {
-    final isPending = o.status == 'Pending';
-
-    // Non-pending statuses require a reason picker first.
-    String? reason;
-    if (!isPending) {
-      reason = await _pickCancelReason(context);
-      if (reason == null || !context.mounted) return;
-    }
-
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        constraints: const BoxConstraints(maxWidth: 420),
-        title: Row(children: [
-          Icon(Icons.warning_amber, color: AppColors.danger, size: 22),
-          const SizedBox(width: 8),
-          Text('Cancel Order?',
-              style: TextStyle(
-                  color: AppColors.text,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold)),
-        ]),
-        content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('${o.displayId} — ${o.customerName}',
-                  style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600)),
-              if (reason != null) ...[
-                const SizedBox(height: 6),
-                Text('Reason: $reason',
-                    style: TextStyle(color: AppColors.muted, fontSize: 12)),
-              ],
-              const SizedBox(height: 6),
-              Text('This cannot be undone.',
-                  style: TextStyle(color: AppColors.danger, fontSize: 12)),
-            ]),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Back', style: TextStyle(color: AppColors.muted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Cancel Order'),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true || !context.mounted) return;
-
-    final uid  = _currentUid      ?? '';
-    final role = _currentRole     ?? 'staff';
-    final name = _currentUserName ?? 'Staff';
-    final gallonIdsToRestore = o.isRefill &&
-            (o.status == 'Gallons Collected' ||
-             o.status == 'Refilling' ||
-             o.status == 'In Transit')
-        ? o.gallonIds
-        : <String>[];
-
-    try {
-      await FirestoreService.cancelOrderAndRestoreInventory(
-        o.id!,
-        cancelledByUid:    uid,
-        cancelledByRole:   role,
-        cancelledByName:   name,
-        cancelReason:      reason ?? '',
-        // Rewards: stamps + stock come back server-side (refundCancelledReward).
-        inventoryItemName: o.isRefill || o.isReward
-            ? null
-            : (o.inventoryItemName ?? '5-Gallon Container'),
-        qty:               o.quantity,
-        refundDue:         o.paymentStatus == 'Paid' && !o.isReward,
-        gallonIdsToRestore: gallonIdsToRestore,
-      );
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Cancel failed: ${friendlyError(e)}'),
-          backgroundColor: AppColors.danger,
-        ));
-      }
-    }
-  }
-
   void _showOrderDetail(BuildContext context, OrderModel o) {
     NewOrderService.instance.markSeen();
+    final customer = _customerMap[o.customerId] as Map<String, dynamic>?;
+    final unpaidBalance = (customer?['unpaidBalance'] as num?)?.toDouble() ?? 0;
+    final unpaidCount = (customer?['unpaidCount'] as num?)?.toInt() ?? 0;
     showDialog(
       context: context,
       builder: (_) => OrderDetailDialog(
         order: o,
-        smsEnabled:     _smsEnabled,
-        smsConfig:      _smsConfig,
-        cancellerUid:   _currentUid      ?? '',
-        cancellerRole:  _currentRole     ?? 'staff',
-        cancellerName:  _currentUserName ?? 'Staff',
+        smsEnabled: _smsEnabled,
+        smsConfig: _smsConfig,
+        cancellerUid: _currentUid ?? '',
+        cancellerRole: _currentRole ?? 'staff',
+        cancellerName: _currentUserName ?? 'Staff',
         currentContact: _customerMap[o.customerId]?['contact'] as String?,
+        customerBlocked: customer?['blocked'] as bool? ?? false,
+        customerVerified: customer?['verified'] as bool? ?? true,
+        customerUnpaidBalance: unpaidBalance,
+        customerUnpaidCount: unpaidCount,
+        hasGallonConflict: _hasGallonConflict(o),
+        isWaiting: _isWaiting(o),
+        onViewBalance: unpaidBalance > 0
+            ? () => _showBalanceBreakdown(o.customerId, unpaidBalance)
+            : null,
+        onArchive: Can.archive
+            ? (order) => _confirmDelete(context, order)
+            : null
       ),
     ).then((_) {
       // The dialog may have changed a finished order (payment, refund…).
@@ -1644,6 +1049,16 @@ class OrderDetailDialog extends StatefulWidget {
   final String cancellerName;
   // Current contact from the live customer doc; overrides the order snapshot when provided.
   final String? currentContact;
+  final bool customerBlocked;
+  final bool customerVerified;
+  final double customerUnpaidBalance;
+  final int customerUnpaidCount;
+  final bool hasGallonConflict;
+  final bool isWaiting;
+  final VoidCallback? onViewBalance;
+  final ValueChanged<OrderModel>? onArchive;
+  final Stream<OrderModel>? orderUpdates;
+  final bool loadAuxiliaryStreams;
   const OrderDetailDialog({
     super.key,
     required this.order,
@@ -1653,6 +1068,16 @@ class OrderDetailDialog extends StatefulWidget {
     this.cancellerRole = 'staff',
     this.cancellerName = 'Staff',
     this.currentContact,
+    this.customerBlocked = false,
+    this.customerVerified = true,
+    this.customerUnpaidBalance = 0,
+    this.customerUnpaidCount = 0,
+    this.hasGallonConflict = false,
+    this.isWaiting = false,
+    this.onViewBalance,
+    this.onArchive,
+    this.orderUpdates,
+    this.loadAuxiliaryStreams = true
   });
   @override
   State<OrderDetailDialog> createState() => _OrderDetailDialogState();
@@ -1667,15 +1092,94 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   Stream<QuerySnapshot>? _paymentLogStream;
   Stream<QuerySnapshot>? _smsLogStream;
 
-  OrderModel get o => widget.order;
+  StreamSubscription<OrderModel>? _orderUpdatesSub;
+  StreamSubscription<DocumentSnapshot>? _orderDocumentSub;
+  StreamSubscription<User?>? _authSub;
+  OrderModel? _liveOrder;
+  Object? _liveOrderError;
+  bool _acceptLiveOrderUpdates = true;
+  bool _waitingForInitialOrder = false;
+
+  OrderModel get o => _liveOrder ?? widget.order;
 
   @override
   void initState() {
     super.initState();
-    if (o.id != null) {
-      _paymentLogStream = FirestoreService.streamPaymentLog(o.id!);
-      _smsLogStream     = FirestoreService.streamSmsLogByOrder(o.id!);
+    if (widget.orderUpdates != null) {
+      _orderUpdatesSub = widget.orderUpdates!.listen(
+        _applyLiveOrder,
+        onError: _handleLiveOrderError
+      );
+    } else if (o.id != null) {
+      _waitingForInitialOrder = true;
+      _orderDocumentSub = FirestoreService.orders.doc(o.id!).snapshots().listen(
+        (snapshot) {
+          if (!snapshot.exists) {
+            _handleLiveOrderError(
+              StateError('The order is no longer available.')
+            );
+            return;
+          }
+          final data = snapshot.data() as Map<String, dynamic>? ?? {};
+          _applyLiveOrder(OrderModel.fromMap(snapshot.id, data));
+        },
+        onError: _handleLiveOrderError
+      );
     }
+    if (widget.orderUpdates == null) {
+      final signedInUid = AuthService.currentUser?.uid;
+      if (signedInUid != null) {
+        _authSub = AuthService.authStateChanges.listen((user) {
+          if (user?.uid == signedInUid) return;
+          _stopLiveOrderListeners();
+          if (mounted) {
+            Navigator.of(context, rootNavigator: true)
+                .popUntil((route) => route.isFirst);
+          }
+        });
+      }
+    }
+    if (widget.loadAuxiliaryStreams && o.id!= null) {
+      _paymentLogStream = FirestoreService.streamPaymentLog(o.id!);
+      _smsLogStream = FirestoreService.streamSmsLogByOrder(o.id!);
+    }
+  }
+
+  void _applyLiveOrder(OrderModel order) {
+    if (!_acceptLiveOrderUpdates ||
+        !mounted ||
+        order.id != widget.order.id) {
+      return;
+    }
+    setState(() {
+      _liveOrder = order;
+      _liveOrderError = null;
+      _waitingForInitialOrder = false;
+    });
+  }
+
+  void _handleLiveOrderError(Object error) {
+    if (_acceptLiveOrderUpdates && mounted) {
+      setState(() {
+        _liveOrderError = error;
+        _waitingForInitialOrder = false;
+      });
+    }
+  }
+
+  void _stopLiveOrderListeners() {
+    _acceptLiveOrderUpdates = false;
+    _orderUpdatesSub?.cancel();
+    _orderUpdatesSub = null;
+    _orderDocumentSub?.cancel();
+    _orderDocumentSub = null;
+  }
+
+  @override
+  void dispose() {
+    _stopLiveOrderListeners();
+    _authSub?.cancel();
+    super.dispose();
   }
 
   List<String> get _statusSteps =>
@@ -1793,6 +1297,77 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       if (mounted) setState(() => _printingLabels = false);
     }
   }
+
+  Future<void> _completeUnpaidOrder(
+    OrderModel order,
+    String nextStatus, {
+    required bool markPaid,
+    String? gcashRef,
+  }) async {
+    if (_updatingStatus) return;
+    setState(() => _updatingStatus = true);
+    try {
+      if (markPaid) {
+        await FirestoreService.completeDeliveryAndPay(
+          order.id!,
+          nextStatus,
+          byUid: widget.cancellerUid,
+          byName: widget.cancellerName,
+          expectedStatus: order.status,
+          gcashRefNumber: gcashRef,
+          paymentMethod: order.paymentMethod,
+        );
+      } else {
+        await FirestoreService.completeDeliveryPaymentPending(
+          order.id!,
+          nextStatus,
+          byUid: widget.cancellerUid,
+          byName: widget.cancellerName,
+          expectedStatus: order.status,
+        );
+      }
+      if (_orderGallonsToStation(order, nextStatus) &&
+          order.gallonIds.isNotEmpty) {
+        await FirestoreService.updateGallonsAtStation(order.gallonIds);
+      }
+      if (order.isRefill) {
+        await FirestoreService.refillGallons(order.gallonIds);
+      } else {
+        await FirestoreService.autoRegisterGallons(
+          orderId: order.id!,
+          customerId: order.customerId,
+          customerName: order.customerName,
+          quantity: order.quantity,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _updatingStatus = false);
+    }
+  }
+
+  Future<bool> _confirmStatusAdvance(
+    OrderModel order,
+    String nextStatus,
+  ) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Advance Order Status?'),
+          content: Text('Mark ${order.displayId} as "$nextStatus"?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Back'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_orderNextLabel(order, nextStatus)),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   Widget _buildSmsSection(bool isCancelled) {
     final preview  = buildSmsPreview(o, widget.smsConfig);
@@ -1922,14 +1497,25 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     final nextColor      = _orderNextColor(o.status);
     final gallonsToStation = _orderGallonsToStation(o, nextStatus);
 
+    final screen = MediaQuery.sizeOf(context);
+    final compact = screen.width < 700;
+    final verticalInset = compact ? 8.0 : 24.0;
+
     return Dialog(
       backgroundColor: AppColors.surface,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 24,
+        vertical: verticalInset
+      ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: BoxConstraints(maxWidth: 680,
+          maxHeight: screen.height - (verticalInset * 2)
+        ),
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           child: Padding(
-            padding: const EdgeInsets.all(28),
+            padding: EdgeInsets.all(compact ? 18 : 28),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1958,18 +1544,63 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                   const SizedBox(width: 10),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
-                    icon: Icon(Icons.close, color: AppColors.muted, size: 18),
+                    tooltip: 'Close order details',
+                      icon: Icon(Icons.close, color: AppColors.muted, size: 18),
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
                   ),
                 ]),
+                if (_liveOrderError != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.warn.withValues(alpha: 0.08),
+                      border: Border.all(
+                        color: AppColors.warn.withValues(alpha: 0.35)
+                      ),
+                      borderRadius: BorderRadius.circular(8)
+                    ),
+                    child: Text(
+                      'This order cannot be refreshed right now. No actions are '
+                      'available until live updates recover. Close and reopen the '
+                      'order if the problem continues.',
+                      style: TextStyle(fontSize: 12, color: AppColors.warn)
+                    )
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'The last displayed order details may be out of date.',
+                    style: TextStyle(fontSize: 12, color: AppColors.muted)
+                  ),
+                ] else if (_waitingForInitialOrder) ...[
+                  const SizedBox(height: 28),
+                  const Center(child: CircularProgressIndicator()),
+                  const SizedBox(height: 12),
+                  Center(
+                    child: Text(
+                      'Refreshing order details…',
+                      style: TextStyle(fontSize: 12, color: AppColors.muted)
+                    )
+                  ),
+                ] else ...[
                 const SizedBox(height: 20),
                 Divider(color: AppColors.border, height: 1),
                 const SizedBox(height: 20),
 
                 // ── Info grid ─────────────────────────────────────────────
+                _sectionLabel('Order & Customer'),
+                const SizedBox(height: 10),
                 _infoGrid(),
                 const SizedBox(height: 20),
+
+                if (_hasRelevantAlerts) ...[
+                  _sectionLabel('Relevant Alerts'),
+                  const SizedBox(height: 10),
+                  _alertsSection(),
+                  const SizedBox(height: 20)
+                ],
 
                 // ── Status timeline ───────────────────────────────────────
                 if (!isCancelled) ...[
@@ -1982,6 +1613,47 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                 // ── Payment section ───────────────────────────────────────
                 _sectionLabel('Payment'),
                 const SizedBox(height: 10),
+                if (widget.customerUnpaidBalance > 0) ...[
+                    Container(
+                      width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.danger.withValues(alpha: 0.07),
+                      border: Border.all(
+                        color: AppColors.danger.withValues(alpha: 0.28)
+                      ),
+                      borderRadius: BorderRadius.circular(8)
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.account_balance_wallet_outlined,
+                          size: 17,
+                          color: AppColors.danger
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Customer balance: ${pesoFmt(widget.customerUnpaidBalance)} '
+                            '· ${widget.customerUnpaidCount} order'
+                            '${widget.customerUnpaidCount == 1 ? '' : 's'}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppColors.danger,
+                              fontWeight: FontWeight.w600
+                            )
+                          )
+                        ),
+                        if (widget.onViewBalance != null)
+                          TextButton(
+                            onPressed: widget.onViewBalance,
+                            child: const Text('View balance')
+                          )
+                      ]
+                    )
+                  )
+                ],
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
@@ -2116,7 +1788,9 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                   messenger.showSnackBar(SnackBar(
                                       content: Text(friendlyError(e)),
                                       backgroundColor: AppColors.danger));
-                                  if (mounted) setState(() => _updatingPayment = false);
+                                  if (mounted) {
+                                    setState(() => _updatingPayment = false);
+                                  }
                                   rethrow;
                                 }
                               }
@@ -2311,7 +1985,24 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                       label: Text(
                         'Print Gallon Labels (${o.gallonIds.length})',
                         style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
+                      )
+                    )
+                  )
+                ],
+
+                if (isPaid && !isDelivered) ...[
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (_) => ReceiptDialog(order: o)
+                        );
+                      },
+                      icon: const Icon(Icons.receipt_outlined, size: 16),
+                      label: const Text('Print Receipt / Invoice'),
                     ),
                   ),
                 ],
@@ -2324,58 +2015,41 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                 if (!isCancelled && !isDelivered && nextLabel.isNotEmpty) ...[
                   // Payment gate: forced choice when completing an unpaid order
                   if ((nextStatus == 'Delivered' || nextStatus == 'Picked Up') && !isPaid) ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: AppColors.warn.withValues(alpha: 0.08),
-                        border: Border.all(color: AppColors.warn.withValues(alpha: 0.35)),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Row(children: [
-                        Icon(Icons.payments_outlined, size: 14, color: AppColors.warn),
-                        const SizedBox(width: 8),
-                        Expanded(child: Text(
-                          'Payment of ₱${o.amount.toStringAsFixed(0)} unpaid — choose:',
-                          style: TextStyle(fontSize: 12, color: AppColors.warn,
-                              fontWeight: FontWeight.w500),
-                        )),
-                      ]),
-                    ),
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: _updatingStatus ? null : () async {
-                          setState(() => _updatingStatus = true);
-                          final nav = Navigator.of(context);
-                          final messenger = ScaffoldMessenger.of(context);
-                          try {
-                            await FirestoreService.completeDeliveryAndPay(
-                              o.id!, nextStatus,
-                              byUid: widget.cancellerUid, byName: widget.cancellerName,
-                              expectedStatus: o.status);
-                          } on StaleOrderException catch (e) {
-                            if (!mounted) return;
-                            setState(() => _updatingStatus = false);
-                            messenger.showSnackBar(SnackBar(
-                              content: Text(friendlyError(e)),
-                              backgroundColor: AppColors.warn,
-                            ));
-                            return;
-                          }
-                          if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                            if (o.isRefill) {
-                              await FirestoreService.refillGallons(o.gallonIds);
-                            } else {
-                              await FirestoreService.autoRegisterGallons(
-                                orderId: o.id!, customerId: o.customerId,
-                                customerName: o.customerName, quantity: o.quantity,
-                              );
-                            }
-                          }
-                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
-                        },
+                        onPressed: _updatingStatus
+                            ? null
+                            : () {
+                                final orderAtPrompt = o;
+                                showDeliveryPaymentDialog(
+                                  context: context,
+                                  customerName: orderAtPrompt.customerName,
+                                  amount: orderAtPrompt.amount,
+                                  paidStatus: nextStatus,
+                                  paymentMethod: orderAtPrompt.paymentMethod,
+                                  orderId: orderAtPrompt.id!,
+                                  customerUnpaidCount: widget.customerUnpaidCount,
+                                  customerUnpaidBalance:
+                                      widget.customerUnpaidBalance,
+                                  onPaid: () => _completeUnpaidOrder(
+                                    orderAtPrompt,
+                                    nextStatus,
+                                    markPaid: true,
+                                  ),
+                                  onPaidWithRef: (ref) => _completeUnpaidOrder(
+                                    orderAtPrompt,
+                                    nextStatus,
+                                    markPaid: true,
+                                    gcashRef: ref,
+                                  ),
+                                  onPending: () => _completeUnpaidOrder(
+                                    orderAtPrompt,
+                                    nextStatus,
+                                    markPaid: false,
+                                  ),
+                                );
+                              },
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.accent2,
                           foregroundColor: Colors.white,
@@ -2385,55 +2059,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             ? const SizedBox(width: 15, height: 15,
                                 child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                             : const Icon(Icons.check_circle_outline, size: 15),
-                        label: const Text('Payment Received — Paid + Delivered',
-                            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: _updatingStatus ? null : () async {
-                          setState(() => _updatingStatus = true);
-                          final nav = Navigator.of(context);
-                          final messenger = ScaffoldMessenger.of(context);
-                          try {
-                            await FirestoreService.completeDeliveryPaymentPending(
-                              o.id!, nextStatus,
-                              byUid: widget.cancellerUid, byName: widget.cancellerName,
-                              expectedStatus: o.status);
-                          } on StaleOrderException catch (e) {
-                            if (!mounted) return;
-                            setState(() => _updatingStatus = false);
-                            messenger.showSnackBar(SnackBar(
-                              content: Text(friendlyError(e)),
-                              backgroundColor: AppColors.warn,
-                            ));
-                            return;
-                          }
-                          if (gallonsToStation && o.gallonIds.isNotEmpty) await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                          if (nextStatus == 'Delivered' || nextStatus == 'Picked Up') {
-                            if (o.isRefill) {
-                              await FirestoreService.refillGallons(o.gallonIds);
-                            } else {
-                              await FirestoreService.autoRegisterGallons(
-                                orderId: o.id!, customerId: o.customerId,
-                                customerName: o.customerName, quantity: o.quantity,
-                              );
-                            }
-                          }
-                          if (mounted) { setState(() => _updatingStatus = false); nav.pop(); }
-                        },
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.warn,
-                          side: BorderSide(color: AppColors.warn.withValues(alpha: 0.5)),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        icon: _updatingStatus
-                            ? SizedBox(width: 15, height: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.warn))
-                            : const Icon(Icons.pending_outlined, size: 15),
-                        label: const Text('Deliver — Keep Payment Pending',
+                        label: Text(nextLabel,
                             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                       ),
                     ),
@@ -2444,29 +2070,38 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                         onPressed: _updatingStatus
                             ? null
                             : () async {
+                                final orderAtPrompt = o;
+                                final confirmed = await _confirmStatusAdvance(
+                                  orderAtPrompt,
+                                  nextStatus,
+                                );
+                                if (!confirmed || !context.mounted) return;
                                 setState(() => _updatingStatus = true);
                                 final nav       = Navigator.of(context);
                                 final messenger = ScaffoldMessenger.of(context);
                                 try {
                                   await FirestoreService.updateOrderStatusTx(
-                                      o.id!, nextStatus,
-                                      expectedStatus: o.status,
+                                      orderAtPrompt.id!, nextStatus,
+                                      expectedStatus: orderAtPrompt.status,
                                       byUid: widget.cancellerUid,
                                       byName: widget.cancellerName);
-                                  if (gallonsToStation && o.gallonIds.isNotEmpty) {
-                                    await FirestoreService.updateGallonsAtStation(o.gallonIds);
+                                  if (gallonsToStation &&
+                                      orderAtPrompt.gallonIds.isNotEmpty) {
+                                    await FirestoreService.updateGallonsAtStation(
+                                      orderAtPrompt.gallonIds,
+                                    );
                                   }
                                   if (nextStatus == 'Delivered' ||
                                       nextStatus == 'Picked Up') {
-                                    if (o.isRefill) {
+                                    if (orderAtPrompt.isRefill) {
                                       await FirestoreService.refillGallons(
-                                          o.gallonIds);
+                                          orderAtPrompt.gallonIds);
                                     } else {
                                       await FirestoreService.autoRegisterGallons(
-                                        orderId:      o.id!,
-                                        customerId:   o.customerId,
-                                        customerName: o.customerName,
-                                        quantity:     o.quantity,
+                                        orderId:      orderAtPrompt.id!,
+                                        customerId:   orderAtPrompt.customerId,
+                                        customerName: orderAtPrompt.customerName,
+                                        quantity:     orderAtPrompt.quantity,
                                       );
                                     }
                                   }
@@ -2591,6 +2226,30 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                     ),
                   ),
 
+                if (Can.archive && widget.onArchive != null) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: TextButton.icon(
+                      onPressed:
+                          _updatingStatus || _updatingPayment || _cancelling
+                          ? null
+                          : () {
+                              final archive = widget.onArchive!;
+                              final current = o;
+                              Navigator.pop(context);
+                              archive(current);
+                            },
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.danger,
+                        padding: const EdgeInsets.symmetric(vertical: 11)
+                      ),
+                      icon: const Icon(Icons.archive_outlined, size: 16),
+                      label: const Text('Archive Order')
+                    )
+                  )
+                ],
+
                 if (isCancelled)
                   Container(
                     width: double.infinity,
@@ -2650,27 +2309,29 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                     ),
                   ),
 
-                if (isDelivered && isPaid) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.accent2.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(8),
+                if (isDelivered) ...[
+                  if (isPaid) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent2.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                        Icon(Icons.check_circle_outline, size: 14, color: AppColors.accent2),
+                        const SizedBox(width: 6),
+                        Text(
+                          o.status == 'Picked Up'
+                              ? 'Order picked up & payment received'
+                              : o.status == 'Completed'
+                                  ? 'Walk-in order completed & payment received'
+                                  : 'Order delivered & payment received',
+                          style: TextStyle(fontSize: 12, color: AppColors.accent2)),
+                      ]),
                     ),
-                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(Icons.check_circle_outline, size: 14, color: AppColors.accent2),
-                      const SizedBox(width: 6),
-                      Text(
-                        o.status == 'Picked Up'
-                            ? 'Order picked up & payment received'
-                            : o.status == 'Completed'
-                                ? 'Walk-in order completed & payment received'
-                                : 'Order delivered & payment received',
-                        style: TextStyle(fontSize: 12, color: AppColors.accent2)),
-                    ]),
-                  ),
-                  const SizedBox(height: 8),
+                    const SizedBox(height: 8),
+                  ],
                   SizedBox(
                     width: double.infinity,
                     child: OutlinedButton.icon(
@@ -2692,6 +2353,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                     ),
                   ),
                 ],
+                ],
               ],
             ),
           ),
@@ -2701,6 +2363,79 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   }
 
   // ── Sub-widgets ──────────────────────────────────────────────────────────
+
+  bool get _hasRelevantAlerts =>
+      widget.customerBlocked ||
+      !widget.customerVerified ||
+      widget.hasGallonConflict ||
+      widget.isWaiting ||
+      isAdjustmentPending(o) ||
+      isDebt(o) ||
+      (o.amountPaid > 0 && o.paymentStatus != 'Paid');
+
+  Widget _alertRow(IconData icon, String text, Color color) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(bottom: 7),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.07),
+      border: Border.all(color: color.withValues(alpha: 0.28)),
+      borderRadius: BorderRadius.circular(8)
+    ),
+    child: Row(
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 12,
+              color: color,
+              fontWeight: FontWeight.w600
+            )
+          )
+        )
+      ]
+    )
+  );
+
+  Widget _alertsSection() => Column(
+    children: [
+      if (isAdjustmentPending(o) ||
+          isDebt(o) ||
+          (o.amountPaid > 0 && o.paymentStatus != 'Paid'))
+        _alertRow(
+          Icons.payments_outlined,
+          'Payment attention needed. Review the payment details and available actions below.',
+          AppColors.danger
+        ),
+      if (widget.hasGallonConflict)
+        _alertRow(
+          Icons.warning_amber_rounded,
+          'Linked gallon records conflict with another active order. Review before advancing.',
+          AppColors.danger
+        ),
+      if (widget.customerBlocked)
+        _alertRow(
+          Icons.block_rounded,
+          'Customer account is blocked.',
+          AppColors.danger
+        ),
+      if (!widget.customerVerified)
+        _alertRow(
+          Icons.new_releases_outlined,
+          'Customer verification is still required.',
+          AppColors.warn
+        ),
+      if (widget.isWaiting)
+        _alertRow(
+          Icons.schedule_outlined,
+          'This pending order has been waiting for at least 15 minutes.',
+          AppColors.warn
+        )
+    ]
+  );
 
   Widget _infoGrid() => Column(children: [
     Row(children: [
@@ -2723,6 +2458,11 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     ]),
     if (o.gallonCodes.isNotEmpty) ...[
       const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: _sectionLabel('Gallon / QR Information')
+        ),
+        const SizedBox(height: 8),
       Container(
         width: double.infinity,
         padding: const EdgeInsets.all(10),
