@@ -10,6 +10,7 @@ import 'package:flutter_application_1/core/widgets/page_nav.dart';
 import 'package:flutter_application_1/core/services/permissions.dart';
 import 'package:flutter_application_1/core/services/current_user.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
@@ -32,6 +33,7 @@ import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
+import 'package:flutter_application_1/features/delivery/widgets/compact_delivery_summary.dart';
 
 class DeliveryScreen extends StatefulWidget {
   const DeliveryScreen({super.key});
@@ -47,6 +49,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // document so unchanged OrderModels keep their identity (card cache).
   final Map<String, OrderModel> _activeOrders = {};
   final Map<String, OrderModel> _todayFinished = {};
+  final Map<String, ValueNotifier<OrderModel?>> _openOrderUpdates = {};
   final List<StreamSubscription<QuerySnapshot>> _orderSubs = [];
   bool _ordersLoaded = false;
   Object? _ordersError;
@@ -176,6 +179,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _historyRefresh?.cancel();
     _history.dispose();
     _activePager.dispose();
+    for (final notifier in _openOrderUpdates.values) {
+      notifier.value = null;
+    }
+    _openOrderUpdates.clear();
     super.dispose();
   }
 
@@ -195,6 +202,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       for (final c in snap.docChanges) {
         if (c.type == DocumentChangeType.removed) {
           into.remove(c.doc.id);
+          _openOrderUpdates[c.doc.id]?.value = identical(into, _activeOrders)
+              ? _todayFinished[c.doc.id]
+              : _activeOrders[c.doc.id];
           // Left the in-progress list (delivered/cancelled) → history page.
           if (identical(into, _activeOrders)) {
             _historyRefresh?.cancel();
@@ -205,8 +215,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           continue;
         }
         final o = OrderModel.fromMap(c.doc.id, c.doc.data() as Map<String, dynamic>);
-        if (o.isHistorical) continue;
+        if (o.isHistorical) {
+          into.remove(c.doc.id);
+          _openOrderUpdates[c.doc.id]?.value = null;
+          continue;
+        }
         into[c.doc.id] = o;
+        _openOrderUpdates[c.doc.id]?.value = o;
         final want = _optimistic[c.doc.id];
         if (want != null && o.status == want) {
           _optimistic.remove(c.doc.id);
@@ -1004,10 +1019,127 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     return w;
   }
 
-  // ── Delivery card — simplified, big-button design for staff ───────────────
+  List<String> _compactWarnings(OrderModel o) {
+    final customer = _customerMap[o.customerId];
+    final warnings = <String>[];
+    if (customer?['blocked'] as bool? ?? false) {
+      warnings.add('Account blocked');
+    } else if (!(customer?['verified'] as bool? ?? false)) {
+      warnings.add('Unverified customer');
+    }
+    if (o.gallonConflict) warnings.add('Gallon conflict');
+    if (o.overpaid) {
+      warnings.add('Overpayment attention');
+    } else if (o.paymentStatus != 'Paid') {
+      warnings.add('Payment attention');
+    }
+    final unpaidCount = (customer?['unpaidCount'] as num?)?.toInt() ?? 0;
+    if (unpaidCount > 0) warnings.add('Other balance');
+    return warnings;
+  }
 
   Widget _deliveryCard(BuildContext context, int stopNum, OrderModel o,
       {bool sameStop = false}) {
+    final selected = _batchSelection.contains(o.id!);
+    final canJoin = _canJoinBatch(o);
+    return CompactDeliverySummary(
+      order: o,
+      stopNumber: stopNum,
+      selected: selected,
+      selectionEnabled: !_batchRunning && (canJoin || selected),
+      blockedReason:
+          selected ? _batchIneligibilityReason(o, _effectiveBatchAction) : null,
+      warnings: _compactWarnings(o),
+      sameStop: sameStop,
+      onSelectionChanged: (value) {
+        final changed = _batchSelection.toggle(o.id!, value ?? false);
+        if (changed) {
+          setState(() {});
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('A working batch can contain up to 10 orders.'),
+            ),
+          );
+        }
+      },
+      onViewDetails: () =>
+          _showDeliveryDetails(context, stopNum, o, sameStop: sameStop),
+    );
+  }
+
+  Future<void> _showDeliveryDetails(
+    BuildContext context,
+    int stopNum,
+    OrderModel order, {
+    required bool sameStop,
+  }) async {
+    final id = order.id;
+    if (id == null || id.isEmpty) return;
+    final notifier = ValueNotifier<OrderModel?>(_activeOrders[id] ?? order);
+    _openOrderUpdates[id]?.dispose();
+    _openOrderUpdates[id] = notifier;
+    final signedInUid = AuthService.currentUser?.uid;
+    StreamSubscription<User?>? authSub;
+    BuildContext? dialogContext;
+    var open = true;
+    if (signedInUid != null) {
+      authSub = AuthService.authStateChanges.listen((user) {
+        if (user?.uid == signedInUid || !open) return;
+        final ctx = dialogContext;
+        if (ctx != null && ctx.mounted) {
+          Navigator.of(ctx, rootNavigator: true).popUntil((route) => route.isFirst);
+        }
+      });
+    }
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) {
+        dialogContext = ctx;
+        return StatefulBuilder(
+          builder: (ctx, refreshDetails) => ValueListenableBuilder<OrderModel?>(
+            valueListenable: notifier,
+            builder: (ctx, current, _) => DeliveryDetailsDialogFrame(
+              title: current == null
+                  ? 'Delivery unavailable'
+                  : '${current.displayId} - ${current.customerName}',
+              onClose: () => Navigator.of(ctx).pop(),
+              child: current == null
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Center(
+                        child: Text(
+                          'This order is no longer available in the delivery queue.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: AppColors.muted),
+                        ),
+                      ),
+                    )
+                  : _deliveryDetails(
+                      ctx,
+                      stopNum,
+                      current,
+                      sameStop: sameStop,
+                      refreshDetails: () => refreshDetails(() {}),
+                    ),
+            ),
+          ),
+        );
+      },
+    );
+    open = false;
+    await authSub?.cancel();
+    if (identical(_openOrderUpdates[id], notifier)) {
+      _openOrderUpdates.remove(id);
+    }
+    notifier.dispose();
+  }
+
+  // ── Delivery card — simplified, big-button design for staff ───────────────
+
+  Widget _deliveryDetails(BuildContext context, int stopNum, OrderModel o,
+      {bool sameStop = false, VoidCallback? refreshDetails}) {
     final isNew       = NewOrderService.instance.isNew(o);
     final isPhone     = MediaQuery.sizeOf(context).width < 600;
     final isRefill    = o.isRefill;
@@ -1026,12 +1158,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final unpaidCount    = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
     final unpaidBalance  = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
     final hasOtherUnpaid = unpaidCount > 0;
-    final batchSelected = _batchSelection.contains(o.id!);
-    final canJoinBatch = _canJoinBatch(o);
-    final blockedReason = batchSelected
-        ? _batchIneligibilityReason(o, _effectiveBatchAction)
-        : null;
-
+    void updateUi(VoidCallback change) {
+      if (!mounted) return;
+      setState(change);
+      refreshDetails?.call();
+    }
     return Container(
       decoration: BoxDecoration(
         color: isNew ? AppColors.accent.withValues(alpha: 0.03) : AppColors.surface,
@@ -1055,34 +1186,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
           ),
           child: Row(children: [
-            if (canJoinBatch || batchSelected) ...[
-              Tooltip(
-                message: batchSelected && blockedReason != null
-                    ? '${o.displayId} is selected but blocked: $blockedReason'
-                    : 'Add ${o.displayId} to the working batch',
-                child: Checkbox(
-                  value: batchSelected,
-                  onChanged: _batchRunning || (!canJoinBatch && !batchSelected)
-                      ? null
-                      : (selected) {
-                          final changed = _batchSelection.toggle(
-                            o.id!, selected ?? false,
-                          );
-                          if (changed) {
-                            setState(() {});
-                          } else {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text(
-                                'A working batch can contain up to 10 orders.',
-                              )),
-                            );
-                          }
-                        },
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-              const SizedBox(width: 4),
-            ],
             // Stop number badge
             Container(
               width: 30, height: 30,
@@ -1264,10 +1367,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       : '${o.quantity} Gallon${o.quantity > 1 ? 's' : ''}',
                   o.isReward ? AppColors.warn : AppColors.accent),
               if (o.gallonCodes.isNotEmpty) ...[
-                for (final c in o.gallonCodes.take(3))
+                for (final c in o.gallonCodes)
                   _infoPill(Icons.water_drop_outlined, c, AppColors.text2),
-                if (o.gallonCodes.length > 3)
-                  _infoPill(Icons.more_horiz, '+${o.gallonCodes.length - 3}', AppColors.text2),
               ],
               _infoPill(Icons.payments_outlined,
                   '₱${o.amount.toStringAsFixed(0)}',
@@ -1410,7 +1511,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 if (isBusy) return;
                 final messenger = ScaffoldMessenger.of(context);
                 // Optimistic: the card shows the next status right away.
-                setState(() {
+                updateUi(() {
                   _busyStatus.add(o.id!);
                   _optimistic[o.id!] = nextSt;
                 });
@@ -1433,7 +1534,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     ));
                   }
                 } finally {
-                  if (mounted) setState(() => _busyStatus.remove(o.id!));
+                  updateUi(() => _busyStatus.remove(o.id!));
                 }
               }
 
@@ -1546,7 +1647,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                     final messenger = ScaffoldMessenger.of(context);
                     final ok = await confirmPaymentToggle(context, o, 'Paid');
                     if (ok != true || !mounted) return;
-                    setState(() => _busyMarkPaid.add(o.id!));
+                    updateUi(() => _busyMarkPaid.add(o.id!));
                     try {
                       await FirestoreService.updateOrderPayment(o.id!, 'Paid',
                           byUid: _currentUid ?? '', byName: _currentUserName ?? '');
@@ -1556,7 +1657,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                         backgroundColor: AppColors.danger,
                       ));
                     } finally {
-                      if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
+                      updateUi(() => _busyMarkPaid.remove(o.id!));
                     }
                   },
                 )),
@@ -1594,7 +1695,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   final messenger = ScaffoldMessenger.of(context);
                   final ref = await confirmGcashPayment(context, o);
                   if (ref == null || !mounted) return;
-                  setState(() => _busyMarkPaid.add(o.id!));
+                  updateUi(() => _busyMarkPaid.add(o.id!));
                   try {
                     await FirestoreService.updateOrderPayment(o.id!, 'Paid',
                         byUid: _currentUid ?? '',
@@ -1607,7 +1708,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       backgroundColor: AppColors.danger,
                     ));
                   } finally {
-                    if (mounted) setState(() => _busyMarkPaid.remove(o.id!));
+                    updateUi(() => _busyMarkPaid.remove(o.id!));
                   }
                 },
               ),
@@ -1621,7 +1722,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 icon: Icons.sms_outlined,
                 color: AppColors.accent,
                 busy: _busySmsSend.contains(o.id),
-                onTap: () => _handleSmsSend(context, o),
+                onTap: () => _handleSmsSend(
+                  context,
+                  o,
+                  refreshDetails: refreshDetails,
+                ),
               ),
             ],
           ]),
@@ -1630,7 +1735,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
   }
 
-  Future<void> _handleSmsSend(BuildContext context, OrderModel o) async {
+  Future<void> _handleSmsSend(
+    BuildContext context,
+    OrderModel o, {
+    VoidCallback? refreshDetails,
+  }) async {
+    if (o.id == null || _busySmsSend.contains(o.id)) return;
     final preview   = buildSmsPreview(o, _smsConfig);
     if (preview == null) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -1690,6 +1800,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     if (confirmed != true || !mounted || o.id == null) return;
 
     setState(() => _busySmsSend.add(o.id!));
+    refreshDetails?.call();
     try {
       final result = await FirestoreService.notifyCustomerSms(o.id!);
       if (!mounted) return;
@@ -1708,7 +1819,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         messenger.showSnackBar(SnackBar(content: Text('SMS failed: ${friendlyError(e)}')));
       }
     } finally {
-      if (mounted) setState(() => _busySmsSend.remove(o.id!));
+      if (mounted) {
+        setState(() => _busySmsSend.remove(o.id!));
+        refreshDetails?.call();
+      }
     }
   }
 
