@@ -25,6 +25,11 @@ import {
 } from './admin_security';
 import { collectPaymentCore, parseCollectPaymentRequest } from './payment';
 import {
+  beginPickupVerificationCore,
+  finalizeVerifiedPickupCore,
+  verifyPickupGallonCore,
+} from './pickup';
+import {
   orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
   customerListFields, gallonListFields,
 } from './search';
@@ -1385,6 +1390,18 @@ export const syncGallonLocations = onDocumentWritten(
 
     const status = (after['status'] as string | undefined) ?? '';
 
+    // finalizeVerifiedPickup already commits the Gallons Collected order and
+    // every linked gallon atomically. Do not repeat those same gallon writes
+    // when this order event reaches the legacy synchronization trigger.
+    const pickupVerification = after['pickupVerification'] as
+      Record<string, unknown> | undefined;
+    if (status === 'Gallons Collected' &&
+        pickupVerification?.['state'] === 'finalized' &&
+        typeof pickupVerification['attemptId'] === 'string' &&
+        typeof pickupVerification['finalizeRequestId'] === 'string') {
+      return;
+    }
+
     // Terminal → release locks this order holds (never another order's).
     if (GALLON_TERMINAL.includes(status)) {
       const snaps = await Promise.all(
@@ -1936,6 +1953,58 @@ export const placeRefillOrder = onCall(
     logger.info('placeRefillOrder', { uid, orderId: res.orderId, duplicate: res.duplicate,
       gallons: req.gallonIds.length });
     return { orderId: res.orderId, orderCode: orderCode(res.orderId), duplicate: res.duplicate };
+  },
+);
+
+// ── Trusted Refill pickup verification ─────────────────────────────────────
+// These callables deliberately remain separate from the generic client status
+// transaction. Only finalization may move an order to Gallons Collected, and it
+// commits the order, history and every linked gallon in one transaction.
+export const beginPickupVerification = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    return beginPickupVerificationCore(db, request.auth.uid, {
+      orderId: request.data?.['orderId'],
+      requestId: request.data?.['requestId'],
+      sessionId: request.data?.['sessionId'],
+    });
+  },
+);
+
+export const verifyPickupGallon = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    return verifyPickupGallonCore(db, request.auth.uid, {
+      orderId: request.data?.['orderId'],
+      attemptId: request.data?.['attemptId'],
+      gallonId: request.data?.['gallonId'],
+      method: request.data?.['method'],
+      requestId: request.data?.['requestId'],
+      qrValue: request.data?.['qrValue'],
+      manualReason: request.data?.['manualReason'],
+      sessionId: request.data?.['sessionId'],
+    });
+  },
+);
+
+export const finalizeVerifiedPickup = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    return finalizeVerifiedPickupCore(db, request.auth.uid, {
+      orderId: request.data?.['orderId'],
+      attemptId: request.data?.['attemptId'],
+      requestId: request.data?.['requestId'],
+      sessionId: request.data?.['sessionId'],
+    });
   },
 );
 

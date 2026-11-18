@@ -21,7 +21,8 @@ import {
   admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
   type Client, StaleOrderError,
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
-  appCollectPayment, appCustomerCancel, appGallonsAtStation, appRefillGallons,
+  appVerifiedPickup,
+  appCollectPayment, appCustomerCancel, appRefillGallons,
   appAutoRegisterGallons, appQuickSale,
   appStaffCancel, appConfirmOverpayment, appChangeGiven, appMarkRefunded,
 } from './e2e/harness';
@@ -206,8 +207,7 @@ describe('b) Refill via placeRefillOrder with 2 gallons', function () {
     await appStatusTx(staff, id, 'Confirmed', 'Pending');
     await appStatusTx(staff, id, 'On the Way to Pick Up', 'Confirmed');
     await loc('With customer');
-    await appStatusTx(staff, id, 'Gallons Collected', 'On the Way to Pick Up');
-    await appGallonsAtStation(staff, ['g-a1', 'g-a2']);
+    await appVerifiedPickup(staff, id, ['g-a1', 'g-a2']);
     await loc('At station · Refilling');
     await gallonStatus('At Station');
     await appStatusTx(staff, id, 'Refilling', 'Gallons Collected');
@@ -228,6 +228,93 @@ describe('b) Refill via placeRefillOrder with 2 gallons', function () {
 });
 
 // ═════════════════════════════════════════════════════════════════════════
+describe('b2) Trusted pickup verification callables', function () {
+  this.timeout(120_000);
+  let rider: Client;
+  let cashier: Client;
+
+  before(async () => {
+    await createUser('e2e-pickup-rider', 'staff', 'Ria Pickup Rider');
+    await createUser('e2e-pickup-cashier', 'staff', 'Casey Pickup Cashier');
+    await admin.doc('users/e2e-pickup-rider').update({ staffRole: 'Rider' });
+    await admin.doc('users/e2e-pickup-cashier').update({ staffRole: 'Cashier' });
+    [rider, cashier] = await Promise.all([
+      clientFor('e2e-pickup-rider', 'Ria Pickup Rider'),
+      clientFor('e2e-pickup-cashier', 'Casey Pickup Cashier'),
+    ]);
+  });
+
+  async function seedPickup(orderId: string, gallonId: string) {
+    const now = ATs.now();
+    await admin.doc(`gallons/${gallonId}`).set({
+      gallonCode: `GAL-${gallonId.toUpperCase()}`,
+      qrCode: `AQUALINK:GAL-${gallonId.toUpperCase()}:e2e-d`,
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz',
+      status: 'In Use', condition: 'Good', activeOrderId: orderId,
+      location: 'With customer', createdAt: now,
+    });
+    await admin.doc(`orders/${orderId}`).set({
+      customerId: 'e2e-d', customerName: 'Dina Dela Cruz',
+      customerContact: '+639171234567', address: '1 Test St, Makati',
+      orderCategory: 'Refill', type: 'Delivery', status: 'On the Way to Pick Up',
+      paymentStatus: 'Unpaid', paymentMethod: 'Cash', amount: 35, quantity: 1,
+      gallonIds: [gallonId], gallonCodes: [`GAL-${gallonId.toUpperCase()}`],
+      isHistorical: false, createdAt: now, updatedAt: now,
+    });
+  }
+
+  it('rejects customers, Cashiers and stale Staff sessions', async () => {
+    const orderId = 'pickup-auth-order';
+    await seedPickup(orderId, 'pickup-auth-gallon');
+    const payload = { orderId, requestId: 'e2e_pickup_auth_01' };
+    assert.strictEqual(await errorCode(D.call('beginPickupVerification', payload)), 'permission-denied');
+    assert.strictEqual(await errorCode(cashier.call('beginPickupVerification', payload)), 'permission-denied');
+    await rider.prepareSensitiveAction();
+    await admin.doc('users/e2e-pickup-rider').update({ activeSessionId: 'replaced-session' });
+    assert.strictEqual(await errorCode(rider.call('beginPickupVerification', payload)), 'unauthenticated');
+    await rider.prepareSensitiveAction();
+  });
+
+  it('verification writes have no status, gallon, balance, reward or SMS side effects', async () => {
+    const orderId = 'pickup-trigger-order';
+    const gallonId = 'pickup-trigger-gallon';
+    await seedPickup(orderId, gallonId);
+    const balanceBefore = await balances('customers/e2e-d');
+    const stampsBefore = await stamps('e2e-d');
+    const started = await rider.call<{ attemptId: string }>('beginPickupVerification', {
+      orderId, requestId: 'e2e_pickup_trigger_begin',
+    });
+    await rider.call('verifyPickupGallon', {
+      orderId, attemptId: started.attemptId, gallonId, method: 'qr',
+      qrValue: `AQUALINK:GAL-${gallonId.toUpperCase()}:e2e-d`,
+      requestId: 'e2e_pickup_trigger_scan',
+    });
+    await sleep(1500);
+    const draft = await data(`orders/${orderId}`);
+    const draftGallon = await gallon(gallonId);
+    assert.strictEqual(draft['status'], 'On the Way to Pick Up');
+    assert.strictEqual(draft['statusHistory']?.['Gallons Collected'], undefined);
+    assert.strictEqual(draftGallon['status'], 'In Use');
+    assert.strictEqual(draftGallon['location'], 'With customer');
+    assert.deepStrictEqual(await balances('customers/e2e-d'), balanceBefore);
+    assert.strictEqual(await stamps('e2e-d'), stampsBefore);
+    assert.strictEqual((await admin.collection('smsLog').where('orderId', '==', orderId).get()).size, 0);
+
+    const finalized = await rider.call<{ duplicate: boolean }>('finalizeVerifiedPickup', {
+      orderId, attemptId: started.attemptId, requestId: 'e2e_pickup_trigger_final',
+    });
+    assert.strictEqual(finalized.duplicate, false);
+    await waitFor('trusted pickup finalization', async () => {
+      const order = await data(`orders/${orderId}`);
+      const linked = await gallon(gallonId);
+      return order['status'] === 'Gallons Collected' && linked['status'] === 'At Station' &&
+        linked['location'] === 'At station · Refilling';
+    });
+    await sleep(1000);
+    assert.strictEqual((await admin.collection('smsLog').where('orderId', '==', orderId).get()).size, 0);
+  });
+});
+
 describe('c) Refill lock + idempotency', function () {
   this.timeout(120_000);
   let firstD1 = '';
@@ -1240,9 +1327,11 @@ describe('j) SMS (dry run)', function () {
     await appDeliverAndPay(staff, p, 'Picked Up', 'Ready for Pickup');
     // Refill delivery: Confirmed, On the Way, Gallons Collected, Refilling, In Transit, Delivered
     const r = await appPlaceRefill(D, ['g-d1'], 'j-sms-refill-01');
-    for (const [to, from] of [['Confirmed', 'Pending'], ['On the Way to Pick Up', 'Confirmed'],
-      ['Gallons Collected', 'On the Way to Pick Up'], ['Refilling', 'Gallons Collected'],
-      ['In Transit', 'Refilling']]) {
+    for (const [to, from] of [['Confirmed', 'Pending'], ['On the Way to Pick Up', 'Confirmed']]) {
+      await appStatusTx(staff, r, to, from);
+    }
+    await appVerifiedPickup(staff, r, ['g-d1']);
+    for (const [to, from] of [['Refilling', 'Gallons Collected'], ['In Transit', 'Refilling']]) {
       await appStatusTx(staff, r, to, from);
     }
     await appDeliverAndPay(staff, r, 'Delivered', 'In Transit');

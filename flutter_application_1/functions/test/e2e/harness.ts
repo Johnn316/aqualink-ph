@@ -299,6 +299,39 @@ export async function appStatusTx(s: Client, id: string, newStatus: string, expe
   });
 }
 
+let pickupRequestSeq = 0;
+
+/** Trusted pickup verification and atomic Gallons Collected finalization. */
+export async function appVerifiedPickup(
+  client: Client,
+  orderId: string,
+  gallonIds: string[],
+): Promise<{ attemptId: string; duplicate: boolean }> {
+  const seq = ++pickupRequestSeq;
+  const begin = await client.call<{ attemptId: string }>('beginPickupVerification', {
+    orderId,
+    requestId: `e2e_pickup_begin_${seq}`,
+  });
+  for (let i = 0; i < gallonIds.length; i++) {
+    const gallonId = gallonIds[i];
+    const gallon = (await getDoc(doc(client.db, 'gallons', gallonId))).data() ?? {};
+    await client.call('verifyPickupGallon', {
+      orderId,
+      attemptId: begin.attemptId,
+      gallonId,
+      method: 'qr',
+      qrValue: gallon['qrCode'],
+      requestId: `e2e_pickup_scan_${seq}_${i}`,
+    });
+  }
+  const finalized = await client.call<{ duplicate: boolean }>('finalizeVerifiedPickup', {
+    orderId,
+    attemptId: begin.attemptId,
+    requestId: `e2e_pickup_final_${seq}`,
+  });
+  return { attemptId: begin.attemptId, duplicate: finalized.duplicate };
+}
+
 /** FirestoreService.completeDeliveryAndPay. */
 export async function appDeliverAndPay(s: Client, id: string, status: 'Delivered' | 'Picked Up',
     expected: string, paymentMethod = 'Cash') {

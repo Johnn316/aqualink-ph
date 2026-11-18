@@ -4626,3 +4626,139 @@ describe('sessions — stale device writes are rejected', () => {
       { activeSessionId: 'revoked-123' }));
   });
 });
+
+// Trusted pickup verification is server-managed. Existing client status
+// permissions remain in place except for the atomic Gallons Collected step.
+describe('trusted pickup verification rules', () => {
+  const rider = 'pickup-rider';
+  const refiller = 'pickup-refiller';
+  const cashier = 'pickup-cashier';
+  const orderId = 'pickup-order';
+  const client = (uid: string) => env.authenticatedContext(uid).firestore();
+
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', rider), {
+        role: 'staff', active: true, staffRole: 'Rider',
+      });
+      await setDoc(doc(db, 'users', refiller), {
+        role: 'staff', active: true, staffRole: 'Refiller',
+      });
+      await setDoc(doc(db, 'users', cashier), {
+        role: 'staff', active: true, staffRole: 'Cashier',
+      });
+      await setDoc(doc(db, 'orders', orderId), {
+        customerId: UID.cust,
+        customerName: 'Pickup Customer',
+        orderCategory: 'Refill',
+        type: 'Delivery',
+        status: 'On the Way to Pick Up',
+        paymentStatus: 'Unpaid',
+        paymentMethod: 'Cash',
+        amount: 35,
+        quantity: 1,
+        gallonIds: ['pickup-gallon'],
+        isHistorical: false,
+      });
+    });
+  });
+
+  it('denies forged pickup evidence on create for admin, staff and customer', async () => {
+    const forged = {
+      customerId: UID.cust,
+      customerName: 'Pickup Customer',
+      orderCategory: 'New Gallon',
+      type: 'Delivery',
+      address: '1 Test St',
+      status: 'Pending',
+      paymentStatus: 'Unpaid',
+      paymentMethod: 'Cash',
+      amount: 250,
+      quantity: 1,
+      isHistorical: false,
+      pickupVerification: { state: 'finalized' },
+    };
+    await assertFails(addDoc(collection(asAdmin().firestore(), 'orders'), forged));
+    await assertFails(addDoc(collection(asStaff().firestore(), 'orders'), forged));
+    await assertFails(addDoc(collection(asCust().firestore(), 'orders'), forged));
+  });
+
+  it('denies client creation, editing and deletion of pickup evidence', async () => {
+    const ref = doc(client(rider), 'orders', orderId);
+    await assertFails(updateDoc(ref, { pickupVerification: { state: 'draft' } }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'orders', orderId), {
+        pickupVerification: { schemaVersion: 1, state: 'draft' },
+      });
+    });
+    await assertFails(updateDoc(ref, { pickupVerification: deleteField() }));
+  });
+
+  it('denies direct Gallons Collected for every previously authorized client role', async () => {
+    for (const db of [asAdmin().firestore(), asStaff().firestore(), client(rider), client(refiller)]) {
+      await assertFails(updateDoc(doc(db, 'orders', orderId), {
+        status: 'Gallons Collected',
+      }));
+    }
+  });
+
+  it('requires live Refill Delivery orders to be created at Pending', async () => {
+    const liveRefillDelivery = {
+      customerId: UID.cust,
+      customerName: 'Pickup Customer',
+      orderCategory: 'Refill',
+      type: 'Delivery',
+      address: '1 Test St',
+      paymentStatus: 'Unpaid',
+      paymentMethod: 'Cash',
+      amount: 35,
+      quantity: 1,
+      gallonIds: ['pickup-gallon'],
+      isHistorical: false,
+    };
+
+    for (const db of [asAdmin().firestore(), asStaff().firestore()]) {
+      await assertSucceeds(addDoc(collection(db, 'orders'), {
+        ...liveRefillDelivery,
+        status: 'Pending',
+      }));
+      await assertFails(addDoc(collection(db, 'orders'), {
+        ...liveRefillDelivery,
+        status: 'Gallons Collected',
+      }));
+      await assertFails(addDoc(collection(db, 'orders'), {
+        ...liveRefillDelivery,
+        status: 'Refilling',
+      }));
+    }
+
+    await assertSucceeds(addDoc(collection(asAdmin().firestore(), 'orders'), {
+      ...liveRefillDelivery,
+      status: 'Delivered',
+      isHistorical: true,
+    }));
+  });
+
+  it('keeps unrelated allowed status transitions intact', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'orders', orderId), { status: 'Confirmed' });
+    });
+    await assertSucceeds(updateDoc(doc(client(rider), 'orders', orderId), {
+      status: 'On the Way to Pick Up',
+    }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'orders', orderId), { status: 'Gallons Collected' });
+    });
+    await assertSucceeds(updateDoc(doc(client(refiller), 'orders', orderId), {
+      status: 'Refilling',
+    }));
+  });
+
+  it('does not broaden cashier status permissions', async () => {
+    await assertFails(updateDoc(doc(client(cashier), 'orders', orderId), {
+      status: 'Refilling',
+    }));
+  });
+});
