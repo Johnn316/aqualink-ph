@@ -32,6 +32,7 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
+import 'package:flutter_application_1/core/widgets/pickup_verification_dialog.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
 import 'package:flutter_application_1/features/delivery/widgets/compact_delivery_summary.dart';
 
@@ -1300,7 +1301,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   ]),
                 ),
               ),
-            if (OrderFlow.prevStatus(o) != null)
+            if (OrderFlow.prevStatus(o) != null &&
+                OrderFlow.prevStatus(o) != 'Gallons Collected')
               PopupMenuButton<String>(
                 icon: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
                 padding: EdgeInsets.zero,
@@ -1610,6 +1612,21 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                                            Icons.local_shipping_rounded, AppColors.accent),
                 _                       => ('Advance', Icons.arrow_forward, AppColors.accent),
               };
+              if (nextSt == 'Gallons Collected') {
+                return _bigBtn(
+                  label: label,
+                  icon: icon,
+                  color: color,
+                  busy: isBusy,
+                  onTap: () async {
+                    if (isBusy) return;
+                    await showPickupVerificationDialog(
+                      context: context,
+                      orderId: o.id!,
+                    );
+                  },
+                );
+              }
               return _bigBtn(
                 label: label,
                 icon: icon,
@@ -1626,9 +1643,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                         expectedStatus: o.status,
                         byUid: _currentUid ?? '',
                         byName: _currentUserName ?? 'Staff');
-                    if (nextSt == 'Gallons Collected' && o.gallonIds.isNotEmpty) {
-                      await FirestoreService.updateGallonsAtStation(o.gallonIds);
-                    }
                   },
                 ),
               );
@@ -2301,7 +2315,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   void _confirmBackStep(BuildContext context, OrderModel o) {
     final prev = OrderFlow.prevStatus(o);
-    if (prev == null) return;
+    if (prev == null || prev == 'Gallons Collected') return;
     _confirmAction(
       context, o,
       title: 'Step Back?',

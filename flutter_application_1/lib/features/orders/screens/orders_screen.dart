@@ -34,6 +34,7 @@ import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
+import 'package:flutter_application_1/core/widgets/pickup_verification_dialog.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/features/orders/widgets/compact_order_summary.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
@@ -69,8 +70,7 @@ Color _orderNextColor(String currentStatus) => switch (currentStatus) {
 
 bool _orderGallonsToStation(OrderModel o, String nextStatus) {
   if (!o.isRefill) return false;
-  return nextStatus == 'Gallons Collected' ||
-      (o.type == 'Pick-up' && nextStatus == 'Refilling');
+  return o.type == 'Pick-up' && nextStatus == 'Refilling';
 }
 
 Future<String?> _pickCancelReason(BuildContext context) async {
@@ -2071,6 +2071,13 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             ? null
                             : () async {
                                 final orderAtPrompt = o;
+                                if (nextStatus == 'Gallons Collected') {
+                                  await showPickupVerificationDialog(
+                                    context: context,
+                                    orderId: orderAtPrompt.id!,
+                                  );
+                                  return;
+                                }
                                 final confirmed = await _confirmStatusAdvance(
                                   orderAtPrompt,
                                   nextStatus,
