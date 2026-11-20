@@ -18,7 +18,7 @@ import {
   getCountFromServer, getAggregateFromServer, sum, startAfter, endBefore, limitToLast,
 } from 'firebase/firestore';
 import {
-  admin, adminAuth, ATs, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
+  admin, adminAuth, ATs, FV, waitFor, settle, sleep, data, createUser, clientFor, errorCode, errorOf,
   type Client, StaleOrderError,
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appVerifiedPickup,
@@ -178,6 +178,60 @@ describe('a) New Gallon delivery qty 3', function () {
     assert.strictEqual(await invAvailable(), inv0 - 3, 'delivery does not touch inventory again');
     const reg = await admin.collection('gallons').where('registeredFrom', '==', id).get();
     assert.strictEqual(reg.size, 3, '3 gallons registered for the customer');
+  });
+});
+
+describe('trusted finalizeDelivery callable', function () {
+  this.timeout(120_000);
+
+  it('atomically finalizes once and preserves SMS, rewards, debt and inventory triggers', async () => {
+    const stampsBefore = await stamps('e2e-d');
+    const id = await appPlaceNewGallon(D, { qty: 1 });
+    await appStatusTx(staff, id, 'Confirmed', 'Pending');
+    await appStatusTx(staff, id, 'Refilling', 'Confirmed');
+    await appStatusTx(staff, id, 'In Transit', 'Refilling');
+    const inventoryAfterReservation = await invAvailable();
+    const payload = {
+      orderId: id,
+      requestId: 'e2e_finalize_delivery_0001',
+      expectedStatus: 'In Transit',
+      handoffConfirmed: true,
+      paymentDecision: 'collect-remaining',
+      expectedPaymentStatus: 'Unpaid',
+      expectedAmountPaid: 0,
+      expectedBalanceDue: 250,
+      paymentMethod: 'Cash',
+      sessionId: 'e2e-finalize-delivery-session',
+    };
+
+    await admin.doc('users/e2e-staff').update({ activeSessionId: payload.sessionId });
+    let first: { duplicate: boolean };
+    let retry: { duplicate: boolean };
+    try {
+      first = await staff.call<{ duplicate: boolean }>('finalizeDelivery', payload);
+      retry = await staff.call<{ duplicate: boolean }>('finalizeDelivery', payload);
+    } finally {
+      await admin.doc('users/e2e-staff').update({ activeSessionId: FV.delete() });
+    }
+    assert.strictEqual(first.duplicate, false);
+    assert.strictEqual(retry.duplicate, true);
+
+    await waitForRewardAward(id, 'e2e-d', stampsBefore + 1);
+    await waitFor('delivered SMS marker', async () =>
+      (await data(`orders/${id}`))['smsSent']?.['delivered'] === true);
+    const order = await data(`orders/${id}`);
+    assert.strictEqual(order['status'], 'Delivered');
+    assert.strictEqual(order['paymentStatus'], 'Paid');
+    assert.strictEqual(order['statusHistory']['Delivered_by'], 'Sam Staff');
+    assert.strictEqual(order['deliveryFinalization']['requestId'], payload.requestId);
+    assert.strictEqual(await invAvailable(), inventoryAfterReservation,
+      'delivery does not deduct reserved inventory again');
+
+    const gallons = await admin.collection('gallons').where('registeredFrom', '==', id).get();
+    assert.strictEqual(gallons.size, 1);
+    assert.strictEqual(gallons.docs[0].id, `delivery_${id}_01`);
+    assert.strictEqual((await admin.collection(`orders/${id}/paymentLog`).get()).size, 1);
+    assert.deepStrictEqual(await balances('customers/e2e-d'), [0, 0]);
   });
 });
 

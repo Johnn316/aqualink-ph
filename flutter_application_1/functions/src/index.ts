@@ -29,6 +29,7 @@ import {
   finalizeVerifiedPickupCore,
   verifyPickupGallonCore,
 } from './pickup';
+import { finalizeDeliveryCore } from './delivery';
 import {
   orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
   customerListFields, gallonListFields,
@@ -2005,6 +2006,17 @@ export const finalizeVerifiedPickup = onCall(
       requestId: request.data?.['requestId'],
       sessionId: request.data?.['sessionId'],
     });
+  },
+);
+
+// Trusted individual final delivery. The core revalidates the active session,
+// role, payment snapshot, physical handoff and every gallon inside one
+// transaction. The existing client path remains available until Batch 4C.
+export const finalizeDelivery = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    return finalizeDeliveryCore(getFirestore(), request.auth.uid, request.data ?? {});
   },
 );
 
