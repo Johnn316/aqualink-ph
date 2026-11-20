@@ -4,6 +4,7 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 enum DeliveryBatchAction {
   confirm,
   headOutForPickup,
+  collectVerifiedPickup,
   startRefilling,
   startPreparing,
   dispatch,
@@ -13,6 +14,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
   String get sourceStatus => switch (this) {
     DeliveryBatchAction.confirm => 'Pending',
     DeliveryBatchAction.headOutForPickup => 'Confirmed',
+    DeliveryBatchAction.collectVerifiedPickup => 'On the Way to Pick Up',
     DeliveryBatchAction.startRefilling => 'Gallons Collected',
     DeliveryBatchAction.startPreparing => 'Confirmed',
     DeliveryBatchAction.dispatch => 'Refilling',
@@ -21,6 +23,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
   String get targetStatus => switch (this) {
     DeliveryBatchAction.confirm => 'Confirmed',
     DeliveryBatchAction.headOutForPickup => 'On the Way to Pick Up',
+    DeliveryBatchAction.collectVerifiedPickup => 'Gallons Collected',
     DeliveryBatchAction.startRefilling ||
     DeliveryBatchAction.startPreparing => 'Refilling',
     DeliveryBatchAction.dispatch => 'In Transit',
@@ -29,6 +32,8 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
   String get label => switch (this) {
     DeliveryBatchAction.confirm => 'Confirm orders',
     DeliveryBatchAction.headOutForPickup => 'Head out for pickup',
+    DeliveryBatchAction.collectVerifiedPickup =>
+      'Mark verified gallons collected',
     DeliveryBatchAction.startRefilling => 'Start refilling',
     DeliveryBatchAction.startPreparing => 'Start preparing',
     DeliveryBatchAction.dispatch => 'Out for delivery',
@@ -39,6 +44,8 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
       'Confirm the selected delivery orders? Each customer keeps an individual order and status update.',
     DeliveryBatchAction.headOutForPickup =>
       'Confirm that the eligible refill orders belong to this intended pickup run. This does not mean the physical gallons have been collected.',
+    DeliveryBatchAction.collectVerifiedPickup =>
+      'Finalize only the selected Refill orders whose physical gallons have all been individually verified. The server rechecks every order and gallon before collection.',
     DeliveryBatchAction.startRefilling =>
       'Start refilling only the eligible refill orders whose linked gallons were already collected and verified?',
     DeliveryBatchAction.startPreparing =>
@@ -51,12 +58,14 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.confirm || DeliveryBatchAction.dispatch =>
       order.isRefill || order.orderCategory == 'New Gallon',
     DeliveryBatchAction.headOutForPickup ||
+    DeliveryBatchAction.collectVerifiedPickup ||
     DeliveryBatchAction.startRefilling => order.isRefill,
     DeliveryBatchAction.startPreparing => order.orderCategory == 'New Gallon',
   };
 
   bool get requiresLinkedRefillGallons => switch (this) {
     DeliveryBatchAction.headOutForPickup ||
+    DeliveryBatchAction.collectVerifiedPickup ||
     DeliveryBatchAction.startRefilling ||
     DeliveryBatchAction.dispatch => true,
     _ => false,
@@ -99,6 +108,8 @@ class DeliveryBatchPolicy {
     DeliveryBatchAction action, {
     required String role,
     required String staffRole,
+    DeliveryPickupEvidence? pickupState,
+    bool requirePickupEvidence = true,
   }) {
     if (order.id == null || order.id!.isEmpty) return 'Order ID is missing';
     if (role != 'admin' && role != 'staff') return 'Staff access is required';
@@ -108,6 +119,7 @@ class DeliveryBatchPolicy {
     if (!action.supports(order)) {
       return switch (action) {
         DeliveryBatchAction.headOutForPickup ||
+        DeliveryBatchAction.collectVerifiedPickup ||
         DeliveryBatchAction.startRefilling => 'Refill orders only',
         DeliveryBatchAction.startPreparing => 'New Gallon orders only',
         _ => 'Only Refill and New Gallon orders are supported',
@@ -127,7 +139,60 @@ class DeliveryBatchPolicy {
         return 'Linked gallon IDs are missing or do not match the order quantity';
       }
     }
+    if (action == DeliveryBatchAction.collectVerifiedPickup &&
+        requirePickupEvidence) {
+      return pickupVerificationSummary(order, pickupState).message;
+    }
     return null;
+  }
+
+  static DeliveryPickupVerificationSummary pickupVerificationSummary(
+    OrderModel order,
+    DeliveryPickupEvidence? state,
+  ) {
+    if (state == null || state.attemptId == null || state.attemptId!.isEmpty) {
+      return const DeliveryPickupVerificationSummary(
+        DeliveryPickupVerificationKind.incomplete,
+        'Verification has not started; open Verify Pickup',
+      );
+    }
+    if (state.state != 'draft') {
+      return DeliveryPickupVerificationSummary(
+        DeliveryPickupVerificationKind.invalid,
+        'Verification state is ${state.state.isEmpty ? 'invalid' : state.state}; reopen Verify Pickup',
+      );
+    }
+    final linked = order.gallonIds.map((id) => id.trim()).toList()..sort();
+    final expected = state.expectedGallonIds.map((id) => id.trim()).toList()
+      ..sort();
+    if (linked.length != expected.length ||
+        linked.asMap().entries.any(
+          (entry) => expected[entry.key] != entry.value,
+        )) {
+      return const DeliveryPickupVerificationSummary(
+        DeliveryPickupVerificationKind.invalid,
+        'Verification no longer matches the linked gallons; reopen Verify Pickup',
+      );
+    }
+    final verified = state.verifiedGallonIds;
+    if (state.entryCount != verified.length ||
+        verified.any((id) => !expected.contains(id))) {
+      return const DeliveryPickupVerificationSummary(
+        DeliveryPickupVerificationKind.invalid,
+        'Verification evidence is inconsistent; reopen Verify Pickup',
+      );
+    }
+    final missing = expected.where((id) => !verified.contains(id)).length;
+    if (missing > 0) {
+      return DeliveryPickupVerificationSummary(
+        DeliveryPickupVerificationKind.incomplete,
+        '${verified.length}/${expected.length} verified; verify $missing remaining gallon${missing == 1 ? '' : 's'}',
+      );
+    }
+    return const DeliveryPickupVerificationSummary(
+      DeliveryPickupVerificationKind.verified,
+      null,
+    );
   }
 
   static bool isEligible(
@@ -135,8 +200,15 @@ class DeliveryBatchPolicy {
     DeliveryBatchAction action, {
     required String role,
     required String staffRole,
+    DeliveryPickupEvidence? pickupState,
   }) =>
-      ineligibilityReason(order, action, role: role, staffRole: staffRole) ==
+      ineligibilityReason(
+        order,
+        action,
+        role: role,
+        staffRole: staffRole,
+        pickupState: pickupState,
+      ) ==
       null;
 
   /// Whether an order may be intentionally added to the temporary working
@@ -155,6 +227,31 @@ class DeliveryBatchPolicy {
         (order.isRefill || order.orderCategory == 'New Gallon') &&
         selectableStatuses.contains(order.status);
   }
+}
+
+enum DeliveryPickupVerificationKind { verified, incomplete, invalid }
+
+class DeliveryPickupEvidence {
+  const DeliveryPickupEvidence({
+    required this.attemptId,
+    required this.state,
+    required this.expectedGallonIds,
+    required this.verifiedGallonIds,
+    required this.entryCount,
+  });
+
+  final String? attemptId;
+  final String state;
+  final List<String> expectedGallonIds;
+  final Set<String> verifiedGallonIds;
+  final int entryCount;
+}
+
+class DeliveryPickupVerificationSummary {
+  const DeliveryPickupVerificationSummary(this.kind, this.message);
+
+  final DeliveryPickupVerificationKind kind;
+  final String? message;
 }
 
 class DeliveryBatchSelection {
@@ -181,15 +278,18 @@ class DeliveryBatchSelection {
     DeliveryBatchAction action, {
     required String role,
     required String staffRole,
+    bool Function(OrderModel order)? eligibilityOverride,
   }) {
     for (final order in orders) {
       if (_ids.length >= DeliveryBatchPolicy.maxOrders) break;
-      if (DeliveryBatchPolicy.isEligible(
-        order,
-        action,
-        role: role,
-        staffRole: staffRole,
-      )) {
+      final eligible = eligibilityOverride?.call(order) ??
+          DeliveryBatchPolicy.isEligible(
+            order,
+            action,
+            role: role,
+            staffRole: staffRole,
+          );
+      if (eligible) {
         _ids.add(order.id!);
       }
     }
@@ -232,6 +332,17 @@ class DeliveryBatchResult {
   final Map<String, String> skipped;
 
   bool get fullySuccessful => failures.isEmpty && skipped.isEmpty;
+}
+
+class DeliveryPickupRequestIds {
+  DeliveryPickupRequestIds({required String Function() create})
+    : _create = create;
+
+  final String Function() _create;
+  final Map<String, String> _ids = {};
+
+  String forOrder(String orderId) => _ids.putIfAbsent(orderId, _create);
+  void remove(String orderId) => _ids.remove(orderId);
 }
 
 class DeliveryBatchExecutor {

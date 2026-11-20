@@ -83,7 +83,18 @@ class PickupOrderState {
     );
   }
 
-  bool get isDraft => verificationState == 'draft' && attemptId != null;
+  bool get isDraft {
+    if (verificationState != 'draft' || attemptId == null) return false;
+    final current = gallonIds.map((id) => id.trim()).toList()..sort();
+    final expected = expectedGallonIds.map((id) => id.trim()).toList()..sort();
+    return current.length == quantity &&
+        current.length == expected.length &&
+        current.asMap().entries.every(
+          (entry) =>
+              entry.value.isNotEmpty && expected[entry.key] == entry.value,
+        );
+  }
+
   bool get isFinalized =>
       status == 'Gallons Collected' || verificationState == 'finalized';
   Set<String> get verifiedIds => entries.map((entry) => entry.gallonId).toSet();
@@ -174,7 +185,9 @@ class PickupVerificationService implements PickupVerificationGateway {
   }) async {
     final response = await _functions
         .httpsCallable('beginPickupVerification')
-        .call(SessionService.stamp({'orderId': orderId, 'requestId': requestId}));
+        .call(
+          SessionService.stamp({'orderId': orderId, 'requestId': requestId}),
+        );
     final data = Map<String, dynamic>.from(response.data as Map);
     return PickupBeginResult(
       attemptId: data['attemptId'] as String,

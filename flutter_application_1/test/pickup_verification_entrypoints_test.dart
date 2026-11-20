@@ -30,8 +30,10 @@ void main() {
     );
     expect(
       delivery,
-      contains("if (prev == null || prev == 'Gallons Collected') return;"),
+      contains("prev == 'Gallons Collected' || !Can.setStatus(prev)"),
     );
+    expect(delivery, contains('if (Can.takePayment)'));
+    expect(delivery, contains('if (canVerifyCustomer) Padding('));
   });
 
   test('only backend-authorized roles expose individual collection', () {
@@ -47,4 +49,33 @@ void main() {
     );
     expect(StaffRole.canSetStatus('admin', '', 'Gallons Collected'), isTrue);
   });
+
+  test(
+    'batch collection uses trusted finalization and no direct collection write',
+    () {
+      final delivery = File(
+        'lib/features/delivery/screens/delivery_screen.dart',
+      ).readAsStringSync();
+      expect(
+        delivery,
+        contains('action == DeliveryBatchAction.collectVerifiedPickup'),
+      );
+      expect(
+        delivery,
+        contains('PickupVerificationService.instance.finalize('),
+      );
+      expect(
+        delivery,
+        isNot(
+          contains(
+            "updateOrderStatusTx(\n              order.id!,\n              'Gallons Collected'",
+          ),
+        ),
+      );
+      expect(
+        delivery,
+        isNot(contains('updateGallonsAtStation(order.gallonIds)')),
+      );
+    },
+  );
 }

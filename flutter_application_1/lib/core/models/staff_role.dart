@@ -24,7 +24,7 @@ class StaffRole {
     },
     cashier: {'orders', 'customers', 'inbox'},
     rider: {'delivery', 'qr'},
-    refiller: {'orders', 'inventory', 'qr'},
+    refiller: {'orders', 'delivery', 'inventory', 'qr'},
   };
 
   /// Admin-only screens.
@@ -58,6 +58,10 @@ class StaffRole {
 
   /// Collect payment / mark paid. Riders collect at delivery.
   static bool canTakePayment(String role, String s) =>
+      _isAdmin(role) || {all, cashier, rider}.contains(of(s));
+
+  /// Verify, block, or unblock a customer at the counter or delivery door.
+  static bool canVerifyCustomer(String role, String s) =>
       _isAdmin(role) || {all, cashier, rider}.contains(of(s));
 
   /// Statuses a staff role may move an order to.
@@ -102,7 +106,7 @@ class StaffRole {
   static String describe(String s) => switch (of(s)) {
     cashier => 'Orders, Quick Sale, Collect payment, Customers, Inbox',
     rider => 'Delivery (status steps + collect at delivery), QR',
-    refiller => 'Orders status (Refilling / Ready), Inventory, QR',
+    refiller => 'Orders and Delivery (pickup / refilling), Inventory, QR',
     _ => 'All staff screens',
   };
 }

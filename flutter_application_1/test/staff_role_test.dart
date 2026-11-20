@@ -16,7 +16,7 @@ void main() {
     };
     expect(screens(StaffRole.cashier), {'orders', 'customers', 'inbox'});
     expect(screens(StaffRole.rider), {'delivery', 'qr'});
-    expect(screens(StaffRole.refiller), {'orders', 'inventory', 'qr'});
+    expect(screens(StaffRole.refiller), {'orders', 'delivery', 'inventory', 'qr'});
     expect(screens(StaffRole.all),
         {'dashboard', 'orders', 'qr', 'delivery', 'inventory', 'customers', 'inbox', 'sms'});
     for (final id in StaffRole.adminOnly) {
@@ -31,6 +31,8 @@ void main() {
     expect(StaffRole.canSell('staff', StaffRole.rider), isFalse);
     expect(StaffRole.canTakePayment('staff', StaffRole.rider), isTrue);
     expect(StaffRole.canTakePayment('staff', StaffRole.refiller), isFalse);
+    expect(StaffRole.canVerifyCustomer('staff', StaffRole.refiller), isFalse);
+    expect(StaffRole.canVerifyCustomer('staff', StaffRole.rider), isTrue);
     expect(StaffRole.canEditInventory('staff', StaffRole.refiller), isTrue);
     expect(StaffRole.canEditInventory('staff', StaffRole.cashier), isFalse);
     expect(StaffRole.canSetStatus('staff', StaffRole.refiller, 'Ready for Pickup'), isTrue);

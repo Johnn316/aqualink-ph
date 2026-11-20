@@ -36,12 +36,30 @@ OrderModel order(
   isHistorical: isHistorical,
 );
 
+DeliveryPickupEvidence pickupState(
+  OrderModel item, {
+  int? verifiedCount,
+  String state = 'draft',
+  List<String>? expectedIds,
+}) {
+  final expected = (expectedIds ?? item.gallonIds).toList()..sort();
+  final count = verifiedCount ?? expected.length;
+  return DeliveryPickupEvidence(
+    attemptId: 'attempt-${item.id}',
+    state: state,
+    expectedGallonIds: expected,
+    verifiedGallonIds: expected.take(count).toSet(),
+    entryCount: count,
+  );
+}
+
 void main() {
   group('delivery batch actions and authorization', () {
     test('exposes only intermediate actions allowed for each role', () {
       expect(DeliveryBatchPolicy.actionsFor('customer', ''), isEmpty);
       expect(DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider), [
         DeliveryBatchAction.headOutForPickup,
+        DeliveryBatchAction.collectVerifiedPickup,
         DeliveryBatchAction.dispatch,
       ]);
       expect(DeliveryBatchPolicy.actionsFor('staff', StaffRole.cashier), [
@@ -54,17 +72,19 @@ void main() {
     });
 
     test(
-      'contains no collection, delivery, cancellation or payment action',
+      'adds verified collection but no delivery, cancellation or payment action',
       () {
         expect(
           DeliveryBatchAction.values
               .map((action) => action.targetStatus)
               .toSet(),
-          {'Confirmed', 'On the Way to Pick Up', 'Refilling', 'In Transit'},
-        );
-        expect(
-          DeliveryBatchAction.values.map((action) => action.targetStatus),
-          isNot(contains('Gallons Collected')),
+          {
+            'Confirmed',
+            'On the Way to Pick Up',
+            'Gallons Collected',
+            'Refilling',
+            'In Transit',
+          },
         );
         expect(
           DeliveryBatchAction.values.map((action) => action.targetStatus),
@@ -96,6 +116,85 @@ void main() {
   });
 
   group('mixed Refill and New Gallon eligibility', () {
+    test('Verified collection requires complete current Refill evidence', () {
+      final refill = order(
+        'verified',
+        'On the Way to Pick Up',
+        category: 'Refill',
+        quantity: 2,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          refill,
+          DeliveryBatchAction.collectVerifiedPickup,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          pickupState: pickupState(refill),
+        ),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.ineligibilityReason(
+          refill,
+          DeliveryBatchAction.collectVerifiedPickup,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          pickupState: pickupState(refill, verifiedCount: 1),
+        ),
+        contains('1/2 verified'),
+      );
+      expect(
+        DeliveryBatchPolicy.ineligibilityReason(
+          refill,
+          DeliveryBatchAction.collectVerifiedPickup,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          pickupState: pickupState(refill, expectedIds: const ['other']),
+        ),
+        contains('no longer matches'),
+      );
+    });
+
+    test('Verified collection is Refill Delivery and role restricted', () {
+      final refill = order(
+        'roles',
+        'On the Way to Pick Up',
+        category: 'Refill',
+      );
+      for (final role in [StaffRole.all, StaffRole.rider, StaffRole.refiller]) {
+        expect(
+          DeliveryBatchPolicy.isEligible(
+            refill,
+            DeliveryBatchAction.collectVerifiedPickup,
+            role: 'staff',
+            staffRole: role,
+            pickupState: pickupState(refill),
+          ),
+          isTrue,
+          reason: role,
+        );
+      }
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          refill,
+          DeliveryBatchAction.collectVerifiedPickup,
+          role: 'staff',
+          staffRole: StaffRole.cashier,
+          pickupState: pickupState(refill),
+        ),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('new', 'On the Way to Pick Up'),
+          DeliveryBatchAction.collectVerifiedPickup,
+          role: 'admin',
+          staffRole: '',
+        ),
+        isFalse,
+      );
+    });
+
     test('Confirm accepts both supported categories', () {
       for (final item in [
         order('new', 'Pending'),
@@ -235,48 +334,57 @@ void main() {
       expect(refreshedSelection.ids, {'in-transit'});
     });
 
-    test('all supported active statuses are selectable independent of action', () {
-      for (final status in DeliveryBatchPolicy.selectableStatuses) {
+    test(
+      'all supported active statuses are selectable independent of action',
+      () {
+        for (final status in DeliveryBatchPolicy.selectableStatuses) {
+          expect(
+            DeliveryBatchPolicy.canJoinWorkingBatch(
+              order('order-$status', status, category: 'Refill'),
+              role: 'staff',
+              staffRole: StaffRole.rider,
+            ),
+            isTrue,
+            reason: '$status should be selectable',
+          );
+        }
+      },
+    );
+
+    test(
+      'excludes terminal, historical, non-delivery and unsupported orders',
+      () {
+        bool selectable(OrderModel item) =>
+            DeliveryBatchPolicy.canJoinWorkingBatch(
+              item,
+              role: 'admin',
+              staffRole: StaffRole.all,
+            );
+
+        expect(selectable(order('delivered', 'Delivered')), isFalse);
+        expect(selectable(order('cancelled', 'Cancelled')), isFalse);
+        expect(
+          selectable(order('historical', 'Pending', isHistorical: true)),
+          isFalse,
+        );
+        expect(
+          selectable(order('pickup', 'Pending', type: 'Pick-up')),
+          isFalse,
+        );
+        expect(
+          selectable(order('reward', 'Pending', category: 'Reward')),
+          isFalse,
+        );
         expect(
           DeliveryBatchPolicy.canJoinWorkingBatch(
-            order('order-$status', status, category: 'Refill'),
-            role: 'staff',
-            staffRole: StaffRole.rider,
+            order('customer', 'Pending'),
+            role: 'customer',
+            staffRole: '',
           ),
-          isTrue,
-          reason: '$status should be selectable',
+          isFalse,
         );
-      }
-    });
-
-    test('excludes terminal, historical, non-delivery and unsupported orders', () {
-      bool selectable(OrderModel item) =>
-          DeliveryBatchPolicy.canJoinWorkingBatch(
-            item,
-            role: 'admin',
-            staffRole: StaffRole.all,
-          );
-
-      expect(selectable(order('delivered', 'Delivered')), isFalse);
-      expect(selectable(order('cancelled', 'Cancelled')), isFalse);
-      expect(
-        selectable(order('historical', 'Pending', isHistorical: true)),
-        isFalse,
-      );
-      expect(selectable(order('pickup', 'Pending', type: 'Pick-up')), isFalse);
-      expect(
-        selectable(order('reward', 'Pending', category: 'Reward')),
-        isFalse,
-      );
-      expect(
-        DeliveryBatchPolicy.canJoinWorkingBatch(
-          order('customer', 'Pending'),
-          role: 'customer',
-          staffRole: '',
-        ),
-        isFalse,
-      );
-    });
+      },
+    );
 
     test('persists through Confirm, preparation and dispatch statuses', () {
       final selection = DeliveryBatchSelection()
@@ -382,9 +490,81 @@ void main() {
         expect(selection.toggle('overflow', true), isFalse);
       },
     );
+
+    test('Add All Eligible can use live pickup verification evidence', () {
+      final complete = order(
+        'complete-pickup',
+        'On the Way to Pick Up',
+        category: 'Refill',
+      );
+      final incomplete = order(
+        'incomplete-pickup',
+        'On the Way to Pick Up',
+        category: 'Refill',
+      );
+      final selection = DeliveryBatchSelection();
+      selection.selectAll(
+        [complete, incomplete],
+        DeliveryBatchAction.collectVerifiedPickup,
+        role: 'staff',
+        staffRole: StaffRole.rider,
+        eligibilityOverride: (item) => item.id == complete.id,
+      );
+      expect(selection.ids, {complete.id});
+    });
   });
 
   group('sequential execution, stale data and retries', () {
+    test(
+      'verified collection processes complete orders and skips incomplete',
+      () async {
+        final complete = order(
+          'complete',
+          'On the Way to Pick Up',
+          category: 'Refill',
+        );
+        final incomplete = order(
+          'incomplete',
+          'On the Way to Pick Up',
+          category: 'Refill',
+          quantity: 2,
+        );
+        final states = {
+          complete.id!: pickupState(complete),
+          incomplete.id!: pickupState(incomplete, verifiedCount: 1),
+        };
+        final calls = <String>[];
+        final result = await DeliveryBatchExecutor().run(
+          action: DeliveryBatchAction.collectVerifiedPickup,
+          orders: [complete, incomplete],
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          eligibilityOverride: (item, action) =>
+              DeliveryBatchPolicy.ineligibilityReason(
+                item,
+                action,
+                role: 'staff',
+                staffRole: StaffRole.rider,
+                pickupState: states[item.id],
+              ),
+          transition: (item, target) async => calls.add('${item.id}:$target'),
+        );
+        expect(calls, ['complete:Gallons Collected']);
+        expect(result!.successes, ['complete']);
+        expect(result.skipped['incomplete'], contains('1/2 verified'));
+      },
+    );
+
+    test('pickup finalization request IDs are stable per failed order', () {
+      var next = 0;
+      final ids = DeliveryPickupRequestIds(create: () => 'request-${next++}');
+      expect(ids.forOrder('a'), 'request-0');
+      expect(ids.forOrder('a'), 'request-0');
+      expect(ids.forOrder('b'), 'request-1');
+      ids.remove('a');
+      expect(ids.forOrder('a'), 'request-2');
+    });
+
     test(
       'processes only the compatible subset of a mixed working group',
       () async {

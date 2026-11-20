@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_application_1/core/orders/order_filters.dart';
+import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_application_1/core/paging/paged_query.dart';
 import 'package:flutter_application_1/core/utils/date_format.dart';
 import 'package:flutter_application_1/core/widgets/list_toolbar.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/pickup_verification_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
 import 'package:flutter_application_1/core/utils/sms_utils.dart';
@@ -49,6 +51,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // finished today — instead of every live order ever. Updated per changed
   // document so unchanged OrderModels keep their identity (card cache).
   final Map<String, OrderModel> _activeOrders = {};
+  final Map<String, PickupOrderState> _pickupStates = {};
   final Map<String, OrderModel> _todayFinished = {};
   final Map<String, ValueNotifier<OrderModel?>> _openOrderUpdates = {};
   final List<StreamSubscription<QuerySnapshot>> _orderSubs = [];
@@ -63,6 +66,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyStatus   = {};
   final DeliveryBatchSelection _batchSelection = DeliveryBatchSelection();
   final DeliveryBatchExecutor _batchExecutor = DeliveryBatchExecutor();
+  final DeliveryPickupRequestIds _pickupFinalizeRequestIds =
+      DeliveryPickupRequestIds(create: newPickupRequestId);
   DeliveryBatchAction _batchAction = DeliveryBatchAction.dispatch;
   bool _batchRunning = false;
   int _batchProcessed = 0;
@@ -114,6 +119,19 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       action,
       role: CurrentUser.role,
       staffRole: CurrentUser.staffRole,
+      pickupState: _pickupEvidence(order.id),
+    );
+  }
+
+  DeliveryPickupEvidence? _pickupEvidence(String? orderId) {
+    final state = _pickupStates[orderId];
+    if (state == null) return null;
+    return DeliveryPickupEvidence(
+      attemptId: state.attemptId,
+      state: state.verificationState,
+      expectedGallonIds: state.expectedGallonIds,
+      verifiedGallonIds: state.verifiedIds,
+      entryCount: state.entries.length,
     );
   }
 
@@ -203,6 +221,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       for (final c in snap.docChanges) {
         if (c.type == DocumentChangeType.removed) {
           into.remove(c.doc.id);
+          if (identical(into, _activeOrders)) {
+            _pickupStates.remove(c.doc.id);
+            _pickupFinalizeRequestIds.remove(c.doc.id);
+          }
           _openOrderUpdates[c.doc.id]?.value = identical(into, _activeOrders)
               ? _todayFinished[c.doc.id]
               : _activeOrders[c.doc.id];
@@ -215,13 +237,21 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           }
           continue;
         }
-        final o = OrderModel.fromMap(c.doc.id, c.doc.data() as Map<String, dynamic>);
+        final data = c.doc.data() as Map<String, dynamic>;
+        final o = OrderModel.fromMap(c.doc.id, data);
         if (o.isHistorical) {
           into.remove(c.doc.id);
+          if (identical(into, _activeOrders)) {
+            _pickupStates.remove(c.doc.id);
+            _pickupFinalizeRequestIds.remove(c.doc.id);
+          }
           _openOrderUpdates[c.doc.id]?.value = null;
           continue;
         }
         into[c.doc.id] = o;
+        if (identical(into, _activeOrders)) {
+          _pickupStates[c.doc.id] = PickupOrderState.fromMap(c.doc.id, data);
+        }
         _openOrderUpdates[c.doc.id]?.value = o;
         final want = _optimistic[c.doc.id];
         if (want != null && o.status == want) {
@@ -662,6 +692,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               icon: const Icon(Icons.info_outline, size: 16),
               label: Text('Why blocked ($ineligibleSelected)'),
             ),
+          if (action == DeliveryBatchAction.collectVerifiedPickup &&
+              selected.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: _pickupVerificationBatchPanel(selected),
+            ),
           TextButton(
             onPressed: _batchRunning ||
                     visibleEligible == 0 ||
@@ -672,6 +708,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                       action,
                       role: CurrentUser.role,
                       staffRole: CurrentUser.staffRole,
+                      eligibilityOverride: _isBatchEligible,
                     )),
             child: Text('Add All Eligible ($visibleEligible)'),
           ),
@@ -702,11 +739,75 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           Text(
             'Up to ${DeliveryBatchPolicy.maxOrders} orders · selection is temporary '
             'and clears on refresh · '
-            'collection, payment and final delivery stay individual',
+            'payment and final delivery stay individual',
             style: AppTextStyles.micro.copyWith(color: AppColors.muted),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _pickupVerificationBatchPanel(List<OrderModel> selected) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(10),
+    decoration: BoxDecoration(
+      color: AppColors.surface2,
+      border: Border.all(color: AppColors.border),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Pickup verification', style: AppTextStyles.labelMd),
+      const SizedBox(height: 3),
+      Text('Verify every physical gallon per order. There is no bulk manual verification.',
+          style: AppTextStyles.micro.copyWith(color: AppColors.muted)),
+      const SizedBox(height: 8),
+      for (final order in selected) _pickupVerificationBatchRow(order),
+    ]),
+  );
+
+  Widget _pickupVerificationBatchRow(OrderModel order) {
+    final basicReason = DeliveryBatchPolicy.ineligibilityReason(
+      order,
+      DeliveryBatchAction.collectVerifiedPickup,
+      role: CurrentUser.role,
+      staffRole: CurrentUser.staffRole,
+      requirePickupEvidence: false,
+    );
+    final evidence = DeliveryBatchPolicy.pickupVerificationSummary(
+      order, _pickupEvidence(order.id));
+    final blocked = basicReason != null;
+    final label = blocked ? 'Blocked' : switch (evidence.kind) {
+      DeliveryPickupVerificationKind.verified => 'Verified',
+      DeliveryPickupVerificationKind.incomplete => 'Incomplete',
+      DeliveryPickupVerificationKind.invalid => 'Invalid',
+    };
+    final message = blocked ? basicReason : evidence.message ?? 'Ready to finalize';
+    final color = switch (label) {
+      'Verified' => AppColors.accent2,
+      'Incomplete' => AppColors.warn,
+      _ => AppColors.danger,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('${order.displayId} · $label',
+              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+          Text(message,
+              style: AppTextStyles.micro.copyWith(color: AppColors.text2)),
+        ])),
+        if (!blocked && evidence.kind != DeliveryPickupVerificationKind.verified)
+          TextButton.icon(
+            key: Key('batch-verify-${order.id}'),
+            onPressed: _batchRunning ? null : () => showPickupVerificationDialog(
+              context: context,
+              orderId: order.id!,
+              allowFinalize: false,
+            ),
+            icon: const Icon(Icons.fact_check_outlined, size: 16),
+            label: const Text('Open Verify Pickup'),
+          ),
+      ]),
     );
   }
 
@@ -747,10 +848,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         ),
       );
 
-  Future<void> _confirmAndRunBatch() async {
+  Future<void> _confirmAndRunBatch({
+    DeliveryBatchAction? retryAction,
+    Set<String>? retryIds,
+  }) async {
     if (_batchRunning || _batchExecutor.running) return;
-    final action = _effectiveBatchAction;
-    final selected = _selectedBatchOrders;
+    final action = retryAction ?? _effectiveBatchAction;
+    final selected = retryIds == null
+        ? _selectedBatchOrders
+        : [for (final id in retryIds)
+            if (_activeOrders.containsKey(id)) _activeOrders[id]!];
     if (selected.isEmpty) return;
     final eligible = selected
         .where((order) => _batchIneligibilityReason(order, action) == null)
@@ -760,8 +867,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       final reason = _batchIneligibilityReason(order, action);
       if (reason != null) skipped[order] = reason;
     }
-    if (eligible.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    if (eligible.isEmpty && retryIds == null) return;
+    final confirmed = retryIds != null ? true : await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
@@ -810,14 +917,25 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
     if (confirmed != true || !mounted) return;
 
+    // The confirmation dialog is asynchronous. Re-resolve each selected ID so
+    // eligibility/counts reflect any realtime status or verification changes
+    // that arrived while it was open. Keep the prior model only when an order
+    // disappeared so the executor can report it instead of silently dropping it.
+    final executionOrders = [
+      for (final order in selected) _activeOrders[order.id] ?? order,
+    ];
+    final executionEligible = executionOrders.where(
+      (order) => _batchIneligibilityReason(order, action) == null,
+    );
+
     setState(() {
       _batchRunning = true;
       _batchProcessed = 0;
-      _batchTotal = eligible.length;
+      _batchTotal = executionEligible.length;
     });
     final result = await _batchExecutor.run(
       action: action,
-      orders: selected,
+      orders: executionOrders,
       role: CurrentUser.role,
       staffRole: CurrentUser.staffRole,
       eligibilityOverride: _batchIneligibilityReason,
@@ -828,13 +946,26 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           _optimistic[order.id!] = targetStatus;
         });
         try {
-          await FirestoreService.updateOrderStatusTx(
-            order.id!,
-            targetStatus,
-            expectedStatus: action.sourceStatus,
-            byUid: _currentUid ?? '',
-            byName: _currentUserName ?? 'Staff',
-          );
+          if (action == DeliveryBatchAction.collectVerifiedPickup) {
+            final attemptId = _pickupStates[order.id]?.attemptId;
+            if (attemptId == null || attemptId.isEmpty) {
+              throw StateError('Pickup verification is no longer current');
+            }
+            final requestId = _pickupFinalizeRequestIds.forOrder(order.id!);
+            await PickupVerificationService.instance.finalize(
+              orderId: order.id!,
+              attemptId: attemptId,
+              requestId: requestId,
+            );
+          } else {
+            await FirestoreService.updateOrderStatusTx(
+              order.id!,
+              targetStatus,
+              expectedStatus: action.sourceStatus,
+              byUid: _currentUid ?? '',
+              byName: _currentUserName ?? 'Staff',
+            );
+          }
         } catch (_) {
           _optimistic.remove(order.id);
           rethrow;
@@ -853,10 +984,18 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     );
     if (!mounted) return;
     setState(() => _batchRunning = false);
-    if (result != null) await _showBatchResult(result, selected);
+    if (result != null) {
+      final retry = await _showBatchResult(result, executionOrders);
+      if (retry && mounted) {
+        await _confirmAndRunBatch(
+          retryAction: action,
+          retryIds: result.failures.keys.toSet(),
+        );
+      }
+    }
   }
 
-  Future<void> _showBatchResult(
+  Future<bool> _showBatchResult(
     DeliveryBatchResult result,
     List<OrderModel> selected,
   ) async {
@@ -881,7 +1020,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       );
     }
 
-    await showDialog<void>(
+    return await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppColors.surface,
@@ -923,13 +1062,19 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           ),
         ),
         actions: [
+          if (result.failures.isNotEmpty)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.refresh, size: 16),
+              label: Text('Retry Failed (${result.failures.length})'),
+            ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Done'),
           ),
         ],
       ),
-    );
+    ) ?? false;
   }
 
   Widget _historySection() {
@@ -1159,6 +1304,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final unpaidCount    = (cData?['unpaidCount']   as num?)?.toInt()    ?? 0;
     final unpaidBalance  = (cData?['unpaidBalance'] as num?)?.toDouble() ?? 0.0;
     final hasOtherUnpaid = unpaidCount > 0;
+    final canVerifyCustomer = StaffRole.canVerifyCustomer(
+      CurrentUser.role,
+      CurrentUser.staffRole,
+    );
     void updateUi(VoidCallback change) {
       if (!mounted) return;
       setState(change);
@@ -1302,7 +1451,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ),
               ),
             if (OrderFlow.prevStatus(o) != null &&
-                OrderFlow.prevStatus(o) != 'Gallons Collected')
+                OrderFlow.prevStatus(o) != 'Gallons Collected' &&
+                Can.setStatus(OrderFlow.prevStatus(o)!))
               PopupMenuButton<String>(
                 icon: Icon(Icons.more_vert, size: 18, color: AppColors.muted),
                 padding: EdgeInsets.zero,
@@ -1359,7 +1509,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               ),
             ),
             OrderNoteLine(order: o),
-            GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
+            if (Can.takePayment)
+              GcashOrderActions(key: ValueKey('gcash-${o.id}'), order: o),
             const SizedBox(height: 8),
             // Order details row
             Wrap(spacing: 8, runSpacing: 6, children: [
@@ -1396,7 +1547,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             icon: Icons.block_rounded,
             text: 'Account flagged as fake by staff.',
           ),
-          Padding(
+          if (canVerifyCustomer) Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: _smallBtn(
               label: 'Unblock Account',
@@ -1412,7 +1563,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             icon: Icons.new_releases_outlined,
             text: 'Unverified customer — check ID and verify at the door.',
           ),
-          Padding(
+          if (canVerifyCustomer) Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             child: Row(children: [
               Expanded(child: _smallBtn(
@@ -1451,7 +1602,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 style: TextStyle(fontSize: 11, color: AppColors.warn,
                     fontWeight: FontWeight.w600),
               )),
-              GestureDetector(
+              if (Can.takePayment) GestureDetector(
                 onTap: () async {
                   List<QueryDocumentSnapshot> docs;
                   try {
@@ -1678,14 +1829,14 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 const SizedBox(width: 8),
               ],
               // Show GCash QR for any unpaid order — customer may switch at door
-              if (!isPaid)
+              if (!isPaid && Can.takePayment)
                 Expanded(child: _smallBtn(
                   label: 'Show GCash QR',
                   icon: Icons.qr_code_outlined,
                   color: AppColors.accent,
                   onTap: () => showGcashQrDialog(context, amount: o.amount),
                 )),
-              if (!isPaid) const SizedBox(width: 8),
+              if (!isPaid && Can.takePayment) const SizedBox(width: 8),
               if (isInTransit || o.status == 'Delivered')
                 Expanded(child: _smallBtn(
                   label: 'Print Receipt',
@@ -2315,7 +2466,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   void _confirmBackStep(BuildContext context, OrderModel o) {
     final prev = OrderFlow.prevStatus(o);
-    if (prev == null || prev == 'Gallons Collected') return;
+    if (prev == null || prev == 'Gallons Collected' || !Can.setStatus(prev)) {
+      return;
+    }
     _confirmAction(
       context, o,
       title: 'Step Back?',

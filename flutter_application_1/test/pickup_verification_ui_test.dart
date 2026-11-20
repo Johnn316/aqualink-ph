@@ -141,6 +141,7 @@ Widget pickupLauncher(
   Future<String?> Function(BuildContext)? scanner,
   Stream<String?>? authUidChanges,
   String? signedInUid,
+  bool allowFinalize = true,
 }) => MaterialApp(
   home: Scaffold(
     body: Builder(
@@ -154,6 +155,7 @@ Widget pickupLauncher(
             scannerLauncher: scanner,
             authUidChanges: authUidChanges ?? const Stream<String?>.empty(),
             signedInUid: signedInUid ?? 'staff-1',
+            allowFinalize: allowFinalize,
           ),
         ),
         child: const Text('Open verification'),
@@ -168,6 +170,7 @@ Future<void> openDialog(
   Future<String?> Function(BuildContext)? scanner,
   Stream<String?>? authUidChanges,
   String? signedInUid,
+  bool allowFinalize = true,
 }) async {
   await tester.pumpWidget(
     pickupLauncher(
@@ -175,6 +178,7 @@ Future<void> openDialog(
       scanner: scanner,
       authUidChanges: authUidChanges,
       signedInUid: signedInUid,
+      allowFinalize: allowFinalize,
     ),
   );
   await tester.tap(find.text('Open verification'));
@@ -253,6 +257,39 @@ void main() {
     expect(gateway.beginCalls, 1);
     expect(gateway.verifyCalls, 2);
     expect(gateway.finalizeCalls, 1);
+    expect(find.text('Verify Gallons Collected'), findsNothing);
+  });
+
+  testWidgets('batch mode verifies all gallons without finalizing', (
+    tester,
+  ) async {
+    final gateway = FakePickupGateway()
+      ..current = pickupState(
+        verificationState: 'draft',
+        attemptId: 'attempt-1',
+        expected: const ['gallon-1', 'gallon-2'],
+        entries: const [
+          PickupVerificationEntry(
+            gallonId: 'gallon-1',
+            method: 'qr',
+            verifiedByName: 'Rider One',
+          ),
+          PickupVerificationEntry(
+            gallonId: 'gallon-2',
+            method: 'manual',
+            verifiedByName: 'Rider One',
+            manualReason: 'Damaged label',
+          ),
+        ],
+      );
+    addTearDown(gateway.close);
+    await openDialog(tester, gateway, allowFinalize: false);
+
+    expect(find.byKey(const Key('pickup-finalize')), findsNothing);
+    expect(find.byKey(const Key('pickup-verification-done')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pickup-verification-done')));
+    await tester.pumpAndSettle();
+    expect(gateway.finalizeCalls, 0);
     expect(find.text('Verify Gallons Collected'), findsNothing);
   });
 

@@ -12,14 +12,17 @@ typedef PickupScannerLauncher = Future<String?> Function(BuildContext context);
 Future<bool?> showPickupVerificationDialog({
   required BuildContext context,
   required String orderId,
+  bool allowFinalize = true,
 }) => showDialog<bool>(
   context: context,
   barrierDismissible: false,
-  builder: (_) => PickupVerificationDialog(orderId: orderId),
+  builder: (_) =>
+      PickupVerificationDialog(orderId: orderId, allowFinalize: allowFinalize),
 );
 
 class PickupVerificationDialog extends StatefulWidget {
   final String orderId;
+  final bool allowFinalize;
   final PickupVerificationGateway? gateway;
   final PickupScannerLauncher? scannerLauncher;
   final Stream<String?>? authUidChanges;
@@ -28,6 +31,7 @@ class PickupVerificationDialog extends StatefulWidget {
   const PickupVerificationDialog({
     super.key,
     required this.orderId,
+    this.allowFinalize = true,
     this.gateway,
     this.scannerLauncher,
     this.authUidChanges,
@@ -453,23 +457,35 @@ class _PickupVerificationDialogState extends State<PickupVerificationDialog> {
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
-            child: ElevatedButton.icon(
-              key: const Key('pickup-finalize'),
-              onPressed:
-                  !_busy &&
-                      expected.isNotEmpty &&
-                      verified.length == expected.length
-                  ? _finalize
-                  : null,
-              icon: _busy
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.inventory_2_outlined),
-              label: const Text('Finalize Gallons Collected'),
-            ),
+            child: widget.allowFinalize
+                ? ElevatedButton.icon(
+                    key: const Key('pickup-finalize'),
+                    onPressed:
+                        !_busy &&
+                            expected.isNotEmpty &&
+                            verified.length == expected.length
+                        ? _finalize
+                        : null,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.inventory_2_outlined),
+                    label: const Text('Finalize Gallons Collected'),
+                  )
+                : ElevatedButton.icon(
+                    key: const Key('pickup-verification-done'),
+                    onPressed:
+                        !_busy &&
+                            expected.isNotEmpty &&
+                            verified.length == expected.length
+                        ? () => Navigator.of(context).pop(true)
+                        : null,
+                    icon: const Icon(Icons.check_circle_outline),
+                    label: const Text('Return to Batch'),
+                  ),
           ),
         ],
         if (_actionError != null) ...[
