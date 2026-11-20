@@ -24,6 +24,7 @@ Future<void> showDeliveryPaymentDialog({
   String paymentMethod = 'Cash',
   String orderId = '',
   Future<void> Function(String gcashRef)? onPaidWithRef,
+  Future<void> Function(String gcashRef)? onPaidWithDuplicateRef,
   /// Called when staff marks the order complete but defers payment.
   Future<void> Function()? onPayLater,
   /// Customer's current unpaid order count — used to decide if Pay Later is allowed.
@@ -73,6 +74,7 @@ Future<void> showDeliveryPaymentDialog({
                   onPaid: onPaid,
                   onPending: onPending,
                   onPaidWithRef: onPaidWithRef,
+                  onPaidWithDuplicateRef: onPaidWithDuplicateRef,
                   onPayLater: onPayLater,
                   customerUnpaidCount: customerUnpaidCount,
                   customerUnpaidBalance: customerUnpaidBalance,
@@ -129,6 +131,7 @@ Future<void> showDeliveryPaymentDialog({
               onPaid: onPaid,
               onPending: onPending,
               onPaidWithRef: onPaidWithRef,
+              onPaidWithDuplicateRef: onPaidWithDuplicateRef,
               onPayLater: onPayLater,
               customerUnpaidCount: customerUnpaidCount,
               customerUnpaidBalance: customerUnpaidBalance,
@@ -151,6 +154,7 @@ class _DeliveryPaymentContent extends StatefulWidget {
   final Future<void> Function() onPaid;
   final Future<void> Function() onPending;
   final Future<void> Function(String gcashRef)? onPaidWithRef;
+  final Future<void> Function(String gcashRef)? onPaidWithDuplicateRef;
   final Future<void> Function()? onPayLater;
   final int    customerUnpaidCount;
   final double customerUnpaidBalance;
@@ -164,6 +168,7 @@ class _DeliveryPaymentContent extends StatefulWidget {
     required this.onPaid,
     required this.onPending,
     this.onPaidWithRef,
+    this.onPaidWithDuplicateRef,
     this.onPayLater,
     this.customerUnpaidCount  = 0,
     this.customerUnpaidBalance = 0,
@@ -397,7 +402,8 @@ class _DeliveryPaymentContentState extends State<_DeliveryPaymentContent> {
                           final nav = Navigator.of(context);
                           final messenger = ScaffoldMessenger.of(context);
                           try {
-                            await widget.onPaidWithRef!(
+                            await (widget.onPaidWithDuplicateRef ??
+                                    widget.onPaidWithRef!)(
                                 _refCtrl.text.trim());
                             if (mounted) nav.pop();
                           } catch (e) {

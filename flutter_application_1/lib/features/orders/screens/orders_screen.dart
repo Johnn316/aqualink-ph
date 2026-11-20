@@ -15,6 +15,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_application_1/core/constants/app_colors.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/delivery_finalization_service.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/widgets/receipt_dialog.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
@@ -1099,6 +1101,8 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   Object? _liveOrderError;
   bool _acceptLiveOrderUpdates = true;
   bool _waitingForInitialOrder = false;
+  final DeliveryFinalizationSession _deliveryFinalization =
+      DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
 
   OrderModel get o => _liveOrder ?? widget.order;
 
@@ -1131,6 +1135,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       if (signedInUid != null) {
         _authSub = AuthService.authStateChanges.listen((user) {
           if (user?.uid == signedInUid) return;
+          _deliveryFinalization.clear();
           _stopLiveOrderListeners();
           if (mounted) {
             Navigator.of(context, rootNavigator: true)
@@ -1177,6 +1182,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
 
   @override
   void dispose() {
+    _deliveryFinalization.clear();
     _stopLiveOrderListeners();
     _authSub?.cancel();
     super.dispose();
@@ -1307,6 +1313,19 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
     if (_updatingStatus) return;
     setState(() => _updatingStatus = true);
     try {
+      if (nextStatus == 'Delivered') {
+        await _finalizeDelivery(
+          order,
+          markPaid
+              ? DeliveryPaymentDecision.collectRemaining
+              : DeliveryPaymentDecision.keepPending,
+          paymentMethod: markPaid
+              ? (order.paymentMethod == 'COD' ? 'Cash' : order.paymentMethod)
+              : null,
+          gcashRef: gcashRef,
+        );
+        return;
+      }
       if (markPaid) {
         await FirestoreService.completeDeliveryAndPay(
           order.id!,
@@ -1342,6 +1361,39 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
       }
     } finally {
       if (mounted) setState(() => _updatingStatus = false);
+    }
+  }
+
+  Future<DeliveryFinalizationResult> _finalizeDelivery(
+    OrderModel order,
+    DeliveryPaymentDecision decision, {
+    String? paymentMethod,
+    String? gcashRef,
+    bool duplicateGcashAcknowledged = false,
+  }) async {
+    final orderId = order.id!;
+    final pending = _deliveryFinalization.uncertainAttempt(orderId);
+    final current = pending == null
+        ? await DeliveryFinalizationService.instance.loadOrder(orderId)
+        : order;
+    if (current == null) {
+      throw StateError('The order is no longer available.');
+    }
+    try {
+      return await _deliveryFinalization.submit(
+        order: current,
+        paymentDecision: decision,
+        paymentMethod: paymentMethod,
+        gcashRefNumber: gcashRef,
+        duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+      );
+    } catch (error) {
+      if (isAmbiguousDeliveryFailure(error)) {
+        throw StateError(
+          'The connection ended before confirmation. Retry the same delivery action; it is safe and will not duplicate the result.',
+        );
+      }
+      rethrow;
     }
   }
 
@@ -2043,6 +2095,31 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                     markPaid: true,
                                     gcashRef: ref,
                                   ),
+                                  onPaidWithDuplicateRef: (ref) async {
+                                    if (nextStatus != 'Delivered') {
+                                      return _completeUnpaidOrder(
+                                        orderAtPrompt,
+                                        nextStatus,
+                                        markPaid: true,
+                                        gcashRef: ref,
+                                      );
+                                    }
+                                    if (_updatingStatus) return;
+                                    setState(() => _updatingStatus = true);
+                                    try {
+                                      await _finalizeDelivery(
+                                        orderAtPrompt,
+                                        DeliveryPaymentDecision.collectRemaining,
+                                        paymentMethod: 'GCash',
+                                        gcashRef: ref,
+                                        duplicateGcashAcknowledged: true,
+                                      );
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _updatingStatus = false);
+                                      }
+                                    }
+                                  },
                                   onPending: () => _completeUnpaidOrder(
                                     orderAtPrompt,
                                     nextStatus,
@@ -2087,6 +2164,17 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                 final nav       = Navigator.of(context);
                                 final messenger = ScaffoldMessenger.of(context);
                                 try {
+                                  if (nextStatus == 'Delivered') {
+                                    await _finalizeDelivery(
+                                      orderAtPrompt,
+                                      DeliveryPaymentDecision.alreadyPaid,
+                                    );
+                                    if (mounted) {
+                                      setState(() => _updatingStatus = false);
+                                      nav.pop();
+                                    }
+                                    return;
+                                  }
                                   await FirestoreService.updateOrderStatusTx(
                                       orderAtPrompt.id!, nextStatus,
                                       expectedStatus: orderAtPrompt.status,
@@ -2098,8 +2186,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                                       orderAtPrompt.gallonIds,
                                     );
                                   }
-                                  if (nextStatus == 'Delivered' ||
-                                      nextStatus == 'Picked Up') {
+                                  if (nextStatus == 'Picked Up') {
                                     if (orderAtPrompt.isRefill) {
                                       await FirestoreService.refillGallons(
                                           orderAtPrompt.gallonIds);

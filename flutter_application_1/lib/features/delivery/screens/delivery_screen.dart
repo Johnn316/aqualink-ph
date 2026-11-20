@@ -17,6 +17,8 @@ import 'package:flutter_application_1/core/services/new_order_service.dart';
 import 'package:flutter_application_1/core/constants/app_text_styles.dart';
 import 'package:flutter_application_1/core/services/auth_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/services/delivery_finalization_service.dart';
+import 'package:flutter_application_1/core/services/session_service.dart';
 import 'package:flutter_application_1/core/services/pickup_verification_service.dart';
 import 'package:flutter_application_1/core/utils/errors.dart';
 import 'package:flutter_application_1/core/orders/order_debt.dart';
@@ -66,6 +68,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyStatus   = {};
   final DeliveryBatchSelection _batchSelection = DeliveryBatchSelection();
   final DeliveryBatchExecutor _batchExecutor = DeliveryBatchExecutor();
+  final DeliveryFinalizationSession _deliveryFinalization =
+      DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
   final DeliveryPickupRequestIds _pickupFinalizeRequestIds =
       DeliveryPickupRequestIds(create: newPickupRequestId);
   DeliveryBatchAction _batchAction = DeliveryBatchAction.dispatch;
@@ -189,6 +193,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   @override
   void dispose() {
+    _deliveryFinalization.clear();
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
     _smsConfigSub?.cancel();
@@ -1232,6 +1237,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     if (signedInUid != null) {
       authSub = AuthService.authStateChanges.listen((user) {
         if (user?.uid == signedInUid || !open) return;
+        _deliveryFinalization.clear();
         final ctx = dialogContext;
         if (ctx != null && ctx.mounted) {
           Navigator.of(ctx, rootNavigator: true).popUntil((route) => route.isFirst);
@@ -1735,19 +1741,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                             confirmLabel: 'Delivered',
                             confirmColor: AppColors.accent2,
                             onConfirm: () async {
-                              await FirestoreService.updateOrderStatusTx(
-                                  o.id!, 'Delivered',
-                                  expectedStatus: o.status,
-                                  byUid: _currentUid ?? '',
-                                  byName: _currentUserName ?? 'Staff');
-                              if (isRefill) {
-                                await FirestoreService.refillGallons(o.gallonIds);
-                              } else {
-                                await FirestoreService.autoRegisterGallons(
-                                  orderId: o.id!, customerId: o.customerId,
-                                  customerName: o.customerName, quantity: o.quantity,
-                                );
-                              }
+                              await _finalizeDelivery(
+                                o,
+                                DeliveryPaymentDecision.alreadyPaid,
+                              );
                             },
                           )
                       : () => _confirmDeliveryWithPayment(context, o),
@@ -2007,91 +2004,75 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       customerUnpaidCount:   unpaidCount,
       customerUnpaidBalance: unpaidBalance,
       onPayLater: () async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          await FirestoreService.completeDeliveryPaymentPending(
-            o.id!, 'Delivered',
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-            expectedStatus: o.status);
-        } on StaleOrderException catch (e) {
-          messenger.showSnackBar(SnackBar(
-            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
-          return;
-        }
-        if (o.isRefill) {
-          await FirestoreService.refillGallons(o.gallonIds);
-        } else {
-          await FirestoreService.autoRegisterGallons(
-            orderId: o.id!, customerId: o.customerId,
-            customerName: o.customerName, quantity: o.quantity,
-          );
-        }
+        await _finalizeDelivery(
+          o,
+          DeliveryPaymentDecision.keepPending,
+        );
       },
       onPaid: () async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          await FirestoreService.completeDeliveryAndPay(
-            o.id!, 'Delivered',
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-            expectedStatus: o.status);
-        } on StaleOrderException catch (e) {
-          messenger.showSnackBar(SnackBar(
-            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
-          return;
-        }
-        if (o.isRefill) {
-          await FirestoreService.refillGallons(o.gallonIds);
-        } else {
-          await FirestoreService.autoRegisterGallons(
-            orderId: o.id!, customerId: o.customerId,
-            customerName: o.customerName, quantity: o.quantity,
-          );
-        }
+        await _finalizeDelivery(
+          o,
+          DeliveryPaymentDecision.collectRemaining,
+          paymentMethod: o.paymentMethod == 'COD' ? 'Cash' : o.paymentMethod,
+        );
       },
       onPaidWithRef: (ref) async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          await FirestoreService.completeDeliveryAndPay(
-            o.id!, 'Delivered',
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-            gcashRefNumber: ref, paymentMethod: 'GCash',
-            expectedStatus: o.status);
-        } on StaleOrderException catch (e) {
-          messenger.showSnackBar(SnackBar(
-            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
-          return;
-        }
-        if (o.isRefill) {
-          await FirestoreService.refillGallons(o.gallonIds);
-        } else {
-          await FirestoreService.autoRegisterGallons(
-            orderId: o.id!, customerId: o.customerId,
-            customerName: o.customerName, quantity: o.quantity,
-          );
-        }
+        await _finalizeDelivery(
+          o,
+          DeliveryPaymentDecision.collectRemaining,
+          paymentMethod: 'GCash',
+          gcashRef: ref,
+        );
+      },
+      onPaidWithDuplicateRef: (ref) async {
+        await _finalizeDelivery(
+          o,
+          DeliveryPaymentDecision.collectRemaining,
+          paymentMethod: 'GCash',
+          gcashRef: ref,
+          duplicateGcashAcknowledged: true,
+        );
       },
       onPending: () async {
-        final messenger = ScaffoldMessenger.of(context);
-        try {
-          await FirestoreService.completeDeliveryPaymentPending(
-            o.id!, 'Delivered',
-            byUid: _currentUid ?? '', byName: _currentUserName ?? '',
-            expectedStatus: o.status);
-        } on StaleOrderException catch (e) {
-          messenger.showSnackBar(SnackBar(
-            content: Text(friendlyError(e)), backgroundColor: AppColors.warn));
-          return;
-        }
-        if (o.isRefill) {
-          await FirestoreService.refillGallons(o.gallonIds);
-        } else {
-          await FirestoreService.autoRegisterGallons(
-            orderId: o.id!, customerId: o.customerId,
-            customerName: o.customerName, quantity: o.quantity,
-          );
-        }
+        await _finalizeDelivery(
+          o,
+          DeliveryPaymentDecision.keepPending,
+        );
       },
     );
+  }
+
+  Future<DeliveryFinalizationResult> _finalizeDelivery(
+    OrderModel order,
+    DeliveryPaymentDecision decision, {
+    String? paymentMethod,
+    String? gcashRef,
+    bool duplicateGcashAcknowledged = false,
+  }) async {
+    final orderId = order.id!;
+    final pending = _deliveryFinalization.uncertainAttempt(orderId);
+    final current = pending == null
+        ? await DeliveryFinalizationService.instance.loadOrder(orderId)
+        : order;
+    if (current == null) {
+      throw StateError('The order is no longer available.');
+    }
+    try {
+      return await _deliveryFinalization.submit(
+        order: current,
+        paymentDecision: decision,
+        paymentMethod: paymentMethod,
+        gcashRefNumber: gcashRef,
+        duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+      );
+    } catch (error) {
+      if (isAmbiguousDeliveryFailure(error)) {
+        throw StateError(
+          'The connection ended before confirmation. Retry the same delivery action; it is safe and will not duplicate the result.',
+        );
+      }
+      rethrow;
+    }
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────
