@@ -999,9 +999,9 @@ describe('orders/{orderId}', () => {
     );
   });
 
-  it('allow: staff delivers order and marks Paid (deliver+paid)', async () => {
+  it('deny: staff directly delivers and marks Paid (trusted callable only)', async () => {
     await seedOrder('ord1', { status: 'In Transit' });
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
         status: 'Delivered', paymentStatus: 'Paid',
         deliveredAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -1010,9 +1010,9 @@ describe('orders/{orderId}', () => {
     );
   });
 
-  it('allow: staff delivers order and keeps payment pending (deliver+pending)', async () => {
+  it('deny: staff directly delivers with payment pending (trusted callable only)', async () => {
     await seedOrder('ord1', { status: 'In Transit' });
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
         status: 'Delivered', paymentStatus: 'Unpaid',
         deliveredAt: serverTimestamp(), updatedAt: serverTimestamp(),
@@ -1022,9 +1022,9 @@ describe('orders/{orderId}', () => {
   });
 
   // Exact payload FirestoreService.updateOrderStatus() writes (mixed String+FieldPath map)
-  it('allow: staff advances to Delivered with statusHistory (exact updateOrderStatus payload)', async () => {
+  it('deny: legacy updateOrderStatus payload cannot advance to Delivered', async () => {
     await seedOrder('ord1', { status: 'In Transit' });
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
         status: 'Delivered', updatedAt: serverTimestamp(),
         'statusHistory.Delivered':     serverTimestamp(),
@@ -1034,9 +1034,9 @@ describe('orders/{orderId}', () => {
   });
 
   // Exact order-doc update from completeDeliveryAndPay batch
-  it('allow: staff marks Delivered+Paid with paidBy fields (completeDeliveryAndPay batch)', async () => {
+  it('deny: legacy completeDeliveryAndPay payload cannot advance to Delivered', async () => {
     await seedOrder('ord1', { status: 'In Transit' });
-    await assertSucceeds(
+    await assertFails(
       updateDoc(doc(asStaff().firestore(), 'orders', 'ord1'), {
         status: 'Delivered', paymentStatus: 'Paid',
         paidBy: UID.staff, paidByName: 'Staff Member',
@@ -4543,7 +4543,9 @@ describe('staff roles — key boundaries', () => {
     await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
       { status: 'In Transit' }));
     await assertSucceeds(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
-      { status: 'Delivered', paymentStatus: 'Paid' }));
+      { paymentStatus: 'Paid' }));
+    await assertFails(updateDoc(doc(as(R.rider), 'orders', 'sr-o1'),
+      { status: 'Delivered' }));
   });
   it('status steps per role', async () => {
     await assertSucceeds(updateDoc(doc(as(R.refiller), 'orders', 'sr-o1'), { status: 'Ready for Pickup' }));
@@ -4760,5 +4762,182 @@ describe('trusted pickup verification rules', () => {
     await assertFails(updateDoc(doc(client(cashier), 'orders', orderId), {
       status: 'Refilling',
     }));
+  });
+});
+
+// Trusted final delivery is server-managed. Clients retain their existing
+// intermediate status, payment, customer-confirmation and archive access, but
+// cannot manufacture the terminal transition or its idempotency evidence.
+describe('trusted final delivery rules', () => {
+  const rider = 'delivery-rider';
+  const refiller = 'delivery-refiller';
+  const cashier = 'delivery-cashier';
+  const orderId = 'delivery-order';
+  const finalizedOrderId = 'delivery-finalized';
+  const client = (uid: string) => env.authenticatedContext(uid).firestore();
+  const marker = {
+    schemaVersion: 1,
+    state: 'finalized',
+    requestId: 'delivery-request-1',
+    actorUid: UID.staff,
+  };
+
+  beforeEach(async () => {
+    await seed();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, 'users', rider), {
+        role: 'staff', active: true, staffRole: 'Rider',
+      });
+      await setDoc(doc(db, 'users', refiller), {
+        role: 'staff', active: true, staffRole: 'Refiller',
+      });
+      await setDoc(doc(db, 'users', cashier), {
+        role: 'staff', active: true, staffRole: 'Cashier',
+      });
+      const base = {
+        customerId: UID.cust,
+        customerName: 'Delivery Customer',
+        customerContact: '+639171234567',
+        address: '1 Test St',
+        orderCategory: 'Refill',
+        type: 'Delivery',
+        status: 'In Transit',
+        paymentStatus: 'Unpaid',
+        paymentMethod: 'Cash',
+        amount: 35,
+        amountPaid: 0,
+        quantity: 1,
+        gallonIds: ['delivery-gallon'],
+        isHistorical: false,
+      };
+      await setDoc(doc(db, 'orders', orderId), base);
+      await setDoc(doc(db, 'orders', finalizedOrderId), {
+        ...base,
+        status: 'Delivered',
+        deliveryFinalization: marker,
+      });
+      await setDoc(doc(db, 'archive', 'orders__delivery'), {
+        type: 'order', label: 'Delivered order', archived: true,
+      });
+    });
+  });
+
+  it('denies direct Delivered writes by Admin, Staff (all), and Rider', async () => {
+    for (const db of [asAdmin().firestore(), asStaff().firestore(), client(rider)]) {
+      await assertFails(updateDoc(doc(db, 'orders', orderId), {
+        status: 'Delivered',
+      }));
+    }
+  });
+
+  it('denies creating, forging, editing, or removing delivery finalization evidence', async () => {
+    const forgedHistorical = {
+      customerId: UID.cust,
+      customerName: 'Historical Delivery',
+      address: '1 Test St',
+      orderCategory: 'New Gallon',
+      type: 'Delivery',
+      status: 'Delivered',
+      paymentStatus: 'Paid',
+      paymentMethod: 'Cash',
+      amount: 250,
+      quantity: 1,
+      isHistorical: true,
+      deliveryFinalization: marker,
+    };
+    await assertFails(addDoc(collection(asAdmin().firestore(), 'orders'), forgedHistorical));
+    await assertFails(updateDoc(doc(asAdmin().firestore(), 'orders', orderId), {
+      deliveryFinalization: marker,
+    }));
+    await assertFails(updateDoc(doc(asStaff().firestore(), 'orders', finalizedOrderId), {
+      deliveryFinalization: { ...marker, state: 'tampered' },
+    }));
+    await assertFails(updateDoc(doc(client(rider), 'orders', finalizedOrderId), {
+      deliveryFinalization: deleteField(),
+    }));
+  });
+
+  it('denies manufacturing a live Delivered order through create or history conversion', async () => {
+    const delivered = {
+      customerId: UID.cust,
+      customerName: 'Forged Delivery',
+      address: '1 Test St',
+      orderCategory: 'New Gallon',
+      type: 'Delivery',
+      status: 'Delivered',
+      paymentStatus: 'Paid',
+      paymentMethod: 'Cash',
+      amount: 250,
+      quantity: 1,
+    };
+    await assertFails(addDoc(collection(asAdmin().firestore(), 'orders'), {
+      ...delivered,
+      isHistorical: false,
+    }));
+    const historical = await addDoc(collection(asAdmin().firestore(), 'orders'), {
+      ...delivered,
+      isHistorical: true,
+    });
+    await assertFails(updateDoc(historical, { isHistorical: false }));
+  });
+
+  it('keeps authorized intermediate transitions and verified-pickup boundary intact', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'orders', orderId), { status: 'Confirmed' });
+    });
+    await assertSucceeds(updateDoc(doc(client(rider), 'orders', orderId), {
+      status: 'On the Way to Pick Up',
+    }));
+    await assertFails(updateDoc(doc(client(rider), 'orders', orderId), {
+      status: 'Gallons Collected',
+    }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'orders', orderId), { status: 'Gallons Collected' });
+    });
+    await assertSucceeds(updateDoc(doc(client(refiller), 'orders', orderId), {
+      status: 'Refilling',
+    }));
+  });
+
+  it('preserves customer confirmation on callable-finalized orders', async () => {
+    await assertSucceeds(updateDoc(
+      doc(asCust().firestore(), 'orders', finalizedOrderId),
+      { customerConfirmedAt: serverTimestamp(), updatedAt: serverTimestamp() },
+    ));
+  });
+
+  it('preserves payment permissions without broadening Refiller access', async () => {
+    for (const db of [asAdmin().firestore(), asStaff().firestore(), client(rider), client(cashier)]) {
+      await assertSucceeds(updateDoc(doc(db, 'orders', orderId), {
+        paymentStatus: 'Paid', amountPaid: 35,
+      }));
+      await env.withSecurityRulesDisabled(async (ctx) => {
+        await updateDoc(doc(ctx.firestore(), 'orders', orderId), {
+          paymentStatus: 'Unpaid', amountPaid: 0,
+        });
+      });
+    }
+    await assertFails(updateDoc(doc(client(refiller), 'orders', orderId), {
+      paymentStatus: 'Paid', amountPaid: 35,
+    }));
+  });
+
+  it('preserves historical creation and existing archive access', async () => {
+    await assertSucceeds(addDoc(collection(asAdmin().firestore(), 'orders'), {
+      customerId: UID.cust,
+      customerName: 'Historical Delivery',
+      address: '1 Test St',
+      orderCategory: 'New Gallon',
+      type: 'Delivery',
+      status: 'Delivered',
+      paymentStatus: 'Paid',
+      paymentMethod: 'Cash',
+      amount: 250,
+      quantity: 1,
+      isHistorical: true,
+    }));
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'archive', 'orders__delivery')));
+    await assertFails(getDoc(doc(asStaff().firestore(), 'archive', 'orders__delivery')));
   });
 });

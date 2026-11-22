@@ -332,9 +332,56 @@ export async function appVerifiedPickup(
   return { attemptId: begin.attemptId, duplicate: finalized.duplicate };
 }
 
-/** FirestoreService.completeDeliveryAndPay. */
+let deliveryRequestSeq = 0;
+
+async function appFinalizeDelivery(
+  s: Client,
+  id: string,
+  paymentDecision: 'already-paid' | 'collect-remaining' | 'keep-pending',
+  paymentMethod?: string,
+) {
+  const snap = await getDoc(doc(s.db, 'orders', id));
+  const order = snap.data() ?? {};
+  const paymentStatus = order['paymentStatus'] === 'Paid' ? 'Paid' : 'Unpaid';
+  const amount = Number(order['amount'] ?? 0);
+  const amountPaid = Number(order['amountPaid'] ?? 0);
+  const balanceDue = paymentStatus === 'Paid' ? 0 : Math.max(0, amount - amountPaid);
+  const seq = ++deliveryRequestSeq;
+  const sessionId = `e2e-delivery-session-${seq}`;
+  await admin.doc(`users/${s.uid}`).update({ activeSessionId: sessionId });
+  try {
+    return await s.call('finalizeDelivery', {
+      orderId: id,
+      requestId: `e2e_delivery_${seq}`,
+      sessionId,
+      expectedStatus: 'In Transit',
+      handoffConfirmed: true,
+      paymentDecision,
+      expectedPaymentStatus: paymentStatus,
+      expectedAmountPaid: amountPaid,
+      expectedBalanceDue: balanceDue,
+      ...(paymentDecision === 'collect-remaining' ? {
+        paymentMethod,
+        ...(paymentMethod === 'GCash'
+          ? { gcashRefNumber: order['gcashRefNumber'] }
+          : {}),
+      } : {}),
+    });
+  } finally {
+    await admin.doc(`users/${s.uid}`).update({ activeSessionId: AdminFieldValue.delete() });
+  }
+}
+
+/** Trusted finalizeDelivery for Delivered; legacy completion for Picked Up. */
 export async function appDeliverAndPay(s: Client, id: string, status: 'Delivered' | 'Picked Up',
     expected: string, paymentMethod = 'Cash') {
+  if (status === 'Delivered') {
+    const order = (await getDoc(doc(s.db, 'orders', id))).data() ?? {};
+    const decision = order['paymentStatus'] === 'Paid'
+      ? 'already-paid'
+      : 'collect-remaining';
+    return appFinalizeDelivery(s, id, decision, paymentMethod);
+  }
   const ref = doc(s.db, 'orders', id);
   let stale: string | null = null;
   try {
@@ -365,9 +412,12 @@ export async function appDeliverAndPay(s: Client, id: string, status: 'Delivered
   });
 }
 
-/** FirestoreService.completeDeliveryPaymentPending ("Pay later"). */
+/** Trusted finalizeDelivery for Delivered; legacy pay-later for Picked Up. */
 export async function appDeliverPayLater(s: Client, id: string, status: 'Delivered' | 'Picked Up',
     expected: string) {
+  if (status === 'Delivered') {
+    return appFinalizeDelivery(s, id, 'keep-pending');
+  }
   const ref = doc(s.db, 'orders', id);
   await runTransaction(s.db, async (tx) => {
     const snap = await tx.get(ref);

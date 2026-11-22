@@ -22,7 +22,7 @@ import {
   type Client, StaleOrderError,
   appPlaceNewGallon, appPlaceRefill, appStatusTx, appDeliverAndPay, appDeliverPayLater,
   appVerifiedPickup,
-  appCollectPayment, appCustomerCancel, appRefillGallons,
+  appCollectPayment, appCustomerCancel,
   appAutoRegisterGallons, appQuickSale,
   appStaffCancel, appConfirmOverpayment, appChangeGiven, appMarkRefunded,
 } from './e2e/harness';
@@ -156,7 +156,6 @@ describe('a) New Gallon delivery qty 3', function () {
     await appStatusTx(staff, id, 'Refilling', 'Confirmed');
     await appStatusTx(staff, id, 'In Transit', 'Refilling');
     await appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'Cash');
-    await appAutoRegisterGallons(staff, id, 'e2e-d', 'Dina Dela Cruz', 3);
 
     // The Functions emulator can drop the first update event while its trigger
     // workers are still starting. Re-fire against the already eligible state;
@@ -270,7 +269,6 @@ describe('b) Refill via placeRefillOrder with 2 gallons', function () {
     await loc('Out for delivery');
     await gallonStatus('In Transit');
     await appDeliverAndPay(staff, id, 'Delivered', 'In Transit');
-    await appRefillGallons(staff, ['g-a1', 'g-a2']);
     await waitFor('released', async () => {
       const [g1, g2] = await Promise.all([gallon('g-a1'), gallon('g-a2')]);
       return !g1['activeOrderId'] && !g2['activeOrderId'] &&
@@ -944,7 +942,10 @@ describe('l) Money handling: cash tendered, GCash adjustments, partial payment',
     await appStatusTx(staff, id, 'Confirmed', 'Pending');
     await appStatusTx(staff, id, 'Refilling', 'Confirmed');
     await appStatusTx(staff, id, 'In Transit', 'Refilling');
-    await assert.rejects(appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'), /Confirm overpayment/);
+    await assert.rejects(
+      appDeliverAndPay(staff, id, 'Delivered', 'In Transit', 'GCash'),
+      /Confirm (?:the GCash )?overpayment/,
+    );
     await appConfirmOverpayment(staff, id);
     o = await data(`orders/${id}`);
     assert.strictEqual(o['paymentStatus'], 'Paid');

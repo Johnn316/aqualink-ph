@@ -378,7 +378,8 @@ service cloud.firestore {
     // Customers can create orders for themselves and read their own orders.
     // Only admin/staff can update or delete orders.
     // Scan logs and ordinary status advances use the role-gated update rule.
-    // Gallons Collected and pickupVerification are trusted-callable-only.
+    // Gallons Collected / Delivered and their verification/finalization
+    // evidence are trusted-callable-only.
     match /orders/{orderId} {
       allow read: if isSignedIn() && (
         isAdminOrStaff() ||
@@ -399,7 +400,11 @@ service cloud.firestore {
       //   by the redeemRewardOrder Cloud Function — clients may not set Paid.
       //   H-4: quantity 1–10, amount 0–100000, address/customerName length-capped.
       allow create: if isSignedIn() && sessionOk() &&
-        !request.resource.data.keys().hasAny(['pickupVerification']) &&
+        !request.resource.data.keys()
+          .hasAny(['pickupVerification', 'deliveryFinalization']) &&
+        // Live orders cannot be manufactured at the trusted terminal state.
+        (request.resource.data.get('isHistorical', false) == true ||
+         request.resource.data.get('status', '') != 'Delivered') &&
         // A live Refill Delivery must enter through Pending. Trusted server
         // operations are the only path across the verified pickup boundary.
         (!(request.resource.data.get('isHistorical', false) == false &&
@@ -455,7 +460,10 @@ service cloud.firestore {
          !request.resource.data.keys().hasAny(['amountPaid', 'payments', 'refund', 'refundStatus',
              'changeGiven', 'overpaymentStatus', 'paidAt', 'paidBy', 'paidByName']))
       );
-      allow update: if isSignedIn() && sessionOk() && ((isAdminOrStaff() &&
+      allow update: if isSignedIn() && sessionOk() &&
+        // Trusted final-delivery evidence is immutable from every client.
+        !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['deliveryFinalization', 'isHistorical']) && ((isAdminOrStaff() &&
                         // Pickup evidence is written only by trusted callables.
                         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['pickupVerification']) &&
                         // stampsAwarded/feedback/feedbackSkipped are CF-only or customer-only fields.
@@ -474,7 +482,8 @@ service cloud.firestore {
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(moneyFields()) ||
                           canTakePayment()) &&
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status']) ||
-                          (request.resource.data.status != 'Gallons Collected' &&
+                          (!(request.resource.data.status in
+                              ['Gallons Collected', 'Delivered']) &&
                            canSetStatus(request.resource.data.status))) &&
                         // Staff may only set handledBy to their own uid.
                         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['handledBy']) ||
