@@ -38,6 +38,7 @@ import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/pickup_verification_dialog.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
+import 'package:flutter_application_1/features/delivery/widgets/batch_delivery_review_dialog.dart';
 import 'package:flutter_application_1/features/delivery/widgets/compact_delivery_summary.dart';
 
 class DeliveryScreen extends StatefulWidget {
@@ -68,6 +69,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Set<String> _busyStatus   = {};
   final DeliveryBatchSelection _batchSelection = DeliveryBatchSelection();
   final DeliveryBatchExecutor _batchExecutor = DeliveryBatchExecutor();
+  final DeliveryBatchReviewStore _deliveryReviewStore = DeliveryBatchReviewStore();
   final DeliveryFinalizationSession _deliveryFinalization =
       DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
   final DeliveryPickupRequestIds _pickupFinalizeRequestIds =
@@ -76,6 +78,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   bool _batchRunning = false;
   int _batchProcessed = 0;
   int _batchTotal = 0;
+  StreamSubscription<User?>? _reviewAuthSub;
+  String? _reviewActorUid;
 
   // Toolbar filters (type is always Delivery here) and paging: 5 cards per
   // page on every screen size — the screen is used on tablets.
@@ -172,6 +176,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void initState() {
     super.initState();
     themeNotifier.addListener(_onTheme);
+    _listenReviewAuthentication();
     _listenOrders();
     _listenCustomers();
     _listenSmsConfig();
@@ -193,6 +198,8 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   @override
   void dispose() {
+    _reviewAuthSub?.cancel();
+    _deliveryReviewStore.clear();
     _deliveryFinalization.clear();
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
@@ -208,6 +215,23 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     }
     _openOrderUpdates.clear();
     super.dispose();
+  }
+
+  void _listenReviewAuthentication() {
+    _reviewActorUid = AuthService.currentUser?.uid;
+    _reviewAuthSub = AuthService.authStateChanges.listen((user) {
+      if (user?.uid == _reviewActorUid) return;
+      _reviewActorUid = user?.uid;
+      _deliveryReviewStore.clear();
+      _deliveryFinalization.clear();
+      if (!mounted) return;
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context, rootNavigator: true)
+            .popUntil((route) => route.isFirst);
+      });
+    });
   }
 
   void _listenSmsConfig() {
@@ -265,6 +289,18 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       }
       if (!mounted) return;
       final removed = _batchSelection.reconcileActive(_activeOrders.values);
+      for (final entry in _deliveryReviewStore.reviews.entries) {
+        final current = _activeOrders[entry.key];
+        if (current == null || removed.contains(entry.key)) {
+          _deliveryReviewStore.remove(entry.key);
+        } else {
+          _deliveryReviewStore.save(entry.value.reconcile(
+            order: current,
+            role: CurrentUser.role,
+            staffRole: CurrentUser.staffRole,
+          ));
+        }
+      }
       setState(() => _ordersLoaded = true);
       if (removed.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -634,6 +670,11 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     final newGallons = selected
         .where((order) => order.orderCategory == 'New Gallon')
         .length;
+    final canReviewDelivery = DeliveryBatchPolicy.canReviewDelivery(
+      CurrentUser.role, CurrentUser.staffRole);
+    final readyForDelivery = selected.where((order) =>
+      _deliveryReviewStore.forOrder(order.id ?? '')?.state ==
+          DeliveryReviewState.ready).length;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -720,7 +761,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           TextButton(
             onPressed: _batchRunning || _batchSelection.count == 0
                 ? null
-                : () => setState(_batchSelection.clear),
+                : () => setState(() {
+                    _batchSelection.clear();
+                    _deliveryReviewStore.clear();
+                  }),
             child: const Text('Clear Batch'),
           ),
           ElevatedButton.icon(
@@ -741,15 +785,62 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                 ? 'Processing $_batchProcessed/$_batchTotal'
                 : action.label),
           ),
+          if (canReviewDelivery)
+            OutlinedButton.icon(
+              key: const Key('open-batch-delivery-review'),
+              onPressed: _batchRunning || selected.isEmpty
+                  ? null : _openBatchDeliveryReview,
+              icon: const Icon(Icons.fact_check_outlined, size: 18),
+              label: Text(
+                'Review Delivery ($readyForDelivery/${selected.length})'),
+            ),
           Text(
             'Up to ${DeliveryBatchPolicy.maxOrders} orders · selection is temporary '
             'and clears on refresh · '
-            'payment and final delivery stay individual',
+            'delivery reviews are per customer and do not execute delivery yet',
             style: AppTextStyles.micro.copyWith(color: AppColors.muted),
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _openBatchDeliveryReview() async {
+    final selected = _selectedBatchOrders;
+    if (selected.isEmpty || !DeliveryBatchPolicy.canReviewDelivery(
+        CurrentUser.role, CurrentUser.staffRole)) {
+      return;
+    }
+    for (final order in selected) {
+      final id = order.id;
+      if (id == null || id.isEmpty) continue;
+      final review = _deliveryReviewStore.forOrder(id);
+      if (review != null) {
+        _deliveryReviewStore.save(review.reconcile(
+          order: order,
+          role: CurrentUser.role,
+          staffRole: CurrentUser.staffRole,
+        ));
+      }
+    }
+    await showBatchDeliveryReviewDialog(
+      context: context,
+      orders: selected,
+      reviews: _deliveryReviewStore.reviews,
+      role: CurrentUser.role,
+      staffRole: CurrentUser.staffRole,
+      sessionId: SessionService.currentId,
+      loadOrder: DeliveryFinalizationService.instance.loadOrder,
+      findDuplicateGcashReference: (reference, excludeOrderId) =>
+          FirestoreService.findOrderByGcashRef(
+            reference, excludeOrderId: excludeOrderId),
+      createRequestId: newDeliveryRequestId,
+      onReviewSaved: (review) {
+        _deliveryReviewStore.save(review);
+        if (mounted) setState(() {});
+      },
+    );
+    if (mounted) setState(() {});
   }
 
   Widget _pickupVerificationBatchPanel(List<OrderModel> selected) => Container(
@@ -1205,6 +1296,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       onSelectionChanged: (value) {
         final changed = _batchSelection.toggle(o.id!, value ?? false);
         if (changed) {
+          if (value != true) _deliveryReviewStore.remove(o.id!);
           setState(() {});
         } else {
           ScaffoldMessenger.of(context).showSnackBar(

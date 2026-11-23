@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
@@ -363,6 +364,23 @@ void main() {
     );
 
     test('uses exact In Transit role and category eligibility', () {
+      expect(DeliveryBatchPolicy.canReviewDelivery('admin', ''), isTrue);
+      expect(
+        DeliveryBatchPolicy.canReviewDelivery('staff', StaffRole.all),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.canReviewDelivery('staff', StaffRole.rider),
+        isTrue,
+      );
+      expect(
+        DeliveryBatchPolicy.canReviewDelivery('staff', StaffRole.cashier),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.canReviewDelivery('staff', StaffRole.refiller),
+        isFalse,
+      );
       for (final category in ['Refill', 'New Gallon']) {
         final item = order('ready-$category', 'In Transit', category: category);
         for (final staffRole in [StaffRole.all, StaffRole.rider]) {
@@ -628,6 +646,26 @@ void main() {
         expect(result!.skipped['guarded'], contains('review is required'));
       },
     );
+
+    test('review UI contains no callable or generic Delivered execution', () {
+      final widgetSource = File(
+        'lib/features/delivery/widgets/batch_delivery_review_dialog.dart',
+      ).readAsStringSync();
+      final screenSource = File(
+        'lib/features/delivery/screens/delivery_screen.dart',
+      ).readAsStringSync();
+
+      expect(widgetSource, isNot(contains('submitPrepared(')));
+      expect(widgetSource, isNot(contains('.finalize(')));
+      expect(screenSource, contains('showBatchDeliveryReviewDialog('));
+      expect(screenSource, contains('AuthService.authStateChanges.listen'));
+      expect(screenSource, contains('_deliveryReviewStore.clear()'));
+      expect(DeliveryBatchAction.completeDelivery.isBatchExecutable, isFalse);
+      expect(
+        DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider),
+        isNot(contains(DeliveryBatchAction.completeDelivery)),
+      );
+    });
   });
 
   group('temporary working membership', () {

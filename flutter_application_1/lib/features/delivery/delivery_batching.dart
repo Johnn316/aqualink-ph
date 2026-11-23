@@ -98,6 +98,11 @@ class DeliveryBatchPolicy {
     'In Transit',
   };
 
+  static bool canReviewDelivery(String role, String staffRole) =>
+      role == 'admin' ||
+      (role == 'staff' &&
+          {StaffRole.all, StaffRole.rider}.contains(StaffRole.of(staffRole)));
+
   static List<DeliveryBatchAction> actionsFor(String role, String staffRole) =>
       role != 'admin' && role != 'staff'
       ? const []
