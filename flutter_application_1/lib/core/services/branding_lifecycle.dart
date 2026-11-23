@@ -37,6 +37,7 @@ class BrandingLifecycleController extends ChangeNotifier {
   int _generation = 0;
   int _retryAttempt = 0;
   bool _started = false;
+  bool _hasConfirmedBranding = false;
 
   String _stationName = defaultName;
   String _stationTagline = defaultTagline;
@@ -48,7 +49,7 @@ class BrandingLifecycleController extends ChangeNotifier {
   String get fullName => '$stationName $stationTagline';
   BrandingLoadState get state => _state;
   Object? get loadError => _loadError;
-  bool get hasRemoteBranding => _state == BrandingLoadState.ready;
+  bool get hasRemoteBranding => _hasConfirmedBranding;
 
   void start() {
     if (_started) return;
@@ -75,9 +76,11 @@ class BrandingLifecycleController extends ChangeNotifier {
     }
 
     if (_activeUid == uid && _brandingSubscription != null) return;
+    final accountChanged = _activeUid != uid;
     _activeUid = uid;
     _cancelBranding();
     _retryAttempt = 0;
+    if (accountChanged) _clearIdentity();
     _listenToBranding();
   }
 
@@ -101,15 +104,21 @@ class BrandingLifecycleController extends ChangeNotifier {
         }
         _stationName = name;
         _stationTagline = tagline.isEmpty ? defaultTagline : tagline;
+        _hasConfirmedBranding = true;
         _loadError = null;
         _setState(BrandingLoadState.ready);
       },
       onError: (Object error) {
         if (generation != _generation) return;
         _brandingSubscription = null;
-        _setFallback(BrandingLoadState.error, error: error);
-        if (!_isPermissionDenied(error) &&
-            _retryAttempt < _maxAutomaticRetries) {
+        final permissionDenied = _isPermissionDenied(error);
+        if (permissionDenied || !_hasConfirmedBranding) {
+          _setFallback(BrandingLoadState.error, error: error);
+        } else {
+          _loadError = error;
+          _setState(BrandingLoadState.error);
+        }
+        if (!permissionDenied && _retryAttempt < _maxAutomaticRetries) {
           final delay = retryDelay * (1 << _retryAttempt);
           _retryAttempt++;
           _retryTimer?.cancel();
@@ -128,10 +137,16 @@ class BrandingLifecycleController extends ChangeNotifier {
   }
 
   void _setFallback(BrandingLoadState state, {Object? error}) {
-    _stationName = defaultName;
-    _stationTagline = defaultTagline;
+    _clearIdentity();
     _loadError = error;
     _setState(state);
+  }
+
+  void _clearIdentity() {
+    _stationName = defaultName;
+    _stationTagline = defaultTagline;
+    _hasConfirmedBranding = false;
+    _loadError = null;
   }
 
   void _setState(BrandingLoadState value) {

@@ -173,6 +173,151 @@ void main() {
       }
     });
 
+    test('transient error retains confirmed branding until recovery', () async {
+      final auth = StreamController<String?>();
+      final streams = <StreamController<Map<String, dynamic>>>[];
+      final controller = BrandingLifecycleController(
+        authChanges: auth.stream,
+        retryDelay: Duration.zero,
+        brandingSnapshots: () {
+          final stream = StreamController<Map<String, dynamic>>();
+          streams.add(stream);
+          return stream.stream;
+        },
+      )..start();
+
+      auth.add('user-a');
+      await settle();
+      streams.single.add({
+        'stationName': 'Confirmed Station',
+        'stationTagline': 'Confirmed Tagline',
+      });
+      await settle();
+
+      streams.single.addError(Exception('temporary network failure'));
+      await settle();
+
+      expect(controller.state, BrandingLoadState.error);
+      expect(controller.hasRemoteBranding, isTrue);
+      expect(controller.stationName, 'Confirmed Station');
+      expect(controller.stationTagline, 'Confirmed Tagline');
+
+      await settle();
+      expect(streams, hasLength(2));
+      streams.last.add({
+        'stationName': 'Recovered Station',
+        'stationTagline': 'Recovered Tagline',
+      });
+      await settle();
+
+      expect(controller.state, BrandingLoadState.ready);
+      expect(controller.stationName, 'Recovered Station');
+      expect(controller.stationTagline, 'Recovered Tagline');
+
+      controller.dispose();
+      await auth.close();
+      for (final stream in streams) {
+        if (!stream.isClosed) await stream.close();
+      }
+    });
+
+    test(
+      'initial transient error uses fallback when nothing was confirmed',
+      () async {
+        final auth = StreamController<String?>();
+        final streams = <StreamController<Map<String, dynamic>>>[];
+        final controller = BrandingLifecycleController(
+          authChanges: auth.stream,
+          retryDelay: const Duration(days: 1),
+          brandingSnapshots: () {
+            final stream = StreamController<Map<String, dynamic>>();
+            streams.add(stream);
+            return stream.stream;
+          },
+        )..start();
+
+        auth.add('user-a');
+        await settle();
+        streams.single.addError(Exception('offline'));
+        await settle();
+
+        expect(controller.state, BrandingLoadState.error);
+        expect(controller.hasRemoteBranding, isFalse);
+        expect(controller.stationName, 'Edelycalie');
+        expect(controller.stationTagline, 'Water Refilling Station');
+
+        controller.dispose();
+        await auth.close();
+        for (final stream in streams) {
+          if (!stream.isClosed) await stream.close();
+        }
+      },
+    );
+
+    test('missing branding document clears prior confirmed branding', () async {
+      final auth = StreamController<String?>();
+      final branding = StreamController<Map<String, dynamic>>();
+      final controller = BrandingLifecycleController(
+        authChanges: auth.stream,
+        brandingSnapshots: () => branding.stream,
+      )..start();
+
+      auth.add('user-a');
+      await settle();
+      branding.add({'stationName': 'Confirmed', 'stationTagline': 'Tagline'});
+      await settle();
+      branding.add({});
+      await settle();
+
+      expect(controller.state, BrandingLoadState.fallback);
+      expect(controller.hasRemoteBranding, isFalse);
+      expect(controller.stationName, 'Edelycalie');
+
+      controller.dispose();
+      await auth.close();
+      await branding.close();
+    });
+
+    test(
+      'account switch clears previous identity before replacement loads',
+      () async {
+        final auth = StreamController<String?>();
+        final streams = <StreamController<Map<String, dynamic>>>[];
+        final controller = BrandingLifecycleController(
+          authChanges: auth.stream,
+          brandingSnapshots: () {
+            final stream = StreamController<Map<String, dynamic>>();
+            streams.add(stream);
+            return stream.stream;
+          },
+        )..start();
+
+        auth.add('user-a');
+        await settle();
+        streams.single.add({'stationName': 'Account A', 'stationTagline': 'A'});
+        await settle();
+        auth.add('user-b');
+        await settle();
+
+        expect(streams, hasLength(2));
+        expect(controller.state, BrandingLoadState.loading);
+        expect(controller.hasRemoteBranding, isFalse);
+        expect(controller.stationName, 'Edelycalie');
+        expect(controller.stationTagline, 'Water Refilling Station');
+
+        streams.last.add({'stationName': 'Account B', 'stationTagline': 'B'});
+        await settle();
+        expect(controller.state, BrandingLoadState.ready);
+        expect(controller.stationName, 'Account B');
+
+        controller.dispose();
+        await auth.close();
+        for (final stream in streams) {
+          if (!stream.isClosed) await stream.close();
+        }
+      },
+    );
+
     test('permission error waits for explicit retry', () async {
       final auth = StreamController<String?>();
       final streams = <StreamController<Map<String, dynamic>>>[];
@@ -190,9 +335,7 @@ void main() {
 
       auth.add('user-a');
       await settle();
-      streams.single.addError(
-        TestCodedError('permission-denied'),
-      );
+      streams.single.addError(TestCodedError('permission-denied'));
       await settle();
       await settle();
       expect(streams, hasLength(1));
@@ -208,6 +351,36 @@ void main() {
         if (!stream.isClosed) await stream.close();
       }
     });
+
+    test(
+      'permission error clears branding confirmed for the session',
+      () async {
+        final auth = StreamController<String?>();
+        final branding = StreamController<Map<String, dynamic>>();
+        final controller = BrandingLifecycleController(
+          authChanges: auth.stream,
+          isPermissionDenied: (error) =>
+              error is TestCodedError && error.code == 'permission-denied',
+          brandingSnapshots: () => branding.stream,
+        )..start();
+
+        auth.add('user-a');
+        await settle();
+        branding.add({'stationName': 'Confirmed', 'stationTagline': 'Tagline'});
+        await settle();
+        branding.addError(TestCodedError('permission-denied'));
+        await settle();
+
+        expect(controller.state, BrandingLoadState.error);
+        expect(controller.hasRemoteBranding, isFalse);
+        expect(controller.stationName, 'Edelycalie');
+        expect(controller.stationTagline, 'Water Refilling Station');
+
+        controller.dispose();
+        await auth.close();
+        await branding.close();
+      },
+    );
 
     test('sign-out cancels a pending transient-error retry', () async {
       final auth = StreamController<String?>();
@@ -268,35 +441,38 @@ void main() {
       }
     });
 
-    test('persistent transient errors have bounded automatic retries', () async {
-      final auth = StreamController<String?>();
-      final streams = <StreamController<Map<String, dynamic>>>[];
-      final controller = BrandingLifecycleController(
-        authChanges: auth.stream,
-        retryDelay: Duration.zero,
-        brandingSnapshots: () {
-          final stream = StreamController<Map<String, dynamic>>();
-          streams.add(stream);
-          return stream.stream;
-        },
-      )..start();
+    test(
+      'persistent transient errors have bounded automatic retries',
+      () async {
+        final auth = StreamController<String?>();
+        final streams = <StreamController<Map<String, dynamic>>>[];
+        final controller = BrandingLifecycleController(
+          authChanges: auth.stream,
+          retryDelay: Duration.zero,
+          brandingSnapshots: () {
+            final stream = StreamController<Map<String, dynamic>>();
+            streams.add(stream);
+            return stream.stream;
+          },
+        )..start();
 
-      auth.add('user-a');
-      await settle();
-      for (var attempt = 0; attempt < 4; attempt++) {
-        streams.last.addError(Exception('offline'));
+        auth.add('user-a');
         await settle();
-        await settle();
-      }
+        for (var attempt = 0; attempt < 4; attempt++) {
+          streams.last.addError(Exception('offline'));
+          await settle();
+          await settle();
+        }
 
-      expect(streams, hasLength(4));
-      expect(controller.state, BrandingLoadState.error);
+        expect(streams, hasLength(4));
+        expect(controller.state, BrandingLoadState.error);
 
-      controller.dispose();
-      await auth.close();
-      for (final stream in streams) {
-        if (!stream.isClosed) await stream.close();
-      }
-    });
+        controller.dispose();
+        await auth.close();
+        for (final stream in streams) {
+          if (!stream.isClosed) await stream.close();
+        }
+      },
+    );
   });
 }

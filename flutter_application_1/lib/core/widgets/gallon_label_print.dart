@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 
 import 'package:flutter_application_1/core/services/branding_service.dart';
 import 'package:flutter_application_1/core/services/firestore_service.dart';
+import 'package:flutter_application_1/core/widgets/gallon_label_html.dart';
 import 'package:flutter_application_1/features/customers/models/customer_model.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 
@@ -22,6 +23,10 @@ Future<void> printGallonLabels(List<GallonModel> gallons) async {
   final qrImages = await Future.wait(gallons.map((g) => _qrBase64(g.qrCode)));
 
   final labelHtml = StringBuffer();
+  final brandHtml = buildGallonLabelBrandHtml(
+    stationName: BrandingService.stationName,
+    stationTagline: BrandingService.stationTagline,
+  );
   for (int i = 0; i < gallons.length; i++) {
     final g      = gallons[i];
     final aqCode = CustomerModel.codeFromId(g.customerId);
@@ -31,7 +36,7 @@ Future<void> printGallonLabels(List<GallonModel> gallons) async {
   <div class="code">${_esc(g.gallonCode)}</div>
   <div class="name">${_esc(g.customerName)}</div>
   <div class="cust">${_esc(aqCode)}</div>
-  <div class="brand">${BrandingService.fullName} &middot; AquaLink PH</div>
+  <div class="brand">$brandHtml</div>
 </div>
 ''');
   }
