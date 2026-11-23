@@ -184,6 +184,18 @@ bool isAmbiguousDeliveryFailure(Object error) {
   return false;
 }
 
+enum DeliveryFinalizationFailureKind {
+  deterministicConflict,
+  ambiguousNetworkOutcome,
+}
+
+DeliveryFinalizationFailureKind classifyDeliveryFinalizationFailure(
+  Object error,
+) =>
+    isAmbiguousDeliveryFailure(error)
+    ? DeliveryFinalizationFailureKind.ambiguousNetworkOutcome
+    : DeliveryFinalizationFailureKind.deterministicConflict;
+
 class DeliveryFinalizationSession {
   DeliveryFinalizationSession({
     DeliveryFinalizationGateway? gateway,
@@ -203,18 +215,18 @@ class DeliveryFinalizationSession {
   DeliveryFinalizationAttempt? uncertainAttempt(String orderId) =>
       _uncertain[orderId];
 
-  Future<DeliveryFinalizationResult> submit({
+  DeliveryFinalizationAttempt prepare({
     required OrderModel order,
+    required bool handoffConfirmed,
     required DeliveryPaymentDecision paymentDecision,
     String? paymentMethod,
     String? gcashRefNumber,
     bool duplicateGcashAcknowledged = false,
-  }) async {
-    final orderId = order.id ?? '';
-    if (_busy.contains(orderId)) {
-      throw StateError('Delivery completion is already in progress.');
+  }) {
+    if (!handoffConfirmed) {
+      throw StateError('Confirm the physical customer handoff first.');
     }
-    final candidate = DeliveryFinalizationAttempt.forOrder(
+    return DeliveryFinalizationAttempt.forOrder(
       order: order,
       paymentDecision: paymentDecision,
       requestId: _createRequestId(),
@@ -223,6 +235,33 @@ class DeliveryFinalizationSession {
       gcashRefNumber: gcashRefNumber,
       duplicateGcashAcknowledged: duplicateGcashAcknowledged,
     );
+  }
+
+  Future<DeliveryFinalizationResult> submit({
+    required OrderModel order,
+    required DeliveryPaymentDecision paymentDecision,
+    String? paymentMethod,
+    String? gcashRefNumber,
+    bool duplicateGcashAcknowledged = false,
+  }) async {
+    final candidate = prepare(
+      order: order,
+      handoffConfirmed: true,
+      paymentDecision: paymentDecision,
+      paymentMethod: paymentMethod,
+      gcashRefNumber: gcashRefNumber,
+      duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+    );
+    return submitPrepared(candidate);
+  }
+
+  Future<DeliveryFinalizationResult> submitPrepared(
+    DeliveryFinalizationAttempt candidate,
+  ) async {
+    final orderId = candidate.orderId;
+    if (_busy.contains(orderId)) {
+      throw StateError('Delivery completion is already in progress.');
+    }
     final pending = _uncertain[orderId];
     if (pending != null && !pending.hasSamePayload(candidate)) {
       throw StateError(

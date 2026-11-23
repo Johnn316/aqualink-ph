@@ -1,4 +1,5 @@
 import 'package:flutter_application_1/core/models/staff_role.dart';
+import 'package:flutter_application_1/core/services/delivery_finalization_service.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 
 enum DeliveryBatchAction {
@@ -8,6 +9,7 @@ enum DeliveryBatchAction {
   startRefilling,
   startPreparing,
   dispatch,
+  completeDelivery,
 }
 
 extension DeliveryBatchActionDetails on DeliveryBatchAction {
@@ -18,6 +20,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.startRefilling => 'Gallons Collected',
     DeliveryBatchAction.startPreparing => 'Confirmed',
     DeliveryBatchAction.dispatch => 'Refilling',
+    DeliveryBatchAction.completeDelivery => 'In Transit',
   };
 
   String get targetStatus => switch (this) {
@@ -27,6 +30,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.startRefilling ||
     DeliveryBatchAction.startPreparing => 'Refilling',
     DeliveryBatchAction.dispatch => 'In Transit',
+    DeliveryBatchAction.completeDelivery => 'Delivered',
   };
 
   String get label => switch (this) {
@@ -37,6 +41,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.startRefilling => 'Start refilling',
     DeliveryBatchAction.startPreparing => 'Start preparing',
     DeliveryBatchAction.dispatch => 'Out for delivery',
+    DeliveryBatchAction.completeDelivery => 'Deliver reviewed orders',
   };
 
   String get confirmation => switch (this) {
@@ -52,10 +57,14 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
       'Start preparing only the eligible New Gallon orders? Existing reserved stock will be used; no stock is deducted again.',
     DeliveryBatchAction.dispatch =>
       'Mark the selected prepared orders as Out for Delivery for this trip? Final delivery remains individual.',
+    DeliveryBatchAction.completeDelivery =>
+      'Every customer handoff and payment choice must be reviewed individually before final delivery.',
   };
 
   bool supports(OrderModel order) => switch (this) {
-    DeliveryBatchAction.confirm || DeliveryBatchAction.dispatch =>
+    DeliveryBatchAction.confirm ||
+    DeliveryBatchAction.dispatch ||
+    DeliveryBatchAction.completeDelivery =>
       order.isRefill || order.orderCategory == 'New Gallon',
     DeliveryBatchAction.headOutForPickup ||
     DeliveryBatchAction.collectVerifiedPickup ||
@@ -67,9 +76,13 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.headOutForPickup ||
     DeliveryBatchAction.collectVerifiedPickup ||
     DeliveryBatchAction.startRefilling ||
-    DeliveryBatchAction.dispatch => true,
+    DeliveryBatchAction.dispatch ||
+    DeliveryBatchAction.completeDelivery => true,
     _ => false,
   };
+
+  /// Policy-only until Batch 5C provides per-order review and trusted calls.
+  bool get isBatchExecutable => this != DeliveryBatchAction.completeDelivery;
 }
 
 class DeliveryBatchPolicy {
@@ -90,7 +103,8 @@ class DeliveryBatchPolicy {
       ? const []
       : [
           for (final action in DeliveryBatchAction.values)
-            if (StaffRole.canSetStatus(role, staffRole, action.targetStatus))
+            if (action.isBatchExecutable &&
+                StaffRole.canSetStatus(role, staffRole, action.targetStatus))
               action,
         ];
 
@@ -116,6 +130,9 @@ class DeliveryBatchPolicy {
     if (order.type != 'Delivery') {
       return 'Pickup and walk-in orders are excluded';
     }
+    if (action == DeliveryBatchAction.completeDelivery && order.isHistorical) {
+      return 'Historical orders cannot be delivered again';
+    }
     if (!action.supports(order)) {
       return switch (action) {
         DeliveryBatchAction.headOutForPickup ||
@@ -130,6 +147,10 @@ class DeliveryBatchPolicy {
     }
     if (order.status != action.sourceStatus) {
       return 'Requires ${action.sourceStatus}; currently ${order.status}';
+    }
+    if (action == DeliveryBatchAction.completeDelivery &&
+        order.gallonConflict) {
+      return 'Linked gallons have a conflict; review this order individually';
     }
     if (order.isRefill && action.requiresLinkedRefillGallons) {
       if (order.gallonConflict) {
@@ -282,7 +303,8 @@ class DeliveryBatchSelection {
   }) {
     for (final order in orders) {
       if (_ids.length >= DeliveryBatchPolicy.maxOrders) break;
-      final eligible = eligibilityOverride?.call(order) ??
+      final eligible =
+          eligibilityOverride?.call(order) ??
           DeliveryBatchPolicy.isEligible(
             order,
             action,
@@ -318,6 +340,399 @@ class DeliveryBatchSelection {
 
   void removeAll(Iterable<String> ids) => _ids.removeAll(ids);
   void clear() => _ids.clear();
+}
+
+enum DeliveryReviewState {
+  reviewable,
+  needsReview,
+  ready,
+  blocked,
+  finalized,
+  failed,
+  ambiguous,
+}
+
+enum DeliveryReviewOutcome {
+  completed,
+  duplicateSuccess,
+  deterministicConflict,
+  ambiguousNetworkOutcome,
+  needsReview,
+  skipped,
+}
+
+class DeliveryReviewSnapshot {
+  const DeliveryReviewSnapshot({
+    required this.status,
+    required this.type,
+    required this.category,
+    required this.isHistorical,
+    required this.quantity,
+    required this.gallonIds,
+    required this.gallonConflict,
+    required this.paymentStatus,
+    required this.amountPaidCents,
+    required this.balanceDueCents,
+    required this.paymentMethod,
+    required this.overpaid,
+    required this.overpaymentStatus,
+  });
+
+  factory DeliveryReviewSnapshot.fromOrder(OrderModel order) =>
+      DeliveryReviewSnapshot(
+        status: order.status,
+        type: order.type,
+        category: order.orderCategory,
+        isHistorical: order.isHistorical,
+        quantity: order.quantity,
+        gallonIds: List.unmodifiable(order.gallonIds),
+        gallonConflict: order.gallonConflict,
+        paymentStatus: order.paymentStatus,
+        amountPaidCents: (order.amountPaid * 100).round(),
+        balanceDueCents: (order.balanceDue * 100).round(),
+        paymentMethod: order.paymentMethod,
+        overpaid: order.overpaid,
+        overpaymentStatus: order.overpaymentStatus,
+      );
+
+  final String status;
+  final String type;
+  final String category;
+  final bool isHistorical;
+  final int quantity;
+  final List<String> gallonIds;
+  final bool gallonConflict;
+  final String paymentStatus;
+  final int amountPaidCents;
+  final int balanceDueCents;
+  final String paymentMethod;
+  final bool overpaid;
+  final String? overpaymentStatus;
+
+  bool matches(OrderModel order) {
+    final other = DeliveryReviewSnapshot.fromOrder(order);
+    return status == other.status &&
+        type == other.type &&
+        category == other.category &&
+        isHistorical == other.isHistorical &&
+        quantity == other.quantity &&
+        _sameStrings(gallonIds, other.gallonIds) &&
+        gallonConflict == other.gallonConflict &&
+        paymentStatus == other.paymentStatus &&
+        amountPaidCents == other.amountPaidCents &&
+        balanceDueCents == other.balanceDueCents &&
+        paymentMethod == other.paymentMethod &&
+        overpaid == other.overpaid &&
+        overpaymentStatus == other.overpaymentStatus;
+  }
+
+  static bool _sameStrings(List<String> left, List<String> right) {
+    if (left.length != right.length) return false;
+    for (var i = 0; i < left.length; i++) {
+      if (left[i] != right[i]) return false;
+    }
+    return true;
+  }
+}
+
+/// In-memory review state only. It deliberately has no serialization API so
+/// payment references and immutable attempts cannot be persisted in browser
+/// storage by this model.
+class DeliveryBatchReview {
+  const DeliveryBatchReview._({
+    required this.orderId,
+    required this.reviewedSnapshot,
+    required this.requestId,
+    required this.state,
+    required this.handoffConfirmed,
+    this.paymentDecision,
+    this.gcashRefNumber,
+    this.duplicateGcashAcknowledged = false,
+    this.attempt,
+    this.result,
+    this.error,
+    this.outcome,
+    this.message,
+  });
+
+  factory DeliveryBatchReview.forOrder(
+    OrderModel order, {
+    required String requestId,
+    required String role,
+    required String staffRole,
+  }) {
+    final reason = DeliveryBatchPolicy.ineligibilityReason(
+      order,
+      DeliveryBatchAction.completeDelivery,
+      role: role,
+      staffRole: staffRole,
+    );
+    return DeliveryBatchReview._(
+      orderId: order.id ?? '',
+      reviewedSnapshot: DeliveryReviewSnapshot.fromOrder(order),
+      requestId: requestId,
+      state: reason == null
+          ? DeliveryReviewState.reviewable
+          : DeliveryReviewState.blocked,
+      handoffConfirmed: false,
+      outcome: reason == null ? null : DeliveryReviewOutcome.skipped,
+      message: reason,
+    );
+  }
+
+  final String orderId;
+  final DeliveryReviewSnapshot reviewedSnapshot;
+  final String requestId;
+  final DeliveryReviewState state;
+  final bool handoffConfirmed;
+  final DeliveryPaymentDecision? paymentDecision;
+  final String? gcashRefNumber;
+  final bool duplicateGcashAcknowledged;
+  final DeliveryFinalizationAttempt? attempt;
+  final DeliveryFinalizationResult? result;
+  final Object? error;
+  final DeliveryReviewOutcome? outcome;
+  final String? message;
+
+  DeliveryBatchReview prepare({
+    required OrderModel order,
+    required String role,
+    required String staffRole,
+    required String? sessionId,
+    required bool handoffConfirmed,
+    required DeliveryPaymentDecision? paymentDecision,
+    String? paymentMethod,
+    String? gcashRefNumber,
+    bool duplicateGcashAcknowledged = false,
+  }) {
+    if (attempt != null) {
+      return _with(
+        message: state == DeliveryReviewState.ambiguous
+            ? 'Reconcile the uncertain request before changing its review.'
+            : 'The prepared review is immutable; start a new review to change it.',
+      );
+    }
+    final eligibility = DeliveryBatchPolicy.ineligibilityReason(
+      order,
+      DeliveryBatchAction.completeDelivery,
+      role: role,
+      staffRole: staffRole,
+    );
+    if (eligibility != null) {
+      return _replacement(
+        order: order,
+        state: DeliveryReviewState.blocked,
+        outcome: DeliveryReviewOutcome.skipped,
+        message: eligibility,
+      );
+    }
+    final validation = _paymentValidation(
+      order,
+      handoffConfirmed: handoffConfirmed,
+      decision: paymentDecision,
+      paymentMethod: paymentMethod,
+      gcashRefNumber: gcashRefNumber,
+    );
+    if (validation != null) {
+      return _replacement(
+        order: order,
+        state: DeliveryReviewState.needsReview,
+        outcome: DeliveryReviewOutcome.needsReview,
+        message: validation,
+        handoffConfirmed: handoffConfirmed,
+        paymentDecision: paymentDecision,
+        gcashRefNumber: gcashRefNumber,
+        duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+      );
+    }
+    final normalizedMethod = paymentMethod == 'COD' ? 'Cash' : paymentMethod;
+    final prepared = DeliveryFinalizationAttempt.forOrder(
+      order: order,
+      paymentDecision: paymentDecision!,
+      requestId: requestId,
+      sessionId: sessionId,
+      paymentMethod: normalizedMethod,
+      gcashRefNumber: gcashRefNumber,
+      duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+    );
+    return DeliveryBatchReview._(
+      orderId: orderId,
+      reviewedSnapshot: DeliveryReviewSnapshot.fromOrder(order),
+      requestId: requestId,
+      state: DeliveryReviewState.ready,
+      handoffConfirmed: true,
+      paymentDecision: paymentDecision,
+      gcashRefNumber: gcashRefNumber,
+      duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+      attempt: prepared,
+    );
+  }
+
+  DeliveryBatchReview reconcile({
+    required OrderModel order,
+    required String role,
+    required String staffRole,
+  }) {
+    if (state == DeliveryReviewState.ambiguous && attempt != null) return this;
+    if (state == DeliveryReviewState.finalized) return this;
+    if (order.status == 'Delivered') {
+      return _replacement(
+        order: order,
+        state: DeliveryReviewState.finalized,
+        outcome: DeliveryReviewOutcome.skipped,
+        message: 'Order was already finalized outside this review.',
+      );
+    }
+    final reason = DeliveryBatchPolicy.ineligibilityReason(
+      order,
+      DeliveryBatchAction.completeDelivery,
+      role: role,
+      staffRole: staffRole,
+    );
+    if (reason != null) {
+      return _replacement(
+        order: order,
+        state: DeliveryReviewState.blocked,
+        outcome: DeliveryReviewOutcome.skipped,
+        message: reason,
+      );
+    }
+    if (!reviewedSnapshot.matches(order)) {
+      return _replacement(
+        order: order,
+        state: DeliveryReviewState.needsReview,
+        outcome: DeliveryReviewOutcome.needsReview,
+        message: 'Order, payment, or gallon details changed; review again.',
+      );
+    }
+    return this;
+  }
+
+  DeliveryBatchReview recordResult(DeliveryFinalizationResult saved) => _with(
+    state: DeliveryReviewState.finalized,
+    result: saved,
+    outcome: saved.duplicate
+        ? DeliveryReviewOutcome.duplicateSuccess
+        : DeliveryReviewOutcome.completed,
+    clearError: true,
+    clearMessage: true,
+  );
+
+  DeliveryBatchReview recordError(Object failure) {
+    final kind = classifyDeliveryFinalizationFailure(failure);
+    return _with(
+      state: kind == DeliveryFinalizationFailureKind.ambiguousNetworkOutcome
+          ? DeliveryReviewState.ambiguous
+          : DeliveryReviewState.failed,
+      error: failure,
+      outcome: kind == DeliveryFinalizationFailureKind.ambiguousNetworkOutcome
+          ? DeliveryReviewOutcome.ambiguousNetworkOutcome
+          : DeliveryReviewOutcome.deterministicConflict,
+      message: kind == DeliveryFinalizationFailureKind.ambiguousNetworkOutcome
+          ? 'Outcome unknown; retry only with the same prepared request.'
+          : 'The server rejected the prepared delivery review.',
+    );
+  }
+
+  static String? _paymentValidation(
+    OrderModel order, {
+    required bool handoffConfirmed,
+    required DeliveryPaymentDecision? decision,
+    required String? paymentMethod,
+    required String? gcashRefNumber,
+  }) {
+    if (!handoffConfirmed) return 'Confirm this customer handoff.';
+    if (order.overpaid && order.overpaymentStatus != 'Change given') {
+      return 'Resolve the overpayment and confirm change given first.';
+    }
+    if (decision == null) return 'Choose a payment decision.';
+    if (order.paymentStatus == 'Paid') {
+      return decision == DeliveryPaymentDecision.alreadyPaid
+          ? null
+          : 'This order is already paid.';
+    }
+    if (order.paymentStatus != 'Unpaid') {
+      return 'The payment status is invalid.';
+    }
+    if (decision == DeliveryPaymentDecision.alreadyPaid) {
+      return 'Review the unpaid balance before delivery.';
+    }
+    if (decision == DeliveryPaymentDecision.keepPending) return null;
+    if (order.balanceDue <= 0) {
+      return 'There is no remaining balance to collect.';
+    }
+    final normalizedStored = order.paymentMethod == 'COD'
+        ? 'Cash'
+        : order.paymentMethod;
+    final normalizedGiven = paymentMethod == 'COD' ? 'Cash' : paymentMethod;
+    if (normalizedGiven != normalizedStored ||
+        (normalizedGiven != 'Cash' && normalizedGiven != 'GCash')) {
+      return 'Use the order payment method: $normalizedStored.';
+    }
+    if (normalizedGiven == 'GCash' &&
+        !RegExp(r'^\d{10,13}$').hasMatch(gcashRefNumber ?? '')) {
+      return 'GCash reference number must be 10-13 digits.';
+    }
+    return null;
+  }
+
+  DeliveryBatchReview _replacement({
+    required OrderModel order,
+    required DeliveryReviewState state,
+    required DeliveryReviewOutcome outcome,
+    required String message,
+    bool handoffConfirmed = false,
+    DeliveryPaymentDecision? paymentDecision,
+    String? gcashRefNumber,
+    bool duplicateGcashAcknowledged = false,
+  }) => DeliveryBatchReview._(
+    orderId: orderId,
+    reviewedSnapshot: DeliveryReviewSnapshot.fromOrder(order),
+    requestId: requestId,
+    state: state,
+    handoffConfirmed: handoffConfirmed,
+    paymentDecision: paymentDecision,
+    gcashRefNumber: gcashRefNumber,
+    duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+    outcome: outcome,
+    message: message,
+  );
+
+  DeliveryBatchReview _with({
+    DeliveryReviewState? state,
+    DeliveryFinalizationResult? result,
+    Object? error,
+    DeliveryReviewOutcome? outcome,
+    String? message,
+    bool clearError = false,
+    bool clearMessage = false,
+  }) => DeliveryBatchReview._(
+    orderId: orderId,
+    reviewedSnapshot: reviewedSnapshot,
+    requestId: requestId,
+    state: state ?? this.state,
+    handoffConfirmed: handoffConfirmed,
+    paymentDecision: paymentDecision,
+    gcashRefNumber: gcashRefNumber,
+    duplicateGcashAcknowledged: duplicateGcashAcknowledged,
+    attempt: attempt,
+    result: result ?? this.result,
+    error: clearError ? null : error ?? this.error,
+    outcome: outcome ?? this.outcome,
+    message: clearMessage ? null : message ?? this.message,
+  );
+}
+
+class DeliveryBatchReviewStore {
+  final Map<String, DeliveryBatchReview> _reviews = {};
+
+  Map<String, DeliveryBatchReview> get reviews => Map.unmodifiable(_reviews);
+  DeliveryBatchReview? forOrder(String orderId) => _reviews[orderId];
+  void save(DeliveryBatchReview review) => _reviews[review.orderId] = review;
+  void remove(String orderId) => _reviews.remove(orderId);
+
+  /// Sign-out/account switching must discard actor-scoped prepared attempts.
+  void clear() => _reviews.clear();
 }
 
 class DeliveryBatchResult {
@@ -361,6 +776,21 @@ class DeliveryBatchExecutor {
     void Function(int processed, int total)? onProgress,
   }) async {
     if (_running) return null;
+    if (!action.isBatchExecutable) {
+      final skipped = <String, String>{};
+      for (final order in orders) {
+        final id = order.id;
+        if (id != null && id.isNotEmpty) {
+          skipped[id] =
+              'Per-order delivery review is required before execution';
+        }
+      }
+      return DeliveryBatchResult(
+        successes: const [],
+        failures: const {},
+        skipped: skipped,
+      );
+    }
     _running = true;
     final input = orders.toList(growable: false);
     final successes = <String>[];

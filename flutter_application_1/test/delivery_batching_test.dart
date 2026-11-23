@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
+import 'package:flutter_application_1/core/services/delivery_finalization_service.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
 import 'package:flutter_application_1/features/orders/models/order_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,12 @@ OrderModel order(
   List<String>? gallonIds,
   bool gallonConflict = false,
   bool isHistorical = false,
+  String paymentStatus = 'Unpaid',
+  String paymentMethod = 'Cash',
+  double amount = 35,
+  double amountPaid = 0,
+  bool overpaid = false,
+  String? overpaymentStatus,
 }) => OrderModel(
   id: id,
   customerId: 'customer-$id',
@@ -21,11 +29,11 @@ OrderModel order(
   customerContact: '+639123456789',
   address: 'Address $id',
   quantity: quantity,
-  amount: 35,
+  amount: amount,
   orderCategory: category,
   type: type,
-  paymentMethod: 'Cash',
-  paymentStatus: 'Unpaid',
+  paymentMethod: paymentMethod,
+  paymentStatus: paymentStatus,
   status: status,
   gallonIds:
       gallonIds ??
@@ -34,6 +42,9 @@ OrderModel order(
           : const []),
   gallonConflict: gallonConflict,
   isHistorical: isHistorical,
+  amountPaid: amountPaid,
+  overpaid: overpaid,
+  overpaymentStatus: overpaymentStatus,
 );
 
 DeliveryPickupEvidence pickupState(
@@ -67,12 +78,12 @@ void main() {
       ]);
       expect(
         DeliveryBatchPolicy.actionsFor('staff', StaffRole.all),
-        DeliveryBatchAction.values,
+        DeliveryBatchAction.values.where((action) => action.isBatchExecutable),
       );
     });
 
     test(
-      'adds verified collection but no delivery, cancellation or payment action',
+      'keeps the seventh action policy-only until reviewed execution exists',
       () {
         expect(
           DeliveryBatchAction.values
@@ -84,12 +95,14 @@ void main() {
             'Gallons Collected',
             'Refilling',
             'In Transit',
+            'Delivered',
           },
         );
         expect(
-          DeliveryBatchAction.values.map((action) => action.targetStatus),
-          isNot(contains('Delivered')),
+          DeliveryBatchPolicy.actionsFor('admin', StaffRole.all),
+          isNot(contains(DeliveryBatchAction.completeDelivery)),
         );
+        expect(DeliveryBatchAction.completeDelivery.isBatchExecutable, isFalse);
       },
     );
 
@@ -314,6 +327,307 @@ void main() {
         isTrue,
       );
     });
+  });
+
+  group('conditional Batch Delivered policy and review state', () {
+    DeliveryBatchReview review(
+      OrderModel item, {
+      String role = 'staff',
+      String staffRole = StaffRole.rider,
+    }) => DeliveryBatchReview.forOrder(
+      item,
+      requestId: 'delivery-review-${item.id}',
+      role: role,
+      staffRole: staffRole,
+    );
+
+    DeliveryBatchReview prepare(
+      OrderModel item,
+      DeliveryPaymentDecision decision, {
+      bool handoff = true,
+      String role = 'staff',
+      String staffRole = StaffRole.rider,
+      String? method,
+      String? gcashRef,
+      bool duplicateAcknowledged = false,
+    }) => review(item, role: role, staffRole: staffRole).prepare(
+      order: item,
+      role: role,
+      staffRole: staffRole,
+      sessionId: 'session-1',
+      handoffConfirmed: handoff,
+      paymentDecision: decision,
+      paymentMethod: method,
+      gcashRefNumber: gcashRef,
+      duplicateGcashAcknowledged: duplicateAcknowledged,
+    );
+
+    test('uses exact In Transit role and category eligibility', () {
+      for (final category in ['Refill', 'New Gallon']) {
+        final item = order('ready-$category', 'In Transit', category: category);
+        for (final staffRole in [StaffRole.all, StaffRole.rider]) {
+          expect(
+            DeliveryBatchPolicy.isEligible(
+              item,
+              DeliveryBatchAction.completeDelivery,
+              role: 'staff',
+              staffRole: staffRole,
+            ),
+            isTrue,
+            reason: '$staffRole $category',
+          );
+        }
+        expect(
+          DeliveryBatchPolicy.isEligible(
+            item,
+            DeliveryBatchAction.completeDelivery,
+            role: 'admin',
+            staffRole: StaffRole.cashier,
+          ),
+          isTrue,
+        );
+        for (final staffRole in [StaffRole.cashier, StaffRole.refiller]) {
+          expect(
+            DeliveryBatchPolicy.isEligible(
+              item,
+              DeliveryBatchAction.completeDelivery,
+              role: 'staff',
+              staffRole: staffRole,
+            ),
+            isFalse,
+            reason: staffRole,
+          );
+        }
+      }
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('wrong-status', 'Refilling'),
+          DeliveryBatchAction.completeDelivery,
+          role: 'admin',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('reward', 'In Transit', category: 'Reward'),
+          DeliveryBatchAction.completeDelivery,
+          role: 'admin',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+      expect(
+        DeliveryBatchPolicy.isEligible(
+          order('historical', 'In Transit', isHistorical: true),
+          DeliveryBatchAction.completeDelivery,
+          role: 'admin',
+          staffRole: StaffRole.all,
+        ),
+        isFalse,
+      );
+    });
+
+    test(
+      'requires individual handoff before preparing an immutable attempt',
+      () {
+        final item = order(
+          'handoff',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final missing = prepare(
+          item,
+          DeliveryPaymentDecision.alreadyPaid,
+          handoff: false,
+        );
+        expect(missing.state, DeliveryReviewState.needsReview);
+        expect(missing.attempt, isNull);
+
+        final ready = prepare(item, DeliveryPaymentDecision.alreadyPaid);
+        expect(ready.state, DeliveryReviewState.ready);
+        expect(ready.handoffConfirmed, isTrue);
+        expect(ready.attempt!.toMap()['handoffConfirmed'], isTrue);
+        expect(ready.attempt!.requestId, 'delivery-review-handoff');
+
+        final changed = ready.prepare(
+          order: item,
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          sessionId: 'session-1',
+          handoffConfirmed: true,
+          paymentDecision: DeliveryPaymentDecision.keepPending,
+        );
+        expect(changed.attempt, same(ready.attempt));
+        expect(changed.paymentDecision, DeliveryPaymentDecision.alreadyPaid);
+        expect(changed.message, contains('immutable'));
+      },
+    );
+
+    test('supports Paid, Cash, GCash, partial and keep-pending reviews', () {
+      final paid = order(
+        'paid',
+        'In Transit',
+        paymentStatus: 'Paid',
+        amountPaid: 35,
+      );
+      expect(
+        prepare(paid, DeliveryPaymentDecision.alreadyPaid).state,
+        DeliveryReviewState.ready,
+      );
+
+      final cash = order('cash', 'In Transit', amount: 100, amountPaid: 40);
+      final cashReady = prepare(
+        cash,
+        DeliveryPaymentDecision.collectRemaining,
+        method: 'Cash',
+      );
+      expect(cashReady.state, DeliveryReviewState.ready);
+      expect(cashReady.attempt!.expectedAmountPaid, 40);
+      expect(cashReady.attempt!.expectedBalanceDue, 60);
+
+      final gcash = order('gcash', 'In Transit', paymentMethod: 'GCash');
+      expect(
+        prepare(
+          gcash,
+          DeliveryPaymentDecision.collectRemaining,
+          method: 'GCash',
+          gcashRef: '1234567890',
+          duplicateAcknowledged: true,
+        ).state,
+        DeliveryReviewState.ready,
+      );
+      expect(
+        prepare(
+          gcash,
+          DeliveryPaymentDecision.collectRemaining,
+          method: 'GCash',
+          gcashRef: 'bad',
+        ).state,
+        DeliveryReviewState.needsReview,
+      );
+      expect(
+        prepare(cash, DeliveryPaymentDecision.keepPending).state,
+        DeliveryReviewState.ready,
+      );
+    });
+
+    test('blocks unresolved overpayment and invalidates stale snapshots', () {
+      final overpaid = order(
+        'overpaid',
+        'In Transit',
+        overpaid: true,
+        overpaymentStatus: 'Confirmed',
+      );
+      expect(
+        prepare(overpaid, DeliveryPaymentDecision.keepPending).state,
+        DeliveryReviewState.needsReview,
+      );
+
+      final original = order('stale-review', 'In Transit', amount: 100);
+      final ready = prepare(original, DeliveryPaymentDecision.keepPending);
+      final changed = order(
+        'stale-review',
+        'In Transit',
+        amount: 100,
+        amountPaid: 20,
+      );
+      final reconciled = ready.reconcile(
+        order: changed,
+        role: 'staff',
+        staffRole: StaffRole.rider,
+      );
+      expect(reconciled.state, DeliveryReviewState.needsReview);
+      expect(reconciled.attempt, isNull);
+      expect(reconciled.outcome, DeliveryReviewOutcome.needsReview);
+    });
+
+    test('ambiguous state preserves immutable request and payload', () {
+      final item = order('ambiguous', 'In Transit', paymentMethod: 'GCash');
+      final ready = prepare(
+        item,
+        DeliveryPaymentDecision.collectRemaining,
+        method: 'GCash',
+        gcashRef: '1234567890',
+      );
+      final uncertain = ready.recordError(
+        FirebaseFunctionsException(code: 'unavailable', message: 'timeout'),
+      );
+      final changedReview = uncertain.prepare(
+        order: item,
+        role: 'staff',
+        staffRole: StaffRole.rider,
+        sessionId: 'session-1',
+        handoffConfirmed: true,
+        paymentDecision: DeliveryPaymentDecision.collectRemaining,
+        paymentMethod: 'GCash',
+        gcashRefNumber: '9999999999',
+      );
+      expect(changedReview.state, DeliveryReviewState.ambiguous);
+      expect(changedReview.attempt, same(uncertain.attempt));
+      expect(changedReview.attempt!.gcashRefNumber, '1234567890');
+      expect(
+        changedReview.outcome,
+        DeliveryReviewOutcome.ambiguousNetworkOutcome,
+      );
+    });
+
+    test(
+      'classifies completed, duplicate, deterministic and cleanup states',
+      () {
+        final item = order(
+          'result',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final ready = prepare(item, DeliveryPaymentDecision.alreadyPaid);
+        DeliveryFinalizationResult result(bool duplicate) =>
+            DeliveryFinalizationResult(
+              duplicate: duplicate,
+              orderId: item.id!,
+              status: 'Delivered',
+              paymentStatus: 'Paid',
+              amountCollected: 0,
+              balanceDue: 0,
+              finalizedGallonIds: const [],
+            );
+        expect(
+          ready.recordResult(result(false)).outcome,
+          DeliveryReviewOutcome.completed,
+        );
+        expect(
+          ready.recordResult(result(true)).outcome,
+          DeliveryReviewOutcome.duplicateSuccess,
+        );
+        expect(
+          ready.recordError(StateError('stale')).outcome,
+          DeliveryReviewOutcome.deterministicConflict,
+        );
+
+        final store = DeliveryBatchReviewStore()..save(ready);
+        expect(store.reviews, isNotEmpty);
+        store.clear();
+        expect(store.reviews, isEmpty);
+      },
+    );
+
+    test(
+      'policy-only action cannot execute a direct Delivered transition',
+      () async {
+        var called = false;
+        final result = await DeliveryBatchExecutor().run(
+          action: DeliveryBatchAction.completeDelivery,
+          orders: [order('guarded', 'In Transit')],
+          role: 'admin',
+          staffRole: StaffRole.all,
+          transition: (_, _) async => called = true,
+        );
+        expect(called, isFalse);
+        expect(result!.skipped['guarded'], contains('review is required'));
+      },
+    );
   });
 
   group('temporary working membership', () {

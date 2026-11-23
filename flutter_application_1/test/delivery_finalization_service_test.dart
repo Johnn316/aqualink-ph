@@ -137,6 +137,70 @@ void main() {
     expect(gateway.attempts[1].toMap(), gateway.attempts[0].toMap());
   });
 
+  test('prepares an attested immutable attempt before submission', () async {
+    final gateway = FakeDeliveryGateway();
+    final session = DeliveryFinalizationSession(
+      gateway: gateway,
+      createRequestId: () => 'delivery_prepared_001',
+      sessionId: () => 'session-1',
+    );
+    expect(
+      () => session.prepare(
+        order: deliveryOrder(),
+        handoffConfirmed: false,
+        paymentDecision: DeliveryPaymentDecision.keepPending,
+      ),
+      throwsA(isA<StateError>()),
+    );
+
+    final attempt = session.prepare(
+      order: deliveryOrder(),
+      handoffConfirmed: true,
+      paymentDecision: DeliveryPaymentDecision.keepPending,
+    );
+    expect(attempt.requestId, 'delivery_prepared_001');
+    expect(attempt.toMap()['handoffConfirmed'], isTrue);
+
+    await session.submitPrepared(attempt);
+    expect(gateway.attempts.single, same(attempt));
+  });
+
+  test('prepared ambiguous retry keeps the identical attempt', () async {
+    final gateway = FakeDeliveryGateway()
+      ..errors.add(
+        FirebaseFunctionsException(code: 'deadline-exceeded', message: 'late'),
+      )
+      ..duplicate = true;
+    final session = DeliveryFinalizationSession(
+      gateway: gateway,
+      createRequestId: () => 'delivery_prepared_ambiguous',
+      sessionId: () => 'session-1',
+    );
+    final attempt = session.prepare(
+      order: deliveryOrder(),
+      handoffConfirmed: true,
+      paymentDecision: DeliveryPaymentDecision.keepPending,
+    );
+
+    await expectLater(
+      session.submitPrepared(attempt),
+      throwsA(isA<FirebaseFunctionsException>()),
+    );
+    final result = await session.submitPrepared(attempt);
+    expect(result.duplicate, isTrue);
+    expect(gateway.attempts[1], same(gateway.attempts[0]));
+    expect(
+      classifyDeliveryFinalizationFailure(
+        FirebaseFunctionsException(code: 'unavailable', message: 'offline'),
+      ),
+      DeliveryFinalizationFailureKind.ambiguousNetworkOutcome,
+    );
+    expect(
+      classifyDeliveryFinalizationFailure(StateError('stale')),
+      DeliveryFinalizationFailureKind.deterministicConflict,
+    );
+  });
+
   test('an ambiguous attempt rejects changed payment details', () async {
     final gateway = FakeDeliveryGateway()
       ..errors.add(
