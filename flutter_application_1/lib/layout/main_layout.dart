@@ -22,6 +22,7 @@ import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_application_1/core/services/current_user.dart';
 import 'package:flutter_application_1/features/admin/screens/admin_settings_hub_screen.dart';
 import 'package:flutter_application_1/core/services/branding_service.dart';
+import 'package:flutter_application_1/core/services/staff_browser_title_sync.dart';
 import 'package:flutter_application_1/features/logbook/screens/logbook_screen.dart';
 import 'package:flutter_application_1/features/messaging/screens/staff_conversations_screen.dart';
 import 'package:flutter_application_1/features/sms/screens/sms_screen.dart';
@@ -62,6 +63,7 @@ class _MainLayoutState extends State<MainLayout> {
   StreamSubscription<OrderModel>? _newOrderSub;
   StreamSubscription<InboxEvent>? _newInboxSub;
   Timer? _markSeenTimer;
+  late final StaffBrowserTitleSync _browserTitleSync;
 
   // ── Toast stack (max 3, newest on top) ────────────────────────────────────
   final _toasts = <_ToastEntry>[];
@@ -165,6 +167,18 @@ class _MainLayoutState extends State<MainLayout> {
     NewOrderService.instance.unseenCount.addListener(_onCountChanged);
     NewCustomerService.instance.unseenCount.addListener(_onCountChanged);
     NewInboxService.instance.unseenCount.addListener(_onCountChanged);
+    _browserTitleSync = StaffBrowserTitleSync(
+      brandingNotifier: BrandingService.notifier,
+      stationName: () => BrandingService.stationName,
+      notificationCount: () =>
+          NewOrderService.instance.unseenCount.value +
+          NewInboxService.instance.unseenCount.value,
+      setTitle: (title) {
+        try {
+          web.document.title = title;
+        } catch (_) {}
+      },
+    )..start();
     _newOrderSub = NewOrderService.instance.onNewOrder.listen(_onNewOrder);
     _newInboxSub = NewInboxService.instance.onNewMessage.listen(_onNewMessage);
     final isAdmin = widget.role == 'admin';
@@ -370,6 +384,7 @@ class _MainLayoutState extends State<MainLayout> {
     NewOrderService.instance.unseenCount.removeListener(_onCountChanged);
     NewCustomerService.instance.unseenCount.removeListener(_onCountChanged);
     NewInboxService.instance.unseenCount.removeListener(_onCountChanged);
+    _browserTitleSync.dispose();
     _newOrderSub?.cancel();
     _newInboxSub?.cancel();
     NewOrderService.instance.dispose();
@@ -389,14 +404,7 @@ class _MainLayoutState extends State<MainLayout> {
   void _onCountChanged() {
     if (!mounted) return;
     setState(() {});
-    final orders = NewOrderService.instance.unseenCount.value;
-    final inbox = NewInboxService.instance.unseenCount.value;
-    final total = orders + inbox;
-    try {
-      web.document.title = total > 0
-          ? '($total) ${BrandingService.stationName} · AquaLink PH'
-          : '${BrandingService.stationName} · AquaLink PH';
-    } catch (_) {}
+    _browserTitleSync.update();
   }
 
   void _onNewOrder(OrderModel o) {

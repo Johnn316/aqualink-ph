@@ -99,7 +99,7 @@ class _AdminBrandingScreenState extends State<AdminBrandingScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('Branding', style: AppTextStyles.heading1),
           const SizedBox(height: 4),
-          Text('Replaces "Edelycalie" throughout the app.',
+          Text(adminBrandingScopeDescription,
               style: AppTextStyles.bodySmall),
           const SizedBox(height: 16),
           _loadStatus(),
