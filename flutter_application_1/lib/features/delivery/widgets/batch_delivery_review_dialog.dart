@@ -12,6 +12,10 @@ import 'package:flutter_application_1/features/orders/models/order_model.dart';
 typedef LoadDeliveryReviewOrder = Future<OrderModel?> Function(String orderId);
 typedef FindDuplicateGcashReference =
     Future<String?> Function(String reference, String excludeOrderId);
+typedef SubmitDeliveryReviewAttempt =
+    Future<DeliveryFinalizationResult> Function(
+      DeliveryFinalizationAttempt attempt,
+    );
 
 Future<void> showBatchDeliveryReviewDialog({
   required BuildContext context,
@@ -19,8 +23,9 @@ Future<void> showBatchDeliveryReviewDialog({
   required Map<String, DeliveryBatchReview> reviews,
   required String role,
   required String staffRole,
-  required String? sessionId,
+  required String? Function() currentSessionId,
   required LoadDeliveryReviewOrder loadOrder,
+  required SubmitDeliveryReviewAttempt submitPrepared,
   required FindDuplicateGcashReference findDuplicateGcashReference,
   required String Function() createRequestId,
   required ValueChanged<DeliveryBatchReview> onReviewSaved,
@@ -29,7 +34,7 @@ Future<void> showBatchDeliveryReviewDialog({
   final isPhone = size.width < 600;
   await showDialog<void>(
     context: context,
-    barrierDismissible: true,
+    barrierDismissible: false,
     builder: (dialogContext) => SafeArea(
       child: Dialog(
         key: const Key('batch-delivery-review-route'),
@@ -49,8 +54,9 @@ Future<void> showBatchDeliveryReviewDialog({
             reviews: reviews,
             role: role,
             staffRole: staffRole,
-            sessionId: sessionId,
+            currentSessionId: currentSessionId,
             loadOrder: loadOrder,
+            submitPrepared: submitPrepared,
             findDuplicateGcashReference: findDuplicateGcashReference,
             createRequestId: createRequestId,
             onReviewSaved: onReviewSaved,
@@ -69,8 +75,9 @@ class BatchDeliveryReviewDialog extends StatefulWidget {
     required this.reviews,
     required this.role,
     required this.staffRole,
-    required this.sessionId,
+    required this.currentSessionId,
     required this.loadOrder,
+    required this.submitPrepared,
     required this.findDuplicateGcashReference,
     required this.createRequestId,
     required this.onReviewSaved,
@@ -81,8 +88,9 @@ class BatchDeliveryReviewDialog extends StatefulWidget {
   final Map<String, DeliveryBatchReview> reviews;
   final String role;
   final String staffRole;
-  final String? sessionId;
+  final String? Function() currentSessionId;
   final LoadDeliveryReviewOrder loadOrder;
+  final SubmitDeliveryReviewAttempt submitPrepared;
   final FindDuplicateGcashReference findDuplicateGcashReference;
   final String Function() createRequestId;
   final ValueChanged<DeliveryBatchReview> onReviewSaved;
@@ -95,6 +103,12 @@ class BatchDeliveryReviewDialog extends StatefulWidget {
 
 class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
   late final Map<String, DeliveryBatchReview> _reviews;
+  final DeliveryBatchFinalizationExecutor _executor =
+      DeliveryBatchFinalizationExecutor();
+  DeliveryBatchDeliveryResult? _lastResult;
+  bool _processing = false;
+  int _processed = 0;
+  int _total = 0;
 
   @override
   void initState() {
@@ -125,8 +139,22 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
   int get _blockedCount => _reviews.values
       .where((review) => review.state == DeliveryReviewState.blocked)
       .length;
-  int get _needsReviewCount =>
-      widget.orders.length - _readyCount - _blockedCount;
+  int get _needsReviewCount => _reviews.values
+      .where(
+        (review) =>
+            review.state == DeliveryReviewState.needsReview ||
+            review.state == DeliveryReviewState.reviewable,
+      )
+      .length;
+  int get _deliveredCount => _reviews.values
+      .where((review) => review.state == DeliveryReviewState.finalized)
+      .length;
+  int get _failedCount => _reviews.values
+      .where((review) => review.state == DeliveryReviewState.failed)
+      .length;
+  int get _ambiguousCount => _reviews.values
+      .where((review) => review.state == DeliveryReviewState.ambiguous)
+      .length;
 
   @override
   Widget build(BuildContext context) {
@@ -160,9 +188,27 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   _counts(),
+                  if (_processing) ...[
+                    const SizedBox(height: 10),
+                    LinearProgressIndicator(
+                      key: const Key('batch-delivery-progress'),
+                      value: _total == 0 ? null : _processed / _total,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Processing $_processed/$_total sequentially',
+                      style: AppTextStyles.micro.copyWith(
+                        color: AppColors.muted,
+                      ),
+                    ),
+                  ],
+                  if (_lastResult != null) ...[
+                    const SizedBox(height: 12),
+                    _resultSummary(_lastResult!),
+                  ],
                   const SizedBox(height: 12),
                   Text(
-                    'Review every customer separately. Saving a review does not deliver an order.',
+                    'Review every customer separately. Only Ready orders are delivered, one trusted request at a time.',
                     style: AppTextStyles.bodySmall.copyWith(
                       color: AppColors.muted,
                     ),
@@ -176,10 +222,44 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
         const Divider(height: 1),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              TextButton(onPressed: widget.onClose, child: const Text('Close')),
+              TextButton(
+                onPressed: _processing ? null : widget.onClose,
+                child: const Text('Close'),
+              ),
+              if (allowed && _failedCount + _ambiguousCount > 0)
+                OutlinedButton.icon(
+                  key: const Key('retry-batch-delivery'),
+                  onPressed: _processing
+                      ? null
+                      : () => _execute(retryOnly: true),
+                  icon: const Icon(Icons.refresh, size: 17),
+                  label: const Text('Retry Failed / Ambiguous'),
+                ),
+              if (allowed)
+                ElevatedButton.icon(
+                  key: const Key('deliver-ready-orders'),
+                  onPressed: _processing || _readyCount == 0
+                      ? null
+                      : () => _execute(retryOnly: false),
+                  icon: _processing
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.local_shipping_outlined, size: 17),
+                  label: Text(
+                    _processing ? 'Delivering...' : 'Deliver Ready Orders',
+                  ),
+                ),
             ],
           ),
         ),
@@ -199,15 +279,15 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
             children: [
               Text('Review Batch Delivery', style: AppTextStyles.cardTitle),
               Text(
-                'Review only — execution is not enabled',
-                style: AppTextStyles.micro.copyWith(color: AppColors.warn),
+                'Trusted per-customer finalization',
+                style: AppTextStyles.micro.copyWith(color: AppColors.accent2),
               ),
             ],
           ),
         ),
         IconButton(
           tooltip: 'Close delivery review',
-          onPressed: widget.onClose,
+          onPressed: _processing ? null : widget.onClose,
           icon: const Icon(Icons.close),
         ),
       ],
@@ -223,6 +303,12 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
       _countChip('Ready', _readyCount, AppColors.accent2),
       _countChip('Needs Review', _needsReviewCount, AppColors.warn),
       _countChip('Blocked', _blockedCount, AppColors.danger),
+      if (_deliveredCount > 0)
+        _countChip('Delivered', _deliveredCount, AppColors.accent2),
+      if (_failedCount > 0)
+        _countChip('Failed', _failedCount, AppColors.danger),
+      if (_ambiguousCount > 0)
+        _countChip('Ambiguous', _ambiguousCount, AppColors.warn),
     ],
   );
 
@@ -239,6 +325,133 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
     ),
   );
 
+  Widget _resultSummary(DeliveryBatchDeliveryResult result) {
+    final issueLines = <String>[
+      for (final entry in result.needsReview.entries)
+        '${_displayId(entry.key)}: ${entry.value}',
+      for (final id in result.ambiguous)
+        '${_displayId(id)}: outcome unknown; retry only with the same request',
+      for (final entry in result.failed.entries)
+        '${_displayId(entry.key)}: ${friendlyError(entry.value)}',
+      for (final entry in result.skipped.entries)
+        '${_displayId(entry.key)}: ${entry.value}',
+    ];
+    return Container(
+      key: const Key('batch-delivery-result-summary'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: (result.fullySuccessful ? AppColors.accent2 : AppColors.warn)
+            .withValues(alpha: 0.1),
+        border: Border.all(
+          color: (result.fullySuccessful ? AppColors.accent2 : AppColors.warn)
+              .withValues(alpha: 0.35),
+        ),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${result.delivered.length} delivered · '
+            '${result.failed.length} failed · '
+            '${result.ambiguous.length} ambiguous · '
+            '${result.needsReview.length} needs review · '
+            '${result.skipped.length} skipped',
+            style: AppTextStyles.labelMd,
+          ),
+          if (issueLines.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final line in issueLines)
+              Text(
+                '• $line',
+                style: AppTextStyles.micro.copyWith(color: AppColors.text2),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _displayId(String orderId) =>
+      widget.orders
+          .where((order) => order.id == orderId)
+          .map((order) => order.displayId)
+          .firstOrNull ??
+      orderId;
+
+  Future<void> _execute({required bool retryOnly}) async {
+    if (_processing || _executor.running) return;
+    final candidates = _reviews.values
+        .where(
+          (review) => retryOnly
+              ? review.state == DeliveryReviewState.failed ||
+                    review.state == DeliveryReviewState.ambiguous
+              : review.state == DeliveryReviewState.ready,
+        )
+        .toList(growable: false);
+    if (candidates.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text(
+          retryOnly ? 'Retry delivery requests?' : 'Deliver ready orders?',
+        ),
+        content: Text(
+          retryOnly
+              ? 'Retry ${candidates.length} failed or uncertain request${candidates.length == 1 ? '' : 's'} sequentially. Uncertain attempts keep their original request and payment payload.'
+              : 'Finalize ${candidates.length} individually reviewed order${candidates.length == 1 ? '' : 's'} sequentially. Each customer handoff and payment decision remains separate.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(retryOnly ? 'Retry Requests' : 'Deliver Orders'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _processing = true;
+      _processed = 0;
+      _total = candidates.length;
+      _lastResult = null;
+    });
+    final result = await _executor.run(
+      reviews: candidates,
+      role: widget.role,
+      staffRole: widget.staffRole,
+      currentSessionId: widget.currentSessionId,
+      loadOrder: widget.loadOrder,
+      submitPrepared: widget.submitPrepared,
+      retryOnly: retryOnly,
+      onReviewChanged: (review) {
+        if (!mounted) return;
+        _reviews[review.orderId] = review;
+        widget.onReviewSaved(review);
+        setState(() {});
+      },
+      onProgress: (processed, total) {
+        if (!mounted) return;
+        setState(() {
+          _processed = processed;
+          _total = total;
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _processing = false;
+      _lastResult = result;
+    });
+  }
+
   Widget _orderCard(OrderModel order) {
     final id = order.id ?? '';
     final review =
@@ -251,8 +464,10 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
         );
     final (label, color) = _statePresentation(review.state);
     final canOpen =
+        !_processing &&
         review.state != DeliveryReviewState.blocked &&
-        review.state != DeliveryReviewState.ambiguous;
+        review.state != DeliveryReviewState.ambiguous &&
+        review.state != DeliveryReviewState.finalized;
     final actionLabel = review.attempt == null
         ? 'Review Delivery'
         : review.state == DeliveryReviewState.ready
@@ -414,7 +629,7 @@ class _BatchDeliveryReviewDialogState extends State<BatchDeliveryReviewDialog> {
         baseReview: base,
         role: widget.role,
         staffRole: widget.staffRole,
-        sessionId: widget.sessionId,
+        currentSessionId: widget.currentSessionId,
         loadOrder: widget.loadOrder,
         findDuplicateGcashReference: widget.findDuplicateGcashReference,
       ),
@@ -437,7 +652,7 @@ class _DeliveryReviewEditor extends StatefulWidget {
     required this.baseReview,
     required this.role,
     required this.staffRole,
-    required this.sessionId,
+    required this.currentSessionId,
     required this.loadOrder,
     required this.findDuplicateGcashReference,
   });
@@ -446,7 +661,7 @@ class _DeliveryReviewEditor extends StatefulWidget {
   final DeliveryBatchReview baseReview;
   final String role;
   final String staffRole;
-  final String? sessionId;
+  final String? Function() currentSessionId;
   final LoadDeliveryReviewOrder loadOrder;
   final FindDuplicateGcashReference findDuplicateGcashReference;
 
@@ -757,7 +972,7 @@ class _DeliveryReviewEditorState extends State<_DeliveryReviewEditor> {
         order: live,
         role: widget.role,
         staffRole: widget.staffRole,
-        sessionId: widget.sessionId,
+        sessionId: widget.currentSessionId(),
         handoffConfirmed: _handoffConfirmed,
         paymentDecision: _decision,
         paymentMethod: live.paymentMethod == 'COD'

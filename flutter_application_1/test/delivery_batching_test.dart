@@ -647,25 +647,291 @@ void main() {
       },
     );
 
-    test('review UI contains no callable or generic Delivered execution', () {
-      final widgetSource = File(
-        'lib/features/delivery/widgets/batch_delivery_review_dialog.dart',
-      ).readAsStringSync();
-      final screenSource = File(
-        'lib/features/delivery/screens/delivery_screen.dart',
-      ).readAsStringSync();
+    test(
+      'trusted delivery executor submits only Ready reviews sequentially',
+      () async {
+        final firstOrder = order(
+          'delivery-one',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final secondOrder = order(
+          'delivery-two',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final unreviewedOrder = order('not-reviewed', 'In Transit');
+        final first = prepare(firstOrder, DeliveryPaymentDecision.alreadyPaid);
+        final second = prepare(
+          secondOrder,
+          DeliveryPaymentDecision.alreadyPaid,
+        );
+        final unreviewed = review(unreviewedOrder);
+        final calls = <String>[];
+        final changed = <String, DeliveryBatchReview>{};
 
-      expect(widgetSource, isNot(contains('submitPrepared(')));
-      expect(widgetSource, isNot(contains('.finalize(')));
-      expect(screenSource, contains('showBatchDeliveryReviewDialog('));
-      expect(screenSource, contains('AuthService.authStateChanges.listen'));
-      expect(screenSource, contains('_deliveryReviewStore.clear()'));
-      expect(DeliveryBatchAction.completeDelivery.isBatchExecutable, isFalse);
-      expect(
-        DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider),
-        isNot(contains(DeliveryBatchAction.completeDelivery)),
+        final result = await DeliveryBatchFinalizationExecutor().run(
+          reviews: [first, unreviewed, second],
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          currentSessionId: () => 'session-1',
+          loadOrder: (id) async => id == firstOrder.id
+              ? firstOrder
+              : id == secondOrder.id
+              ? secondOrder
+              : unreviewedOrder,
+          submitPrepared: (attempt) async {
+            calls.add(attempt.orderId);
+            if (attempt.orderId == secondOrder.id) {
+              throw StateError('server conflict');
+            }
+            return DeliveryFinalizationResult(
+              duplicate: false,
+              orderId: attempt.orderId,
+              status: 'Delivered',
+              paymentStatus: 'Paid',
+              amountCollected: 0,
+              balanceDue: 0,
+              finalizedGallonIds: const [],
+            );
+          },
+          onReviewChanged: (value) => changed[value.orderId] = value,
+        );
+
+        expect(calls, ['delivery-one', 'delivery-two']);
+        expect(result!.delivered, ['delivery-one']);
+        expect(result.failed.keys, ['delivery-two']);
+        expect(result.skipped['not-reviewed'], contains('review'));
+        expect(changed['delivery-one']!.state, DeliveryReviewState.finalized);
+        expect(changed['delivery-two']!.state, DeliveryReviewState.failed);
+
+        calls.clear();
+        final repeated = await DeliveryBatchFinalizationExecutor().run(
+          reviews: [changed['delivery-one']!],
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          currentSessionId: () => 'session-1',
+          loadOrder: (_) async => order('delivery-one', 'Delivered'),
+          submitPrepared: (attempt) async {
+            calls.add(attempt.orderId);
+            throw StateError('must not repeat a success');
+          },
+          onReviewChanged: (_) {},
+        );
+        expect(calls, isEmpty);
+        expect(repeated!.skipped['delivery-one'], 'Already delivered');
+      },
+    );
+
+    test(
+      'stale live payment state returns to Needs Review without submission',
+      () async {
+        final original = order('stale-execution', 'In Transit', amount: 100);
+        final ready = prepare(original, DeliveryPaymentDecision.keepPending);
+        final changedOrder = order(
+          'stale-execution',
+          'In Transit',
+          amount: 100,
+          amountPaid: 20,
+        );
+        var calls = 0;
+        DeliveryBatchReview? saved;
+        final result = await DeliveryBatchFinalizationExecutor().run(
+          reviews: [ready],
+          role: 'admin',
+          staffRole: StaffRole.all,
+          currentSessionId: () => 'session-1',
+          loadOrder: (_) async => changedOrder,
+          submitPrepared: (_) async {
+            calls++;
+            throw StateError('must not execute');
+          },
+          onReviewChanged: (value) => saved = value,
+        );
+
+        expect(calls, 0);
+        expect(result!.needsReview.keys, ['stale-execution']);
+        expect(saved!.state, DeliveryReviewState.needsReview);
+        expect(saved!.attempt, isNull);
+      },
+    );
+
+    test(
+      'ambiguous retry keeps the exact attempt and accepts duplicate success',
+      () async {
+        final item = order(
+          'uncertain-delivery',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final ready = prepare(item, DeliveryPaymentDecision.alreadyPaid);
+        DeliveryBatchReview current = ready;
+        final executor = DeliveryBatchFinalizationExecutor();
+        final first = await executor.run(
+          reviews: [current],
+          role: 'admin',
+          staffRole: StaffRole.all,
+          currentSessionId: () => 'session-1',
+          loadOrder: (_) async => item,
+          submitPrepared: (_) async => throw FirebaseFunctionsException(
+            code: 'deadline-exceeded',
+            message: 'timeout',
+          ),
+          onReviewChanged: (value) => current = value,
+        );
+        expect(first!.ambiguous, ['uncertain-delivery']);
+        final originalAttempt = current.attempt;
+
+        DeliveryFinalizationAttempt? retried;
+        final retry = await executor.run(
+          reviews: [current],
+          retryOnly: true,
+          role: 'admin',
+          staffRole: StaffRole.all,
+          currentSessionId: () => 'session-1',
+          loadOrder: (_) async => order('uncertain-delivery', 'Delivered'),
+          submitPrepared: (attempt) async {
+            retried = attempt;
+            return DeliveryFinalizationResult(
+              duplicate: true,
+              orderId: attempt.orderId,
+              status: 'Delivered',
+              paymentStatus: 'Paid',
+              amountCollected: 0,
+              balanceDue: 0,
+              finalizedGallonIds: const [],
+            );
+          },
+          onReviewChanged: (value) => current = value,
+        );
+
+        expect(retried, same(originalAttempt));
+        expect(retry!.delivered, ['uncertain-delivery']);
+        expect(current.outcome, DeliveryReviewOutcome.duplicateSuccess);
+        expect(current.state, DeliveryReviewState.finalized);
+      },
+    );
+
+    test('execution is role-gated and rejects overlapping runs', () async {
+      final item = order(
+        'execution-lock',
+        'In Transit',
+        paymentStatus: 'Paid',
+        amountPaid: 35,
       );
+      final ready = prepare(item, DeliveryPaymentDecision.alreadyPaid);
+      final denied = await DeliveryBatchFinalizationExecutor().run(
+        reviews: [ready],
+        role: 'staff',
+        staffRole: StaffRole.cashier,
+        currentSessionId: () => 'session-1',
+        loadOrder: (_) async => item,
+        submitPrepared: (_) async => throw StateError('must not execute'),
+        onReviewChanged: (_) {},
+      );
+      expect(denied!.skipped['execution-lock'], contains('access'));
+
+      final gate = Completer<void>();
+      final executor = DeliveryBatchFinalizationExecutor();
+      final first = executor.run(
+        reviews: [ready],
+        role: 'staff',
+        staffRole: StaffRole.rider,
+        currentSessionId: () => 'session-1',
+        loadOrder: (_) async => item,
+        submitPrepared: (attempt) async {
+          await gate.future;
+          return DeliveryFinalizationResult(
+            duplicate: false,
+            orderId: attempt.orderId,
+            status: 'Delivered',
+            paymentStatus: 'Paid',
+            amountCollected: 0,
+            balanceDue: 0,
+            finalizedGallonIds: const [],
+          );
+        },
+        onReviewChanged: (_) {},
+      );
+      await Future<void>.delayed(Duration.zero);
+      final overlapping = await executor.run(
+        reviews: [ready],
+        role: 'staff',
+        staffRole: StaffRole.rider,
+        currentSessionId: () => 'session-1',
+        loadOrder: (_) async => item,
+        submitPrepared: (_) async => throw StateError('must not execute'),
+        onReviewChanged: (_) {},
+      );
+      expect(overlapping, isNull);
+      gate.complete();
+      await first;
     });
+
+    test(
+      'session changes invalidate unsent reviews without submission',
+      () async {
+        final item = order(
+          'session-changed',
+          'In Transit',
+          paymentStatus: 'Paid',
+          amountPaid: 35,
+        );
+        final ready = prepare(item, DeliveryPaymentDecision.alreadyPaid);
+        var calls = 0;
+        DeliveryBatchReview? saved;
+        final result = await DeliveryBatchFinalizationExecutor().run(
+          reviews: [ready],
+          role: 'staff',
+          staffRole: StaffRole.rider,
+          currentSessionId: () => 'new-session',
+          loadOrder: (_) async => item,
+          submitPrepared: (_) async {
+            calls++;
+            throw StateError('must not execute');
+          },
+          onReviewChanged: (value) => saved = value,
+        );
+
+        expect(calls, 0);
+        expect(
+          result!.needsReview['session-changed'],
+          contains('Session changed'),
+        );
+        expect(saved!.state, DeliveryReviewState.needsReview);
+        expect(saved!.attempt, same(ready.attempt));
+      },
+    );
+
+    test(
+      'review UI uses trusted submission and no generic Delivered transition',
+      () {
+        final widgetSource = File(
+          'lib/features/delivery/widgets/batch_delivery_review_dialog.dart',
+        ).readAsStringSync();
+        final screenSource = File(
+          'lib/features/delivery/screens/delivery_screen.dart',
+        ).readAsStringSync();
+
+        expect(widgetSource, contains('submitPrepared: widget.submitPrepared'));
+        expect(widgetSource, isNot(contains('.finalize(')));
+        expect(screenSource, contains('showBatchDeliveryReviewDialog('));
+        expect(
+          screenSource,
+          contains('submitPrepared: _deliveryFinalization.submitPrepared'),
+        );
+        expect(screenSource, contains('AuthService.authStateChanges.listen'));
+        expect(screenSource, contains('_deliveryReviewStore.clear()'));
+        expect(DeliveryBatchAction.completeDelivery.isBatchExecutable, isFalse);
+        expect(
+          DeliveryBatchPolicy.actionsFor('staff', StaffRole.rider),
+          isNot(contains(DeliveryBatchAction.completeDelivery)),
+        );
+      },
+    );
   });
 
   group('temporary working membership', () {

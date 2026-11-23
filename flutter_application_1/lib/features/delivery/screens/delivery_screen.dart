@@ -70,6 +70,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final DeliveryBatchSelection _batchSelection = DeliveryBatchSelection();
   final DeliveryBatchExecutor _batchExecutor = DeliveryBatchExecutor();
   final DeliveryBatchReviewStore _deliveryReviewStore = DeliveryBatchReviewStore();
+  final Map<String, OrderModel> _deliveryReviewOrders = {};
   final DeliveryFinalizationSession _deliveryFinalization =
       DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
   final DeliveryPickupRequestIds _pickupFinalizeRequestIds =
@@ -80,6 +81,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   int _batchTotal = 0;
   StreamSubscription<User?>? _reviewAuthSub;
   String? _reviewActorUid;
+  bool _deliveryReviewOpen = false;
 
   // Toolbar filters (type is always Delivery here) and paging: 5 cards per
   // page on every screen size — the screen is used on tablets.
@@ -200,6 +202,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   void dispose() {
     _reviewAuthSub?.cancel();
     _deliveryReviewStore.clear();
+    _deliveryReviewOrders.clear();
     _deliveryFinalization.clear();
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
@@ -223,6 +226,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       if (user?.uid == _reviewActorUid) return;
       _reviewActorUid = user?.uid;
       _deliveryReviewStore.clear();
+      _deliveryReviewOrders.clear();
       _deliveryFinalization.clear();
       if (!mounted) return;
       setState(() {});
@@ -289,11 +293,21 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       }
       if (!mounted) return;
       final removed = _batchSelection.reconcileActive(_activeOrders.values);
-      for (final entry in _deliveryReviewStore.reviews.entries) {
+      for (final entry in _deliveryReviewStore.reviews.entries.toList(
+        growable: false,
+      )) {
         final current = _activeOrders[entry.key];
         if (current == null || removed.contains(entry.key)) {
-          _deliveryReviewStore.remove(entry.key);
+          final retainResult =
+              entry.value.state == DeliveryReviewState.finalized ||
+              entry.value.state == DeliveryReviewState.ambiguous ||
+              entry.value.state == DeliveryReviewState.failed;
+          if (!_deliveryReviewOpen && !retainResult) {
+            _deliveryReviewStore.remove(entry.key);
+            _deliveryReviewOrders.remove(entry.key);
+          }
         } else {
+          _deliveryReviewOrders[entry.key] = current;
           _deliveryReviewStore.save(entry.value.reconcile(
             order: current,
             role: CurrentUser.role,
@@ -672,9 +686,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         .length;
     final canReviewDelivery = DeliveryBatchPolicy.canReviewDelivery(
       CurrentUser.role, CurrentUser.staffRole);
-    final readyForDelivery = selected.where((order) =>
-      _deliveryReviewStore.forOrder(order.id ?? '')?.state ==
-          DeliveryReviewState.ready).length;
+    final readyForDelivery = _deliveryReviewStore.reviews.values.where(
+      (review) => review.state == DeliveryReviewState.ready).length;
+    final reviewedDeliveryCount = _deliveryReviewStore.reviews.length;
+    final reviewDialogCount = {
+      ...selected.map((order) => order.id).whereType<String>(),
+      ..._deliveryReviewStore.reviews.keys,
+    }.length;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -759,11 +777,13 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
             child: Text('Add All Eligible ($visibleEligible)'),
           ),
           TextButton(
-            onPressed: _batchRunning || _batchSelection.count == 0
+            onPressed: _batchRunning ||
+                    (_batchSelection.count == 0 && reviewedDeliveryCount == 0)
                 ? null
                 : () => setState(() {
                     _batchSelection.clear();
                     _deliveryReviewStore.clear();
+                    _deliveryReviewOrders.clear();
                   }),
             child: const Text('Clear Batch'),
           ),
@@ -788,16 +808,17 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
           if (canReviewDelivery)
             OutlinedButton.icon(
               key: const Key('open-batch-delivery-review'),
-              onPressed: _batchRunning || selected.isEmpty
+              onPressed: _batchRunning ||
+                      (selected.isEmpty && reviewedDeliveryCount == 0)
                   ? null : _openBatchDeliveryReview,
               icon: const Icon(Icons.fact_check_outlined, size: 18),
               label: Text(
-                'Review Delivery ($readyForDelivery/${selected.length})'),
+                'Review Delivery ($readyForDelivery/$reviewDialogCount)'),
             ),
           Text(
             'Up to ${DeliveryBatchPolicy.maxOrders} orders · selection is temporary '
             'and clears on refresh · '
-            'delivery reviews are per customer and do not execute delivery yet',
+            'each Ready order is finalized separately by the trusted service',
             style: AppTextStyles.micro.copyWith(color: AppColors.muted),
           ),
         ],
@@ -807,13 +828,15 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
 
   Future<void> _openBatchDeliveryReview() async {
     final selected = _selectedBatchOrders;
-    if (selected.isEmpty || !DeliveryBatchPolicy.canReviewDelivery(
+    if ((selected.isEmpty && _deliveryReviewStore.reviews.isEmpty) ||
+        !DeliveryBatchPolicy.canReviewDelivery(
         CurrentUser.role, CurrentUser.staffRole)) {
       return;
     }
     for (final order in selected) {
       final id = order.id;
       if (id == null || id.isEmpty) continue;
+      _deliveryReviewOrders[id] = order;
       final review = _deliveryReviewStore.forOrder(id);
       if (review != null) {
         _deliveryReviewStore.save(review.reconcile(
@@ -823,23 +846,36 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         ));
       }
     }
-    await showBatchDeliveryReviewDialog(
-      context: context,
-      orders: selected,
-      reviews: _deliveryReviewStore.reviews,
-      role: CurrentUser.role,
-      staffRole: CurrentUser.staffRole,
-      sessionId: SessionService.currentId,
-      loadOrder: DeliveryFinalizationService.instance.loadOrder,
-      findDuplicateGcashReference: (reference, excludeOrderId) =>
-          FirestoreService.findOrderByGcashRef(
-            reference, excludeOrderId: excludeOrderId),
-      createRequestId: newDeliveryRequestId,
-      onReviewSaved: (review) {
-        _deliveryReviewStore.save(review);
-        if (mounted) setState(() {});
-      },
-    );
+    final dialogOrders = <OrderModel>[
+      ...selected,
+      for (final entry in _deliveryReviewStore.reviews.entries)
+        if (!selected.any((order) => order.id == entry.key) &&
+            _deliveryReviewOrders.containsKey(entry.key))
+          _deliveryReviewOrders[entry.key]!,
+    ];
+    _deliveryReviewOpen = true;
+    try {
+      await showBatchDeliveryReviewDialog(
+        context: context,
+        orders: dialogOrders,
+        reviews: _deliveryReviewStore.reviews,
+        role: CurrentUser.role,
+        staffRole: CurrentUser.staffRole,
+        currentSessionId: () => SessionService.currentId,
+        loadOrder: DeliveryFinalizationService.instance.loadOrder,
+        submitPrepared: _deliveryFinalization.submitPrepared,
+        findDuplicateGcashReference: (reference, excludeOrderId) =>
+            FirestoreService.findOrderByGcashRef(
+              reference, excludeOrderId: excludeOrderId),
+        createRequestId: newDeliveryRequestId,
+        onReviewSaved: (review) {
+          _deliveryReviewStore.save(review);
+          if (mounted) setState(() {});
+        },
+      );
+    } finally {
+      _deliveryReviewOpen = false;
+    }
     if (mounted) setState(() {});
   }
 
@@ -1296,7 +1332,10 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       onSelectionChanged: (value) {
         final changed = _batchSelection.toggle(o.id!, value ?? false);
         if (changed) {
-          if (value != true) _deliveryReviewStore.remove(o.id!);
+          if (value != true) {
+            _deliveryReviewStore.remove(o.id!);
+            _deliveryReviewOrders.remove(o.id!);
+          }
           setState(() {});
         } else {
           ScaffoldMessenger.of(context).showSnackBar(

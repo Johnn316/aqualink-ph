@@ -81,7 +81,8 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     _ => false,
   };
 
-  /// Policy-only until Batch 5C provides per-order review and trusted calls.
+  /// Delivered is never a generic status transition; it uses the dedicated
+  /// reviewed finalization executor and trusted callable below.
   bool get isBatchExecutable => this != DeliveryBatchAction.completeDelivery;
 }
 
@@ -623,6 +624,13 @@ class DeliveryBatchReview {
     clearMessage: true,
   );
 
+  DeliveryBatchReview requireReview(String reason) => _with(
+    state: DeliveryReviewState.needsReview,
+    outcome: DeliveryReviewOutcome.needsReview,
+    message: reason,
+    clearError: true,
+  );
+
   DeliveryBatchReview recordError(Object failure) {
     final kind = classifyDeliveryFinalizationFailure(failure);
     return _with(
@@ -738,6 +746,228 @@ class DeliveryBatchReviewStore {
 
   /// Sign-out/account switching must discard actor-scoped prepared attempts.
   void clear() => _reviews.clear();
+}
+
+class DeliveryBatchDeliveryResult {
+  const DeliveryBatchDeliveryResult({
+    required this.delivered,
+    required this.failed,
+    required this.ambiguous,
+    required this.needsReview,
+    required this.skipped,
+  });
+
+  final List<String> delivered;
+  final Map<String, Object> failed;
+  final List<String> ambiguous;
+  final Map<String, String> needsReview;
+  final Map<String, String> skipped;
+
+  bool get fullySuccessful =>
+      delivered.isNotEmpty &&
+      failed.isEmpty &&
+      ambiguous.isEmpty &&
+      needsReview.isEmpty &&
+      skipped.isEmpty;
+}
+
+/// Executes only immutable, individually reviewed delivery attempts. The
+/// generic status-transition executor intentionally remains unable to mark an
+/// order Delivered.
+class DeliveryBatchFinalizationExecutor {
+  bool _running = false;
+  bool get running => _running;
+
+  Future<DeliveryBatchDeliveryResult?> run({
+    required Iterable<DeliveryBatchReview> reviews,
+    required String role,
+    required String staffRole,
+    required String? Function() currentSessionId,
+    required Future<OrderModel?> Function(String orderId) loadOrder,
+    required Future<DeliveryFinalizationResult> Function(
+      DeliveryFinalizationAttempt attempt,
+    )
+    submitPrepared,
+    required void Function(DeliveryBatchReview review) onReviewChanged,
+    bool retryOnly = false,
+    void Function(int processed, int total)? onProgress,
+  }) async {
+    if (_running) return null;
+    _running = true;
+    final delivered = <String>[];
+    final failed = <String, Object>{};
+    final ambiguous = <String>[];
+    final needsReview = <String, String>{};
+    final skipped = <String, String>{};
+
+    try {
+      final unique = <String, DeliveryBatchReview>{};
+      for (final review in reviews) {
+        if (review.orderId.isEmpty) continue;
+        unique.putIfAbsent(review.orderId, () => review);
+      }
+      final input = unique.values.toList(growable: false);
+      if (!DeliveryBatchPolicy.canReviewDelivery(role, staffRole)) {
+        for (final review in input) {
+          skipped[review.orderId] =
+              'Admin, Staff (all), or Rider access is required.';
+        }
+        return DeliveryBatchDeliveryResult(
+          delivered: delivered,
+          failed: failed,
+          ambiguous: ambiguous,
+          needsReview: needsReview,
+          skipped: skipped,
+        );
+      }
+
+      final candidates = <DeliveryBatchReview>[];
+      for (final review in input) {
+        final eligibleState = retryOnly
+            ? review.state == DeliveryReviewState.failed ||
+                  review.state == DeliveryReviewState.ambiguous
+            : review.state == DeliveryReviewState.ready;
+        if (!eligibleState) {
+          skipped[review.orderId] = switch (review.state) {
+            DeliveryReviewState.finalized => 'Already delivered',
+            DeliveryReviewState.blocked => review.message ?? 'Blocked',
+            DeliveryReviewState.needsReview || DeliveryReviewState.reviewable =>
+              review.message ?? 'Individual review is required',
+            DeliveryReviewState.failed ||
+            DeliveryReviewState.ambiguous => 'Use Retry Failed / Ambiguous',
+            DeliveryReviewState.ready => 'Ready for initial delivery',
+          };
+          continue;
+        }
+        if (candidates.length >= DeliveryBatchPolicy.maxOrders) {
+          skipped[review.orderId] = 'Batch limit reached';
+          continue;
+        }
+        candidates.add(review);
+      }
+
+      var processed = 0;
+      for (var review in candidates) {
+        final id = review.orderId;
+        final attempt = review.attempt;
+        if (attempt == null || !review.handoffConfirmed) {
+          const reason = 'Handoff and payment review are incomplete.';
+          review = review.requireReview(reason);
+          needsReview[id] = reason;
+          onReviewChanged(review);
+          processed++;
+          onProgress?.call(processed, candidates.length);
+          continue;
+        }
+        final sessionId = currentSessionId();
+        if (sessionId == null || attempt.sessionId != sessionId) {
+          final reason = review.state == DeliveryReviewState.ambiguous
+              ? 'Session changed; this uncertain request requires manual reconciliation.'
+              : 'Session changed; review this order again.';
+          needsReview[id] = reason;
+          if (review.state != DeliveryReviewState.ambiguous) {
+            review = review.requireReview(reason);
+            onReviewChanged(review);
+          }
+          processed++;
+          onProgress?.call(processed, candidates.length);
+          continue;
+        }
+
+        try {
+          // An ambiguous attempt must be replayed byte-for-byte so the trusted
+          // backend can return its saved result. Never rebuild its payload.
+          if (review.state != DeliveryReviewState.ambiguous) {
+            final live = await loadOrder(id);
+            if (live == null) {
+              final error = StateError('Order is no longer available.');
+              review = review.recordError(error);
+              failed[id] = error;
+              onReviewChanged(review);
+              continue;
+            }
+            final reconciled = review.reconcile(
+              order: live,
+              role: role,
+              staffRole: staffRole,
+            );
+            if (reconciled.state != DeliveryReviewState.ready &&
+                reconciled.state != DeliveryReviewState.failed) {
+              review = reconciled;
+              final reason =
+                  review.message ?? 'Current order details require review.';
+              if (review.state == DeliveryReviewState.finalized ||
+                  review.state == DeliveryReviewState.blocked) {
+                skipped[id] = reason;
+              } else {
+                needsReview[id] = reason;
+              }
+              onReviewChanged(review);
+              continue;
+            }
+            if (!review.reviewedSnapshot.matches(live)) {
+              needsReview[id] =
+                  'Order, payment, or gallon details changed; review again.';
+              onReviewChanged(reconciled);
+              continue;
+            }
+          }
+
+          final result = await submitPrepared(attempt);
+          review = review.recordResult(result);
+          delivered.add(id);
+          onReviewChanged(review);
+        } catch (error) {
+          if (classifyDeliveryFinalizationFailure(error) ==
+              DeliveryFinalizationFailureKind.ambiguousNetworkOutcome) {
+            review = review.recordError(error);
+            ambiguous.add(id);
+            onReviewChanged(review);
+          } else {
+            OrderModel? live;
+            try {
+              live = await loadOrder(id);
+            } catch (_) {
+              live = null;
+            }
+            if (live != null && !review.reviewedSnapshot.matches(live)) {
+              review = review.reconcile(
+                order: live,
+                role: role,
+                staffRole: staffRole,
+              );
+              final reason =
+                  review.message ?? 'Current order details require review.';
+              if (review.state == DeliveryReviewState.finalized ||
+                  review.state == DeliveryReviewState.blocked) {
+                skipped[id] = reason;
+              } else {
+                needsReview[id] = reason;
+              }
+              onReviewChanged(review);
+            } else {
+              review = review.recordError(error);
+              failed[id] = error;
+              onReviewChanged(review);
+            }
+          }
+        } finally {
+          processed++;
+          onProgress?.call(processed, candidates.length);
+        }
+      }
+
+      return DeliveryBatchDeliveryResult(
+        delivered: delivered,
+        failed: failed,
+        ambiguous: ambiguous,
+        needsReview: needsReview,
+        skipped: skipped,
+      );
+    } finally {
+      _running = false;
+    }
+  }
 }
 
 class DeliveryBatchResult {

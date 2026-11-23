@@ -2,6 +2,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_application_1/core/services/delivery_finalization_service.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
@@ -45,6 +46,8 @@ Widget reviewHarness({
   String staffRole = StaffRole.rider,
   Future<OrderModel?> Function(String)? loadOrder,
   Future<String?> Function(String, String)? findDuplicate,
+  Future<DeliveryFinalizationResult> Function(DeliveryFinalizationAttempt)?
+  submitPrepared,
   void Function(DeliveryBatchReview)? onSaved,
   VoidCallback? onClose,
 }) => MaterialApp(
@@ -54,10 +57,24 @@ Widget reviewHarness({
       reviews: reviews,
       role: role,
       staffRole: staffRole,
-      sessionId: 'session-1',
+      currentSessionId: () => 'session-1',
       loadOrder:
           loadOrder ??
           (id) async => orders.where((order) => order.id == id).firstOrNull,
+      submitPrepared:
+          submitPrepared ??
+          (attempt) async => DeliveryFinalizationResult(
+            duplicate: false,
+            orderId: attempt.orderId,
+            status: 'Delivered',
+            paymentStatus:
+                attempt.paymentDecision == DeliveryPaymentDecision.keepPending
+                ? 'Unpaid'
+                : 'Paid',
+            amountCollected: 0,
+            balanceDue: 0,
+            finalizedGallonIds: const [],
+          ),
       findDuplicateGcashReference: findDuplicate ?? (_, _) async => null,
       createRequestId: () => 'delivery_review_test_request',
       onReviewSaved: onSaved ?? (_) {},
@@ -76,6 +93,24 @@ Future<void> confirmHandoff(WidgetTester tester) async {
   await tester.pump();
 }
 
+DeliveryBatchReview readyReview(OrderModel order) =>
+    DeliveryBatchReview.forOrder(
+      order,
+      requestId: 'delivery_review_${order.id}',
+      role: 'staff',
+      staffRole: StaffRole.rider,
+    ).prepare(
+      order: order,
+      role: 'staff',
+      staffRole: StaffRole.rider,
+      sessionId: 'session-1',
+      handoffConfirmed: true,
+      paymentDecision: order.paymentStatus == 'Paid'
+          ? DeliveryPaymentDecision.alreadyPaid
+          : DeliveryPaymentDecision.keepPending,
+      paymentMethod: order.paymentMethod,
+    );
+
 void main() {
   testWidgets('only authorized roles receive per-customer review controls', (
     tester,
@@ -86,6 +121,7 @@ void main() {
     );
     expect(find.textContaining('access is required'), findsOneWidget);
     expect(find.byKey(const Key('batch-review-button-role')), findsNothing);
+    expect(find.byKey(const Key('deliver-ready-orders')), findsNothing);
 
     await tester.pumpWidget(
       reviewHarness(orders: [item], staffRole: StaffRole.rider),
@@ -249,6 +285,107 @@ void main() {
     expect(find.text('Ready 1'), findsOneWidget);
     expect(find.text('Start New Review'), findsOneWidget);
   });
+
+  testWidgets('delivers only Ready reviews and reports partial results', (
+    tester,
+  ) async {
+    final first = reviewOrder(
+      'execute-one',
+      paymentStatus: 'Paid',
+      amountPaid: 100,
+    );
+    final second = reviewOrder(
+      'execute-two',
+      paymentStatus: 'Paid',
+      amountPaid: 100,
+    );
+    final unreviewed = reviewOrder('execute-unreviewed');
+    final submitted = <String>[];
+    final saved = <String, DeliveryBatchReview>{};
+    await tester.pumpWidget(
+      reviewHarness(
+        orders: [first, second, unreviewed],
+        reviews: {
+          first.id!: readyReview(first),
+          second.id!: readyReview(second),
+        },
+        submitPrepared: (attempt) async {
+          submitted.add(attempt.orderId);
+          if (attempt.orderId == second.id) {
+            throw StateError('conflict');
+          }
+          return DeliveryFinalizationResult(
+            duplicate: false,
+            orderId: attempt.orderId,
+            status: 'Delivered',
+            paymentStatus: 'Paid',
+            amountCollected: 0,
+            balanceDue: 0,
+            finalizedGallonIds: const [],
+          );
+        },
+        onSaved: (review) => saved[review.orderId] = review,
+      ),
+    );
+
+    expect(find.text('Ready 2'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('deliver-ready-orders')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Deliver Orders'));
+    await tester.pumpAndSettle();
+
+    expect(submitted, ['execute-one', 'execute-two']);
+    expect(saved['execute-one']!.state, DeliveryReviewState.finalized);
+    expect(saved['execute-two']!.state, DeliveryReviewState.failed);
+    expect(find.textContaining('1 delivered'), findsOneWidget);
+    expect(find.textContaining('1 failed'), findsOneWidget);
+    expect(find.byKey(const Key('retry-batch-delivery')), findsOneWidget);
+  });
+
+  testWidgets(
+    'duplicate success is retained after retrying an ambiguous attempt',
+    (tester) async {
+      final item = reviewOrder(
+        'retry-ambiguous',
+        paymentStatus: 'Paid',
+        amountPaid: 100,
+      );
+      final original = readyReview(item);
+      final ambiguous = original.recordError(
+        FirebaseFunctionsException(code: 'unavailable', message: 'timeout'),
+      );
+      DeliveryBatchReview? saved;
+      DeliveryFinalizationAttempt? submitted;
+      await tester.pumpWidget(
+        reviewHarness(
+          orders: [item],
+          reviews: {item.id!: ambiguous},
+          submitPrepared: (attempt) async {
+            submitted = attempt;
+            return DeliveryFinalizationResult(
+              duplicate: true,
+              orderId: attempt.orderId,
+              status: 'Delivered',
+              paymentStatus: 'Paid',
+              amountCollected: 0,
+              balanceDue: 0,
+              finalizedGallonIds: const [],
+            );
+          },
+          onSaved: (review) => saved = review,
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('retry-batch-delivery')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retry Requests'));
+      await tester.pumpAndSettle();
+
+      expect(submitted, same(original.attempt));
+      expect(saved!.state, DeliveryReviewState.finalized);
+      expect(saved!.outcome, DeliveryReviewOutcome.duplicateSuccess);
+    },
+  );
 
   testWidgets('ten-order list remains scrollable at phone and desktop sizes', (
     tester,
