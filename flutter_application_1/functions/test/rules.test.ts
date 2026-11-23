@@ -186,6 +186,38 @@ function asDeactStaff()  { return env.authenticatedContext(UID.deactStaff, {}); 
 function asDeactAdmin()  { return env.authenticatedContext(UID.deactAdmin, {}); }
 function asCust(uid = UID.cust) { return env.authenticatedContext(uid, {}); }
 
+describe('settings/storeHours', () => {
+  beforeEach(seed);
+
+  it('allows authenticated reads and denies anonymous reads', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'settings', 'storeHours'), {
+        enabled: true, openTime: '06:00', closeTime: '20:00', closedDays: [],
+      });
+    });
+    await assertSucceeds(getDoc(doc(asCust().firestore(), 'settings', 'storeHours')));
+    await assertSucceeds(getDoc(doc(asAdmin().firestore(), 'settings', 'storeHours')));
+    await assertSucceeds(getDoc(doc(asStaff().firestore(), 'settings', 'storeHours')));
+    await assertFails(getDoc(doc(anon().firestore(), 'settings', 'storeHours')));
+  });
+
+  it('denies every direct client write, including Admin and Super Admin', async () => {
+    for (const ctx of [asCust(), asStaff(), asAdmin(), asSuperAdmin()]) {
+      await assertFails(setDoc(doc(ctx.firestore(), 'settings', 'storeHours'), {
+        enabled: true, openTime: '06:00', closeTime: '20:00', closedDays: [],
+      }));
+    }
+  });
+
+  it('does not broaden closure or capacity access', async () => {
+    for (const name of ['closure', 'capacity']) {
+      await assertFails(getDoc(doc(asCust().firestore(), 'settings', name)));
+      await assertFails(getDoc(doc(asAdmin().firestore(), 'settings', name)));
+      await assertFails(setDoc(doc(asAdmin().firestore(), 'settings', name), { enabled: true }));
+    }
+  });
+});
+
 /** Seed required user/customer docs with security rules disabled. */
 async function seed() {
   await env.withSecurityRulesDisabled(async (ctx) => {

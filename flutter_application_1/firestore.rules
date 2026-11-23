@@ -697,6 +697,15 @@ service cloud.firestore {
       allow write: if !(doc in ['branding', 'archive']) && isAdmin();
     }
 
+    // Store hours are displayed to authenticated customers and staff, but
+    // changes affect order admission and must go through setStoreHours so
+    // active-session, Admin-role, validation and audit checks cannot be
+    // bypassed. Other settings documents remain denied by default.
+    match /settings/storeHours {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
     // ── SMS log ───────────────────────────────────────────────────────────────
     // Append-only audit trail of SMS attempts. Cloud Functions write via Admin SDK
     // (bypasses these rules). Admin and staff can read for the settings screen.

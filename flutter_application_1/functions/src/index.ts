@@ -30,6 +30,7 @@ import {
   verifyPickupGallonCore,
 } from './pickup';
 import { finalizeDeliveryCore } from './delivery';
+import { setStoreHoursCore } from './store_hours';
 import {
   orderSearchKeys, customerSearchKeys, gallonSearchKeys, sameKeys, backfillSearchKeysCore,
   customerListFields, gallonListFields,
@@ -2432,6 +2433,28 @@ export const setClosureStatus = onCall(
     await db.doc('settings/closure').set(update, { merge: true });
     logger.info('setClosureStatus', { active, message });
     return { ok: true };
+  },
+);
+
+// Admin callable: store-hour changes affect server-side order admission, so
+// clients may read the schedule but cannot write it directly.
+export const setStoreHours = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    const actor = await actorFor(db, request.auth.uid);
+    requireAdmin(actor);
+    const settings = await setStoreHoursCore(db, actor, request.data);
+    logger.info('setStoreHours', {
+      actorUid: actor.uid,
+      enabled: settings.enabled,
+      openTime: settings.openTime,
+      closeTime: settings.closeTime,
+      closedDays: settings.closedDays,
+    });
+    return { ok: true, ...settings };
   },
 );
 

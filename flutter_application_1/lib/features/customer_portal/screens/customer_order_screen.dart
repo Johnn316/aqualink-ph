@@ -3264,9 +3264,9 @@ class _CustomerOrderScreenState extends State<CustomerOrderScreen> {
   );
 }
 
-// ── Items 4, 5, 7: operational banner shown above the order form ───────────────
-// Shows a single-line orange/red banner when the store is closed, outside hours,
-// or fully booked. Multiple conditions are concatenated.
+// Store-hours banner shown above the order form. Closure and capacity remain
+// authoritative server-side gates; their settings documents are deliberately
+// not client-readable.
 class _OperationalBanner extends StatefulWidget {
   const _OperationalBanner();
   @override
@@ -3274,39 +3274,27 @@ class _OperationalBanner extends StatefulWidget {
 }
 
 class _OperationalBannerState extends State<_OperationalBanner> {
-  late final Stream<List<DocumentSnapshot>> _stream;
+  late final Stream<DocumentSnapshot> _stream;
 
   @override
   void initState() {
     super.initState();
-    _stream = _combinedStream();
+    _stream = FirebaseFirestore.instance
+        .doc('settings/storeHours')
+        .snapshots();
   }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<DocumentSnapshot>>(
+    return StreamBuilder<DocumentSnapshot>(
       stream: _stream,
       builder: (ctx, snap) {
         if (!snap.hasData) return const SizedBox.shrink();
-        final closure = snap.data![0];
-        final storeHrs = snap.data![1];
-        final capSettings = snap.data![2];
-        final capCount = snap.data![3];
+        final storeHrs = snap.data!;
 
         final List<String> msgs = [];
 
-        // Item 7: closure
-        if (closure.exists && closure.data() != null) {
-          final d = closure.data()! as Map<String, dynamic>;
-          if (d['active'] == true) {
-            msgs.add(
-              (d['message'] as String?) ?? 'The store is temporarily closed.',
-            );
-          }
-        }
-
-        // Item 4: store hours
-        if (msgs.isEmpty && storeHrs.exists && storeHrs.data() != null) {
+        if (storeHrs.exists && storeHrs.data() != null) {
           final d = storeHrs.data()! as Map<String, dynamic>;
           if (d['enabled'] == true) {
             final now = DateTime.now();
@@ -3325,17 +3313,6 @@ class _OperationalBannerState extends State<_OperationalBanner> {
                 '${d['openTime'] ?? '06:00'} and ${d['closeTime'] ?? '20:00'}.',
               );
             }
-          }
-        }
-
-        // Item 5: capacity
-        if (capSettings.exists && capSettings.data() != null) {
-          final d = capSettings.data()! as Map<String, dynamic>;
-          if (d['enabled'] == true) {
-            final count = (capCount.data() as Map<String, dynamic>?)?['count'];
-            final cur = (count as num?)?.toInt() ?? 0;
-            final limit = (d['dailyLimit'] as num?)?.toInt() ?? 50;
-            if (cur >= limit) msgs.add('Fully booked for today.');
           }
         }
 
@@ -3376,28 +3353,10 @@ class _OperationalBannerState extends State<_OperationalBanner> {
     );
   }
 
-  static String _manilaDate() {
-    final now = DateTime.now().toUtc().add(const Duration(hours: 8));
-    return '${now.year}-${now.month.toString().padLeft(2, '0')}'
-        '-${now.day.toString().padLeft(2, '0')}';
-  }
-
   static int _parseHhmm(String s) {
     final parts = s.split(':');
     return (int.tryParse(parts[0]) ?? 0) * 60 +
         (parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0);
   }
 
-  static Stream<List<DocumentSnapshot>> _combinedStream() {
-    final db = FirebaseFirestore.instance;
-    return db.collection('settings').snapshots().asyncMap((_) async {
-      final today = _manilaDate();
-      return Future.wait([
-        db.doc('settings/closure').get(),
-        db.doc('settings/storeHours').get(),
-        db.doc('settings/capacity').get(),
-        db.doc('stats/dailyCapacity_$today').get(),
-      ]);
-    });
-  }
 }

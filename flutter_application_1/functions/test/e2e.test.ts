@@ -1554,6 +1554,58 @@ describe('k) Load: 300 orders / 50 customers / 100 expenses', function () {
 describe('o2) Prompt 5 feature verification', function () {
   this.timeout(120_000);
 
+  it('reads store hours safely and updates them only through an active Admin session', async () => {
+    await admin.doc('settings/storeHours').set({
+      enabled: false, openTime: '06:00', closeTime: '20:00', closedDays: [],
+    });
+    assert.strictEqual(
+      (await getDoc(doc(D.db, 'settings', 'storeHours'))).data()?.['openTime'],
+      '06:00',
+    );
+    assert.strictEqual(await errorCode(setDoc(doc(adminC.db, 'settings', 'storeHours'), {
+      enabled: true, openTime: '07:00', closeTime: '19:00', closedDays: [],
+    })), 'permission-denied');
+
+    await adminC.prepareSensitiveAction();
+    await adminC.call('setStoreHours', {
+      enabled: true, openTime: '07:00', closeTime: '19:00', closedDays: [6, 0],
+    });
+    const stored = await data('settings/storeHours');
+    assert.strictEqual(stored['enabled'], true);
+    assert.deepStrictEqual(stored['closedDays'], [0, 6]);
+    assert.strictEqual(stored['updatedBy'], 'e2e-admin');
+    const audit = await admin.collection('auditLog')
+      .where('action', '==', 'settings_change')
+      .where('targetId', '==', 'storeHours').get();
+    assert.ok(audit.docs.some((entry) => entry.data()['actorUid'] === 'e2e-admin'));
+
+    assert.strictEqual(await errorCode(staff.call('setStoreHours', {
+      enabled: false, openTime: '06:00', closeTime: '20:00', closedDays: [],
+    })), 'permission-denied');
+    assert.strictEqual(await errorCode(D.call('setStoreHours', {
+      enabled: false, openTime: '06:00', closeTime: '20:00', closedDays: [],
+    })), 'permission-denied');
+    for (const payload of [
+      { enabled: true, openTime: '6:00', closeTime: '20:00', closedDays: [] },
+      { enabled: true, openTime: '20:00', closeTime: '06:00', closedDays: [] },
+      { enabled: true, openTime: '06:00', closeTime: '20:00', closedDays: [7] },
+    ]) {
+      assert.strictEqual(await errorCode(adminC.call('setStoreHours', payload)), 'invalid-argument');
+    }
+
+    await admin.doc('users/e2e-admin').update({ activeSessionId: 'newer-session' });
+    assert.strictEqual(await errorCode(adminC.call('setStoreHours', {
+      enabled: false, openTime: '06:00', closeTime: '20:00', closedDays: [],
+    })), 'unauthenticated');
+    await adminC.prepareSensitiveAction();
+
+    // Leave ordering unrestricted for the remaining E2E scenarios. The
+    // backend continues to consume the same settings/storeHours document.
+    await adminC.call('setStoreHours', {
+      enabled: false, openTime: '06:00', closeTime: '20:00', closedDays: [],
+    });
+  });
+
   it('persists delivery location and preserves two same-address orders for batching', async () => {
     const address = '88 Shared Stop, Makati';
     const first = await appPlaceNewGallon(D, {

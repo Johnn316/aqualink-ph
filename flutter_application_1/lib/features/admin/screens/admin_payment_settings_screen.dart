@@ -2076,6 +2076,11 @@ class _StoreHoursCardState extends State<_StoreHoursCard> {
     return hour <= 23 && minute <= 59;
   }
 
+  int _minutes(String value) {
+    final parts = value.trim().split(':');
+    return int.parse(parts[0]) * 60 + int.parse(parts[1]);
+  }
+
   @override
   void dispose() {
     _openCtrl.dispose();
@@ -2084,20 +2089,24 @@ class _StoreHoursCardState extends State<_StoreHoursCard> {
   }
 
   Future<void> _save() async {
-    if (!_validTime(_openCtrl.text) || !_validTime(_closeCtrl.text) ||
-        _openCtrl.text.trim() == _closeCtrl.text.trim()) {
-      setState(() => _msg = 'Use valid 24-hour times (HH:MM); open and close must differ.');
+    if (!_validTime(_openCtrl.text) || !_validTime(_closeCtrl.text)) {
+      setState(() => _msg = 'Use valid 24-hour times (HH:MM).');
+      return;
+    }
+    if (_minutes(_openCtrl.text) >= _minutes(_closeCtrl.text)) {
+      setState(() => _msg = 'Closing time must be later than opening time. Overnight schedules are not supported.');
       return;
     }
     setState(() { _saving = true; _msg = null; });
     try {
-      await FirebaseFirestore.instance.doc('settings/storeHours').set({
+      await FirebaseFunctions.instanceFor(region: 'asia-southeast1')
+          .httpsCallable('setStoreHours')
+          .call(SessionService.stamp({
         'enabled':    _enabled,
         'openTime':   _openCtrl.text.trim(),
         'closeTime':  _closeCtrl.text.trim(),
         'closedDays': _closedDays.toList()..sort(),
-        'updatedAt':  FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      }));
       if (mounted) setState(() => _msg = 'Saved.');
     } catch (e) {
       if (mounted) setState(() => _msg = friendlyError(e));
