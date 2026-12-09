@@ -36,7 +36,6 @@ import 'package:flutter_application_1/core/orders/order_flow.dart';
 import 'package:flutter_application_1/core/utils/sort_utils.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
-import 'package:flutter_application_1/core/widgets/pickup_verification_dialog.dart';
 import 'package:flutter_application_1/features/delivery/delivery_batching.dart';
 import 'package:flutter_application_1/features/delivery/widgets/batch_delivery_review_dialog.dart';
 import 'package:flutter_application_1/features/delivery/widgets/compact_delivery_summary.dart';
@@ -54,7 +53,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   // finished today — instead of every live order ever. Updated per changed
   // document so unchanged OrderModels keep their identity (card cache).
   final Map<String, OrderModel> _activeOrders = {};
-  final Map<String, PickupOrderState> _pickupStates = {};
   final Map<String, OrderModel> _todayFinished = {};
   final Map<String, ValueNotifier<OrderModel?>> _openOrderUpdates = {};
   final List<StreamSubscription<QuerySnapshot>> _orderSubs = [];
@@ -73,7 +71,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
   final Map<String, OrderModel> _deliveryReviewOrders = {};
   final DeliveryFinalizationSession _deliveryFinalization =
       DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
-  final DeliveryPickupRequestIds _pickupFinalizeRequestIds =
+  final DeliveryPickupRequestIds _pickupCollectionRequestIds =
       DeliveryPickupRequestIds(create: newPickupRequestId);
   DeliveryBatchAction _batchAction = DeliveryBatchAction.dispatch;
   bool _batchRunning = false;
@@ -129,19 +127,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       action,
       role: CurrentUser.role,
       staffRole: CurrentUser.staffRole,
-      pickupState: _pickupEvidence(order.id),
-    );
-  }
-
-  DeliveryPickupEvidence? _pickupEvidence(String? orderId) {
-    final state = _pickupStates[orderId];
-    if (state == null) return null;
-    return DeliveryPickupEvidence(
-      attemptId: state.attemptId,
-      state: state.verificationState,
-      expectedGallonIds: state.expectedGallonIds,
-      verifiedGallonIds: state.verifiedIds,
-      entryCount: state.entries.length,
     );
   }
 
@@ -204,6 +189,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
     _deliveryReviewStore.clear();
     _deliveryReviewOrders.clear();
     _deliveryFinalization.clear();
+    _pickupCollectionRequestIds.clear();
     themeNotifier.removeListener(_onTheme);
     _customerSub?.cancel();
     _smsConfigSub?.cancel();
@@ -228,6 +214,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       _deliveryReviewStore.clear();
       _deliveryReviewOrders.clear();
       _deliveryFinalization.clear();
+      _pickupCollectionRequestIds.clear();
       if (!mounted) return;
       setState(() {});
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -255,8 +242,7 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         if (c.type == DocumentChangeType.removed) {
           into.remove(c.doc.id);
           if (identical(into, _activeOrders)) {
-            _pickupStates.remove(c.doc.id);
-            _pickupFinalizeRequestIds.remove(c.doc.id);
+            _pickupCollectionRequestIds.remove(c.doc.id);
           }
           _openOrderUpdates[c.doc.id]?.value = identical(into, _activeOrders)
               ? _todayFinished[c.doc.id]
@@ -275,16 +261,12 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         if (o.isHistorical) {
           into.remove(c.doc.id);
           if (identical(into, _activeOrders)) {
-            _pickupStates.remove(c.doc.id);
-            _pickupFinalizeRequestIds.remove(c.doc.id);
+            _pickupCollectionRequestIds.remove(c.doc.id);
           }
           _openOrderUpdates[c.doc.id]?.value = null;
           continue;
         }
         into[c.doc.id] = o;
-        if (identical(into, _activeOrders)) {
-          _pickupStates[c.doc.id] = PickupOrderState.fromMap(c.doc.id, data);
-        }
         _openOrderUpdates[c.doc.id]?.value = o;
         final want = _optimistic[c.doc.id];
         if (want != null && o.status == want) {
@@ -756,12 +738,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
               icon: const Icon(Icons.info_outline, size: 16),
               label: Text('Why blocked ($ineligibleSelected)'),
             ),
-          if (action == DeliveryBatchAction.collectVerifiedPickup &&
-              selected.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: _pickupVerificationBatchPanel(selected),
-            ),
           TextButton(
             onPressed: _batchRunning ||
                     visibleEligible == 0 ||
@@ -877,70 +853,6 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
       _deliveryReviewOpen = false;
     }
     if (mounted) setState(() {});
-  }
-
-  Widget _pickupVerificationBatchPanel(List<OrderModel> selected) => Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(10),
-    decoration: BoxDecoration(
-      color: AppColors.surface2,
-      border: Border.all(color: AppColors.border),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('Pickup verification', style: AppTextStyles.labelMd),
-      const SizedBox(height: 3),
-      Text('Verify every physical gallon per order. There is no bulk manual verification.',
-          style: AppTextStyles.micro.copyWith(color: AppColors.muted)),
-      const SizedBox(height: 8),
-      for (final order in selected) _pickupVerificationBatchRow(order),
-    ]),
-  );
-
-  Widget _pickupVerificationBatchRow(OrderModel order) {
-    final basicReason = DeliveryBatchPolicy.ineligibilityReason(
-      order,
-      DeliveryBatchAction.collectVerifiedPickup,
-      role: CurrentUser.role,
-      staffRole: CurrentUser.staffRole,
-      requirePickupEvidence: false,
-    );
-    final evidence = DeliveryBatchPolicy.pickupVerificationSummary(
-      order, _pickupEvidence(order.id));
-    final blocked = basicReason != null;
-    final label = blocked ? 'Blocked' : switch (evidence.kind) {
-      DeliveryPickupVerificationKind.verified => 'Verified',
-      DeliveryPickupVerificationKind.incomplete => 'Incomplete',
-      DeliveryPickupVerificationKind.invalid => 'Invalid',
-    };
-    final message = blocked ? basicReason : evidence.message ?? 'Ready to finalize';
-    final color = switch (label) {
-      'Verified' => AppColors.accent2,
-      'Incomplete' => AppColors.warn,
-      _ => AppColors.danger,
-    };
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(children: [
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${order.displayId} · $label',
-              style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700)),
-          Text(message,
-              style: AppTextStyles.micro.copyWith(color: AppColors.text2)),
-        ])),
-        if (!blocked && evidence.kind != DeliveryPickupVerificationKind.verified)
-          TextButton.icon(
-            key: Key('batch-verify-${order.id}'),
-            onPressed: _batchRunning ? null : () => showPickupVerificationDialog(
-              context: context,
-              orderId: order.id!,
-              allowFinalize: false,
-            ),
-            icon: const Icon(Icons.fact_check_outlined, size: 16),
-            label: const Text('Open Verify Pickup'),
-          ),
-      ]),
-    );
   }
 
   Future<void> _showBlockedBatchReasons(
@@ -1079,14 +991,9 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
         });
         try {
           if (action == DeliveryBatchAction.collectVerifiedPickup) {
-            final attemptId = _pickupStates[order.id]?.attemptId;
-            if (attemptId == null || attemptId.isEmpty) {
-              throw StateError('Pickup verification is no longer current');
-            }
-            final requestId = _pickupFinalizeRequestIds.forOrder(order.id!);
-            await PickupVerificationService.instance.finalize(
+            final requestId = _pickupCollectionRequestIds.forOrder(order.id!);
+            await PickupVerificationService.instance.markCollected(
               orderId: order.id!,
-              attemptId: attemptId,
               requestId: requestId,
             );
           } else {
@@ -1897,13 +1804,16 @@ class _DeliveryScreenState extends State<DeliveryScreen> {
                   icon: icon,
                   color: color,
                   busy: isBusy,
-                  onTap: () async {
-                    if (isBusy) return;
-                    await showPickupVerificationDialog(
-                      context: context,
+                  onTap: () => launchAction(
+                    title: 'Gallons Collected?',
+                    message: 'Confirm that the linked gallons for ${o.displayId} were physically collected from ${o.customerName}.',
+                    confirmLabel: label,
+                    confirmColor: color,
+                    onConfirm: () => PickupVerificationService.instance.markCollected(
                       orderId: o.id!,
-                    );
-                  },
+                      requestId: _pickupCollectionRequestIds.forOrder(o.id!),
+                    ),
+                  ),
                 );
               }
               return _bigBtn(

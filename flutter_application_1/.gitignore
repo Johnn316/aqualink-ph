@@ -61,3 +61,7 @@ service-account.json
 firebase-adminsdk*.json
 *.pem
 *.key
+
+docs/Aqua Link PH_Group.pdf
+.codex-tmp-orders/
+test-results/

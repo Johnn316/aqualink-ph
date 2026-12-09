@@ -178,6 +178,22 @@ class PickupVerificationService implements PickupVerificationGateway {
         );
       });
 
+  /// Atomically marks a linked Refill delivery as collected without creating
+  /// QR or manual-verification evidence. Reuse [requestId] after an ambiguous
+  /// network failure so the backend can return its saved result.
+  Future<bool> markCollected({
+    required String orderId,
+    required String requestId,
+  }) async {
+    final response = await _functions
+        .httpsCallable('markGallonsCollected')
+        .call(
+          SessionService.stamp({'orderId': orderId, 'requestId': requestId}),
+        );
+    final data = Map<String, dynamic>.from(response.data as Map);
+    return data['duplicate'] as bool? ?? false;
+  }
+
   @override
   Future<PickupBeginResult> begin({
     required String orderId,

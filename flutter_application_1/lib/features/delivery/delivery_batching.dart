@@ -37,7 +37,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.confirm => 'Confirm orders',
     DeliveryBatchAction.headOutForPickup => 'Head out for pickup',
     DeliveryBatchAction.collectVerifiedPickup =>
-      'Mark verified gallons collected',
+      'Mark gallons collected',
     DeliveryBatchAction.startRefilling => 'Start refilling',
     DeliveryBatchAction.startPreparing => 'Start preparing',
     DeliveryBatchAction.dispatch => 'Out for delivery',
@@ -50,7 +50,7 @@ extension DeliveryBatchActionDetails on DeliveryBatchAction {
     DeliveryBatchAction.headOutForPickup =>
       'Confirm that the eligible refill orders belong to this intended pickup run. This does not mean the physical gallons have been collected.',
     DeliveryBatchAction.collectVerifiedPickup =>
-      'Finalize only the selected Refill orders whose physical gallons have all been individually verified. The server rechecks every order and gallon before collection.',
+      'Mark the eligible Refill orders as collected? The server rechecks every order, linked gallon, ownership and lock before collection.',
     DeliveryBatchAction.startRefilling =>
       'Start refilling only the eligible refill orders whose linked gallons were already collected and verified?',
     DeliveryBatchAction.startPreparing =>
@@ -165,10 +165,6 @@ class DeliveryBatchPolicy {
       if (!hasValidRefillGallonLinks(order)) {
         return 'Linked gallon IDs are missing or do not match the order quantity';
       }
-    }
-    if (action == DeliveryBatchAction.collectVerifiedPickup &&
-        requirePickupEvidence) {
-      return pickupVerificationSummary(order, pickupState).message;
     }
     return null;
   }
@@ -993,6 +989,7 @@ class DeliveryPickupRequestIds {
 
   String forOrder(String orderId) => _ids.putIfAbsent(orderId, _create);
   void remove(String orderId) => _ids.remove(orderId);
+  void clear() => _ids.clear();
 }
 
 class DeliveryBatchExecutor {

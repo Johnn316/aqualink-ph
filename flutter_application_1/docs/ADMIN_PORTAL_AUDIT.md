@@ -189,3 +189,32 @@ This section supersedes the unresolved Analytics findings and Batch C recommenda
 | Date range | One shared helper now constrains the actual Material dialog to 560×640 on laptop/desktop/tablet and keeps a safe adaptive full-screen phone picker. Analytics Custom range uses inclusive dates and the same range for calculations and CSV. | Browser focus/keyboard behavior should be smoke-tested in Chrome before deployment. |
 
 Focused verification completed: 85 analytics/ledger/forecast tests passed, 15 responsive-picker/staff-polish tests passed, and Flutter analysis reported zero issues. No backend TypeScript changed, so Functions tests were not required for this batch.
+
+## 9. Deferred P0 verification policy decision (2026-10-30)
+
+The owner deferred customer-verification migration and enforcement until after the October 31 defense. No production backfill, verification-status mutation, order-policy deployment, or application-code change is authorized for the defense build. In particular, the proposed two-gallon restriction and verification-gated stamp earning are **not implemented**.
+
+### Current behavior and blocker
+
+- Customer Refill orders use the trusted `placeRefillOrder` callable, which validates ownership, pricing, credit limits, idempotency, and gallon locks in a backend transaction.
+- Customer New Gallon orders use a separate client Firestore transaction that deducts inventory and creates the order. A future verification policy must cover both paths, plus any staff-assisted customer order path, in trusted backend code so clients cannot bypass it and concurrent requests cannot exceed the policy.
+- `redeemRewardOrder` already reads the caller's customer record in its backend transaction and rejects redemption unless `verified == true`.
+- `awardStampsForOrder` is server-triggered and idempotent through `stampsAwarded`, but it does not currently check customer verification before awarding stamps on an eligible completed and paid order.
+- Firebase email verification and the Firestore customer `verified` field are separate concepts. The latter is the current staff identity-verification flag; there is no explicit effective verification-policy eligibility field.
+- Existing records cannot be safely classified from `verified`, `createdAt`, and customer type alone. A missing or false `verified` value does not reliably distinguish a legitimate legacy customer from a genuinely new pending customer. Restricting all such records could lock out legitimate customers, while grandfathering all of them would grant eligibility without defensible evidence.
+
+### Required read-only classification audit
+
+Before any migration, run a read-only report—without changing production records—that groups customers by explicit verification value, account creation date, completed/paid order history, active/cancelled-only history, no-order history, and household membership. Report aggregate counts and carefully anonymized examples. The owner must then approve the cutoff and evidence that qualify a legacy account for continued eligibility. Any later backfill requires a separate dry-run proposal, rollback plan, and explicit authorization.
+
+### Planned post-defense workflow
+
+1. Enroll only newly registered accounts in a versioned verification policy; do not reinterpret legacy records merely because a field is missing.
+2. Keep email verification distinct from staff identity verification and from the derived effective eligibility state.
+3. Replace direct verification writes with an authorized callable that re-reads the actor and target, prevents customer self-approval, records the verifier and time, and writes an append-only server audit entry.
+4. Move every customer ordering path that is subject to the policy behind trusted, concurrency-safe backend transactions with one shared eligibility definition and one shared active-status definition.
+5. Evaluate stamp eligibility at a documented order lifecycle event, preserve historical stamps, and record an idempotent outcome so later verification or trigger retries cannot retroactively or repeatedly award the same order.
+6. Keep household eligibility account-specific: one member's verification must not confer eligibility on another member.
+7. Add clear customer states—Verification required, Verification pending, and Verified—only when their backing fields and workflow are deployed consistently.
+
+This section records a future design decision only. It does not claim that verification-based ordering or stamp-award restrictions are active.

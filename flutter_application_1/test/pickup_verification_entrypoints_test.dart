@@ -4,7 +4,7 @@ import 'package:flutter_application_1/core/models/staff_role.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('Orders and Delivery use the shared trusted pickup dialog', () {
+  test('Orders and Delivery use trusted one-click collection', () {
     final orders = File(
       'lib/features/orders/screens/orders_screen.dart',
     ).readAsStringSync();
@@ -12,8 +12,10 @@ void main() {
       'lib/features/delivery/screens/delivery_screen.dart',
     ).readAsStringSync();
 
-    expect(orders, contains('showPickupVerificationDialog('));
-    expect(delivery, contains('showPickupVerificationDialog('));
+    expect(orders, contains('.markCollected('));
+    expect(delivery, contains('.markCollected('));
+    expect(orders, isNot(contains('showPickupVerificationDialog(')));
+    expect(delivery, isNot(contains('showPickupVerificationDialog(')));
     expect(
       orders,
       isNot(
@@ -51,7 +53,7 @@ void main() {
   });
 
   test(
-    'batch collection uses trusted finalization and no direct collection write',
+    'batch collection uses trusted one-click callable and no direct write',
     () {
       final delivery = File(
         'lib/features/delivery/screens/delivery_screen.dart',
@@ -62,7 +64,7 @@ void main() {
       );
       expect(
         delivery,
-        contains('PickupVerificationService.instance.finalize('),
+        contains('PickupVerificationService.instance.markCollected('),
       );
       expect(
         delivery,

@@ -40,6 +40,12 @@ export interface FinalizeVerifiedPickupRequest {
   sessionId?: string;
 }
 
+export interface MarkGallonsCollectedRequest {
+  orderId: string;
+  requestId: string;
+  sessionId?: string;
+}
+
 interface PickupActor {
   uid: string;
   name: string;
@@ -494,6 +500,78 @@ export async function finalizeVerifiedPickupCore(
         lastUpdated: now,
       });
     }
+    return { duplicate: false, status: TARGET_STATUS };
+  });
+}
+
+/**
+ * Trusted one-click collection for normal station operations.
+ *
+ * This deliberately does not create or mutate pickupVerification evidence.
+ * The request record is server-only and makes an ambiguous retry safe even
+ * after the order has advanced beyond Gallons Collected.
+ */
+export async function markGallonsCollectedCore(
+  db: Firestore,
+  uid: string,
+  request: MarkGallonsCollectedRequest,
+): Promise<{ duplicate: boolean; status: typeof TARGET_STATUS }> {
+  const orderId = requiredId(request.orderId, 'orderId');
+  const requestId = requiredRequestId(request.requestId);
+  const orderRef = db.collection('orders').doc(orderId);
+  const requestRef = db.collection('pickupCollectionRequests').doc(orderId);
+
+  return db.runTransaction(async (tx) => {
+    const actor = await readActor(tx, db, uid, request.sessionId);
+    const requestSnap = await tx.get(requestRef);
+    if (requestSnap.exists) {
+      const saved = requestSnap.data() ?? {};
+      if (saved['actorUid'] === actor.uid && saved['orderId'] === orderId &&
+          saved['requestId'] === requestId && saved['status'] === TARGET_STATUS) {
+        return { duplicate: true, status: TARGET_STATUS };
+      }
+      throw new HttpsError('already-exists', 'This order was already collected by another request.');
+    }
+
+    const orderSnap = await tx.get(orderRef);
+    if (!orderSnap.exists) throw new HttpsError('not-found', 'Order not found.');
+    const order = orderSnap.data() ?? {};
+    const ids = validateOrder(order);
+    const gallonRefs = ids.map((id) => db.collection('gallons').doc(id));
+    const gallonSnaps = await Promise.all(gallonRefs.map((ref) => tx.get(ref)));
+    for (let i = 0; i < ids.length; i++) {
+      assertGallonLinked(orderId, order, ids[i], gallonSnaps[i].data());
+    }
+
+    const now = Timestamp.now();
+    tx.update(orderRef, {
+      status: TARGET_STATUS,
+      handledBy: actor.uid,
+      handledByName: actor.name,
+      updatedAt: now,
+      [`statusHistory.${TARGET_STATUS}`]: now,
+      [`statusHistory.${TARGET_STATUS}_by`]: actor.name,
+    });
+    for (const ref of gallonRefs) {
+      tx.update(ref, {
+        status: 'At Station',
+        location: 'At station · Refilling',
+        activeOrderId: orderId,
+        lastUpdated: now,
+      });
+    }
+    tx.create(requestRef, {
+      schemaVersion: 1,
+      actorUid: actor.uid,
+      actorName: actor.name,
+      actorRole: actor.staffRole,
+      orderId,
+      requestId,
+      sourceStatus: SOURCE_STATUS,
+      status: TARGET_STATUS,
+      gallonIds: ids,
+      completedAt: now,
+    });
     return { duplicate: false, status: TARGET_STATUS };
   });
 }

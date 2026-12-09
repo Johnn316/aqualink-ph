@@ -175,4 +175,68 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.binding.setSurfaceSize(null);
   });
+
+  testWidgets('details frame wraps short content on tablet and desktop', (
+    tester,
+  ) async {
+    for (final size in const [Size(820, 900), Size(1366, 900)]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DeliveryDetailsDialogFrame(
+              title: 'ORD-DELIVERY - Delivery Customer',
+              onClose: () {},
+              child: const SizedBox(
+                height: 120,
+                child: Center(child: Text('Short delivery details')),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final dialogHeight = tester.getSize(find.byType(Dialog)).height;
+      expect(
+        dialogHeight,
+        lessThan(300),
+        reason: 'short details should not fill the viewport at $size',
+      );
+      expect(tester.takeException(), isNull, reason: 'overflow at $size');
+    }
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  testWidgets('details frame caps tall content and keeps it scrollable', (
+    tester,
+  ) async {
+    const size = Size(820, 700);
+    await tester.binding.setSurfaceSize(size);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DeliveryDetailsDialogFrame(
+            title: 'ORD-DELIVERY - Delivery Customer',
+            onClose: () {},
+            child: Column(
+              children: [
+                for (var i = 0; i < 30; i++)
+                  SizedBox(height: 50, child: Text('Tall detail $i')),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.getSize(find.byType(Dialog)).height, lessThanOrEqualTo(652));
+    await tester.drag(
+      find.byType(SingleChildScrollView),
+      const Offset(0, -500),
+    );
+    await tester.pump();
+    expect(find.text('Tall detail 20'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.binding.setSurfaceSize(null);
+  });
 }

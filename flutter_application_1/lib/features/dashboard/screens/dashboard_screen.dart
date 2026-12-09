@@ -15,16 +15,19 @@ import '../../../core/services/new_order_service.dart';
 import '../../orders/models/order_model.dart';
 import '../../orders/screens/orders_screen.dart';
 import '../../inventory/models/inventory_model.dart';
+import '../widgets/customer_feedback_card.dart';
 import 'package:flutter_application_1/core/services/ledger_calc.dart';
 import 'package:flutter_application_1/core/analytics/analytics_metrics.dart';
 
 class DashboardScreen extends StatefulWidget {
   final VoidCallback? onNavigateToOrders;
   final VoidCallback? onNavigateToDelivery;
+  final bool showCustomerFeedback;
   const DashboardScreen({
     super.key,
     this.onNavigateToOrders,
     this.onNavigateToDelivery,
+    this.showCustomerFeedback = false,
   });
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -347,6 +350,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ),
                         ),
                       const SizedBox(height: 16),
+
+                      if (widget.showCustomerFeedback) ...[
+                        CustomerFeedbackCard(
+                          orders: orders,
+                          isLoading: ordSnap.connectionState ==
+                                  ConnectionState.waiting &&
+                              !ordSnap.hasData,
+                        ),
+                        const SizedBox(height: 16),
+                      ],
 
                       // ── Recent Orders ─────────────────────────────────
                       WfCard(

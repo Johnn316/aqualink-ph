@@ -27,6 +27,7 @@ import { collectPaymentCore, parseCollectPaymentRequest } from './payment';
 import {
   beginPickupVerificationCore,
   finalizeVerifiedPickupCore,
+  markGallonsCollectedCore,
   verifyPickupGallonCore,
 } from './pickup';
 import { finalizeDeliveryCore } from './delivery';
@@ -1392,15 +1393,11 @@ export const syncGallonLocations = onDocumentWritten(
 
     const status = (after['status'] as string | undefined) ?? '';
 
-    // finalizeVerifiedPickup already commits the Gallons Collected order and
-    // every linked gallon atomically. Do not repeat those same gallon writes
-    // when this order event reaches the legacy synchronization trigger.
-    const pickupVerification = after['pickupVerification'] as
-      Record<string, unknown> | undefined;
-    if (status === 'Gallons Collected' &&
-        pickupVerification?.['state'] === 'finalized' &&
-        typeof pickupVerification['attemptId'] === 'string' &&
-        typeof pickupVerification['finalizeRequestId'] === 'string') {
+    // Firestore rules deny every direct client transition to Gallons
+    // Collected. Both trusted server paths commit the order and all linked
+    // gallons atomically, so repeating those writes here would only create a
+    // second location update after the transaction succeeds.
+    if (status === 'Gallons Collected') {
       return;
     }
 
@@ -2004,6 +2001,23 @@ export const finalizeVerifiedPickup = onCall(
     return finalizeVerifiedPickupCore(db, request.auth.uid, {
       orderId: request.data?.['orderId'],
       attemptId: request.data?.['attemptId'],
+      requestId: request.data?.['requestId'],
+      sessionId: request.data?.['sessionId'],
+    });
+  },
+);
+
+// Trusted one-click collection. This is intentionally separate from pickup
+// verification: it records no scan/manual evidence and performs the same
+// actor, order, ownership, lock and gallon-state validation in one transaction.
+export const markGallonsCollected = onCall(
+  { timeoutSeconds: 30 },
+  async (request) => {
+    if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const db = getFirestore();
+    await requireSession(db, request.auth.uid, request.data);
+    return markGallonsCollectedCore(db, request.auth.uid, {
+      orderId: request.data?.['orderId'],
       requestId: request.data?.['requestId'],
       sessionId: request.data?.['sessionId'],
     });

@@ -130,7 +130,7 @@ void main() {
   });
 
   group('mixed Refill and New Gallon eligibility', () {
-    test('Verified collection requires complete current Refill evidence', () {
+    test('Collection requires valid linked Refill gallons, not scan evidence', () {
       final refill = order(
         'verified',
         'On the Way to Pick Up',
@@ -148,24 +148,24 @@ void main() {
         isTrue,
       );
       expect(
-        DeliveryBatchPolicy.ineligibilityReason(
+        DeliveryBatchPolicy.isEligible(
           refill,
           DeliveryBatchAction.collectVerifiedPickup,
           role: 'staff',
           staffRole: StaffRole.rider,
           pickupState: pickupState(refill, verifiedCount: 1),
         ),
-        contains('1/2 verified'),
+        isTrue,
       );
       expect(
-        DeliveryBatchPolicy.ineligibilityReason(
+        DeliveryBatchPolicy.isEligible(
           refill,
           DeliveryBatchAction.collectVerifiedPickup,
           role: 'staff',
           staffRole: StaffRole.rider,
           pickupState: pickupState(refill, expectedIds: const ['other']),
         ),
-        contains('no longer matches'),
+        isTrue,
       );
     });
 
@@ -1109,7 +1109,7 @@ void main() {
       },
     );
 
-    test('Add All Eligible can use live pickup verification evidence', () {
+    test('Add All Eligible honors the current collection eligibility set', () {
       final complete = order(
         'complete-pickup',
         'On the Way to Pick Up',
@@ -1134,7 +1134,7 @@ void main() {
 
   group('sequential execution, stale data and retries', () {
     test(
-      'verified collection processes complete orders and skips incomplete',
+      'one-click collection processes valid orders regardless of old evidence',
       () async {
         final complete = order(
           'complete',
@@ -1167,9 +1167,12 @@ void main() {
               ),
           transition: (item, target) async => calls.add('${item.id}:$target'),
         );
-        expect(calls, ['complete:Gallons Collected']);
-        expect(result!.successes, ['complete']);
-        expect(result.skipped['incomplete'], contains('1/2 verified'));
+        expect(calls, [
+          'complete:Gallons Collected',
+          'incomplete:Gallons Collected',
+        ]);
+        expect(result!.successes, ['complete', 'incomplete']);
+        expect(result.skipped, isEmpty);
       },
     );
 
@@ -1181,6 +1184,8 @@ void main() {
       expect(ids.forOrder('b'), 'request-1');
       ids.remove('a');
       expect(ids.forOrder('a'), 'request-2');
+      ids.clear();
+      expect(ids.forOrder('b'), 'request-3');
     });
 
     test(

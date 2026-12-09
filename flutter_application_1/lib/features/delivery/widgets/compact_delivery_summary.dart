@@ -278,6 +278,7 @@ class DeliveryDetailsDialogFrame extends StatelessWidget {
           maxHeight: size.height - (compact ? 16 : 48),
         ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
             Material(
               color: AppColors.surface,
@@ -306,7 +307,7 @@ class DeliveryDetailsDialogFrame extends StatelessWidget {
                 ),
               ),
             ),
-            Expanded(
+            Flexible(
               child: SingleChildScrollView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,

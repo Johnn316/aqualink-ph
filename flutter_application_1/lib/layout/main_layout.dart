@@ -195,6 +195,7 @@ class _MainLayoutState extends State<MainLayout> {
         () => DashboardScreen(
           onNavigateToOrders: () => _selectScreen(_ordersIdx),
           onNavigateToDelivery: () => _selectScreen(_deliveryIdx),
+          showCustomerFeedback: isAdmin,
         ),
       ),
       // Orders is rebuilt on every visit (see _currentScreen).

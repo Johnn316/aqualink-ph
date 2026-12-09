@@ -365,6 +365,45 @@ describe('b2) Trusted pickup verification callables', function () {
     await sleep(1000);
     assert.strictEqual((await admin.collection('smsLog').where('orderId', '==', orderId).get()).size, 0);
   });
+
+  it('one-click collection is trusted, idempotent and creates no verification evidence', async () => {
+    const orderId = 'pickup-one-click-order';
+    const gallonId = 'pickup-one-click-gallon';
+    await seedPickup(orderId, gallonId);
+    const payload = {
+      orderId,
+      requestId: 'e2e_pickup_one_click_stable',
+    };
+    const collected = await rider.call<{ duplicate: boolean; status: string }>(
+      'markGallonsCollected',
+      payload,
+    );
+    assert.deepStrictEqual(collected, {
+      duplicate: false,
+      status: 'Gallons Collected',
+    });
+    const retry = await rider.call<{ duplicate: boolean; status: string }>(
+      'markGallonsCollected',
+      payload,
+    );
+    assert.strictEqual(retry.duplicate, true);
+    await waitFor('one-click pickup collection', async () => {
+      const order = await data(`orders/${orderId}`);
+      const linked = await gallon(gallonId);
+      return order['status'] === 'Gallons Collected' &&
+        order['pickupVerification'] === undefined &&
+        linked['status'] === 'At Station' &&
+        linked['location'] === 'At station · Refilling' &&
+        linked['activeOrderId'] === orderId;
+    });
+    assert.strictEqual(
+      await errorCode(cashier.call('markGallonsCollected', {
+        orderId,
+        requestId: 'e2e_pickup_one_click_cashier',
+      })),
+      'permission-denied',
+    );
+  });
 });
 
 describe('c) Refill lock + idempotency', function () {

@@ -6,6 +6,7 @@ import * as assert from 'assert';
 import {
   beginPickupVerificationCore,
   finalizeVerifiedPickupCore,
+  markGallonsCollectedCore,
   verifyPickupGallonCore,
 } from '../src/pickup';
 import { requireSession } from '../src/session';
@@ -18,7 +19,7 @@ const ORDER = 'pickup-order';
 const STAFF = 'pickup-staff';
 
 async function clear() {
-  for (const name of ['orders', 'gallons', 'users']) {
+  for (const name of ['orders', 'gallons', 'users', 'pickupCollectionRequests']) {
     await db.recursiveDelete(db.collection(name));
   }
 }
@@ -141,6 +142,83 @@ describe('trusted pickup verification core', () => {
       assert.strictEqual(gallon['location'], 'At station · Refilling');
       assert.strictEqual(gallon['activeOrderId'], ORDER);
     }
+  });
+
+  it('marks linked gallons collected atomically without fabricating verification evidence', async () => {
+    const result = await markGallonsCollectedCore(db, STAFF, {
+      orderId: ORDER,
+      requestId: requestId('one_click'),
+    });
+    assert.deepStrictEqual(result, { duplicate: false, status: 'Gallons Collected' });
+
+    const order = (await db.doc(`orders/${ORDER}`).get()).data() ?? {};
+    assert.strictEqual(order['status'], 'Gallons Collected');
+    assert.strictEqual(order['handledBy'], STAFF);
+    assert.strictEqual(order['statusHistory']['Gallons Collected_by'], 'Sam Staff');
+    assert.strictEqual('pickupVerification' in order, false);
+    for (const id of ['pickup-g1', 'pickup-g2']) {
+      const gallon = (await db.doc(`gallons/${id}`).get()).data() ?? {};
+      assert.strictEqual(gallon['status'], 'At Station');
+      assert.strictEqual(gallon['location'], 'At station · Refilling');
+      assert.strictEqual(gallon['activeOrderId'], ORDER);
+    }
+    const saved = (await db.doc(`pickupCollectionRequests/${ORDER}`).get()).data() ?? {};
+    assert.strictEqual(saved['requestId'], requestId('one_click'));
+    assert.deepStrictEqual(saved['gallonIds'], ['pickup-g1', 'pickup-g2']);
+  });
+
+  it('returns saved success only for the same actor and stable request ID', async () => {
+    const request = {
+      orderId: ORDER,
+      requestId: requestId('stable_retry'),
+    };
+    await markGallonsCollectedCore(db, STAFF, request);
+    assert.deepStrictEqual(
+      await markGallonsCollectedCore(db, STAFF, request),
+      { duplicate: true, status: 'Gallons Collected' },
+    );
+    await expectError(markGallonsCollectedCore(db, STAFF, {
+      orderId: ORDER,
+      requestId: requestId('different_retry'),
+    }), 'already-exists');
+    await expectError(markGallonsCollectedCore(db, 'pickup-rider', request), 'already-exists');
+  });
+
+  it('serializes concurrent one-click collection from different staff accounts', async () => {
+    const attempts = await Promise.allSettled([
+      markGallonsCollectedCore(db, STAFF, {
+        orderId: ORDER, requestId: requestId('concurrent_one'),
+      }),
+      markGallonsCollectedCore(db, 'pickup-rider', {
+        orderId: ORDER, requestId: requestId('concurrent_two'),
+      }),
+    ]);
+    assert.strictEqual(attempts.filter((value) => value.status === 'fulfilled').length, 1);
+    assert.strictEqual(attempts.filter((value) => value.status === 'rejected').length, 1);
+    const requests = await db.collection('pickupCollectionRequests').get();
+    assert.strictEqual(requests.size, 1);
+    const order = (await db.doc(`orders/${ORDER}`).get()).data() ?? {};
+    assert.strictEqual(order['status'], 'Gallons Collected');
+  });
+
+  it('applies one-click role, session, order and gallon validation without partial writes', async () => {
+    await expectError(markGallonsCollectedCore(db, 'pickup-cashier', {
+      orderId: ORDER, requestId: requestId('cashier'),
+    }), 'permission-denied');
+    await db.doc(`users/${STAFF}`).update({ activeSessionId: 'current-session' });
+    await expectError(markGallonsCollectedCore(db, STAFF, {
+      orderId: ORDER, requestId: requestId('stale'), sessionId: 'stale-session',
+    }), 'unauthenticated');
+    await db.doc(`users/${STAFF}`).update({ activeSessionId: 'current-session' });
+    await db.doc('gallons/pickup-g2').update({ condition: 'Damaged' });
+    await expectError(markGallonsCollectedCore(db, STAFF, {
+      orderId: ORDER, requestId: requestId('damaged'), sessionId: 'current-session',
+    }), 'failed-precondition');
+    const order = (await db.doc(`orders/${ORDER}`).get()).data() ?? {};
+    const first = (await db.doc('gallons/pickup-g1').get()).data() ?? {};
+    assert.strictEqual(order['status'], 'On the Way to Pick Up');
+    assert.strictEqual(first['status'], 'In Use');
+    assert.strictEqual((await db.collection('pickupCollectionRequests').get()).size, 0);
   });
 
   it('supports authorized manual and mixed evidence without storing raw QR values', async () => {

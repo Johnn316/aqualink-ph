@@ -36,7 +36,7 @@ import 'package:flutter_application_1/core/widgets/phone_field.dart';
 import 'package:flutter_application_1/core/widgets/gcash_adjustments.dart';
 import 'package:flutter_application_1/core/widgets/order_note.dart';
 import 'package:flutter_application_1/core/widgets/gallon_label_print.dart';
-import 'package:flutter_application_1/core/widgets/pickup_verification_dialog.dart';
+import 'package:flutter_application_1/core/services/pickup_verification_service.dart';
 import 'package:flutter_application_1/features/qr_tracking/models/gallon_model.dart';
 import 'package:flutter_application_1/features/orders/widgets/compact_order_summary.dart';
 // ── Order flow helpers (shared by list cards + detail dialog) ─────────────────
@@ -1103,6 +1103,7 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
   bool _waitingForInitialOrder = false;
   final DeliveryFinalizationSession _deliveryFinalization =
       DeliveryFinalizationSession(sessionId: () => SessionService.currentId);
+  String? _pickupCollectionRequestId;
 
   OrderModel get o => _liveOrder ?? widget.order;
 
@@ -2149,10 +2150,36 @@ class _OrderDetailDialogState extends State<OrderDetailDialog> {
                             : () async {
                                 final orderAtPrompt = o;
                                 if (nextStatus == 'Gallons Collected') {
-                                  await showPickupVerificationDialog(
-                                    context: context,
-                                    orderId: orderAtPrompt.id!,
+                                  final confirmed = await _confirmStatusAdvance(
+                                    orderAtPrompt,
+                                    nextStatus,
                                   );
+                                  if (!confirmed || !context.mounted) return;
+                                  setState(() => _updatingStatus = true);
+                                  final nav = Navigator.of(context);
+                                  final messenger = ScaffoldMessenger.of(context);
+                                  try {
+                                    _pickupCollectionRequestId ??=
+                                        newPickupRequestId();
+                                    await PickupVerificationService.instance
+                                        .markCollected(
+                                          orderId: orderAtPrompt.id!,
+                                          requestId:
+                                              _pickupCollectionRequestId!,
+                                        );
+                                    if (mounted) {
+                                      setState(() => _updatingStatus = false);
+                                      nav.pop();
+                                    }
+                                  } catch (e) {
+                                    if (mounted) {
+                                      setState(() => _updatingStatus = false);
+                                      messenger.showSnackBar(SnackBar(
+                                        content: Text(friendlyError(e)),
+                                        backgroundColor: AppColors.danger,
+                                      ));
+                                    }
+                                  }
                                   return;
                                 }
                                 final confirmed = await _confirmStatusAdvance(
